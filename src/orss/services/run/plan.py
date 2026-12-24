@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -20,7 +21,13 @@ from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.spec.models import StandardProfileAtmosphere
 from orss.core import BandSet, SpectralGrid
-from orss.errors import OrssError, RenderError, SpecValidationError, StarterPackDataError
+from orss.errors import (
+    FrameOutsideTerrainError,
+    OrssError,
+    RenderError,
+    SpecValidationError,
+    StarterPackDataError,
+)
 from orss.instrument import (
     SensorBlur,
     band_radiance,
@@ -83,6 +90,8 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "refuse_atmosphere",
+    "run_blur",
     "run_needs_spectra",
     "spectra_issues",
 ]
@@ -727,6 +736,35 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
         return None
     key = max(found, key=lambda k: found[k][1])
     return key, *found[key]
+
+
+def refuse_atmosphere(bundle: RunBundle, base_dir: str | os.PathLike[str]) -> None:
+    """Refuse, in the words of a run, a sun, air or site the atmosphere cannot compute, such as
+    a sun more than 70 degrees from the zenith. Nothing is rendered or computed.
+
+    Args:
+        bundle: from :func:`load_run_bundle`.
+        base_dir: the run document's directory (a terrain file is read from there).
+
+    Raises:
+        SpecValidationError: as :func:`plan_run` for its atmosphere.
+    """
+    seen = bundle
+    if isinstance(bundle.expanded_scene.ground, TerrainGround):
+        camera = Camera.of(bundle.sensor, bundle.acquisition)
+        margin = run_blur(bundle, camera).margin(camera.rows, camera.columns)
+        scene_dir = bundle.run.scene.path.rpartition("/")[0]
+        # A frame past the file is the geometry report's to say, with the rest of what it finds;
+        # the sun and the air are then looked at for the ground at the scene's origin.
+        with contextlib.suppress(FrameOutsideTerrainError):
+            if ground := _ground(bundle, Path(base_dir), scene_dir, camera, margin):
+                seen = _over_terrain(bundle, ground)
+    resolve_atmosphere(
+        seen.atmosphere,
+        acquisition=seen.acquisition,
+        solar_1au=open_solar().spectrum,
+        grid=SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm())),
+    )
 
 
 def plan_run(

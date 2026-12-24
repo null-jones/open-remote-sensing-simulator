@@ -10,6 +10,7 @@ __all__ = [
     "ViewGround",
     "ViewObject",
     "ViewSun",
+    "ViewTerrain",
     "ViewTexture",
     "ViewWater",
     "ViewWaterZone",
@@ -35,7 +36,10 @@ class ViewObject(_Model):
         description="Its own size after scaling, along its own x, y, z; null if unknown."
     )
     height_m: float | None = Field(description="Vertical extent as placed; null if unknown.")
-    base_m: float = Field(description="Height of its lowest point above the ground plane.")
+    base_m: float = Field(
+        description="Height of its lowest point above the ground plane; on terrain, z in the "
+        "scene's frame."
+    )
     center_m: Vec3 = Field(description="Centre of its bounding box.")
     heading_deg: float = Field(description="Rotation about the vertical, counter-clockwise.")
     colour: str | None = Field(description="Natural colour as #rrggbb (sRGB), if it has one.")
@@ -66,6 +70,21 @@ class ViewGround(_Model):
         description="[west, south, east, north] of the ground drawn (it has no end in the "
         "simulation)."
     )
+
+
+class ViewTerrain(_Model):
+    """The drawn ground of a scene on an elevation model."""
+
+    edge_m: tuple[Vec3, ...] = Field(
+        description="The outline of the ground drawn, anticlockwise seen from above."
+    )
+    lowest_m: float = Field(description="Lowest and highest drawn ground, z in the scene's frame.")
+    highest_m: float
+    step: int = Field(description="Every how many vertices of the simulation's mesh is drawn.")
+    height_error_m: float = Field(
+        description="Largest vertical distance between the drawn ground and the simulation's."
+    )
+    triangles: int
 
 
 class ViewWaterZone(_Model):
@@ -135,6 +154,9 @@ class SceneViewInfo(_Model):
     bounds_max_m: Vec3
     objects: tuple[ViewObject, ...]
     ground: ViewGround
+    terrain: ViewTerrain | None = Field(
+        default=None, description="Set for a scene on an elevation model."
+    )
     water: ViewWater | None = Field(description="The scene's water, if it has any.")
     camera: ViewCamera | None
     sun: ViewSun | None

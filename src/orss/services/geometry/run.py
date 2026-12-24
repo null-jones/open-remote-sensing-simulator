@@ -1,5 +1,6 @@
 """Check a run: its summary, geometry warnings and plan, from a file or a project."""
 
+import math
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -183,8 +184,33 @@ def check_run(
         said = (*geometry.notes, water_sentence(water), clear)
         geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
-    warnings = (*with_configured_pack(bundle.warnings, bundle.scene), *_sharpness(bundle))
+    accepted = with_configured_pack(bundle.warnings, bundle.scene)
+    warnings = (*accepted, *_sharpness(bundle), *_elsewhere(bundle))
     return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)
+
+
+SAME_PLACE_M = 10.0
+"""A run's place this near its scene's origin is the same place."""
+
+
+def _elsewhere(bundle: RunBundle) -> list[Issue]:
+    """A warning when the run states a place that is not the scene's."""
+    stated = bundle.run.acquisition.place if bundle.run.acquisition is not None else None
+    origin = bundle.scene.origin
+    if stated is None or origin is None:
+        return []
+    north = (stated.latitude_deg - origin.latitude_deg) * 111_200.0
+    east = (stated.longitude_deg - origin.longitude_deg + 180.0) % 360.0 - 180.0
+    east *= 111_200.0 * math.cos(math.radians(origin.latitude_deg))
+    apart = math.hypot(north, east)
+    if apart <= SAME_PLACE_M:
+        return []
+    text = (
+        f"the run's place is {apart:.0f} m from the scene's origin: the run may belong to another "
+        "scene of this name, or the sun is that of another place"
+    )
+    where = "/acquisition/place"
+    return [Issue("run", where, IssueCode.CONFLICTING_FIELDS, text, severity=Severity.WARNING)]
 
 
 def run_terrain(
@@ -266,10 +292,11 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
-    from orss.services.run.plan import spectra_issues
+    from orss.services.run.plan import refuse_atmosphere, spectra_issues
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    refuse_atmosphere(check.bundle, run_path.parent)
     # a scene that loads can still lack models: the run refuses that, so the check does too
     if models := missing_models_of(check):
         raise SpecValidationError(list(models))
@@ -374,12 +401,13 @@ def check_project_run(
             :func:`~orss.services.projects.snapshot_run`.
     """
     from orss.atmosphere.spec.models import AtmosphereSpec
-    from orss.services.projects import candidate_run, get_document, snapshot_run
+    from orss.services.projects import candidate_run, get_document, journal, snapshot_run
     from orss.services.specs.documents import check_text
     from orss.services.specs.presets import load_preset
     from orss.services.specs.run import RunSpec
 
     if overrides is None:
+        journal.recover(root)
         snapshot = snapshot_run(root, run_name)
         run_text = get_document(root, "run", run_name, snapshot.run.revision_id).text
         texts: dict[str, str] = {}

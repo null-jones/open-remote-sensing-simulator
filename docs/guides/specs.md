@@ -418,7 +418,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
 | `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
-| `water` | A level body of clear water over a bottom ([water](water.md)). Without it there is no water |
+| `water` | A level body of water over a bottom, pure or with things in it ([water](water.md)). Without it there is no water |
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
@@ -528,7 +528,7 @@ In a run:
 - The `height` output is above the ground under each point, with a `ground_elevation` layer.
 - Ground towards the sun is read as far as it can shade the image, at most 5 km.
 - `summary.json` has `terrain` and `georeference`. The image is not orthorectified; over gentle relief it has a map transform, else corners only ([QGIS](products.md#open-the-image-in-qgis)).
-- The 3D view refuses terrain (`terrain_unsupported`).
+- The 3D view draws the relief from at most 500,000 ground triangles and states the largest height error of any reduction.
 
 Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
 
@@ -939,7 +939,7 @@ Both take `bands: {id: {...}}` to set one band (`null`: no optical blur) and `mt
 
 #### Preset sources
 
-Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoints, both with order-8 super-Gaussians. These are nominal shapes, not the measured responses. Preset cameras cover a 256-pixel chip, not the full swath. The details and the files are in [`sensors.md`](sensors.md) and in each preset's own description.
+Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoints, both with order-8 super-Gaussians. These are nominal shapes, not the measured responses. Preset cameras cover a 256-pixel chip, not the full swath. The details and the files are in [Sensor presets](sensors.md) and in each preset's own description.
 
 | Preset | Source |
 |---|---|
@@ -989,7 +989,7 @@ With neither, the surface is at the scene origin's height, else sea level, and i
 
 `shadow_splits` follows a camera hit that gets no direct sun (it faces away, or something is in the
 way) that many times, each with its share of the weight
-([rendering.md](../science/physics/rendering.md#shadow-split)). It buys less noise in shadow for
+([the rendering notes](../science/physics/rendering.md#shadow-split)). It buys less noise in shadow for
 more rays there and changes nothing in pixels that are wholly sunlit; 1 turns it off. Like
 `strict_spectra`, it is left out of the input hash at the value that means "as before it existed",
 which here is 1, not the default.

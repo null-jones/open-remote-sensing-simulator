@@ -62,6 +62,7 @@ from orss.services.recipes import (
 )
 from orss.services.run.outlook import run_times
 from orss.services.run.picture import job_picture
+from orss.services.run.plan import refuse_atmosphere
 from orss.services.run.product import product_issues
 from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
@@ -636,6 +637,7 @@ def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
     try:
         pinned = snapshot_run(root, run)
         check = with_disk_warning(check_project_run(root, run), root / "outputs")
+        refuse_atmosphere(check.bundle, root / "documents")
         qualities = run_qualities(check, root / "outputs")
         unwritable = product_issues(check.bundle, preview=True)
     except (SpecValidationError, SpecLoadError) as exc:

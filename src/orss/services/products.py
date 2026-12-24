@@ -48,6 +48,7 @@ from orss.services._common import (
 from orss.services.colour import true_colour_bands
 from orss.services.jobs import PARTIAL_MARKER_NAME
 from orss.services.projects import resolve_in_project
+from orss.truth.names import instance_name
 
 __all__ = [
     "MAX_LABEL_CLASSES",
@@ -783,6 +784,9 @@ def label_legend(
         values, counts = np.unique(_label_plane(source, band), return_counts=True)
         nodata = _nodata_int(source)
         names = _class_names(product.provenance.extra, layer)
+        labels = product.provenance.extra.get("labels")
+    # scattered copies are named by ranges of ids, not one by one
+    ranged = labels if layer == "instance_mask" and isinstance(labels, Mapping) else None
     if len(values) > MAX_LABEL_CLASSES:
         raise LimitExceededError(
             f"layer {layer!r} has {len(values)} distinct values; a legend holds at most "
@@ -794,6 +798,8 @@ def label_legend(
         if nodata is not None and int(value) == nodata:
             continue
         name = names.get(str(int(value)))
+        if name is None and ranged is not None:
+            name = instance_name(ranged, int(value))
         classes.append(
             LabelClass(
                 value=int(value),

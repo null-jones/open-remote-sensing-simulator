@@ -28,6 +28,23 @@ or wrong field is refused with its path and what would be valid.
 None of these distributions is a measurement of real car parks or weather, and the look of a
 car park near condition 0.9 is not checked against photographs.
 
+## Licence and credit
+
+ORSS itself sets no licence for a training set; the set's `README.md` asks you not to publish it
+until the project's owner has chosen one. What you must do with credits today:
+
+* Keep each chip's `ATTRIBUTION.md` with the chip. It names who to credit for the chip's 3D
+  models and spectra, and what cites the sun and the gas table.
+* Read **Licence** and **Credits** in the set's `README.md`: they list the sources used in the
+  whole set and what each licence asks.
+* Follow those terms in whatever you publish that is made from the set. CC-BY (and EcoSIS's):
+  credit the author, link the licence, say what was changed. ODC-By: credit the source wherever
+  the data, or works made from it, are used publicly. ECOSTRESS terms: cite its publications
+  wherever the spectra, or results derived from them, are published. CC0 and USGS public domain
+  ask nothing (USGS asks to be credited).
+
+This is not legal advice.
+
 ## Splits
 
 `train`, `val`, `test` and `test_assets`, 14 : 2 : 2 : 2 in every block of 20 scene numbers, so
@@ -92,14 +109,15 @@ and `json` read them.
 | `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing (and ground outside a terminal's scene) |
 | `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other, 8 water, 9 container (the paint of a container's shell); 255 nothing |
 | `abundance.npy` | float32 `(rows, columns, 10)`: the share of each surface |
-| `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
+| `mask_instance.png` | uint16: the object in each pixel, numbered from 1 among those the chip shows; 0 the ground or nothing |
+| `instances.csv` | `number` (as in the mask), `instance_id` (the scene's), `name`, `class`, `pixels`: every instance the chip shows |
 | `shadow.tif` | float32: the shaded share of each pixel |
 | `annotations.json` | COCO: `images`, `annotations`, `categories` (`vehicle`, `container`, `ship`, `crane`, `truck`) |
 | `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, the camera's blur (`blur`, null for none), saturated share, the run's input hash, seed, versions, core, pack hashes and assets, and a SHA-256 of the values in each image |
 | `ATTRIBUTION.md` | the run's credits, and what cites the sun and the gas table: keep it with the chip |
 
 `mask_class.png` and `mask_instance.png` agree on ties (a pixel half a car is a car in both,
-[running.md](running.md)). Where another class is strictly more abundant than the vehicle's, a
+[Running a simulation](running.md)). Where another class is strictly more abundant than the vehicle's, a
 vehicle's pixel keeps that class; `chip.json` counts them
 (`vehicle_pixels_of_another_class`).
 
@@ -118,7 +136,13 @@ a car park `vehicle`; they stay valid and still pass `orss dataset check`, but d
 old and new car parks together without renaming. The same sets have eight surface layers (water
 was among `other`, and containers' paint among `other` too).
 
-**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
+**Instance numbers.** `chip.json` says `format_version: 2`. In chips made before (no such field,
+no `instances.csv`) `mask_instance.png` holds the scene's instance ids; they still pass
+`orss dataset check`. In both, an annotation's `instance_id` is the value of its pixels in the
+mask; since version 2 `scene_instance_id` is the object's id in the scene.
+
+**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`: it depends on
+the chip alone, so it does not change when a set grows), `image_id`,
 `category_id` (1 vehicle, 2 container, 3 ship, 4 crane, 5 truck), the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
 RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
@@ -432,15 +456,6 @@ quotes are in `orss/factory/noise.py`; measure them again, there and here, when 
 noise changes. A trap when doing so: **the run's seed also draws the lawn's grass**, so renders
 that differ only in it differ by much more than noise; build the scene with one seed and vary
 only that of the light paths.
-
-## Licence
-
-**The licence of a set has not been decided. Do not publish one before the owner has chosen one.**
-The card lists what the terms of the sources in the set ask: CC0 and the USGS public-domain
-spectra ask nothing (USGS asks to be credited); CC-BY and EcoSIS's CC-BY ask for credit, a link to
-the licence and a note of changes; ODC-By asks for credit wherever the data or works made from it
-are used publicly; the ECOSTRESS terms ask that its publications be cited wherever the spectra, or
-results derived from them, are published. This is not legal advice.
 
 ## Through the server (HTTP and MCP)
 

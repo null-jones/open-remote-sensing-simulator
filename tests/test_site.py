@@ -165,3 +165,62 @@ def test_docs_dependencies_stay_out_of_setup() -> None:
     assert "docs" not in setup.split("run = ")[1]
     assert "--only-group docs" in mise
     assert "default-groups" not in (ROOT / "pyproject.toml").read_text("utf-8")
+
+
+def _built(folder: Path, name: str, body: str) -> None:
+    path = folder / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"<html><body>{body}</body></html>", "utf-8")
+
+
+def test_wp217h_a_built_page_with_a_dead_link_or_raw_markdown_fails(tmp_path: Path) -> None:
+    _built(tmp_path, "guides/x/index.html", '<h2 id="here">Here</h2>')
+    _built(
+        tmp_path,
+        "index.html",
+        '<a href="guides/x/#here">fine</a> <a href="/base/guides/x/">fine</a>'
+        ' <a href="https://example.org/nothing">not ours</a> <code>[a](b.md) **x**</code>',
+    )
+    assert site.check_site(tmp_path, "/base/") == []
+    _built(
+        tmp_path,
+        "index.html",
+        '<p><a href="what-orss-does/">404</a> <a href="guides/x/#gone">no heading</a>'
+        " [how to open it](https://example.org/a#b) and **bold** text</p>",
+    )
+    problems = "\n".join(site.check_site(tmp_path, "/base/"))
+    for found in ("'what-orss-does/'", "no such heading", "](https://example.org", "**bold**"):
+        assert found in problems
+
+
+def test_wp217h_markdown_inside_html_of_the_home_page_is_switched_on() -> None:
+    """Without ``markdown="1"`` a link written in Markdown inside HTML is shown as written."""
+    home = (ROOT / "website/home.md").read_text("utf-8")
+    for tag, attributes, inner in re.findall(r"<(p|figcaption)\b([^>]*)>(.*?)</\1>", home, re.S):
+        if "](" in inner:
+            assert "markdown" in attributes, f"<{tag}>: {inner[:60]}"
+    assert not re.search(r'<a href="(?!https?:)', home), "use a Markdown link to a .md file"
+
+
+def test_wp217h_the_search_index_is_checked() -> None:
+    def item(location: str, text: str) -> dict[str, Any]:
+        return {"location": location, "title": "", "text": text, "path": []}
+
+    good = [item(pages[0] + "#a", f"<p>{query}</p>") for query, pages in site.SEARCHES.items()]
+    assert site.check_search(good) == []
+    missing = site.check_search([*good[1:], item("development/STATUS/", "own 3D model")])
+    assert any("is indexed" in problem for problem in missing)
+    assert not any("'add my own 3D model'" in problem for problem in missing)
+
+
+def test_wp217h_the_pages_hold_the_words_people_search_for() -> None:
+    """The source pages; ``mise run site`` checks the built index itself."""
+    for query, pages in site.SEARCHES.items():
+        texts = [(ROOT / "docs" / f"{p.rstrip('/')}.md").read_text("utf-8").lower() for p in pages]
+        assert any(all(w in text for w in query.lower().split()) for text in texts), query
+
+
+def test_wp217h_development_pages_are_left_out_of_the_search(tmp_path: Path) -> None:
+    text = (ROOT / "scripts/site.py").read_text("utf-8")
+    assert "exclude: true" in text
+    assert site.UNSEARCHED == ("docs/development/",)

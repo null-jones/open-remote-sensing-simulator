@@ -4327,6 +4327,8 @@ export interface components {
              */
             stored_triangles: number;
             sun: components["schemas"]["ViewSun"] | null;
+            /** @description Set for a scene on an elevation model. */
+            terrain?: components["schemas"]["ViewTerrain"] | null;
             /** Textures */
             textures: components["schemas"]["ViewTexture"][];
             /**
@@ -4702,7 +4704,7 @@ export interface components {
         ViewObject: {
             /**
              * Base M
-             * @description Height of its lowest point above the ground plane.
+             * @description Height of its lowest point above the ground plane; on terrain, z in the scene's frame.
              */
             base_m: number;
             /**
@@ -4808,6 +4810,40 @@ export interface components {
             source: string;
             /** Zenith Deg */
             zenith_deg: number;
+        };
+        /**
+         * ViewTerrain
+         * @description The drawn ground of a scene on an elevation model.
+         */
+        ViewTerrain: {
+            /**
+             * Edge M
+             * @description The outline of the ground drawn, anticlockwise seen from above.
+             */
+            edge_m: [
+                number,
+                number,
+                number
+            ][];
+            /**
+             * Height Error M
+             * @description Largest vertical distance between the drawn ground and the simulation's.
+             */
+            height_error_m: number;
+            /** Highest M */
+            highest_m: number;
+            /**
+             * Lowest M
+             * @description Lowest and highest drawn ground, z in the scene's frame.
+             */
+            lowest_m: number;
+            /**
+             * Step
+             * @description Every how many vertices of the simulation's mesh is drawn.
+             */
+            step: number;
+            /** Triangles */
+            triangles: number;
         };
         /** ViewTexture */
         ViewTexture: {
