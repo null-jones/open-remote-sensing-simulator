@@ -45,9 +45,9 @@ CREDITS = IMAGES / "CREDITS.md"
 WEBP_METHOD = 6
 
 #: Charts, drawn from a run's numbers and not photographs of a scene.
-CHARTS = ("car-park-spectra.svg", "terminal-spectra.svg")
-#: Screenshots of the Web Studio, taken by ``studio/e2e/pictures.spec.ts``.
-SCREENSHOTS = ("studio-look.webp",)
+CHARTS = ("terminal-spectra.svg",)
+#: Screenshots of the Web Studio, taken by ``scripts/studio_picture.mjs``.
+SCREENSHOTS = ("first-run-car-park.webp", "studio-look.webp")
 
 
 # ------------------------------------------------------------------------------- the list
@@ -57,8 +57,6 @@ CAR_PARK_CROP = (170, 170, 1150, 870)
 
 #: the time the car park example is written with
 EXAMPLE_TIME = "2024-06-21T10:30:00Z"
-#: why a picture of this set is rendered again before a release
-GRASS = "after wp/1.13p2-open-ground, which changes the grass"
 
 
 @dataclass(frozen=True)
@@ -94,15 +92,11 @@ class Run:
 
 @dataclass(frozen=True)
 class Example:
-    """A run of the Studio's car park example, as docs/guides/getting-started.md makes it."""
+    """A run of the Studio's car park example."""
 
     time_utc: str = EXAMPLE_TIME
-    #: fewer than the example's 64: the picture is to be rendered again
-    samples: int | None = 16
+    samples: int = 32
     scene: str = "car_park"
-    #: the 46 narrow bands of step 6 of the guide
-    spectrometer: bool = False
-    preview: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,7 +122,6 @@ class Picture:
     style: str = "true_colour"  # or "nir", "classes"
     width: int = 0  # enlarge to this width by repeating pixels; 0 keeps the pixels
     quality: int = 88
-    render_again: str = ""  # why, if it is not the final picture
     crop: tuple[int, int, int, int] | None = None  # left, top, right, bottom in pixels
 
     @property
@@ -178,8 +171,6 @@ RUNS: dict[str, Run | Example | Dataset] = {
         samples=48,
     ),
     "car-park-day": Example(),
-    "car-park-evening": Example("2024-06-21T17:00:00Z"),
-    "car-park-spectrometer": Example(samples=None, spectrometer=True, preview=True),
     "terminal": Run("terminal", Frame(1920, 1080, 6.0, 2.5, 190.0), samples=32, **HERO_VIEW),
     "terminal-aerial": Run("terminal", Frame(960, 720, 24.0, 3.75, 1600.0), samples=32, **SLANT),
     "terminal-legion": Run(
@@ -192,32 +183,16 @@ RUNS: dict[str, Run | Example | Dataset] = {
 
 PICTURES: tuple[Picture, ...] = (
     Picture(
-        "car-park-day",
-        "car-park-day",
-        "the car park example",
-        render_again=GRASS,
-        crop=CAR_PARK_CROP,
-    ),
-    Picture(
-        "car-park-evening",
-        "car-park-evening",
-        "the same in evening light",
-        render_again=GRASS,
-        crop=CAR_PARK_CROP,
-    ),
-    Picture(
         "car-park-classes",
         "car-park-day",
         "the class label of each pixel",
         "classes",
-        render_again=GRASS,
         crop=CAR_PARK_CROP,
     ),
     Picture(
         "village",
         "village",
         "a made-up village from a file in OpenStreetMap's format",
-        render_again=GRASS,
     ),
     Picture("foothills", "foothills", "houses and pine woods below the hills"),
     Picture("marina", "marina", "boats at a jetty over a sandy bed"),
@@ -225,7 +200,6 @@ PICTURES: tuple[Picture, ...] = (
         "car-park-street",
         "roadside",
         "a street with parking and houses",
-        render_again=GRASS,
     ),
     Picture(
         "dataset-chips",
@@ -233,7 +207,6 @@ PICTURES: tuple[Picture, ...] = (
         "ten chips of a dataset with their boxes",
         "chips",
         quality=85,
-        render_again=GRASS,
     ),
     Picture("terminal-hero", "terminal", "a container terminal at a slant in low sun"),
     Picture("terminal-nir", "terminal", "the same in near infrared false colour", "nir", 0, 85),
@@ -253,8 +226,8 @@ def _orss(*args: str, cwd: Path) -> None:
 
 #: scene name -> the ``orss scene new`` command that writes it
 COMMANDS: dict[str, str] = {
-    "roadside": "orss scene new car-park --bays 30 --seed 5 --set layout=roadside "
-    "--set pixel_m=0.1 --out scene.yaml",
+    "roadside": "orss scene new car-park --bays 30 --seed 5 --condition 0.25 "
+    "--set layout=roadside --set pixel_m=0.1 --out scene.yaml",
     "village": f"orss scene new osm area.osm --bbox {VILLAGE_BBOX} --seed 7 -o scene.yaml",
     "terminal": "orss scene new container-terminal --seed 1 --set pixel_m=0.15 "
     "--set surroundings_m=250 --set sea_m=300 --out scene.yaml",
@@ -389,28 +362,13 @@ def _render_example(name: str, run: Example, work: Path) -> tuple[Path, str]:
     _car_park(folder)
     document = (folder / "car_park.run.yaml").read_text("utf-8")
     document = document.replace(EXAMPLE_TIME, run.time_utc)
-    if run.spectrometer:
-        sensor = yaml.safe_load((folder / "sensors" / "uav_multispectral.yaml").read_text("utf-8"))
-        sensor["bands"] = {
-            "type": "regular",
-            "start_nm": 450,
-            "stop_nm": 900,
-            "step_nm": 10,
-            "fwhm_nm": 10,
-        }
-        (folder / "sensors" / "spectrometer.yaml").write_text(yaml.safe_dump(sensor), "utf-8")
-        document = document.replace("uav_multispectral.yaml", "spectrometer.yaml")
-    if run.samples:
-        document += f"samples_per_pixel: {run.samples}\n"
+    document += f"samples_per_pixel: {run.samples}\n"
     (folder / f"{name}.run.yaml").write_text(document, "utf-8")
     out = work / "out" / name
-    sensor = (folder / "sensors").glob("*.yaml")
-    if not _made_from(
-        out, document, str(run.preview), *(f.read_text("utf-8") for f in sorted(sensor))
-    ):
-        preview = ["--preview"] if run.preview else []
-        _orss("run", f"{name}.run.yaml", *preview, "-o", str(out), "--overwrite", cwd=folder)
-    return out, "the Studio's car park example (docs/guides/getting-started.md)"
+    sensors = [f.read_text("utf-8") for f in sorted((folder / "sensors").glob("*.yaml"))]
+    if not _made_from(out, document, *sensors):
+        _orss("run", f"{name}.run.yaml", "-o", str(out), "--overwrite", cwd=folder)
+    return out, "the Studio's car park example (orss.services.car_park_example)"
 
 
 def scene_file(run: Run | Example, work: Path) -> Path:
@@ -534,9 +492,6 @@ def credits_of(models: list[str]) -> list[str]:
 
 # ------------------------------------------------------------------------------- the charts
 
-#: row, column in the spectrometer's preview of the car park (docs/guides/getting-started.md)
-CAR_PARK_PIXELS: dict[str, tuple[int, int]] = {}
-
 
 def _svg(title: str, wavelength_nm: list[float], series: list[tuple[str, str, list[float]]]) -> str:
     """A line chart of spectra, drawn without any library so that the bytes are stable."""
@@ -582,21 +537,6 @@ def _svg(title: str, wavelength_nm: list[float], series: list[tuple[str, str, li
             f'<text x="528" y="{last + 4:.1f}" fill="{colour}" font-weight="bold">{name}</text>'
         )
     return "\n".join([*lines, "</svg>", ""])
-
-
-def _car_park_chart(work: Path) -> str:
-    from orss.io import read_zarr
-
-    out, _ = render("car-park-spectrometer", work)
-    layer = read_zarr(out / "product.zarr")["toa_reflectance"]
-    colours = {"grass": "#1b7f3b", "concrete": "#b8620a", "asphalt": "#444444",
-               "blue car": "#2456c9"}  # fmt: skip
-    series = [
-        (name, colours[name], [float(v) for v in layer[row, column]])
-        for name, (row, column) in CAR_PARK_PIXELS.items()
-    ]
-    wavelengths = [float(v) for v in layer.bands.centre_nm]
-    return _svg("Spectra of four pixels of a simulated car park", wavelengths, series)
 
 
 def _terminal_chart(work: Path) -> str:
@@ -647,7 +587,7 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def studio_picture(work: Path, target: Path) -> dict[str, Any]:
+def studio_pictures(work: Path, folder: Path) -> dict[str, dict[str, Any]]:
     """The Studio after the car park example was simulated (``scripts/studio_picture.mjs``).
 
     Needs the built Studio (``mise run studio-build``), Node and Google Chrome."""
@@ -663,20 +603,22 @@ def studio_picture(work: Path, target: Path) -> dict[str, Any]:
         [sys.executable, "-m", "orss", "serve", "--workspace", str(workspace), "--port", str(port)],
         cwd=work,
     )
-    shot = work / "studio.png"
+    shots = [work / f"{Path(name).stem}.png" for name in SCREENSHOTS]
     try:
         for _ in range(600):
             with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 1):
                 break
             time.sleep(0.5)
         script = str(ROOT / "scripts" / "studio_picture.mjs")
-        subprocess.run([node, script, f"http://127.0.0.1:{port}/", str(shot)], cwd=ROOT, check=True)  # noqa: S603
+        command = [node, script, f"http://127.0.0.1:{port}/", *map(str, shots)]
+        subprocess.run(command, cwd=ROOT, check=True)  # noqa: S603
     finally:
         server.terminate()
         server.wait(60)
-    with Image.open(shot) as image:
-        small = image.convert("RGB").resize((1200, 750), Image.Resampling.LANCZOS)
-        small.save(target, "WEBP", quality=88, method=WEBP_METHOD)
+    for name, shot in zip(SCREENSHOTS, shots, strict=True):
+        with Image.open(shot) as image:
+            small = image.convert("RGB").resize((1200, 750), Image.Resampling.LANCZOS)
+            small.save(folder / name, "WEBP", quality=88, method=WEBP_METHOD)
     scene = next(workspace.glob("*/documents/scenes/car_park.yaml"))
     objects = yaml.safe_load(scene.read_text("utf-8"))["objects"].values()
     models = sorted(
@@ -686,20 +628,26 @@ def studio_picture(work: Path, target: Path) -> dict[str, Any]:
             if o.get("geometry", {}).get("type") == "mesh"
         }
     )
+    shows = (
+        "the Web Studio after the steps of the first guide",
+        "the Web Studio in its dark theme with three pixels read",
+    )
     return {
-        "shows": "the Web Studio with the simulated car park and three pixels read",
-        "size": [1200, 750],
-        "scene": "the Studio's car park example, in the running app",
-        "display": "screenshot, dark theme, 1440 x 900 reduced to 1200 x 750",
-        "stand_ins": 0,
-        "models": models,
-        "credits": credits_of(models),
-        "data": [],
-        "render_again": GRASS,
+        name: {
+            "shows": what,
+            "size": [1200, 750],
+            "scene": "the Studio's car park example, Quick, in the running app",
+            "display": "screenshot, 1440 x 900 reduced to 1200 x 750",
+            "stand_ins": 0,
+            "models": models,
+            "credits": credits_of(models),
+            "data": [],
+        }
+        for name, what in zip(SCREENSHOTS, shows, strict=True)
     }
 
 
-CHART_MAKERS = {"car-park-spectra.svg": _car_park_chart, "terminal-spectra.svg": _terminal_chart}
+CHART_MAKERS = {"terminal-spectra.svg": _terminal_chart}
 
 
 # ------------------------------------------------------------------------------- the record
@@ -768,8 +716,6 @@ def _chips(picture: Picture, run: Dataset, work: Path, target: Path) -> dict[str
         "credits": credits_of(models),
         "data": [],
     }
-    if picture.render_again:
-        entry["render_again"] = picture.render_again
     return entry
 
 
@@ -786,7 +732,7 @@ def make(picture: Picture, work: Path, target: Path) -> dict[str, Any]:
         size = list(image.size)
     entry: dict[str, Any] = {"shows": picture.shows, "size": size, "scene": how}
     if isinstance(run, Example):
-        entry |= {"time_utc": run.time_utc, "samples": run.samples or 64}
+        entry |= {"time_utc": run.time_utc, "samples": run.samples}
     else:
         entry |= {
             "sensor": {"preset": run.sensor.name, "swath_m": run.sensor.swath_m}
@@ -798,8 +744,6 @@ def make(picture: Picture, work: Path, target: Path) -> dict[str, Any]:
             "samples": run.samples,
             "seed": run.seed,
         }
-    if picture.render_again:
-        entry["render_again"] = picture.render_again
     return entry | {
         "display": picture.style,
         "stand_ins": stand_ins(out, scene_file(run, work), picture.crop),
@@ -826,10 +770,9 @@ def main() -> int:
     work = args.work.resolve() if args.work else Path(tempfile.mkdtemp(prefix="orss-pictures-"))
     record = json.loads(RECORD.read_text("utf-8")) if RECORD.is_file() else {}
     differing = []
-    for name in args.names or [*known, *charts, *shots]:
+    for name in args.names or [*known, *charts, next(iter(shots))]:
         if name in shots:
-            file = shots[name]
-            record[file] = studio_picture(work, IMAGES / file)
+            record |= studio_pictures(work, IMAGES)
             write_record(record)
             continue
         if name in charts:

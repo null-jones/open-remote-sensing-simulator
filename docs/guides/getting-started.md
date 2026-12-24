@@ -31,7 +31,9 @@ Press **Simulate**. **Quick** is chosen: it makes a small, grainy picture. The *
 
 You see the picture appear in pieces. When it says **Finished**, press **Look**.
 
-![The simulated car park example: cars on asphalt with painted bays, a long building, grass around](../images/first-run-car-park.png)
+![The Studio showing the simulated car park from above, with a chart and table of three marked pixels under it](../images/first-run-car-park.webp)
+
+*What you see: the car park example, Quick, natural colour, simulated ([credits](../images/CREDITS.md)).*
 
 ## 4. Read the grass
 

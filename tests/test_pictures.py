@@ -81,7 +81,7 @@ def test_every_picture_on_a_page_is_in_the_record() -> None:
 
 
 def test_no_file_in_images_is_unused() -> None:
-    files = {p.name for p in IMAGES.iterdir() if p.name not in NOT_PICTURES}
+    files = {p.name for p in IMAGES.iterdir() if p.is_file() and p.name not in NOT_PICTURES}
     assert files == set(_record())
     assert files == {file.name for _, _, file in _shown()}
 
