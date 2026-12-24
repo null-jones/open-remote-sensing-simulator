@@ -390,7 +390,7 @@ _UNITS = (
     ("_m", "m"),
     ("_s", "s"),
 )
-_DIMENSIONLESS = frozenset({"aod_550nm"})
+_DIMENSIONLESS = frozenset({"aod_550nm", "aod"})
 _TITLE_WORDS = {
     "fwhm": "FWHM",
     "gsd": "GSD",

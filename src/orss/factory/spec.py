@@ -361,8 +361,8 @@ class Air(SpecModel):
         default=0.5, ge=0, le=2, description="Standard deviation of ln(AOD): log-normal."
     )
     aod_550nm_limits: Range = _span(0.03, 0.6, "The log-normal draw is kept within these.")
-    water_vapour_summer_cm: Range = _span(1.5, 4.0, "Water vapour from April, cm.")
-    water_vapour_winter_cm: Range = _span(0.4, 1.4, "Water vapour from October, cm.")
+    water_vapour_summer_cm: Range = _span(1.5, 3.8, "Water vapour from April, cm.")
+    water_vapour_winter_cm: Range = _span(0.4, 1.1, "Water vapour from October, cm.")
     continental_share: Share = Field(default=0.6, description="Share with continental aerosol.")
     urban_share: Share = Field(default=0.25, description="Share with urban aerosol.")
     maritime_share: Share = Field(default=0.15, description="Share with maritime aerosol.")

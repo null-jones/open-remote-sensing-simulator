@@ -50,7 +50,7 @@ WorldView Legion and SEEING 230 Ident presets
 
 AFGL reference atmospheres
   src/orss/atmosphere/gas/afgl.py holds pressure, temperature, water vapour and ozone against
-  height from tables 1a to 1e of Anderson et al. (1986), AFGL-TR-86-0110 (a US Air Force
+  height from tables 1a to 1f of Anderson et al. (1986), AFGL-TR-86-0110 (a US Air Force
   report approved for public release), transcribed from
   https://github.com/rayference/afgl1986, MIT License, Copyright (c) 2021 Yvan Nollet:
     Permission is hereby granted, free of charge, to any person obtaining a copy of this

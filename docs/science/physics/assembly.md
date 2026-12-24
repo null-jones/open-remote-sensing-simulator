@@ -112,9 +112,10 @@ is the analytic preview for sensors above 100 km, with the treatment below:
 |---|---|
 | `type: none` | no-atmosphere backend |
 | `aod_550nm`, `surface_pressure_hpa` | used |
-| `surface_elevation_m`, scene origin height | converted with the US Standard 1976 troposphere; `approximated` warning for other profiles and for the origin height |
+| `aod_measured`, `angstrom_exponent`, `single_scattering_albedo`, `asymmetry_parameter` | used instead of a preset's ([atmosphere](atmosphere.md), "Measured aerosol"); `approximated` states what was used |
+| `surface_elevation_m`, scene origin height | converted to the pressure of the document's `profile` at that height; `approximated` warning for the origin height |
 | `aerosol_type` | representative optics (below); `approximated` |
-| `profile` | gases and temperature unused without a gas table (and always in this preview), `not_honoured`; with a table it sets the gases' temperatures, pressures, heights and default columns |
+| `profile` | sets the surface pressure where none is given; gases and temperature unused without a gas table (and always in this preview), `not_honoured`; with a table it sets the gases' temperatures, pressures, heights and default columns |
 | `water_vapour_cm`, `ozone_du` | `not_honoured` |
 | sensor below 100 km | refused (multiple scattering accepts it) |
 | synthetic solar spectrum | `approximated` |
