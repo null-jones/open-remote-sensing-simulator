@@ -2,12 +2,18 @@
 export type Depth = number | { type: 'constant'; depth_m: number };
 
 export type Water = {
+  preset?: string;
+  content?: object | null;
   bottom: {
     depth: Depth;
     material?: string;
     zones?: { depth_m: number; material?: string; areas: unknown }[];
   };
 };
+
+/** Whether the document puts anything in the water, by its content or a preset. */
+export const stuffed = ({ preset, content }: Water) =>
+  Boolean(content) || (preset ?? 'pure_water') !== 'pure_water';
 
 export const restDepthM = (depth: Depth) => (typeof depth === 'number' ? depth : depth.depth_m);
 

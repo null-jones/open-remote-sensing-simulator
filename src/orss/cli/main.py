@@ -18,6 +18,7 @@ from rich.text import Text
 
 from orss import __version__, _os
 from orss._folders import workspace_dir
+from orss._site import doc_url
 from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
@@ -415,6 +416,31 @@ def build_app(
         for text in report.lines(verbose=verbose):
             _print_plain(out, text)
 
+    @app.command()
+    def geotiff(
+        output_dir: Annotated[
+            Path, typer.Argument(metavar="OUTPUT", help="The directory a run wrote.")
+        ],
+        layer: Annotated[str, typer.Argument(help="A layer of the product, such as radiance.")],
+        to: Annotated[
+            Path | None, typer.Option("--to", help="The file; default OUTPUT_<layer>.tif.")
+        ] = None,
+        overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace --to.")] = False,
+    ) -> None:
+        """Write one layer of a run as a GeoTIFF with its place on the map, for QGIS.
+
+        Needs a run of a scene with an ``origin``. Exits 2 if it cannot.
+        """
+        from orss.errors import OrssError
+        from orss.services.geotiff import export_geotiff
+
+        try:
+            written = export_geotiff(output_dir, layer, to, overwrite=overwrite)
+        except (OrssError, OSError, MemoryError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        _print_plain(Console(), f"wrote {written}")
+
     scene_app = typer.Typer(
         name="scene",
         help="Scene documents.",
@@ -462,7 +488,7 @@ def build_app(
 
     dataset_app = typer.Typer(
         name="dataset",
-        help="Datasets of labelled chips: plan, build, check (docs/guides/datasets.md).",
+        help="Datasets of labelled chips: plan, build, check.\n\n" + doc_url("guides/datasets.md"),
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
@@ -753,7 +779,7 @@ def build_app(
 
     data_app = typer.Typer(
         name="data",
-        help="Data ORSS can use: see what is there and fetch it (docs/guides/data.md).",
+        help="Data ORSS can use: see what is there and fetch it.\n\n" + doc_url("guides/data.md"),
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
@@ -841,17 +867,23 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
     def plan(
         document: Annotated[Path, _DOCUMENT],
         assets: Annotated[list[Path] | None, _ASSETS] = None,
+        verbose: Annotated[
+            bool, typer.Option("--verbose", "-v", help="Also the names of the missing models.")
+        ] = False,
     ) -> None:
         """Say what a build would make, without rendering."""
 
         def work() -> bool:
+            from orss.services.dataset_jobs import describe_build_time, forecast_build
             from orss.services.datasets import input_gaps, load_dataset, plan_dataset
             from orss.services.recipes import asset_library
 
             _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
-            found = plan_dataset(spec, asset_library(assets))
+            library = asset_library(assets)
+            found = plan_dataset(spec, library)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
+            typer.echo(describe_build_time(*forecast_build(spec, library), spec.count))
             typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
             typer.echo("held out: " + ", ".join(found.held_out_assets))
@@ -860,12 +892,16 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 typer.echo(line)
             if found.missing_models:
                 total = sum(m.download_bytes for m in found.missing_models)
-                typer.echo(f"models to fetch before the build ({total / 1e6:.1f} MB):")
-                for m in found.missing_models:
-                    typer.echo(f"  {m.id}  {m.download_bytes / 1e6:.1f} MB")
-                fine = any(m.fine for m in found.missing_models)
-                ids = [m.id for m in found.missing_models]
-                typer.echo(f"`{_models_command(ids, fine)}` fetches them")
+                command = _os.command_line([str(document)])
+                number = len(found.missing_models)
+                what = "models" if number > 1 else "model"
+                typer.echo(
+                    f"{number} {what} to fetch before the build ({total / 1e6:.1f} MB): "
+                    f"`orss data get models --dataset {command}` fetches them"
+                )
+                if verbose:
+                    for m in found.missing_models:
+                        typer.echo(f"  {m.id}  {m.download_bytes / 1e6:.1f} MB")
                 typer.echo(_NO_NETWORK)
                 if found.scenes_looked_at < found.count:
                     typer.echo(f"(from {found.scenes_looked_at} scenes; later ones may need more)")

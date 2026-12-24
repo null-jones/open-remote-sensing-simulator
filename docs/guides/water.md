@@ -1,6 +1,6 @@
 # Water: what it can do today
 
-A scene may hold one body of level, clear water. This page says what that is and what it is not.
+A scene may hold one body of level water, pure or with sediment, algae, cyanobacteria and dissolved matter in it. This page says what that is and what it is not.
 
 ```bash
 orss scene new pool --out pool.yaml
@@ -14,7 +14,7 @@ sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera.
 
 ```yaml
 water:
-  preset: pure_water        # the only one so far
+  preset: pure_water        # see What is in the water
   level_m: 0.0              # with an outline it must be 0, the ground's height
   outline:                  # leave out for water everywhere
     areas:
@@ -37,6 +37,64 @@ warned of: depths are in metres.
 `pure_water` means the optics of real, pure fresh water: it absorbs light, and its own molecules
 scatter it (Morel, 1974), mostly in the blue. Below 700 nm its absorption is still
 **illustrative**: it is not measured.
+
+## What is in the water
+
+Choose a preset, say what is in the water, or both. What you write stays; a preset only fills
+what you leave out.
+
+```yaml
+water:
+  preset: green_lake
+  content:
+    minerals_mg_l: 8        # the rest is green_lake's
+  bottom: {depth: 3}
+```
+
+| Preset | salinity | minerals mg/L | algae chl. mg/m³ | cyanobacteria chl. mg/m³ | dissolved at 440 nm 1/m | Secchi m | Kd(490) 1/m |
+|---|---|---|---|---|---|---|---|
+| `pure_water` | fresh | | | | | over 50 | 0.026 |
+| `clear_sea` | sea | | 0.1 | | 0.01 | 32 | 0.036 |
+| `coastal` | sea | 1 | 1 | | 0.1 | 6.9 | 0.16 |
+| `river_mouth` | fresh | 50 | 5 | | 1 | 0.53 | 3.1 |
+| `green_lake` | fresh | 8 | 25 | | 0.8 | 1.5 | 1.4 |
+| `cyanobacteria_bloom` | fresh | 5 | | 100 | 1 | 0.38 | 4.0 |
+| `bog_lake` | fresh | 1 | 3 | | 8 | 1.4 | 3.7 |
+
+The amounts are chosen by ORSS as typical of such waters; no preset is one measured water. The
+Secchi depth and `Kd(490)` are for a sun 30° from the zenith. A Secchi depth over 50 m is only
+said to be over 50 m. `river_mouth` is yellow-brown. `green_lake` is on the clear side of measured
+lakes like it: in GLORIA, records with 25 mg/m³ of chlorophyll (within a factor 1.5) and as much
+suspended matter (within 1.5) have a Secchi depth of 0.5 to 1.3 m in 80 % of cases, median 0.9 m,
+and its `Rrs` at 560 and 665 nm is near their 35th and 23rd percentile.
+
+| Field of `water.content` | Unit | Range | Warned above |
+|---|---|---|---|
+| `minerals_mg_l` (sediment) | mg/L | 0 to 1000 | 100 |
+| `minerals_backscatter_fraction` | share | 0.002 to 0.05, default 0.018 | |
+| `chlorophyll_mg_m3` (algae) | mg/m³ | 0 to 1000 | 25 |
+| `cyanobacteria.chlorophyll_mg_m3` | mg/m³ | 0 to 2000 | 500 |
+| `cyanobacteria.phycocyanin_mg_m3` | mg/m³ | 0 to 5000; default about 1.5 × their chlorophyll; warned above 5 × | |
+| `dissolved_440_per_m` | 1/m | 0 to 100 | 20 |
+
+`water.salinity` is `fresh` (default) or `sea`. Everything is the same at every depth.
+
+- **Minerals** brighten the water, above all in the red and near infrared, and colour it brown.
+- **Algae** absorb blue and red light, so the water turns green.
+- **Cyanobacteria** have a second pigment, phycocyanin, which leaves a dip near 625 nm, and gas
+  vacuoles that scatter strongly: a dense bloom is bright, with a peak near 700 to 710 nm.
+  **The bloom here is a bright surface bloom of vacuolate cyanobacteria**, mixed evenly through
+  the water: its `Rrs(705)` at 5, 20, 50 and 100 mg/m³ of chlorophyll is 3.8, 10.1, 20.3 and
+  32.5 × 10⁻³ sr⁻¹, where GLORIA's medians at such chlorophyll are 2.0, 5.8, 9.4 and 12.8 (90th
+  percentiles 9.2, 17.8, 28.1 and 32.9). Its absorption is that of a species without vacuoles
+  (*Synechococcus*), which stands in for blooming ones.
+- **Dissolved matter** absorbs blue light and scatters nothing: a bog lake is brown and dark.
+
+A run, `orss check` and the 3D view say the **Secchi depth** (how deep a white disk can be seen)
+and **`Kd(490)`** (how fast light fades with depth at 490 nm), so that you can compare your water
+with one you know. Both are for endlessly deep water and the run's sun; the run's provenance
+(`water_body`) says the method. The Secchi formula's constants are not yet checked against the
+paper.
 
 ## What is modelled
 
@@ -84,7 +142,8 @@ is darker than the bottom beside it, and it is not what a wall would look like. 
 Asked for, each of these is refused with "not there yet" and is never silently ignored:
 
 - **Waves, wind, ripples.** The surface is a mirror.
-- **Turbidity, sediment, algae, chlorophyll, salinity, tides.** The water is pure.
+- **Layers in depth, a turbidity in NTU or a Secchi depth as input, tides.** The water has one content from top to bottom.
+- **Surface scum, fluorescence and Raman scattering.** The 685 nm peak that real water with chlorophyll shows is missing; a run warns when a band lies there.
 - **Sloping or gridded bottoms.** A bottom is flat, stepped by zones; there are no walls down the
   step or round the water, so neither shows a side. At a step, a slanted view that passes the
   edge of the shallower part and reaches the next depth only beyond the next zone lands on the
@@ -93,8 +152,25 @@ Asked for, each of these is refused with "not there yet" and is never silently i
 - **Objects wholly under water** are refused: the renderer would not show them. `orss check`
   says so too (`under_water`). It judges by the object's footprint, and by the water's level.
 
-The absorption from 700 nm and the refractive index are Segelstein's (1981). A run says so, and
-that the rest is illustrative, in its notes and its `ATTRIBUTION.md`.
+The absorption from 700 nm and the refractive index of water are Segelstein's (1981), and the
+pigments are measured cultures (Clementson and Wojtasiewicz, 2019). A run says so, and what is
+illustrative, in its notes and its `ATTRIBUTION.md`. Beyond 900 nm water absorbs nearly
+everything: pigments are taken as 0 beyond 800 nm, and the laws of particles and dissolved matter
+are carried on.
+
+### How it compares with measured water
+
+Against GLORIA (M. K. Lehmann et al., Sci. Data 10, 100, 2023, CC BY 4.0), a collection of
+measured lake, river and coast spectra, with its flagged records left out:
+
+| | ORSS | GLORIA |
+|---|---|---|
+| Rrs(705)/Rrs(665) at 5, 20, 50, 100 mg/m³ of cyanobacteria chlorophyll | 0.64, 0.90, 1.34, 1.84 | medians 0.71, 0.99, 1.39, 1.87; 80 % between 0.59–0.84, 0.84–1.23, 1.09–1.91, 1.37–2.61 |
+| Rrs(865) at 1, 10, 50 mg/L of minerals, 1/sr | 0.00006, 0.0006, 0.0032 | medians 0.00007, 0.0008, 0.0044 |
+
+Neither row was used to set a value of the model. (A first version set the strength of the
+cyanobacteria's absorption with the first row in view; it was replaced by measured cultures,
+see the physics notes.)
 
 ## In the Studio
 
@@ -103,7 +179,7 @@ of the bottom: the colour of that bottom seen through that much water. It is wor
 water as a run, under an even sky seen from straight above (no sun, shadow or ripple): a colour to
 look at, not the simulation. Clicking it says how deep
 it is there. No walls are
-drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material. In Look, the
+drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material; what is in the water is set in the scene document. In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
 
 ## Truth

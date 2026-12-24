@@ -1,13 +1,14 @@
 # A georeferenced irrigated field at a high desert site: the sun comes from the origin and a
-# UTC time, and soil spectra come from a spectral library (several ids give variability).
+# UTC time, and soil spectra come from a spectral library (several ids give variability). The
+# two are measured dry loams of the starter pack (ECOSTRESS): a desert soil and a grassland one.
 kind: scene
 schema_version: 0
 metadata:
   name: Geolocated field
   description: |-
     Bare soil with a crop plot at an illustrative high desert location, so that sun angles
-    come from the acquisition time. Library spectrum ids are placeholders resolved when
-    material packs are built.
+    come from the acquisition time. The soil is two measured loams of the starter pack; the
+    crop's curve is illustrative.
 origin:
   latitude_deg: 35.2
   longitude_deg: -115.6
@@ -29,7 +30,9 @@ materials:
   dry_soil:
     reflectance:
       type: library
-      spectrum_ids: ["example_library:soil/dry_loam_1", "example_library:soil/dry_loam_2"]
+      spectrum_ids:
+        - ecostress:soil.aridisol.calciorthid.none.all.79p1536.jhu.becknic
+        - ecostress:soil.mollisol.haplustall.none.all.85p4569.jhu.becknic
   crop:
     reflectance:
       type: tabulated
