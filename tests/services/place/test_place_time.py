@@ -120,3 +120,19 @@ def test_wp210c2_every_route_gives_a_cancelled_job_one_second(
         record = next((tmp_path / "jobs").rglob(f"{status.job_id}/job.json"), None)
         record = record or next(project.rglob(f"{status.job_id}/job.json"))
         assert json.loads(record.read_text())["cancel_grace_s"] == 1.0
+
+
+def test_wp210c2_the_submit_counts_the_size_of_the_file(project: Path, tmp_path: Path) -> None:
+    folder = project / "documents" / "scenes" / "maps"
+    folder.mkdir(parents=True)
+    (folder / "big.osm").write_bytes(b" " * 14_000_000)
+    registry = OperationRegistry()
+    register_place_operation(registry)
+    runner = JobRunner(tmp_path / "jobs", registry=registry)
+    given = PlaceParameters(map="big.osm", box=box())
+    before = runner.estimate("scene.from_map", given, project_root=project)
+    status = runner.submit("scene.from_map", given, project_root=project)
+    runner.cancel(status.job_id)
+    for found in (before, status.cost_estimate):
+        assert found is not None
+        assert found.time_max_s == 24.0

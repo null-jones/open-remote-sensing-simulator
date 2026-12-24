@@ -231,6 +231,9 @@ class OperationSpec(_Model):
     #: the job builds a dataset of a project, named by the parameter ``dataset``; the runner
     #: pins its current revision among the job's inputs
     needs_dataset: bool = False
+    #: the estimator is also given the project's root, as ``needs_run`` gives it, to look at
+    #: what the parameters name there
+    estimate_reads_project: bool = False
     #: at most one job of this operation runs at once; others wait in the queue, and jobs of
     #: other operations go past them
     one_at_a_time: bool = False

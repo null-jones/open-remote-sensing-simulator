@@ -372,6 +372,7 @@ _SPEC = OperationSpec(
     result="orss.services.place_job:PlaceResult",
     estimator="orss.services.place_request:estimate_place",
     admit="orss.services.place_request:admit_place",
+    estimate_reads_project=True,
     cancel_grace_s=1.0,
     description=(
         "Make the scene of a place, and a run of it, from a map file of the project "
