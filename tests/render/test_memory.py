@@ -460,7 +460,8 @@ def test_c1_tiles_of_many_samples_split_wait_and_keep_to_the_budget(
     found = tile_memory.measured("dense160", 8, 64)
     assert found["planned"] >= found["peak"], found
     assert 0 < found["counted"] <= found["budget"], found
-    assert found["split"] > 0 and found["waited"] > 0, found
+    assert found["split"] > 0, found
+    assert found["waited"] > 0, found
 
 
 @pytest.mark.parametrize("loop", LOOPS)
