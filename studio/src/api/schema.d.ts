@@ -1853,6 +1853,12 @@ export interface components {
             made: number;
             /** Name */
             name: string;
+            /**
+             * Preview Changed
+             * @description The preview shows older choices: the document has changed since, in more than its number of images and its description.
+             * @default false
+             */
+            preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
             /**
