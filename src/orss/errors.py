@@ -48,6 +48,7 @@ __all__ = [
     "DataSpaceError",
     "DataVerificationError",
     "DatasetExistsError",
+    "DiskSpaceError",
     "DocumentEditedError",
     "DocumentNotFoundError",
     "DraftNotFoundError",
@@ -1845,6 +1846,12 @@ class DataSpaceError(DataError):
 
     code = "data_space"
     reason = "disk_full"
+
+
+class DiskSpaceError(OrssError):
+    """There is not enough free disk space for what was asked."""
+
+    code = "disk_full"
 
 
 class DataBusyError(DataError):

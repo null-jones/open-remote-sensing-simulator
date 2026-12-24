@@ -128,6 +128,10 @@ class TimeEstimate(_Model):
     low_s: float
     high_s: float
     measured_here: bool = Field(description="Whether this computer's own images were timed.")
+    basis: Literal["guess", "preview", "images"] = Field(
+        default="guess",
+        description="What the figures rest on: no timing, preview images, or images of builds.",
+    )
 
 
 class ClassForecast(_Model):

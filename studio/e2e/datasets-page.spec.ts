@@ -130,6 +130,9 @@ for (const by of ['mouse', 'keyboard'] as const)
     }
     await expect(page).toHaveURL(/\/datasets\/[^/]+$/);
     const name = page.url().split('/').at(-1)!;
+    // the page's own change is in before somebody else's
+    const stored = `${real.url}${api}/projects/${slug}/documents/dataset/${name}`;
+    await expect.poll(async () => (await get(page.request, stored)).data.count).toBe(20);
     // small images, so that the journey ends today
     await patch(page.request, `${real.url}${api}/projects/${slug}/documents/dataset/${name}`, {
       sensor: { chip_px: 64 },
@@ -145,7 +148,9 @@ for (const by of ['mouse', 'keyboard'] as const)
     });
     await expect(main(page)).toHaveText('Make 20 images', { timeout: LONG });
     await page.getByRole('button', { name: /^Preview image 1:/ }).focus();
-    await expect(page.getByRole('button', { name: /^Preview image 1: Sun \d+°/ })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /^Preview image 1: Sun \d+° high/ }),
+    ).toBeVisible();
     if (by === 'mouse') {
       await page.getByRole('radio', { name: 'Objects' }).check();
       await expect(page.locator('.datasets-frame img').first()).toHaveAttribute(

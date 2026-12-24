@@ -83,6 +83,13 @@ class ChipSummary(_Model):
     objects: dict[str, int] = Field(description="Objects with boxes, by class.")
     seconds: float | None = None
     noise_over_rule: bool = False
+    samples_needed: int | None = Field(
+        default=None,
+        description=(
+            "Where the noise is over the rule: about the samples per pixel at which it would "
+            "not be, from this image's own noise."
+        ),
+    )
     error: str | None = None
 
 
@@ -186,6 +193,23 @@ class _Facts:
     class_pixels: Mapping[str, int]
     pixels: int
     noise_over_rule: bool
+    samples_needed: int | None
+
+
+def _samples_needed(chip: Mapping[str, Any]) -> int | None:
+    """The noise of a render falls with the square root of its samples, so the worst region that
+    holds a set back says how many it would have taken."""
+    from orss.factory.checks import chip_noise
+    from orss.factory.noise import HELD, NOISE_LIMIT
+
+    noise = chip_noise(chip)
+    worst = max(
+        (ratio for region, (ratio, _) in noise.ratios.items() if region in HELD[noise.recipe]),
+        default=0.0,
+    )
+    if worst <= NOISE_LIMIT:
+        return None
+    return math.ceil(int(chip["samples_per_pixel"]) * (worst / NOISE_LIMIT) ** 2)
 
 
 def _named(document: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
@@ -215,6 +239,7 @@ def _facts_at(folder: str, _stamp: int) -> _Facts:
         pixels,
         int(numbers.sum()),
         chip_noise(chip).state == "above",
+        _samples_needed(chip),
     )
 
 
@@ -375,6 +400,7 @@ def _summary(view: BuildView, key: str) -> ChipSummary | None:
             objects=dict(facts.objects),
             seconds=seconds if isinstance(seconds, float | int) else None,
             noise_over_rule=facts.noise_over_rule,
+            samples_needed=facts.samples_needed,
         )
     split, recipe = line.get("split"), line.get("recipe")
     if (split is None or recipe is None) and view.spec is not None:

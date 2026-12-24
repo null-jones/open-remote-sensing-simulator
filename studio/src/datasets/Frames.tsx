@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
+import { sunHigh } from './format';
 
 export const FRAMES = 4;
 
@@ -15,16 +16,23 @@ const SPLITS: Record<string, string> = {
   test_assets: 'New',
 };
 
+const pictures = import.meta.glob<string>('./pictures/*.webp', {
+  eager: true,
+  import: 'default',
+});
+/** The picture of a kind of scene. */
+export const pictureOf = (kind: string) => pictures[`./pictures/${kind}.webp`];
+
 export const pictureUrl = (job: string, chip: string, layer: string, size: number) =>
   `/api/v1/jobs/${job}/dataset/chips/${chip}/picture.png?layer=${layer}&size=${size}`;
 
 type Drawn = { draw: readonly { title: string; value: string | number }[] };
 
-function captionOf(detail: Drawn | undefined, split: string) {
+export function captionOf(detail: Drawn | undefined, split: string) {
   const of = (title: string) => detail?.draw.find((d) => d.title === title)?.value;
   const [zenith, tilt, gsd] = [of('Sun zenith'), of('Off nadir'), of('Ground pixel')];
   return [
-    typeof zenith === 'number' && `Sun ${Math.round(90 - zenith)}°`,
+    typeof zenith === 'number' && `Sun ${sunHigh(zenith)}`,
     typeof tilt === 'number' && `Tilt ${Math.round(tilt)}°`,
     typeof gsd === 'number' && `${Math.round(gsd * 100)} cm`,
     SPLITS[split] ?? split,
@@ -78,6 +86,8 @@ export function Frames(props: {
   layer: string;
   /** A preview is being rendered. */
   working: boolean;
+  /** The kind's picture, shown dimmed where the first image will come. */
+  ghost?: string;
 }) {
   return (
     <div className="datasets-room">
@@ -92,7 +102,11 @@ export function Frames(props: {
                 <span
                   className="datasets-frame datasets-blank"
                   data-working={(props.working && i === props.chips.length) || undefined}
-                />
+                >
+                  {i === 0 && !props.chips.length && !props.working && props.ghost && (
+                    <img className="datasets-ghost" src={props.ghost} alt="" />
+                  )}
+                </span>
               )}
             </li>
           );

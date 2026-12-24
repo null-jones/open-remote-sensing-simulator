@@ -31,6 +31,7 @@ from orss import _os, rust_core
 from orss._folders import cache_dir
 from orss.errors import (
     AssetLibraryError,
+    DiskSpaceError,
     GasError,
     ModelsMissingError,
     NothingMadeError,
@@ -214,7 +215,7 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
     for place, need in needs:
         free = shutil.disk_usage(_existing(place)).free
         if need > free:
-            raise OrssError(
+            raise DiskSpaceError(
                 f"{missing} chips to render need about {need / 1e9:.2f} GB and {place} has "
                 f"{free / 1e9:.2f} GB free"
             )
@@ -911,6 +912,11 @@ def _build(
                     raise
                 if site is not None:
                     _require_unchanged(site)  # a changed file, not a failed chip
+                if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
+                    # not the image's fault: what met a full disk says so in its own words
+                    stopped = f"under {need / 1e6:.0f} MB of disk was free"
+                    tell(index, f"{stopped}; stopping")
+                    break
                 failures.append(
                     {**draw_facts(spec, draw), "error": f"{type(exc).__name__}: {exc}"[:2000]}
                 )

@@ -11,7 +11,7 @@ No version has been released yet. This is what ORSS does so far.
 - Scenes of shapes and models with worn and patched surfaces, glass and metal, on flat ground or real terrain; car park and lawn recipes; scenes from OpenStreetMap extracts.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
-- Datasets of labelled image chips from one command.
+- Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 
@@ -55,6 +55,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
+- Labels at size: boxes, areas and masks of all objects come from one pass over the image (20,000 objects in 2000 x 2000 pixels: 0.3 s instead of 150). A chip's masks number only the objects seen, and `instances.csv` names them (chip format 2; older chips can still be checked). COCO ids stay the same when a set grows. `orss outlines` writes the objects' outlines of a nadir run as GeoJSON.
 - The Studio's 3D view shows terrain: the ground's relief, objects seated on it as a run seats them, and the sensor's footprint and pixels along the slope. Very large elevation files are thinned for the view to at most 500,000 triangles, and the view says so.
 - Terrain from an elevation file you have: `orss scene new terrain` (also `import_terrain` over MCP and `POST /api/v1/projects/{slug}/terrain`) cuts the area out and writes a scene on it, or adds it to one. A check and a run say which elevation was used and its resolution against the pixel, and warn of objects that float over or sink into a slope. New OpenStreetMap imports give buildings `seat: plinth`, and the parts of one building one level, so they stand level on a slope; scenes on flat ground look as before. The plan view shades the relief and draws contour lines. An object with `level_with` may now be in a `group`.
 - A reference tracer of flat water (`validation/reference_water.py`), an independent Monte Carlo that checks the water column, and a stored table of how far light spreads sideways over a patchy bottom ([note](docs/science/physics/water-reference.md)). For developers; runs do not use it.
