@@ -24,7 +24,7 @@ Read the drawing from the top.
 5. The camera collects that light through an opening, its [aperture](glossary.md#aperture). The light frees electrons in the sensor. Step 5 counts them.
 6. The camera turns the count into a whole number, the [digital number](glossary.md#digital-number). Step 6 shows it. This is what a raw image file holds.
 
-Each step uses that one band: a narrow range of colours, here around 669 [nanometres](glossary.md#nanometre) (nm), which is red. The camera in the drawing is the Dragonette-004 [preset](glossary.md#preset). Its aperture and exposure time are assumed values, so the counts are an example, not a fact about that satellite.
+All steps use one band, a narrow range of colours: the red band of one camera, around 669 [nanometres](glossary.md#nanometre) (nm) ([its file](../guides/sensors.md)). The camera in the drawing is the Dragonette-004 [preset](glossary.md#preset). Its aperture and exposure time are assumed values, so the counts are an example, not a fact about that satellite.
 
 ## Two words that matter
 
