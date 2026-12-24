@@ -82,11 +82,14 @@ Objects: 1 (1 in view, 0 partly, 0 out of view)
 No geometry problems.
 ```
 
-6. Render a small picture first. The lawn is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+6. Render a small picture first. The lawn is a measured spectrum, so get them first with `orss data get` ([data](data.md)):
 
 ```bash
 orss run run.yaml --preview -o out
 ```
+
+The image knows where it is: `out/quicklook.tif` [opens in QGIS](products.md#open-the-image-in-qgis).
+Over relief that moves a pixel's ground by more than half a pixel it has corner points instead of a transform.
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 

@@ -73,6 +73,7 @@ dev = [
     "maturin==1.17.0",
     "mypy>=2.5.0",
     "pvlib>=0.16.2",
+    "pyproj>=3.8.0",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
     "pytest-xdist>=3.9.0",

@@ -85,7 +85,7 @@ Document warnings (6):
 
 These warnings go away when the spectra are there.
 
-6. Render a small picture. The materials are measured spectra, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+6. Render a small picture. The materials are measured spectra, so get them first with `orss data get` ([data](data.md)):
 
 ```bash
 orss run run.yaml --preview -o out
@@ -96,6 +96,9 @@ Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 For the made-up hamlet it looks like this:
 
 ![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+
+The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
+over a map of the same place.
 
 ## Credit OpenStreetMap
 

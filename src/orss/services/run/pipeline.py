@@ -42,7 +42,15 @@ from orss.instrument import (
     pattern_record,
     simulate_dn_block,
 )
-from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
+from orss.io import (
+    BandTable,
+    Layer,
+    LayerKind,
+    Product,
+    Provenance,
+    write_geotiff,
+    write_zarr,
+)
 from orss.render.assembly import (
     DIFFUSE_LIMIT_SR,
     ClippedTransfer,
@@ -100,6 +108,7 @@ from orss.services.run.estimate import (
     memory_budget_bytes,
 )
 from orss.services.run.fills import fill_brief, fill_note
+from orss.services.run.georeference import map_position
 from orss.services.run.live import LivePreview
 from orss.services.run.materials import used_constants
 from orss.services.run.notes import (
@@ -115,6 +124,7 @@ from orss.services.run.notes import (
 )
 from orss.services.run.output import (
     MARKER,
+    PICTURE_GEOTIFF_NAME,
     PRODUCT_NAME,
     QUICKLOOK_NAME,
     SUMMARY_NAME,
@@ -196,6 +206,8 @@ class RunReport:
     late_warnings: tuple[str, ...] = ()
     #: the notes with the code and severity of each
     caveats: tuple[Caveat, ...] = ()
+    #: where the image is on the map, one line; empty for a scene without a place
+    place: str = ""
 
     def lines(self, *, verbose: bool = False) -> list[str]:
         """The summary for a terminal: the short notes, where the full text is, and last the
@@ -234,6 +246,10 @@ class RunReport:
             'spectrum or label; summary.json "labels" names the ids',
             f"Picture: {self.output_dir / self.quicklook}",
         ]
+        if self.place:
+            lines.insert(1, f"Place:   {self.place}")
+            if "no map" not in self.place:
+                lines.append(f"Map:     {self.output_dir / PICTURE_GEOTIFF_NAME}")
         return lines
 
 
@@ -644,8 +660,18 @@ def _describe(
             provenance,
             extra={**provenance.extra, "surroundings_first_pass": record_of_pass},
         )
-    georeference = None if plan.ground is None else plan.ground.georeference(plan.camera)
+    position = map_position(plan)
+    georeference = None if position is None else position.record
     write_product(provenance, georeference)
+    if georeference is not None:
+        with _writing(output):
+            write_geotiff(
+                staging / PICTURE_GEOTIFF_NAME,
+                quicklook,
+                georeference,
+                description="ORSS true-colour picture (the quicklook.png values)",
+                rgb=True,
+            )
     elevation = None
     if plan.ground is not None and (notice := credit_notice(plan.ground.credit)) is not None:
         elevation = (notice, plan.ground.surface.source_sha256)
@@ -751,6 +777,10 @@ def _describe(
                 brief = (*brief, said)
     if surroundings_note is not None:
         brief = (*brief, surroundings_note)
+    if position is not None and position.warning is not None:
+        caveats = (*caveats, Caveat("map_position", position.warning, "caution"))
+        brief = (*brief, position.warning)
+        warnings.append(position.warning)
     notes = tuple(c.text for c in caveats)
     written = [f for f in written_files(staging) if not f.startswith("scratch/")]
     summary = {
@@ -786,6 +816,8 @@ def _describe(
     }
     if plan.ground is not None:
         summary["terrain"] = plan.ground.record()
+    # absent for a scene without a place, so that other summaries are as before
+    if georeference is not None:
         summary["georeference"] = georeference
     # said only when it is not the flattened one, so that other summaries stay as they were
     intersector = made.renderer.provenance().get("intersector")
@@ -813,6 +845,7 @@ def _describe(
         notes,
         brief,
         caveats=caveats,
+        place="" if position is None else position.text,
     )
 
 

@@ -72,6 +72,9 @@ from orss.scene.spec.surfaces import (
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
+    RampBase,
+    RampLayer,
+    RampStop,
     RectangleStroke,
     SegmentStroke,
     SpotsLayer,
@@ -98,6 +101,7 @@ from orss.scene.surface import (
     Paths,
     Polyline,
     Product,
+    Ramp,
     RectangleOutline,
     Segment,
     Spots,
@@ -139,6 +143,8 @@ class _Paint:
     shares: tuple[float, ...] = ()
     sharpness: float = 0.0
     split: tuple["_Split | None", ...] = ()
+    ramp: Ramp | None = None
+    """Shares the parts out instead of a blend's noise."""
 
     def fill(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         """Add ``cover`` (the layer's final weight) to the rows of ``out``."""
@@ -153,7 +159,9 @@ class _Paint:
 
     def _share(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         shares = None
-        if len(self.split) > 1:
+        if self.ramp is not None:
+            shares = self.ramp.weights(points)
+        elif len(self.split) > 1:
             shares = blend_weights(
                 points, len(self.split), self.seed, self.scales_m, self.shares, self.sharpness
             )
@@ -202,6 +210,11 @@ class CompiledSurface:
     row_classes: tuple[str | None, ...] = ()
     """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
     A material may appear once for each class it is used under."""
+
+    @property
+    def has_ramp(self) -> bool:
+        """Whether the base or a layer is a ramp."""
+        return any(paint.ramp is not None for paint in self._paints)
 
     def dirt_apart(self) -> Self:
         """This dirty surface of a plain material with the dirt as a second entry even when it
@@ -335,7 +348,13 @@ def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
 def _identity(layer: Layer) -> dict[str, object]:
     # Fields added after the first format are left out while they say what a layer without them
     # said (orss.specs.hashing), so the pattern of an unnamed layer of an older document stays.
-    return hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
+    form = hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
+    # neither a label nor a variation of brightness moves a ramp's pattern, as for a layer; the
+    # parts of a blend stay as they were hashed, so that old documents keep their patterns
+    for stop in form.get("stops", ()):
+        stop.pop("semantic_class", None)
+        stop.pop("brightness", None)
+    return form
 
 
 def _cluster(layer: Layer) -> Cluster | None:
@@ -401,6 +420,23 @@ class _Surface:
             self.rows.append(row)
         return self.rows.index(row)
 
+    def ramp(self, cover: RampBase | RampLayer, seed: int, label: str | None = None) -> _Paint:
+        """The paint of a ramp: its stops, shared out by :class:`~orss.scene.surface.Ramp`."""
+        total = sum(stop.share for stop in cover.stops)
+        ramp = Ramp(
+            derive_seed(seed, 800),
+            tuple(stop.share / total for stop in cover.stops),
+            cover.scales_m,
+            cover.mix,
+            cover.stretch,
+            cover.direction_deg,
+            tuple(
+                ((area.outer_m, area.holes_m), area.from_place, area.to_place)
+                for area in cover.areas
+            ),
+        )
+        return replace(self.paint(cover.stops, seed, label=label), ramp=ramp)
+
     def paint(
         self,
         parts: Sequence[object],
@@ -417,15 +453,17 @@ class _Surface:
             class_id = getattr(part, "class_id", None)
             brightness: Brightness | None = getattr(part, "brightness", None)
             own: float = getattr(part, "factor", None) or 1.0
+            label_of_part: str | None = getattr(part, "semantic_class", None)
+            used = label_of_part if isinstance(part, RampStop) and label_of_part else label
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id, own, label=label))
+                rows.append(self.row(material, class_id, own, label=used))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, own * (1.0 - spread), label))
-            rows.append(self.row(material, class_id, own * (1.0 + spread), label))
+            rows.append(self.row(material, class_id, own * (1.0 - spread), used))
+            rows.append(self.row(material, class_id, own * (1.0 + spread), used))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -568,7 +606,7 @@ def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) 
             if layer.modulation is None
             else Cluster(layer.modulation.scale_m, layer.modulation.contrast),
         )
-    if isinstance(layer, BlendLayer):
+    if isinstance(layer, BlendLayer | RampLayer):
         field = Uniform(layer.coverage)
     elif isinstance(layer, PatchesLayer):
         field = _patches(layer, seed)
@@ -669,8 +707,11 @@ def _layered(
     seed = table.scene.seed
     base = surface.base
     base_seed = layer_seed(seed, name, "base")
-    base_parts: Sequence[object] = base.blend if base.blend is not None else (base,)
-    paints = [collect.paint(base_parts, base_seed, base.scales_m, base.sharpness)]
+    if isinstance(base, RampBase):
+        paints = [collect.ramp(base, base_seed)]
+    else:
+        base_parts: Sequence[object] = base.blend if base.blend is not None else (base,)
+        paints = [collect.paint(base_parts, base_seed, base.scales_m, base.sharpness)]
     fields: list[CoverageField] = []
     names: list[str] = []
     for layer, key in zip(surface.layers, _layer_keys(surface.layers), strict=True):
@@ -681,6 +722,8 @@ def _layered(
         if isinstance(layer, BlendLayer):
             blend = collect.paint(layer.blend, own, layer.scales_m, layer.sharpness, label)
             paints.append(blend)
+        elif isinstance(layer, RampLayer):
+            paints.append(collect.ramp(layer, own, label))
         else:
             paints.append(collect.paint((layer,), own, label=label))
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
@@ -804,13 +847,20 @@ def _class_source(class_id: str) -> ClassSpectrum:
 
 def _parts(surface: LayeredMaterial) -> Iterator[tuple[tuple[str | int, ...], object]]:
     """Every part of a layered surface that names a material, with its path in the surface."""
-    yield ("base",), surface.base
-    for i, part in enumerate(surface.base.blend or ()):
-        yield ("base", "blend", i), part
+    base = surface.base
+    if isinstance(base, RampBase):
+        for i, stop in enumerate(base.stops):
+            yield ("base", "stops", i), stop
+    else:
+        yield ("base",), base
+        for i, part in enumerate(base.blend or ()):
+            yield ("base", "blend", i), part
     for i, layer in enumerate(surface.layers):
         yield ("layers", i), layer
         for j, component in enumerate(getattr(layer, "blend", ())):
             yield ("layers", i, "blend", j), component
+        for j, stop in enumerate(getattr(layer, "stops", ())):
+            yield ("layers", i, "stops", j), stop
         if isinstance(layer, PatchesLayer) and layer.seam:
             yield ("layers", i, "seam"), layer.seam
 

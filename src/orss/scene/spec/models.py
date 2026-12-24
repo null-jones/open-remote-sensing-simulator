@@ -60,6 +60,7 @@ from orss.scene.spec.surface_checks import surface_errors, surface_warnings
 from orss.scene.spec.surfaces import (
     MAX_BLEND,
     MAX_LAYERS,
+    MAX_STOPS,
     Dirt,
     DirtRange,
     LayeredMaterial,
@@ -1481,11 +1482,12 @@ def surface_parts(
         if not isinstance(part, Mapping):
             continue
         yield path, part
-        blend = part.get("blend")
-        if isinstance(blend, list | tuple):
-            for number, component in enumerate(blend[:MAX_BLEND]):
-                if isinstance(component, Mapping):
-                    yield (*path, "blend", number), component
+        for key, most in (("blend", MAX_BLEND), ("stops", MAX_STOPS)):
+            inner = part.get(key)
+            if isinstance(inner, list | tuple):
+                for number, component in enumerate(inner[:most]):
+                    if isinstance(component, Mapping):
+                        yield (*path, key, number), component
 
 
 def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
