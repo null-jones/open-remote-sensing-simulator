@@ -132,7 +132,7 @@ def truth(
     """The solver's own sky at one wavelength, every point of the table solved: the radiance
     towards :func:`directions`, the 13 by 19 binned sky, the diffuse irradiance, and the
     transmittance of the gases straight down."""
-    assert backend.gas_table is not None
+    assert backend.gas_table is not None  # noqa: S101 - narrows for mypy
     grid = SpectralGrid([wavelength_nm - 1.0, wavelength_nm, wavelength_nm + 1.0])
     zenith, azimuth = directions()
     plain = replace(backend, gas_table=None, streams=streams)
@@ -145,7 +145,7 @@ def truth(
     kept: list[tuple[Any, float]] = []
     original = do.pydisort
 
-    def spy(*args: Any, **kwargs: Any) -> Any:  # noqa: ANN401
+    def spy(*args: Any, **kwargs: Any) -> Any:
         out = original(*args, **kwargs)
         if args[5] == 0.0 and args[4] == 1.0:  # the run under the sun
             kept.append((out[4], float(args[0][-1])))
@@ -264,7 +264,7 @@ def convergence(gas_table: str) -> None:
         backend, state, geometry = case(table, sun, AOD_550NM[aod], WATER_CM[water])
         fine = truth(backend, state, geometry, wavelength, streams=64)
         coarse = truth(backend, state, geometry, wavelength, streams=STREAMS)
-        print(
+        print(  # noqa: T201
             f"sun {sun:g} {aod} {water} {wavelength} nm: radiance "
             f"{100 * np.abs(coarse[0] / fine[0] - 1).max():.2f} %, diffuse "
             f"{100 * abs(coarse[2] / fine[2] - 1):.3f} %, binned "
@@ -293,7 +293,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     with Pool(args.processes) as pool:
         for done in pool.imap(one_state, states):
             rows.extend(done)
-            print(f"{len(rows) // len(WAVELENGTHS_NM)}/{len(states)} states", flush=True)
+            print(f"{len(rows) // len(WAVELENGTHS_NM)}/{len(states)} states", flush=True)  # noqa: T201
     text = ",\n".join(json.dumps(row) for row in rows)
     args.out.write_text(f"[\n{text}\n]\n", encoding="utf-8")
 
