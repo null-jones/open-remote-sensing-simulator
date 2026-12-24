@@ -20,6 +20,16 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere with 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change. `us_standard_1976`, runs without a gas table and the surface pressure are unchanged.
+- Mirrors see a smooth sky (water, and glass or metal with a `roughness` below 0.1; a glass pane is 0.01 unless said otherwise, a metal 0.2). The reflected sky used to be constant within 10 degree rings and azimuth sectors, which showed as arcs and wedges in pictures of calm water. Old values against new, pure water 3 m deep over a dark bed, sun 35 degrees from overhead, aerosol optical depth 0.1, views to 60 degrees:
+
+  | Old, minus new (%) | 450 nm | 560 | 670 | 865 | 1640 | 2200 |
+  |---|---|---|---|---|---|---|
+  | Water | −7 to +9 | −8 to +10 | −18 to +29 | −27 to +49 | −30 to +55 | −31 to +56 |
+  | Water, straight down | −2 to +3 | −2 to +4 | −11 to +19 | −27 to +49 | −30 to +55 | −31 to +56 |
+  | Aluminium, roughness 0.01 | −5 to +11 | −6 to +15 | −7 to +17 | −8 to +18 | −8 to +17 | −8 to +16 |
+  | Glass pane, roughness 0.01 | −1.3 to +3.7 | −1.1 to +3.3 | −0.9 to +3.0 | −0.7 to +2.5 | −0.3 to +1.0 | −0.2 to +0.7 |
+
+  Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
 
 ### Added
 
