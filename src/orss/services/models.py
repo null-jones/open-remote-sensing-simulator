@@ -83,6 +83,7 @@ __all__ = [
     "models_cache",
     "needed_models",
     "published_assets",
+    "published_state",
     "scene_models",
     "scene_of_run",
     "scene_requests",
@@ -279,6 +280,19 @@ def scene_requests(
     open_project(root)
     document = _scene(root, scene, revision)
     return _lacking(document, library, Path(root) / "documents" / "scenes")
+
+
+def published_state(
+    *, index: ModelIndex | None = None, cache: Path | None = None
+) -> tuple[int, int, int]:
+    """``(fetched, published, bytes)``: how many published models are on this computer, how
+    many there are, and what downloading all of them takes."""
+    index, folder = index or shipped_index(), cache or models_cache()
+    fetched = 0
+    if folder is not None:
+        fetched = sum(not _missing(entry, False, folder) for entry in index.models)
+    size = sum(a.bytes for entry in index.models for a in _wanted(entry, True))
+    return fetched, len(index.models), size
 
 
 def needed_models(
