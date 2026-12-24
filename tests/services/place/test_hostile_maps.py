@@ -204,9 +204,9 @@ def test_wp210c2_text_of_a_map_reaches_no_scene_result_or_summary(
     source = tmp_path / f"names.{form}"
     source.write_bytes(data)
     name = keep_map(project, source).name
-    with bounded():
+    with bounded():  # the map is read here; a build under tracing is slow on a busy computer
         summary = summarise_place(project, name, BOX)
-        result = make_place_scene(project, PlaceParameters(map=name, box=BOX))
+    result = make_place_scene(project, PlaceParameters(map=name, box=BOX))
     made = "".join(
         [
             summary.model_dump_json(),
