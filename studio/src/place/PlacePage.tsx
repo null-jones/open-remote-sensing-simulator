@@ -78,8 +78,11 @@ export function PlacePage({ slug }: { slug: string }) {
   const places = jobs.data?.jobs.filter((j) => j.operation === OPERATION);
   const running = places?.find((j) => ACTIVE.has(j.state));
   const last = places?.[0];
+  // Only on arrival: "Back to the box" leaves a job that the list may still call running.
+  const had = useRef(false);
   useEffect(() => {
-    if (!job && running) set({ job: running.job_id });
+    if (job) had.current = true;
+    else if (!had.current && running) set({ job: running.job_id });
   }, [job, running, set]);
 
   return (
@@ -259,17 +262,16 @@ function useSettled<T>(value: T, ms: number): T {
 /** Steps 2 and 3: the plan with the box, and beside it what the box holds or the building. */
 function Chosen({ slug, map, job }: { slug: string; map: string; job?: string }) {
   const { query, set } = useAddress(slug);
-  const [box, setBox] = useState<Box>(
-    () => boxOf(query) ?? { east: 0, north: 0, width: 300, height: 300 },
-  );
-  const settled = useSettled(box, 150);
+  const [chosen, setBox] = useState<Box | undefined>(() => boxOf(query));
+  const box = chosen ?? { east: 0, north: 0, width: 300, height: 300 };
+  const settled = useSettled(chosen, 150);
   useEffect(() => {
-    set(settled);
+    if (settled) set(settled);
   }, [settled, set]);
 
   // What is seen: round the box until the person looks elsewhere.
   const [seen, setSeen] = useState<View>();
-  const [first] = useState({ east: box.east, north: box.north });
+  const [first, setFirst] = useState({ east: box.east, north: box.north });
   const asked = useSettled(seen, 200);
   const centre = windowFor(asked ?? { ...first, span: DETAIL_SPAN_M });
   const plan = useQuery({
@@ -288,15 +290,16 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
   });
   const summary = useQuery({
     queryKey: ['map-box', slug, map, settled],
+    enabled: !!settled,
     queryFn: ({ signal }) =>
       unwrap(
         api.POST('/api/v1/projects/{slug}/maps/{name}/box', {
           params: { path: { slug, name: map } },
           body: {
-            east_m: settled.east,
-            north_m: settled.north,
-            width_m: settled.width,
-            height_m: settled.height,
+            east_m: settled!.east,
+            north_m: settled!.north,
+            width_m: settled!.width,
+            height_m: settled!.height,
           },
           signal,
         }),
@@ -305,6 +308,18 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
     staleTime: Infinity,
     retry: (count, error) => error instanceof Unreachable && count < 30,
   });
+
+  // Where the box starts: the server says where the most buildings are.
+  const start = plan.data && {
+    east: plan.data.start_east_m ?? 0,
+    north: plan.data.start_north_m ?? 0,
+  };
+  useEffect(() => {
+    if (chosen || !plan.data) return;
+    const at = { east: plan.data.start_east_m ?? 0, north: plan.data.start_north_m ?? 0 };
+    setBox({ ...at, width: 300, height: 300 });
+    setFirst(at);
+  }, [chosen, plan.data]);
 
   const limits: Limits | undefined = plan.data && {
     data: plan.data.data_m,
@@ -316,8 +331,6 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
     JSON.stringify(box) === JSON.stringify(settled) && !summary.isPlaceholderData
       ? summary.data
       : undefined;
-  const middle = () => setBox((now) => ({ ...now, east: 0, north: 0 }));
-
   const streets = useQuery({
     queryKey: ['map-streets', slug, map],
     enabled: !!plan.data,
@@ -358,6 +371,7 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
     setBox(next);
     setSeen(following(view, next.east, next.north));
   };
+  const middle = () => place({ ...box, ...start! });
   const goTo = (at: Schema<'Street'>) => {
     const next = clampBox({ ...box, east: at.east_m, north: at.north_m }, limits);
     setBox(next);
@@ -411,6 +425,7 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
             shown={summary.data}
             error={summary.error}
             middle={middle}
+            again={() => place({ ...start!, width: 300, height: 300 })}
             another={another}
             cut={plan.data.outlines_cut}
             nothing={plan.data.outlines.length === 0}
@@ -438,6 +453,7 @@ function Choice(props: {
   shown: Summary | undefined;
   error: unknown;
   middle: () => void;
+  again: () => void;
   another: () => void;
   cut: boolean;
   nothing: boolean;
@@ -502,7 +518,10 @@ function Choice(props: {
           items={[
             ['Buildings', <Value key="b" value={shown.buildings} />],
             ['Roads', <Value key="r" value={shown.road_km} digits={1} unit="km" />],
-            ['Trees', <Value key="t" value={shown.trees} />],
+            [
+              'Trees',
+              shown.trees ? <Value key="t" value={shown.trees} /> : <span key="t">0 mapped</span>,
+            ],
             [
               'Heights guessed',
               <span key="h" className="ui-row">
@@ -543,9 +562,7 @@ function Choice(props: {
       {!!props.error && (
         <div className="place-state" role="alert">
           <p>{said(props.error)}</p>
-          <Button onClick={() => onBox({ east: 0, north: 0, width: 300, height: 300 })}>
-            Start the box again
-          </Button>
+          <Button onClick={props.again}>Start the box again</Button>
         </div>
       )}
       {props.nothing ? (

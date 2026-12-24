@@ -241,13 +241,19 @@ test('wp210c7a.3 a box with nothing, no buildings, too large or too full', async
       '<way id="900"><nd ref="900"/><nd ref="901"/><tag k="highway" v="service"/></way></osm>',
   );
   await openPlace(page, real, slug, file('gap.osm', town));
+  // the box starts on the houses, far to the west of the middle of the data
+  await expect(reading(page, 'Buildings')).toHaveText('9');
+  await expect(reading(page, 'Trees')).toHaveText('0 mapped');
+  const housesEast = await field(page, 'East').inputValue();
+  expect(Number(housesEast.replace('−', '-'))).toBeLessThan(-300);
+  await type(page, 'East', '0');
   await expect(side(page)).toContainText('Nothing is mapped in this box.');
   await expect(make(page)).toBeDisabled();
   await shot(page, 'wp210c7a-nothing-in-box');
   await type(page, 'East', '400');
   await expect(side(page)).toContainText('No buildings in this box.');
   await page.getByRole('button', { name: 'Back to the middle' }).click();
-  await expect(field(page, 'East')).toHaveValue('0');
+  await expect(field(page, 'East')).toHaveValue(housesEast);
 
   await type(page, 'Width', '700');
   await expect(side(page)).toContainText('100 to 600');
@@ -283,6 +289,16 @@ test('wp210c7a.3+7 found again after a reload, stopped, and a name that is taken
   await page.getByRole('button', { name: 'Stop' }).click();
   await expect(side(page)).toContainText('Stopped. Nothing was written.', { timeout: LONG });
   await page.getByRole('button', { name: 'Back to the box' }).click();
+  await expect(make(page)).toBeEnabled({ timeout: LONG });
+  // made and stopped without a reload: one click leaves the job, and it stays left
+  await make(page).click();
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await expect(side(page)).toContainText('Stopped.', { timeout: LONG });
+  await page.getByRole('button', { name: 'Back to the box' }).click();
+  await expect(make(page)).toBeVisible();
+  await page.waitForTimeout(2_000);
+  await expect(make(page)).toBeVisible();
+  await expect(page).not.toHaveURL(/job=/);
   const documents = `${real.url}/api/v1/projects/${slug}/documents`;
   expect((await (await page.request.get(documents)).json()).documents).toEqual([]);
 
@@ -439,6 +455,62 @@ test('wp210c7a.1 a file dropped on the card or on the page is taken', async ({ p
   await page.getByRole('button', { name: 'Other file' }).click();
   await drop(page, page.getByRole('region', { name: 'Map file' }), HAMLET);
   await expect(reading(page, 'Buildings')).toHaveText('6', { timeout: LONG });
+});
+
+test('wp210c7a.2 north is up on the plan', async ({ page, real }) => {
+  const slug = await emptyProject(page.request, real);
+  // one house 100 m north of the only road
+  const town = houses(1, 1, 20, false).replace(
+    '</osm>',
+    '<node id="80" lat="51.9991" lon="4.999"/><node id="81" lat="51.9991" lon="5.001"/>' +
+      '<way id="80"><nd ref="80"/><nd ref="81"/><tag k="highway" v="service"/></way></osm>',
+  );
+  await openPlace(page, real, slug, file('north.osm', town));
+  const house = (await page.locator('.place-outlines path[data-kind="building"]').boundingBox())!;
+  const road = (await page.locator('.place-outlines path[data-kind="road"]').boundingBox())!;
+  expect(house.y + house.height).toBeLessThan(road.y - 5);
+});
+
+test('wp210c7a.3 a name from the map is shown as text', async ({ page, real }) => {
+  const slug = await emptyProject(page.request, real);
+  const name = '<img src=x onerror="window.hit=1">';
+  const town = streets().replace(
+    'v="North Lane"',
+    'v="&lt;img src=x onerror=&quot;window.hit=1&quot;&gt;"',
+  );
+  await openPlace(page, real, slug, file('markup.osm', town));
+  await page.locator(`.place-names path[data-name^="<img"]`).dispatchEvent('pointerover');
+  await expect(page.locator('.place-street')).toHaveText(name);
+  await expect(page.locator('.place img')).toHaveCount(0);
+});
+
+test('wp210c7a.4 a stopped upload is told to the server', async ({ page, real }) => {
+  const slug = await emptyProject(page.request, real);
+  await page.goto(`${real.url}/p/${slug}/place`);
+  // the piece is held back, so that Stop comes in the middle
+  await page.route('**/pieces/*', () => undefined);
+  await choose(page, HAMLET, click);
+  const told = page.waitForRequest(
+    (r) => r.method() === 'DELETE' && r.url().includes('/maps/uploads/'),
+    { timeout: 10_000 },
+  );
+  await page.getByRole('button', { name: 'Stop' }).click();
+  await told;
+  await expect(page.getByRole('button', { name: 'Choose a file' })).toBeVisible();
+});
+
+test('wp210c7a.2 an answer about the box as it was is not said of the box as it is', async ({
+  page,
+  real,
+}) => {
+  const slug = await emptyProject(page.request, real);
+  await openPlace(page, real, slug);
+  await expect(spoken(page)).toContainText('6 buildings');
+  await page.route('**/box', () => undefined); // the next answer never comes
+  await type(page, 'Width', '100');
+  await page.waitForTimeout(1_000);
+  await expect(spoken(page)).toHaveText('');
+  await expect(make(page)).toBeDisabled();
 });
 
 /** Two named streets across 3 km, houses only at the far end of one. */
