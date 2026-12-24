@@ -30,7 +30,7 @@ const said = (error: unknown) =>
   error instanceof Unreachable
     ? 'ORSS isn’t answering.'
     : error instanceof Error
-      ? error.message.replace(/^(map|box|size_bytes|data|name): /, '')
+      ? error.message.replace(/^(map|box|size_bytes|data|name|the file): /, '')
       : String(error);
 
 /** A box of the address, if all four of its numbers are there. */

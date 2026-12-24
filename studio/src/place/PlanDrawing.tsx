@@ -1,5 +1,5 @@
 /** The plan of a map with the box on it: north is up, one drawing unit is a metre. */
-import { memo, useMemo, useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { memo, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import type { Schema } from '../api/client';
 import { cornerTo, clampBox, keyed, type Box, type Limits } from './box';
@@ -67,7 +67,16 @@ export function PlanDrawing(props: {
   onBox?: (box: Box) => void;
 }) {
   const { plan, box, limits, onBox } = props;
-  const [west, south, east, north] = plan.window_m as [number, number, number, number];
+  // The window of the map, widened where the box reaches past it; held still while dragged.
+  const [w, s, e, n] = plan.window_m as [number, number, number, number];
+  const wide = [
+    Math.min(w, box.east - box.width / 2 - 10),
+    Math.min(s, box.north - box.height / 2 - 10),
+    Math.max(e, box.east + box.width / 2 + 10),
+    Math.max(n, box.north + box.height / 2 + 10),
+  ];
+  const [still, setStill] = useState<number[]>();
+  const [west, south, east, north] = (still ?? wide) as [number, number, number, number];
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag>(undefined);
   /** The pointer in metres east and north. */
@@ -83,6 +92,7 @@ export function PlanDrawing(props: {
     event.stopPropagation();
     svg.current!.setPointerCapture(event.pointerId);
     drag.current = { box, from: at(event), corner };
+    setStill(wide);
   };
   const move = (event: PointerEvent) => {
     const held = drag.current;
@@ -101,7 +111,10 @@ export function PlanDrawing(props: {
           ),
     );
   };
-  const up = () => (drag.current = undefined);
+  const up = () => {
+    drag.current = undefined;
+    setStill(undefined);
+  };
   const key = (event: KeyboardEvent) => {
     const next = !event.ctrlKey && !event.metaKey && keyed(box, event.key, event.shiftKey, limits);
     if (!next || !onBox) return;

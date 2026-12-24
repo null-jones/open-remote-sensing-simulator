@@ -186,7 +186,7 @@
     flex-direction: column;
     height: auto;
     & .place-picture {
-      height: 55vh;
+      height: 45vh;
     }
     & .place-side {
       overflow: visible;
