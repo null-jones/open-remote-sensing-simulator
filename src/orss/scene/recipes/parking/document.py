@@ -20,6 +20,7 @@ from orss.scene.recipes._parking import (
     wear_ageing,
 )
 from orss.scene.recipes._place import metadata, shapes_note, stretch_note
+from orss.scene.recipes._surroundings import verge_ground
 from orss.scene.recipes.aisle import tone_brightness
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import within_budget
@@ -154,13 +155,12 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         },
     }
     left_out = _within_time(pavement)
+    island = verge_ground(params.condition, use, params.seed)
     surface: Document = {
         "type": "layered",
-        "base": _grass.turf(
-            use, 0.7, dry=curve(params.condition, 0.25, 0.45, new=0.05),
-            thatch=curve(params.condition, 0.05, 0.1),
-        ),
+        "base": island.ramp,
         "layers": [
+            island.grain("leaves"),
             _grass.noise("soil", use("soil"), curve(params.condition, 0.15, 0.4, new=0.05),
                          [1.5, 0.4, 0.1], softness=0.4),
         ],

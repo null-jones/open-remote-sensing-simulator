@@ -5,11 +5,14 @@ with a paved walk along its south and east sides, a building with a door in the 
 north side, a gate at the south-west corner, a bench near the east walk and a few trees in the
 northern half. Desire lines run from the gate to the door and from the east walk to the door.
 
-Amounts follow the "lawn" table of docs/science/research/surface-variation.md (section 4) at
-condition 0.5 and 1, and are zero at 0: dry grass 0.20 and 0.45, thatch 0.05 and 0.10, bare
-soil 0.05 and 0.20, desire line 0.6 m and 1.0 m wide with 0.5 and 0.9 bare. The rest is the
-author's choice. Broad trampled ground at the door fades over several metres and the edge of
-a desire line over less than one, as in the airborne images of docs/guides/recipes.md.
+Condition: up to about 0.3 a kept lawn, 0.5 (the default) a tired one, 0.8 and more visibly
+damaged. Dry grass is 0.09 of the turf at 0.5 and 0.45 at 1, thatch 0.03 and 0.10, both zero at
+0: less than the "lawn" table of docs/science/research/surface-variation.md (section 4) gives, to
+match aerial photographs of lawns. Desire lines follow that table: 0.6 m and 1.0 m wide with 0.5
+and 0.9 bare. The rest is the author's choice. The turf itself is
+:func:`~orss.scene.recipes.ground.open_ground`. Broad trampled ground at the door fades over
+several metres and the edge of a desire line over less than one, as in the airborne
+images of docs/guides/recipes.md.
 """
 
 import math
@@ -34,20 +37,14 @@ from orss.scene.recipes._common import (
 )
 from orss.scene.recipes._place import matching, mesh_object, metadata, shapes_note, stretch_note
 from orss.scene.recipes.assets import Asset, AssetLibrary
-from orss.scene.spec.surfaces import MAX_LINES
+from orss.scene.recipes.ground import OpenGround, Season, open_ground
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
+_ROW_M = 0.6  # between the fine lines of clippings and wheel tracks a mower leaves
 """Width of one pass of the mower (chosen); each differs by up to a fifth."""
 _SOIL_STRENGTH = 0.6
 """Most bare soil shows through turf this far; only a neglected lawn or a path is barer."""
-_SOIL_SCALES_M = [4.0, 1.4, 0.45, 0.15]
-_TONE_DRY = (0.4, 0.7)
-"""Share of the dry spectrum in the tones of the mower's passes and the streaks, on a new lawn
-and from condition 0.5: the drier the turf, the drier its tones."""
-_MOST_COVER = 0.98
-"""A layer over the whole lawn stops short of covering it: a scene may not hold a layer that
-hides those below it completely."""
 
 
 class LawnParams(RecipeParams):
@@ -56,6 +53,14 @@ class LawnParams(RecipeParams):
     width_m: float = Field(default=40.0, ge=12, le=200, description="East to west.")
     depth_m: float = Field(default=30.0, ge=12, le=200, description="South to north.")
     trees: int = Field(default=3, ge=0, le=30, description="Trees in the northern half.")
+    season: Season = Field(
+        default="summer",
+        description="'spring', 'summer', 'drought' or 'autumn': which measured spectra and how "
+        "much of the grass is dry.",
+    )
+    wetness: float = Field(
+        default=0.5, ge=0, le=1, description="0 dry to 1 wet ground: more green or more dry."
+    )
     thin_grass: float | None = Field(
         default=None, ge=0, le=1, description="Share of thin grass in the green turf."
     )
@@ -63,14 +68,16 @@ class LawnParams(RecipeParams):
         default=None, ge=0, le=0.9, description="Share of the turf that is dry."
     )
     thatch: float | None = Field(
-        default=None, ge=0, le=0.6, description="Share that is dead thatch and litter."
+        default=None,
+        ge=0,
+        le=0.6,
+        description="Share that is dead thatch and litter, a second dry.",
     )
     bare_soil: float | None = Field(
         default=None,
         ge=0,
         le=0.6,
-        description="Share of the turf worn to bare soil, with dry straw "
-        "round it that adds to the dry share.",
+        description="Share of the turf worn to bare soil, in its driest places.",
     )
     desire_cover: float | None = Field(
         default=None, ge=0, le=1, description="Bare share in the middle of a desire line."
@@ -112,30 +119,6 @@ def _near(rectangles: list[tuple[float, float, float, float]], distance: float =
     return [mask]
 
 
-def _dry_share(params: LawnParams) -> float:
-    return pick(params.dry_grass, params.condition, 0.20, 0.45)
-
-
-def _dry_areas(params: LawnParams) -> float:
-    """The part of the dry share that lies in areas of its own: up to half of it. The turf's
-    blend holds the rest. Areas lie over blend's dry grass too, so the share of the lawn that
-    is dry is less than the parameter: about 0.47 of 0.6 and 0.71 of 0.9 asked for."""
-    dry = _dry_share(params)
-    return round(dry / 2 * min(1.0, dry / 0.2), 4)
-
-
-def _turf(params: LawnParams, use: Materials) -> Document:
-    """The base: thin, dry and dead grass among the green, less what lies above it."""
-    areas = _dry_areas(params)
-    thatch = pick(params.thatch, params.condition, 0.05, 0.10)
-    return _grass.turf(
-        use,
-        pick(params.thin_grass, params.condition, 0.5, 0.7, new=0.3),
-        dry=round((_dry_share(params) - areas) / (1.0 - areas), 4),
-        thatch=round(min(thatch / (1.0 - areas), 1.0), 4),
-    )
-
-
 def _mowing(params: LawnParams) -> tuple[float, float, float, float, float]:
     """The mowing direction ``(ux, uy)``, the lawn's half extent along and across it, and how
     far the passes bow sideways in the middle."""
@@ -163,42 +146,29 @@ def _mown(params: LawnParams, start: float, end: float, first: float, last: floa
     return points
 
 
-def _passes(params: LawnParams) -> list[list[Any]]:
-    """Every second pass of the mower, of uneven width: a wide one is two lines side by side."""
+def _passes(params: LawnParams) -> list[tuple[list[Any], float]]:
+    """The fine lines a mower leaves, each with its width in metres: wider in every second pass,
+    where the blades lie away from the sensor."""
     _, _, half, across, _ = _mowing(params)
     rng = stream(params.seed, "mowing")
     out = []
-    edge, toned = -across - float(rng.uniform(0.0, _STRIPE_M)), True
+    edge = -across - float(rng.uniform(0.0, _STRIPE_M))
+    stripe_end, toned = edge, False
     while edge < across:
-        wide = _STRIPE_M * float(rng.uniform(0.8, 1.2))
-        if toned:
-            spare = (wide - 0.8 * _STRIPE_M) / 2
-            for side in (-spare, spare) if spare > 0.05 else (0.0,):
-                middle = edge + wide / 2 + side
-                out.append(_mown(params, -half - 1.0, half + 1.0, middle, middle))
-        edge, toned = edge + wide, not toned
+        if edge >= stripe_end:  # the next pass of the mower, the other way round
+            stripe_end, toned = edge + _STRIPE_M * float(rng.uniform(0.8, 1.2)), not toned
+        gap = _ROW_M * float(rng.uniform(0.6, 1.4))
+        wide = round((0.6 if toned else 0.3) * gap * float(rng.uniform(0.6, 1.4)), 3)
+        middle = edge + gap / 2
+        out.append((_mown(params, -half - 1.0, half + 1.0, middle, middle), wide))
+        edge += gap
     return out
-
-
-def _streaks(params: LawnParams, name: str, width_m: float) -> list[list[Any]]:
-    """Lines the way the mowing runs, five to ten times as long as wide, scattered over the
-    lawn: they cover about a third of it."""
-    rng = stream(params.seed, name)
-    _, _, half, across, _ = _mowing(params)
-    count = min(int(params.width_m * params.depth_m * 0.3 / (7.5 * width_m**2)), MAX_LINES)
-    x = rng.uniform(-half, half, count)
-    y = rng.uniform(-across, across, count)
-    reach = rng.uniform(2.5, 5.0, count) * width_m
-    lean = reach * np.tan(np.radians(rng.normal(0.0, 3.0, count)))
-    return [
-        _mown(params, a - h, a + h, b - d, b + d)
-        for a, b, h, d in zip(x, y, reach, lean, strict=True)
-    ]
 
 
 def _layers(
     params: LawnParams,
     use: Materials,
+    ground: OpenGround,
     walks: list[tuple[float, float, float, float]],
     lines: list[list[Point]],
     door: Point,
@@ -211,41 +181,19 @@ def _layers(
     stripes = params.stripes
     if stripes is None:
         stripes = round(curve(c, 0.25, 0.0, new=0.45), 4)  # a neglected lawn is not mown
-    # Passes and streaks differ from the turf in brightness, so their hand-drawn tones have
-    # about the colour of the whole mixture, dry blades included: green ones over dry turf show
-    # as a red-over-green contrast far above the photographed lawns'.
-    if use.measured:
-        pale, dark = use("grass_thin"), use("grass_lush")
-    else:
-        dried = round(curve(c, _TONE_DRY[1], _TONE_DRY[1], new=_TONE_DRY[0]), 4)
-        pale = use.tone("turf_pale", "grass_lush", "grass_dry", dried, 1.2)
-        dark = use.tone("turf_dark", "grass_lush", "grass_dry", dried, 0.8)
+    # single green leaves over the ramp, then the passes of the mower, lighter where the blades
+    # lie away from the sensor
+    layers.append(ground.grain("leaves"))
+    # short blades of last week's cut, pale
+    pale = round(curve(c, 0.04, 0.08), 4)
+    if pale > 0:
+        layers.append(_grass.noise("speckle", use("thatch"), pale, [0.17], softness=0.5))
     if stripes > 0:
+        passes = [{"points_m": p, "width_m": w} for p, w in _passes(params)]
         layers.append(
-            {"type": "paths", "name": "mowing", "material": pale,
-             "polylines_m": _passes(params), "width_m": round(0.8 * _STRIPE_M, 3),
-             "softness_m": 0.4, "strength": stripes, "patchiness": 0.3, "ragged_m": 0.08}
-        )  # fmt: skip
-    # Turf lies and grows in streaks along the way it is cut, mown or not: narrow ones, and
-    # broad ones a few passes wide. They differ in brightness and not in hue.
-    for name, material, wide in (
-        ("streaks_pale", pale, 0.6),
-        ("streaks_dark", dark, 0.6),
-        ("swathes_pale", pale, 2.2),
-        ("swathes_dark", dark, 2.2),
-    ):
-        layers.append(
-            {"type": "paths", "name": name, "material": material,
-             "polylines_m": _streaks(params, name, wide), "width_m": wide,
-             "softness_m": round(0.8 * wide, 2), "strength": 0.5, "ragged_m": 0.0,
-             "patchiness": 0.0, "fade_m": round(1.5 * wide, 2)}
-        )  # fmt: skip
-    # Where the soil is thin the grass dries first, in areas of all sizes with no clear edge.
-    areas = _dry_areas(params)
-    if areas > 0:
-        layers.append(
-            {**_grass.noise("dry_areas", use("grass_dry"), areas, [5.0, 1.6, 0.5]),
-             "spread": 1.2}
+            _grass.noise("mowing", use("grass_thin"), round(min(0.2 + stripes, 1.0), 4), [5.0, 0.8],
+                         masks=[{"type": "inside_areas", "lines": passes}])
+            | {"spread": 3.0}
         )  # fmt: skip
     weeds = pick(params.weeds_per_m2, c, 0.05, 0.2)
     if weeds > 0:
@@ -253,21 +201,8 @@ def _layers(
             {"type": "spots", "name": "weeds", "material": use("weeds"), "density_per_m2": weeds,
              "diameter_m": [0.1, 0.5], "strength": [0.5, 0.9], "softness": 0.6}
         )  # fmt: skip
-    # Bare ground shows through between the blades, never as a cut-out: the turf thins, first
-    # to straw and then to soil. The straw shares the soil's pattern, so it lies around it.
     bare = pick(params.bare_soil, c, 0.025, 0.20)
     through = round(_SOIL_STRENGTH + 0.6 * max(0.0, c - 0.6), 4)
-    if bare > 0:
-        seed = int(stream(params.seed, "bare_pattern").integers(2**31))
-        for name, material, cover, strength in (
-            ("bare_straw", use("grass_dry"), min(1.8 * bare / through, _MOST_COVER), 0.6),
-            ("bare_patches", use("soil"), min(bare / through, _MOST_COVER), through),
-        ):
-            layers.append(
-                {**_grass.noise(name, material, cover, _SOIL_SCALES_M), "seed": seed,
-                 "spread": 1.0, "strength": strength}
-            )  # fmt: skip
-
     trample = round(curve(c, 0.35, 0.8), 4) if params.bare_soil is None else min(1.0, 4 * bare)
     if trample > 0:
         at_door = (door[0] - 1.0, door[1] - 0.6, door[0] + 1.0, door[1])
@@ -289,11 +224,6 @@ def _layers(
         width = params.desire_width_m
         if width is None:
             width = curve(c, 0.6, 1.0, new=0.4)
-        layers.append(
-            {"type": "paths", "name": "desire_margin", "material": use("thatch"),
-             "polylines_m": desire, "width_m": mm(2.2 * width), "softness_m": 0.8,
-             "strength": round(0.5 * cover, 4), "patchiness": 0.5}
-        )  # fmt: skip
         layers.append(
             {"type": "paths", "name": "desire_lines", "material": use("soil"),
              "polylines_m": desire, "width_m": mm(width), "softness_m": 0.6,
@@ -400,10 +330,26 @@ def build_lawn(params: LawnParams, library: AssetLibrary | None = None) -> Docum
             if species:
                 planted.append((tree, grown, turn))
 
+    angle = math.degrees(math.atan2(*_mowing(params)[1::-1]))
+    ground = open_ground(
+        use,
+        "lawn",
+        params.condition,
+        params.wetness,
+        season=params.season,
+        seed=params.seed,
+        direction_deg=round(angle, 2) % 180.0,
+        size_m=min(params.width_m, params.depth_m),
+        thin_share=params.thin_grass,
+        dry=params.dry_grass,
+        thatch=params.thatch,
+        soil=params.bare_soil,
+        soil_class="soil",
+    )
     lawn: Document = {
         "type": "layered",
-        "base": _turf(params, use),
-        "layers": _layers(params, use, walks, lines, door, crowns),
+        "base": ground.ramp,
+        "layers": _layers(params, use, ground, walks, lines, door, crowns),
         "area": {
             "type": "rectangle",
             "center_m": [0.0, 0.0],

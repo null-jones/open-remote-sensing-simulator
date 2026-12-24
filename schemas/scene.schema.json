@@ -2077,8 +2077,15 @@
           "type": "string"
         },
         "base": {
-          "$ref": "#/$defs/Base",
-          "description": "What lies under all layers.",
+          "description": "What lies under all layers: one material, a blend or a ramp.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Base"
+            },
+            {
+              "$ref": "#/$defs/RampBase"
+            }
+          ],
           "title": "Base"
         },
         "layers": {
@@ -2093,6 +2100,7 @@
                 "noise": "#/$defs/NoiseLayer",
                 "patches": "#/$defs/PatchesLayer",
                 "paths": "#/$defs/PathsLayer",
+                "ramp": "#/$defs/RampLayer",
                 "spots": "#/$defs/SpotsLayer"
               },
               "propertyName": "type"
@@ -2103,6 +2111,9 @@
               },
               {
                 "$ref": "#/$defs/BlendLayer"
+              },
+              {
+                "$ref": "#/$defs/RampLayer"
               },
               {
                 "$ref": "#/$defs/PatchesLayer"
@@ -3939,6 +3950,437 @@
         }
       },
       "title": "ProvenanceEntry",
+      "type": "object"
+    },
+    "RampArea": {
+      "additionalProperties": false,
+      "description": "An outline that uses a part of a ramp.",
+      "properties": {
+        "outer_m": {
+          "description": "Corners [east, north] in order, either way round; the last joins the first (repeating the first at the end is allowed).",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20000,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "holes_m": {
+          "default": [],
+          "description": "Outlines of the parts left out: a point is in the area when it is inside outer_m and inside none of these. A hole reaching outside adds nothing.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 20000,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "title": "Holes (m)",
+          "type": "array"
+        },
+        "from": {
+          "description": "Where the part begins on the ramp: 0 the start of the first stop, 1 the end of the last. A stop takes the stretch of this scale that its share gives it.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "From place",
+          "type": "number"
+        },
+        "to": {
+          "description": "Where the part ends; at least 'from'.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "To place",
+          "type": "number"
+        }
+      },
+      "required": [
+        "outer_m",
+        "from",
+        "to"
+      ],
+      "title": "RampArea",
+      "type": "object"
+    },
+    "RampBase": {
+      "additionalProperties": false,
+      "description": "A ramp of materials as what lies under all layers.",
+      "properties": {
+        "stops": {
+          "description": "The materials in order, for example from the greenest to the barest. Neighbours in the list lie side by side on the ground.",
+          "items": {
+            "$ref": "#/$defs/RampStop"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Stops",
+          "type": "array"
+        },
+        "scales_m": {
+          "default": [
+            48.0,
+            16.0,
+            5.0,
+            1.6,
+            0.5
+          ],
+          "description": "Feature sizes of the pattern, metres.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "mix": {
+          "default": 0.35,
+          "description": "0.02: patches of one material with sharp edges; 1: the same mixture everywhere. The mean share of each stop does not depend on it.",
+          "maximum": 1,
+          "minimum": 0.02,
+          "title": "Mix",
+          "type": "number"
+        },
+        "stretch": {
+          "default": 1.0,
+          "description": "Patches are this many times longer along direction_deg than across it (mowing, slope, wind).",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Stretch",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction of the long side of the patches, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "areas": {
+          "default": [],
+          "description": "Outlines (fields), each with its own part of the ramp. Where several overlap the last one counts; outside all of them the whole ramp is used.",
+          "items": {
+            "$ref": "#/$defs/RampArea"
+          },
+          "maxItems": 5000,
+          "title": "Areas",
+          "type": "array"
+        },
+        "type": {
+          "const": "ramp",
+          "description": "Selects a ramp.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stops",
+        "type"
+      ],
+      "title": "RampBase",
+      "type": "object"
+    },
+    "RampLayer": {
+      "additionalProperties": false,
+      "description": "Materials in an order, as grass runs from lush through thin and dry to bare soil.",
+      "properties": {
+        "stops": {
+          "description": "The materials in order, for example from the greenest to the barest. Neighbours in the list lie side by side on the ground.",
+          "items": {
+            "$ref": "#/$defs/RampStop"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Stops",
+          "type": "array"
+        },
+        "scales_m": {
+          "default": [
+            48.0,
+            16.0,
+            5.0,
+            1.6,
+            0.5
+          ],
+          "description": "Feature sizes of the pattern, metres.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "mix": {
+          "default": 0.35,
+          "description": "0.02: patches of one material with sharp edges; 1: the same mixture everywhere. The mean share of each stop does not depend on it.",
+          "maximum": 1,
+          "minimum": 0.02,
+          "title": "Mix",
+          "type": "number"
+        },
+        "stretch": {
+          "default": 1.0,
+          "description": "Patches are this many times longer along direction_deg than across it (mowing, slope, wind).",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Stretch",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction of the long side of the patches, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "areas": {
+          "default": [],
+          "description": "Outlines (fields), each with its own part of the ramp. Where several overlap the last one counts; outside all of them the whole ramp is used.",
+          "items": {
+            "$ref": "#/$defs/RampArea"
+          },
+          "maxItems": 5000,
+          "title": "Areas",
+          "type": "array"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
+        "type": {
+          "const": "ramp",
+          "description": "Selects a ramp.",
+          "title": "Type",
+          "type": "string"
+        },
+        "coverage": {
+          "default": 1.0,
+          "description": "Fraction of what lies below replaced.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Coverage",
+          "type": "number"
+        }
+      },
+      "required": [
+        "stops",
+        "type"
+      ],
+      "title": "RampLayer",
+      "type": "object"
+    },
+    "RampStop": {
+      "additionalProperties": false,
+      "description": "One material of a ramp, at its place in the order.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "share": {
+          "description": "Mean fraction of the ramp's area; the shares of the stops add to 1.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Share",
+          "type": "number"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this stop is what shows, for example 'soil'. By default that of the layer, else of the ground or object.",
+          "title": "Semantic class"
+        }
+      },
+      "required": [
+        "share"
+      ],
+      "title": "RampStop",
       "type": "object"
     },
     "RandomLayout": {

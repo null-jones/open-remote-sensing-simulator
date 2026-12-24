@@ -529,12 +529,13 @@ materials:
 
 Each layer covers a fraction of every point and hides that much of what lies below. The fractions add to 1 and are the `abundance` truth. Positions are metres (east, north). Unlike the sun, `rotation_deg`, `start_deg` and `sweep_deg` turn counter-clockwise from **east**.
 
-`base` is one `material` or `class`, or a `blend` of 2 to 8, each with a `share`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
+`base` is one `material` or `class`, a `blend` of 2 to 8, each with a `share`, or a `ramp`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
 
 | Layer `type` | Main fields | For |
 |---|---|---|
 | `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
+| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `areas` | Materials in an order: grass, thin, dry, soil |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
 | `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
@@ -542,6 +543,25 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share`, `factor` | Oil, litter, weeds |
 
 `factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
+
+A **ramp** orders 2 to 8 `stops` (`material` or `class`, `share`, optionally `brightness` and `semantic_class`), so that soil lies inside dry grass and dry inside thin:
+
+```yaml
+base:
+  type: ramp
+  stops:                     # in order; the shares add to 1
+    - {material: lush, share: 0.55}
+    - {material: thin, share: 0.33}
+    - {material: dry, share: 0.11}
+    - {material: soil, share: 0.01, semantic_class: soil}
+  scales_m: [48, 16, 5, 1.6, 0.5]   # lattice spacings of the noise, not patch sizes
+  mix: 0.35                  # 0.02 sharp patches, 1 the same mixture everywhere
+  stretch: 2                 # patches longer along direction_deg
+  direction_deg: 25
+  areas: []                  # outlines, each with its own part of the ramp: from and to, 0 to 1
+```
+
+The shares hold over ground several times the largest of `scales_m`; on a smaller surface one seed can differ much from them, so give a small place smaller scales. The default levels off at about 20 m; on large ground use a largest scale of 100 m or more.
 
 Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 
