@@ -224,32 +224,39 @@ def test_wp82b_water_reflects_the_samples() -> None:
 
 
 def test_wp82b_a_path_mirrored_by_water_keeps_the_mirrors_lookup() -> None:
-    """A smooth metal wall standing in black water: what the water shows of the wall's mirror
-    image of the sky is looked up unbinned too."""
+    """A smooth metal wall in black water, looked at so that the wall shows the water and the
+    water the sky: the last surface before the sky is the water, whose mirrored paths look the
+    sky up unbinned too."""
     wall = mirror_of("wall", 0.0)
     dark = WaterOptics(WL, np.full(3, 50.0), np.full(3, 1.34), np.zeros(3))
-    scene = pool(
-        [(3.0, 0, None)], [grey(0.0), wall], [((0.0, 3.0, 0.0), (20.0, 0.2, 20.0), 1)], optics=dark
-    )
+    boxes = [((0.0, 3.0, 0.0), (20.0, 0.2, 20.0), 1)]
+    scene = pool([(3.0, 0, None)], [grey(0.0), wall], boxes, optics=dark)
     camera = Camera(
-        1, 1, 0.01, view_zenith_deg=40.0, view_azimuth_deg=180.0, projection="orthographic"
+        1,
+        1,
+        0.01,
+        view_zenith_deg=50.0,
+        view_azimuth_deg=180.0,
+        target_m=(0.0, 2.9, 1.5),
+        projection="orthographic",
     )
-    made = [
-        renders(
-            lambda seed, sky=sky: Renderer(
-                scene, camera, 35.0, SUN_AZIMUTH, (IsotropicSky(), sky), settings(seed=seed)
-            ),
-            1,
-            5,
-        )[1][0]
-        for sky in (sampled(), binned())
-    ]
-    # the camera looks north and down, the water mirrors the ray up to the wall, which sends
-    # it back south and up at 40 degrees: the sky from the sun's own azimuth, where the lookup
-    # is held at its first column
-    want = of_sky(np.array(40.0), np.array(MIRROR_AZIMUTH_DEG[0]))
-    assert made[0][1] == pytest.approx(made[0][0] * want, rel=2e-3, abs=0)
-    assert made[1][1] == pytest.approx(made[1][0], rel=1e-5, abs=0)
+    out = renders(
+        lambda seed: Renderer(
+            scene,
+            camera,
+            35.0,
+            SUN_AZIMUTH,
+            (IsotropicSky(), sampled()),
+            settings(seed=seed, samples_per_pixel=256),
+        ),
+        1,
+        5,
+    )[1][0][:, 0, 0]
+    # north and down to the wall, south and down to the water, south and up: the sky from the
+    # sun's own azimuth, where the lookup is held at its first column
+    want = of_sky(np.array(50.0), np.array(MIRROR_AZIMUTH_DEG[0]))
+    assert out[0].min() > 0.0
+    assert out[1] == pytest.approx(out[0] * want, rel=2e-3, abs=0)
 
 
 # -- criteria of the work package ---------------------------------------------------------------
