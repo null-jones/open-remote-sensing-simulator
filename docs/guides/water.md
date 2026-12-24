@@ -133,6 +133,8 @@ The water is solved as level layers without end, so:
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
+- **The sky's reflection** is within about 3 % of the sky it mirrors down to 60° from straight
+  up, and 6 % nearer the horizon.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
   none. In truth a narrow shadow dims turbid water less.
 
