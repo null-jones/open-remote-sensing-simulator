@@ -359,7 +359,9 @@ class WaterBody(SpecModel):
     ] = Field(
         default="pure_water",
         description="Which water. A preset fills salinity and content where the document "
-        "leaves them out; a value that is given stays. 'pure_water': pure water. 'clear_sea': "
+        "leaves them out; a value that is given stays. 'pure_water': real, pure water, which "
+        "scatters a little and has no turbidity (its absorption below 700 nm is illustrative). "
+        "'clear_sea': "
         "open blue sea. 'coastal': a little sediment and algae. 'river_mouth': brown with "
         "sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. "
         "'bog_lake': brown with dissolved matter.",

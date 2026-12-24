@@ -157,7 +157,7 @@ def check_run(
     if (water := bundle.scene.water) is not None:
         angles = sun_angles(bundle.acquisition)
         clear = clarity_sentence(water, None if angles is None else angles[0])
-        said = (*geometry.notes, f"{water_sentence(water)}; {clear}")
+        said = (*geometry.notes, water_sentence(water), clear)
         geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
     warnings = (*bundle.warnings, *_sharpness(bundle))
