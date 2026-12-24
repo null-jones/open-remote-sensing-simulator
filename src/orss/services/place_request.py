@@ -16,7 +16,7 @@ from orss.scene.spec.common import MAX_SEED
 from orss.services.jobs.models import CostEstimate
 from orss.services.osm_scene import BuilderOptions
 from orss.services.place_map import MIN_SIDE_M, PlaceBox, map_path
-from orss.services.projects import document_history, list_documents
+from orss.services.projects import document_history, revision_number
 
 __all__ = [
     "AUTHOR",
@@ -69,9 +69,7 @@ class PlaceParameters(BaseModel):
 
 def head(root: str, kind: str, name: str) -> int | None:
     """The current revision number of a document, ``None`` if there is none."""
-    if not any(d.name == name for d in list_documents(root, kind).documents):
-        return None
-    return document_history(root, kind, name, limit=1).revisions[0].number
+    return revision_number(root, kind, name)
 
 
 def left_over(root: str, name: str) -> bool:

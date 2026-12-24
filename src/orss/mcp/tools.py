@@ -50,6 +50,7 @@ from orss.services.projects import (
     list_documents,
     patch_document,
     restore_revision,
+    revision_number,
     save_document,
     snapshot_run,
     take_in_edits,
@@ -446,7 +447,7 @@ def _text_of(root: Path, kind: str, name: str, revision: str) -> str:
 
 
 def _exists(root: Path, kind: str, name: str) -> bool:
-    return any(d.name == name for d in list_documents(root, kind, limit=1000).documents)
+    return revision_number(root, kind, name) is not None
 
 
 def _saved(
@@ -492,8 +493,7 @@ def _write_document(context: Context, args: WriteDocument) -> types.CallToolResu
         data["draft_id"] = draft
         if draft is not None:
             data["next"] = "fix it with patch_document and this draft_id; no need to resend"
-            exists = list_documents(root, args.kind, limit=1000).documents
-            current = next((d.revision_count for d in exists if d.name == args.name), None)
+            current = revision_number(root, args.kind, args.name)
             if current is not None and args.base_revision is None:
                 data["next"] += (
                     f". The {args.kind} {args.name!r} already exists (revision {current}): pass "
