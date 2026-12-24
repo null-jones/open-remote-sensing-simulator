@@ -19,27 +19,28 @@ The folder holds no data: nothing is written into it, and the workspace (`~/ORSS
 
 ## The macOS application
 
-`ORSS-macos-arm64.dmg` holds `ORSS.app`, a link to Applications and, while it is unsigned, `Read me first.txt`. The application is the release folder under `Contents/Resources/orss` (nothing twice), a small compiled program (`packaging/macos/stub.c`), a start script (`packaging/macos/launch.py`), the icon made from the logo and `Info.plist`. `scripts/mac_app.py` puts it together.
+`ORSS-macos-arm64.dmg` holds `ORSS.app`, a link to Applications, a `Licences` folder (`LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`) and, while it is unsigned, `Read me first.txt`. The application is the release folder under `Contents/Resources/orss` (nothing twice), a small compiled program (`packaging/macos/stub.c`), a start script (`packaging/macos/launch.py`), the icon made from the logo and `Info.plist`. `scripts/mac_app.py` puts it together.
 
 | | |
 |---|---|
 | Double-click | the program runs `orss studio` in a process of its own, waits for the browser to be opened and ends. A second double-click opens the running Studio. **Quit ORSS** in the Studio ends it |
+| Another version running | after an update the old Studio may still run, also with its files exchanged under it. A dialog names both versions, says that running work will stop, and offers **Quit the old one** or **Cancel**. The same version is just opened |
 | Dock | no icon (`LSUIElement`): nothing bounces and nothing can be "not responding". The browser is the window |
-| Where it runs | from Applications or any folder that stays, also with spaces and accents. From the disk image, or from the copy macOS makes of a quarantined download ("translocation"), it says to move it to Applications and starts nothing, because jobs need a path that stays |
-| If it cannot start | a macOS dialog with a sentence and the log: `~/Library/Logs/ORSS/app.log` (and `studio.log`) |
+| Where it runs | from Applications or any folder that stays, also with spaces and accents. From the disk image, or from the copy macOS makes of a quarantined download ("translocation"), it says to move it to Applications (or, if it is there, to the Desktop and back with Finder) and starts nothing, because jobs need a path that stays |
+| If it cannot start | a macOS dialog with a sentence and the log. Each start has its own, `~/Library/Logs/ORSS/app-<time>-<…>.log` (the last 10 are kept; beside it `studio.log`). Silent if it was ended on purpose (logout, Activity Monitor) |
 | What it needs | nothing: no Python, git or developer tools. The smoke test forbids starting any of them |
 | macOS | 14 or later, measured from every binary in the application; the build fails if one needs a newer system than the pages say |
 
-**Format.** The smallest of those measured, for the application of 2026-12-23 (about 10,000 files), in MB:
+**Format.** LZFSE (ULFO) on an HFS+ volume, chosen by the time of the first start and not by size alone. For the application of 2026-12-23 (about 10,000 files), in MB:
 
 | | zlib (UDZO) | LZFSE (ULFO) | LZMA (ULMO) |
 |---|---|---|---|
-| HFS+ volume | 165 | 146 | **117** |
+| HFS+ volume | 165 | **146** | 117 |
 | APFS volume | 211 | 194 | 173 |
 
-A `zip` was 155 and a `tar.gz` 145. The limit is 150. The 187 MB of an earlier try with LZMA was the volume's format: the same files on an APFS volume came out 47 to 66 MB larger at every compression (why was not looked into). A disk image was chosen over a zip also because a zip is unpacked where it was downloaded, and macOS runs a quarantined application from a temporary copy there. The image is not reproducible byte for byte, unlike the other archives.
+LZMA is the smallest, but the first double-click inside such an image showed nothing for **187 s**, and **6.5 s** with LZFSE (both with programs the Mac had never seen, on Apple silicon with macOS 26). The time goes before the program's first instruction: macOS checks a new application, and reading it out of an LZMA image is slow (inferred from the processor time of the disk image helper; not confirmed by a log). The limit of the download is 160 MB, and the smoke test fails if that first start takes more than 60 s. A `zip` was 155 and a `tar.gz` 145. The 187 MB of an earlier try with LZMA was the volume's format: the same files on an APFS volume came out 47 to 66 MB larger at every compression (why was not looked into). A disk image was chosen over a zip also because a zip is unpacked where it was downloaded, and macOS runs a quarantined application from a temporary copy there. The image is not reproducible byte for byte, unlike the other archives.
 
-**Unsigned, and what that means for a user.** The application is signed *ad hoc*: `codesign --verify --deep --strict` passes, which shows the files are the ones that were signed, not who made them. `spctl --assess` answers `rejected`. On a downloaded copy macOS says it cannot check it for malicious software; the way past is System Settings, Privacy & Security, **Open Anyway**, after a first try (the README says so). This has **not been tried with a downloaded copy**. Do not turn a protection off.
+**Unsigned, and what that means for a user.** The application is signed *ad hoc*: `codesign --verify --deep --strict` passes, which shows the files are the ones that were signed, not who made them. `spctl --assess` answers `rejected`. On a downloaded copy macOS says it cannot check it for malicious software; the way past is System Settings, Privacy & Security, **Open Anyway**, within about an hour of a first try, and then the password ([the guide](../guides/mac-app.md) has the steps). This has **not been tried with a downloaded copy**. Do not turn a protection off.
 
 **Signing and notarisation, when the owner decides on the cost** (99 USD a year, [ADR-0008, section 5](adr/0008-releases.md#5-trust)). Everything comes from variables; no secret is in the repository:
 
@@ -110,7 +111,7 @@ python scripts/smoke_release.py build/release/ORSS-macos-arm64.dmg --expect-vers
 
 It needs Python 3.10 or later (the system's Python of macOS is older). It compares the archive with its `.sha256` (and, in the workflow, the sum of the build), unpacks it into a path with spaces and an accent, refuses links that leave the folder, and checks that `LICENSE`, `NOTICE`, `COMMIT.txt` and `THIRD-PARTY-NOTICES.txt` are there and that the last one names every installed package. Then it cuts the network, and with an empty home and the folder read-only (macOS and Linux): `orss --version`; a preview of the car park, with the data of the folder, its mean radiance in each band against `scripts/smoke_reference.json`; `orss-studio`, its page, and a quit. Nothing in the folder may have changed. The run has `ORSS_CORE=rust`, so a folder whose compiled core does not load fails instead of falling back to Python. A program that takes longer than 300 s is ended with everything it started. The largest offset of each band is printed every time.
 
-**On macOS** the archive is the disk image: the smoke test mounts it, copies `ORSS.app` out as a drag does, runs all of the above on the folder inside, and then checks the application: `codesign --verify --deep --strict` (before and after), what `spctl` answers, two starts by its program (the second opens the running Studio), Quit and no process left, the sentence shown from the read-only image, and a sentence for a missing start script, a missing Python and a workspace that is a file. No developer tool can be started during the test (`sandbox-exec` refuses them). It does not click anything: a real double-click and the look of the dialog are for a person.
+**On macOS** the archive is the disk image: the smoke test mounts it and copies `ORSS.app` out as a drag does. Before anything of it runs, it starts the application inside the image, which must show the sentence to move it within 60 s. Then it runs all of the above on the folder inside the copy, and checks the application: `codesign --verify --deep --strict` (before and after), what `spctl` answers, two starts by its program (the second opens the running Studio), Quit and no process left, and a sentence for a missing start script, a missing Python and a workspace that is a file. No developer tool can be started during the test (`sandbox-exec` refuses them). It does not click anything: a real double-click and the look of the dialog are for a person.
 
 **The network** is cut by `sandbox-exec` (macOS), a network namespace (Linux, needs `sudo`) or a firewall rule for the folder's `python.exe` (Windows, needs an administrator). A probe first reaches an outside address without the isolation, so that a machine that reaches nothing cannot pass, and then fails to reach it inside. `--isolate none` leaves the network as it is.
 
@@ -119,6 +120,17 @@ It needs Python 3.10 or later (the system's Python of macOS is older). It compar
 A glibc newer than the build's is not the oldest one the folder claims: the Linux smoke test runs on `ubuntu-22.04`, whose runners GitHub is expected to remove in April 2027 (from a third party's notice, not checked with GitHub). The next step then is to run it in a container with glibc 2.28.
 
 It does not try: cancelling a job, a browser, `orss doctor`, a second system version (`macos-26`, Windows on ARM, Rocky 8) or removing the download ([ADR-0008, 6.2](adr/0008-releases.md#62-the-smoke-test) lists these).
+
+## Before a release is published
+
+The smoke test never opens a downloaded copy, so a person does, with the draft's `ORSS-macos-arm64.dmg`, on **macOS 14, 15 and 26**:
+
+1. Download it with a browser (so that macOS marks it as downloaded).
+2. Follow the README, word for word; note where macOS says something else.
+3. Start ORSS and run a preview of the car park.
+4. Restart the Mac, and start ORSS again.
+
+Check that no message asks to move ORSS that was already moved with Finder, and that one **Open Anyway** is enough for the programs inside. None of this has been done yet.
 
 ## What the owner sets up before the first draft
 

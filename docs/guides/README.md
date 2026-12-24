@@ -4,6 +4,7 @@ Start with [getting started](getting-started.md): from a fresh clone to a pictur
 
 | I want to | Read |
 |---|---|
+| Open the Mac download | [Opening ORSS on a Mac](mac-app.md) |
 | Work in the browser | [Web Studio](studio.md) |
 | Get the measured spectra and other data | [Data on request](data.md) |
 | Run a simulation from the command line | [Running a simulation](running.md) |

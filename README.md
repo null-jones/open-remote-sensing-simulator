@@ -39,13 +39,12 @@ It does not yet do: pushbroom cameras, thermal, LiDAR, SAR, glossy surfaces or G
 
 ## Opening ORSS on a Mac
 
-No release is out yet; this is what the first one needs. ORSS is **not signed with an Apple Developer ID and not notarised**, because the project does not pay for an Apple developer membership. macOS therefore cannot tell who made it and says it could not check it for malicious software. That is true: the check has not been made. To open it anyway:
+No release is out yet; this is what the first one needs. ORSS is **not signed with an Apple Developer ID and not notarised**, because the project does not pay for an Apple developer membership, so macOS refuses it the first time:
 
-1. Open `ORSS-macos-arm64.dmg` and drag ORSS to Applications.
-2. Double-click ORSS there. In the message, choose **Done**.
-3. Open System Settings, **Privacy & Security**, scroll down, choose **Open Anyway** and confirm. macOS asks this once.
+1. Open `ORSS-macos-arm64.dmg`, drag ORSS to Applications and double-click it there. Choose **Done**, not Move to Trash.
+2. Within about an hour, open System Settings, **Privacy & Security**, choose **Open Anyway**, then confirm again with your password (on a managed Mac an administrator may be needed).
 
-Do not turn Gatekeeper or another protection off for it. You can compare the download with `SHA256SUMS` on the release page. ORSS has no Dock icon: it opens in your browser, a second double-click brings you back to it, and **Quit ORSS** in the Studio ends it. It does not run from the disk image; it asks to be moved to Applications.
+We have not tried these steps with a downloaded copy. [Why this happens, and what ORSS does on a Mac](docs/guides/mac-app.md).
 
 ## Run it from source
 
