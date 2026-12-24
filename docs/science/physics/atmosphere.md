@@ -780,8 +780,10 @@ wavelengths the error in the flux quantities and path radiance is below 0.01 %. 
 at 1 nm takes about 3 s on an Apple laptop.
 
 **Sky radiance basis** (`sky.py`, `_sky_fit.py`). The first basis is isotropic (the adjacency
-term needs it). The others, up to 8 (`sky_shapes`), are `TabulatedSky`: the solver's own sky at
-wavelengths chosen for the case.
+term needs it). The others, 8 by default (`sky_shapes`, up to 12), are `TabulatedSky`: the
+solver's own sky at a fixed list of wavelengths and absorption depths
+(`points.SKY_SHAPE_ANCHORS`: 1858, 518, 746, 432, 2229 and 1075 nm, then deeper absorption).
+With or without a gas table the list is the same, so what is asked for has no say in the shapes.
 
 *Table format.* A table `radiance[i][k]`, 13 by 36, dimensionless, `>= 0`, constant in a bin.
 
@@ -798,26 +800,20 @@ wavelengths chosen for the case.
 * A renderer that bins, per pixel, the response `H[i][k]` to unit radiance from each bin
   (cosine and visibility included) has `sum_ik radiance[i][k] H[i][k]` for any shape.
 
-*Choice and fit.* The solver's radiance is averaged over each bin (3 by 3 Gauss points). Shapes
-are added one at a time, each the solved wavelength that most reduces the worst plus mean misfit
-over all solved wavelengths. A misfit is the solid-angle-weighted radiance error together with
-the irradiance error of generic walls and canyon floors. Each output wavelength is then fitted
-with non-negative coefficients, scaled so that `E_diff` is exact.
+*The fit.* The solver's radiance is averaged over each bin (3 by 3 Gauss points). Each output
+wavelength is fitted with non-negative coefficients to the *relative* error of the sky at a
+thinned set of the mirror nodes below (every third zenith angle to 75 degrees, every fourth
+azimuth, weighted by solid angle), and scaled so that `E_diff` is exact. Without a gas table the
+target is splined from the wavelengths solved; with one it is interpolated between the anchors
+of the point solver. The list of shapes was chosen once, offline, by the worst error of the
+fitted sky at 450, 560, 670, 865, 1240, 1640 and 2200 nm over sun 20 to 70 degrees and AOD 0.1
+and 0.6; the figures below are from cases that had no say in it.
 
-*Error.* Sky irradiance on the surface, against the solver's own unbinned radiance, as a
-fraction of all the light (sky and direct sun) the surface receives; clear is AOD 0.1, hazy AOD
-0.6 with `omega` 0.9; 450, 550, 865 and 1600 nm; sun 30, 60 and 70 degrees. Surfaces: walls
-facing away from and across the sun, roofs tilted 20 and 45 degrees away, street floors with
-`H/W` 0.5, 1 and 2 in both orientations (sun taken as hidden), a canyon wall.
-
-| sky, sun zenith | 30 | 60 | 70 |
-|---|---|---|---|
-| clear | 1.6 % | 3.0 % | 2.7 % |
-| hazy | 1.8 % | 2.7 % | 2.8 % |
-
-In haze from 600 to 700 nm the error of a shaded surface moves by less than 1 % (second
-difference at 5 nm below 0.25 %), so no false spectral features appear. Radiance in a single
-direction is only as good as a 10 degree bin average: the solar aureole is flattened within it.
+*Error of matt light.* Irradiance of walls, roofs and canyon floors against the solver's own
+binned sky, as a share of all the light (sky and sun) the surface receives; sun 35 and 60
+degrees, 450 to 2200 nm: at most 0.5 % without a gas table (also at 70 degrees) and 0.6 % with
+one. Of the sky light alone: at most 3 %, and 9 % with a gas table at 2200 nm. The diffuse
+horizontal irradiance is the solver's exactly.
 
 **Mirror lookups** (WP-8.2b). A mirror shows the radiance of one direction, so it showed the
 edges of the bins: steps of 1 to 22 % across flat water, and a nadir value that moved with the
@@ -840,36 +836,61 @@ light from the whole sky must not use them). The Rust loop has none of these sur
 such scenes to Python. A sky without samples (built by hand, or by the analytic backend, which
 is uniform) is looked up as before.
 
-*Error of the mirrored radiance*, against the solver's own sky at random directions, **for
-tables solved without a gas table**, asymmetry 0.70 (AOD 0.1 and 0.5, sun 20, 35 and 65 degrees
-from the zenith, 450 to 2200 nm; in brackets the bins):
+*Error of the mirrored radiance*, against the solver's own sky with 64 streams (32 and 64 agree
+to 0.002 % at 2200 nm and AOD 0.6). Held-out cases: 412, 490, 610, 740, 762, 780, 865, 940,
+1020, 1130, 1300, 1380, 1550, 1700, 2100 and 2350 nm; sun 0, 45 and 70 degrees (70 is the
+limit of the backend); AOD 0.02 and 0.3; continental, maritime, urban and desert aerosol;
+asymmetry 0.60 to 0.85; a sensor at 1500 m; black ground. Largest error, to 60 degrees from the
+zenith and from 60 to 80, where the sky is brighter than 1 % of its brightness at 865 nm:
 
-| zenith of the direction | largest error |
-|---|---|
-| to 60 degrees | 3.2 % (33 to 64 %) |
-| 60 to 90 degrees | 5.6 % (7 to 73 %) |
-| straight up | 1.1 % (7 to 44 %) |
-
-*Where it does not hold.* These are the known exceptions, all to 60 degrees from the zenith:
-
-| case | largest error | cause |
+| case | to 60 degrees | 60 to 80 |
 |---|---|---|
-| with a gas table (**the default of a run**), sun 35 degrees, AOD 0.1, against 32 streams: 450 / 560 / 670 / 865 nm | 10 / 2.7 / 5.7 / 1.9 % | the shapes are taken from solves at 518 and 896 nm only, so a sky far from those in the ratio of molecular to aerosol scattering is not among their combinations |
-| the same at 1240 / 1640 / 2200 nm | 27 / 42 / 48 % | the same; the sky is faint there and mostly aerosol |
-| without a gas table, sun at 70 degrees, 450 nm | 19.5 % | the eight shapes are chosen greedily by the worst misfit, and a wavelength whose misfit is just below the worst can be passed over |
-| asymmetry 0.85 (sun 35 degrees, AOD 0.3) | 6.2 % | the aerosol's forward peak is narrower than the spacing of the samples (interpolation alone gives 6 %) |
+| without a gas table, asymmetry to 0.76 | 3 % | 5 % |
+| with the gas table, asymmetry to 0.76, outside the 1130 nm band | 4.2 % | 7.4 % |
+| 1130 nm, water vapour passing a fifth of the light, asymmetry to 0.76 | 14 % | 28 % |
+| asymmetry 0.80, without / with gas (1130 nm) | 2.7 / 12 % | 3.5 / 18 % |
+| asymmetry 0.85, without / with gas (1130 nm) | 4.0 / 14 % | 4.1 / 36 % |
 
-The first three are errors of the shapes, not of the lookup; more shapes at more wavelengths
-are work package WP-1.4o.
+* **Where the air passes very little** the sky is faint and the relative error large: at 1380 nm
+  (transmittance 0.008) and at 2350 nm in clear air it is under 1 % of its brightness at
+  865 nm, and errors reach 190 %.
+* **Partial absorption that every point shares** is the hardest case: with made-up lines the
+  error is up to 5 % at 450 nm when they take a tenth of the light at every point, and up to
+  18 % when they take about half; the eight shapes cannot express such a sky much better. A real band mixes clear and saturated points and does
+  better (762 nm, transmittance 0.67: 4.5 %).
+* **Ends of the range**, outside the held-out set, with gas and the sun at 60 to 70 degrees:
+  400 nm up to 6 %, 2400 nm up to 5 %.
+* **Around the sun** there is no special failure: at asymmetry to 0.76 the error without gas is
+  2 to 3 % at every angle from the sun, from 0 to 180 degrees.
+
+*Light the ground throws back* is not in the shapes. The renderer adds it as a level sky,
+`s rho E / (pi (1 - rho s))` for surroundings of reflectance `rho` (`E` the irradiance of black
+ground, `s` the spherical albedo of the air). The true bounce is several times brighter towards
+the horizon than overhead. Error of the whole sky against a solve over that ground, without
+gas, sun 35 and 60 degrees, to 60 degrees from the zenith / from 60 to 80, in percent:
+
+| ground | AOD | 450 nm | 560 | 865 | 1640 |
+|---|---|---|---|---|---|
+| 0 | 0.1 | 0.7 / 1.7 | 1.0 / 2.9 | 1.0 / 1.3 | 1.2 / 1.4 |
+| 0.05 (water, asphalt) | 0.1 | 3 / 5 | 4 / 8 | 6 / 10 | 7 / 13 |
+| 0.25 (soil) | 0.1 | 12 / 18 | 16 / 24 | 22 / 31 | 32 / 37 |
+| 0.5 (vegetation beyond 750 nm) | 0.1 | 20 / 28 | 27 / 35 | 39 / 43 | 56 / 50 |
+| 0.8 (snow) | 0.1 | 28 / 35 | 36 / 42 | 54 / 51 | 78 / 58 |
+| 0.05 | 0.4 | 2 / 4 | 3 / 7 | 4 / 10 | 6 / 12 |
+| 0.25 | 0.4 | 8 / 16 | 12 / 22 | 18 / 31 | 27 / 37 |
+| 0.5 | 0.4 | 15 / 26 | 21 / 33 | 33 / 43 | 49 / 50 |
+| 0.8 | 0.4 | 22 / 33 | 30 / 41 | 47 / 51 | 68 / 57 |
+
+The diffuse irradiance on level ground is not affected (the level sky carries the right flux);
+reflections of the sky, and the light on surfaces that see only part of it, are. Work package
+WP-1.4p gives the bounce its own shape.
 
 *The step at roughness 0.1.* A lobe below 0.1 looks up the samples and one from 0.1 up the
 bins, so the sky that a surface reflects jumps between roughness 0.0999 and 0.1: by -3.4 to
 +1.9 % for bare metal and gloss and -2.4 to +0.2 % for a glass pane (sun 35 degrees, AOD 0.1,
 450 to 1640 nm, views to 65 degrees).
 
-What is left is the fit of eight shapes (at 1240 nm, where the error is largest, the fit alone is
-2.8 % off on the bins) and the interpolation (1.4 %). The sun's disc is not in the sky; the glow
-around it is, sampled every 3 degrees.
+The sun's disc is not in the sky; the glow around it is, sampled every 3 degrees.
 
 Each shape's samples are 9 kB; a table with eight shapes keeps about 100 kB of them (in
 base64), in memory, in the cache and in its content hash. A run's record holds their SHA-256

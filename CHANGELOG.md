@@ -38,7 +38,11 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
   Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
 
-  How near the reflected sky now is to the solved sky, to 60 degrees from the zenith: within 3.2 % for tables without a gas table, asymmetry 0.70 and a sun up to 65 degrees. With a gas table (the default) it is not: with the sun at 35 degrees and clear air, 10 % at 450 nm, 2.7 % at 560, 5.7 % at 670, 1.9 % at 865, 27 % at 1240, 42 % at 1640 and 48 % at 2200 nm, because the sky's shapes are taken at 518 and 896 nm only. Without a gas table and the sun at 70 degrees, 19.5 % at 450 nm (a shape is passed over), and with asymmetry 0.85, 6.2 %. At roughness 0.1, where glass and metal change from one lookup to the other, the reflected sky steps by -3.4 to +1.9 %.
+  At roughness 0.1, where glass and metal change from one lookup to the other, the reflected sky steps by -3.4 to +1.9 %.
+
+- The reflected sky is much nearer the solved sky (discrete-ordinates tables, gas table or not). Its shapes are now a fixed list, fitted to the relative radiance; before, a reflected sky was off by up to 10 % at 450 nm and 27 to 48 % from 1240 to 2200 nm in a default run. Now, to 60 degrees from the zenith, aerosol asymmetry 0.60 to 0.76: within 3 % without gas and about 4 % with, up to 14 % in the 1130 nm water vapour band; where the air passes very little (1380 nm) the relative error is large and the sky faint. The order of the sky's shapes no longer depends on the wavelengths asked for. The diffuse irradiance is unchanged.
+
+  Results change, matt scenes too, in default runs. Sun 35 degrees, AOD 0.1 and sun 60, AOD 0.6, old values against new: a car park as the sensor sees it changes by at most 10 % (19 % in the second case), in half of its pixels by at most 0.2 % (1.6 %); shaded surfaces, lit by the sky alone, by up to 55 % (180 %) at the worst pixels, 2 to 3 % (4 to 7 %) at the median. The new values are the nearer ones: walls and canyon floors are within 0.6 % of the solver's light (share of all light; before, 4.8 %). Atmosphere tables are computed again once. Light the ground throws back is still added as a level sky: over ground of reflectance 0.25 the reflected sky is off by up to 32 % (WP-1.4p).
 
 ### Small things that stopped a new user
 
