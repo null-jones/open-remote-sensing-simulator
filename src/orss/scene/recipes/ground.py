@@ -149,9 +149,9 @@ SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
             (_L1, _T4, _DULL, _STRAW, _SOIL4),
         ),
         ("verge", "summer"): _sets(
-            (_L3, _T8, _DULL, _STRAW, _SOIL1),
+            (_M3, _T8, _DULL, _STRAW, _SOIL1),
             (_M1, _T3, _BROWN, _GOLD, _SOIL2),
-            (_L1, _T6, _BROWN, _STRAW, _SOIL3),
+            (_M2, _T9, _BROWN, _STRAW, _SOIL3),
         ),
         ("verge", "drought"): _sets(
             (_M2, _T8, _DULL, _STRAW, _SOIL4),
@@ -171,7 +171,7 @@ _SCALES_M: Mapping[str, list[float]] = MappingProxyType(
     {
         "lawn": [48.0, 16.0, 5.0, 1.6, 0.5],
         "meadow": [64.0, 20.0, 6.0, 2.0, 0.6],
-        "verge": [44.0, 13.0, 3.6, 1.0, 0.3],
+        "verge": [44.0, 13.0, 1.0, 0.3],
     }
 )
 _STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 4.0, "meadow": 3.5, "none": 1.2})
@@ -205,7 +205,7 @@ _SHARES: Mapping[bool, Mapping[str, tuple[float, float, float]]] = MappingProxyT
     }
 )
 _MIX: Mapping[str, tuple[float, float, float]] = MappingProxyType(
-    {"lawn": (0.55, 0.4, 0.6), "meadow": (0.55, 0.4, 0.75), "verge": (0.6, 0.4, 0.8)}
+    {"lawn": (0.55, 0.4, 0.6), "meadow": (0.55, 0.4, 0.75), "verge": (0.55, 0.4, 0.8)}
 )
 _GREY = (0.16, 0.2, 0.11)
 _GREY_PASTURE = (0.1, 0.15, 0.06)

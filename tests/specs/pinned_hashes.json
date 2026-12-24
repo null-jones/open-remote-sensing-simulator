@@ -33,8 +33,8 @@
   "input": "sha256:2efcd2aacc16dd3954e8383e55f2c5994a71c233053ae320681ea8f3ca0443e7"
  },
  "recipe:car_park-default": {
-  "content": "7e1129bd40e14e3f9fe0730348260029a11aceba47a83e92e8d0560c64b5b53c",
-  "input": "sha256:37f81a8ddc3d29fcf7ab2a0f16133bbdc1a5bfb6e37fbb61c7166ca45f2eebb6",
+  "content": "706962c40127a9888112e598d78c92941ca9d8191dcccfd33141fbbdbc93428c",
+  "input": "sha256:6f12cc69737f21c56c340f8275f6295978618047683f187ba0e0c018d2d52576",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -201,8 +201,8 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "f85bb980461e2cf1dd0a5038839a4d3137c45b066478f8b2f758f19e2d44f3b7",
-  "input": "sha256:3a36984bd2fa48d04ad626e507d55185977f9d7a5c4b82e079072efa05ffeff9",
+  "content": "4944f195f2852f727f7385c1c7db622fd8986b1862b849016389e74107aba670",
+  "input": "sha256:af32f1b11edcb63dddd374ce3149ab090b2935844959e385c72da750c07d9f0d",
   "layers": {
    "island_surface": [
     "name:leaves",
