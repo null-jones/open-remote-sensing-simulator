@@ -1294,7 +1294,7 @@ class Scatter(SpecModel):
 
     def _table_problems(self) -> list[Problem]:
         """What a table layout does not use, and the names its ``choice`` column needs."""
-        unused = {
+        unused: dict[str, tuple[object, str]] = {
             "region": (self.region, "the table gives each copy's place"),
             "count": (self.count, "each row is one copy"),
             "density_per_ha": (self.density_per_ha, "each row is one copy"),
@@ -1304,9 +1304,9 @@ class Scatter(SpecModel):
                 None if self.scale == (1.0, 1.0) else self.scale,
                 "a copy from a table has the size of its choice; add a choice for another size",
             ),
+            "on": (self.on, "a table's copies stand where its rows say"),
+            "not_on": (self.not_on, "a table's copies stand where its rows say"),
         }
-        for name, layers in (("on", self.on), ("not_on", self.not_on)):
-            unused[name] = (layers, "a table's copies stand where its rows say")
         problems = [
             Problem(
                 (name,),

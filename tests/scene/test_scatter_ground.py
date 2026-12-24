@@ -97,9 +97,9 @@ def spec(document: dict[str, Any]) -> SceneSpec:
 
 def centres(document: dict[str, Any]) -> np.ndarray:
     expanded = expand_scatter(spec(document))
-    return np.array(
-        [o.transform.translation_m[:2] for o in expanded.objects.values()]
-    ).reshape(-1, 2)
+    return np.array([o.transform.translation_m[:2] for o in expanded.objects.values()]).reshape(
+        -1, 2
+    )
 
 
 def on_lawn_not_path(points: np.ndarray, radius: float, slack: float) -> np.ndarray:

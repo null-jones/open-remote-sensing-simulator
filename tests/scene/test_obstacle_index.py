@@ -8,7 +8,7 @@ import json
 import math
 import random
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -53,7 +53,7 @@ def solid(geometry: dict[str, Any], x: float, y: float, number: int, **place: An
 
 
 def random_scene(seed: int) -> SceneSpec:
-    r = random.Random(seed)
+    r = random.Random(seed)  # noqa: S311 - test layouts, not secrets
     off = r.choice([0.0, 0.0, 1e5, -3e4])
     side = r.choice([40.0, 100.0, 300.0])
 
@@ -165,7 +165,7 @@ PLACER = scatter._Placer
 
 
 class Counting(PLACER):
-    made: list["Counting"] = []
+    made: ClassVar[list["Counting"]] = []
 
     def __post_init__(self) -> None:
         PLACER.__post_init__(self)
@@ -284,7 +284,7 @@ def test_wp_2_11c_2_worst_cases_are_bounded(case: str, monkeypatch: pytest.Monke
 
 @pytest.mark.parametrize("seed", range(20))
 def test_wp_2_11c_2_the_index_gives_a_superset_in_order(seed: int) -> None:
-    r = random.Random(seed)
+    r = random.Random(seed)  # noqa: S311 - test layouts, not secrets
     spread = r.choice([10.0, 1e3, 1e6])
     boxes = [
         (r.uniform(-spread, spread), r.uniform(-spread, spread), 10 ** r.uniform(-3, 6))

@@ -149,8 +149,7 @@ def footprint_points(
     u, v = (a.ravel() for a in np.meshgrid(*across))
     if radius > 0.0:
         inside = (
-            np.hypot(np.maximum(np.abs(u) - half_x, 0), np.maximum(np.abs(v) - half_y, 0))
-            <= radius
+            np.hypot(np.maximum(np.abs(u) - half_x, 0), np.maximum(np.abs(v) - half_y, 0)) <= radius
         )
         around = math.ceil(2.0 * math.pi * radius / step) + 8
         turn = np.linspace(0.0, 2.0 * math.pi, around, endpoint=False)
@@ -209,9 +208,7 @@ def ground_rules(scene: SceneSpec) -> tuple[dict[str, GroundRule], list[Problem]
             assert isinstance(surface, LayeredMaterial)  # noqa: S101 - it has named layers
             layer = surface.layers[index]
             where = f"materials.{material}.layers.{index}"
-            faults = [
-                f"{where}.{field} must be {wanted}" for field, wanted in _soft(layer)
-            ] + [
+            faults = [f"{where}.{field} must be {wanted}" for field, wanted in _soft(layer)] + [
                 f"{where}.masks.{k}.{field} {why}"
                 for k, mask in enumerate(layer.masks)
                 for field, why in _mask_faults(mask, surface, scattered)

@@ -25,7 +25,9 @@ and not obstacles. They are found through :mod:`orss.scene.obstacle_index`.
 (:mod:`orss.scene.scatter_ground`): a copy stands only where its whole footprint is on allowed
 ground. With ``density_per_ha`` the places are drawn over the whole region and those off the
 allowed ground are dropped, so the density on that ground is the one asked for; with ``count``
-and in rows other places are tried instead. Mesh extents come from the files: pass ``mesh_bounds`` (see
+and in rows other places are tried instead.
+
+Mesh extents come from the files: pass ``mesh_bounds`` (see
 :func:`orss.services.specs.crosscheck.expand_scene`).
 
 Determinism: each entry draws from ``numpy.random.default_rng`` seeded with a
@@ -39,10 +41,11 @@ Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
 comparisons too).
 """
 
+import dataclasses
 import hashlib
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from orss.errors import SpecValidationError
@@ -391,7 +394,7 @@ class _Placer:
     obstacles: list[_Shape]
     checks: int = 0
     """Distance comparisons left to make, counted down from :data:`MAX_CHECKS`."""
-    index: ObstacleIndex = field(init=False)
+    index: ObstacleIndex = dataclasses.field(init=False)
 
     def __post_init__(self) -> None:
         boxes = [(o.x, o.y, _reach(o)) for o in self.obstacles]
@@ -881,9 +884,7 @@ def _place(
             copies = _rows(job, layout, row_places[name], placer, wanted or room + 1)
             if placer.checks <= 0 or len(copies) < (wanted or 1):
                 problems.append(
-                    _rows_full(
-                        name, len(copies), wanted, len(row_places[name]), placer, job.ground
-                    )
+                    _rows_full(name, len(copies), wanted, len(row_places[name]), placer, job.ground)
                 )
                 return {}, problems
             if len(copies) > room:
