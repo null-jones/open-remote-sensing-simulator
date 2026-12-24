@@ -89,7 +89,10 @@ In order of effect:
   5 cm of water at air mass 2.5 (T = 0.009) a 10 nm band is 6 % off (absolute 0.0006); at air
   mass 1 the same case is 1.1 % off.
 * Every training atmosphere uses **one water-vapour profile shape** (2 km scale height), scaled.
-  Accuracy for other shapes (dry layers, elevated moisture) is not measured.
+  The 12 training and 3 held-out atmospheres of the build are not the profiles a run uses; for
+  the accuracy with the AFGL shapes of a run see
+  [gas-absorption.md](gas-absorption.md). Other shapes (dry layers, elevated moisture) are not
+  measured.
 
 ## Range
 

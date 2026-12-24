@@ -1,6 +1,8 @@
 # Water: what it can do today
 
-A scene may hold one body of level water, pure or with sediment, algae, cyanobacteria and dissolved matter in it. This page says what that is and what it is not.
+**At the end:** you have a pool or a pond in a scene, and you know what the water cannot do yet.
+
+A scene may hold one body of level water, pure or with sediment, algae, cyanobacteria and dissolved matter in it.
 
 ```bash
 orss scene new pool --out pool.yaml
@@ -61,6 +63,9 @@ water:
 | `cyanobacteria_bloom` | fresh | 5 | | 100 | 1 | 0.38 | 4.0 |
 | `bog_lake` | fresh | 1 | 3 | | 8 | 1.4 | 3.7 |
 
+<details markdown="1">
+<summary>Where the presets come from, and all fields</summary>
+
 The amounts are chosen by ORSS as typical of such waters; no preset is one measured water. The
 Secchi depth and `Kd(490)` are for a sun 30° from the zenith. A Secchi depth over 50 m is only
 said to be over 50 m. `river_mouth` is yellow-brown. `green_lake` is on the clear side of measured
@@ -78,6 +83,8 @@ and its `Rrs` at 560 and 665 nm is near their 35th and 23rd percentile.
 | `dissolved_440_per_m` | 1/m | 0 to 100 | 20 |
 
 `water.salinity` is `fresh` (default) or `sea`. Everything is the same at every depth.
+
+</details>
 
 - **Minerals** brighten the water, above all in the red and near infrared, and colour it brown.
 - **Algae** absorb blue and red light, so the water turns green.
@@ -112,21 +119,36 @@ Dark strips beside the pool's edges and at steps in a picture are no fault: they
 shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
 without a wall.
 
+<details markdown="1">
+<summary>How far to trust the values</summary>
+
 ## How far to trust it
 
-The water is solved as level layers without end, so:
+What the whole simulator does not model is in [Can I trust the numbers?](../science/trust.md#what-is-not-modelled). For
+water: it is solved as level layers without end, so:
 
 - **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
-  deep, comes out 1 to 62 % too dark (1 % in pure water, 26 to 35 % in clear water 5 to 10 m
-  deep, 49 to 62 % in coastal water). Edges and depth steps are too sharp. This matters for
+  deep, comes out about 6 to 28 % too dark in the picture. In the light from the bottom alone,
+  which is what mapping a bottom uses, it is 1 to 62 %: least in pure water, most in coastal
+  water. Edges and depth steps are too sharp. This matters for
   mapping a patchy bottom at pixels of 1 to 5 m and for depth near a step; an even bottom is not
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
+- **The sky's reflection** can be well off the sky it mirrors in some colours. With a gas
+  table, which a run uses unless told otherwise, the error to 60° from straight up is about 2 to
+  10 % from 450 to 900 nm and 25 to 50 % from 1240 to 2200 nm, where the sky is faint (measured
+  with the sun 35° from straight up in clear air). Without a gas table it is within about 3 %
+  for a sun up to 65°, but it was 20 % at 450 nm with the sun at 70°.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
   none. In truth a narrow shadow dims turbid water less.
 
 [The physics notes](../science/physics/water.md) give the figures.
+
+</details>
+
+<details markdown="1">
+<summary>A pool has no walls yet</summary>
 
 ## A pool has no walls yet
 
@@ -136,6 +158,8 @@ as `depth × tan(refracted angle)` (0.33 m at 1 m deep seen 25 degrees from stra
 for deeper water and flatter views), which gets **no direct sunlight** unless the sun slants in
 under the edge from the water's side. It keeps the light of the sky, as open water. So the band
 is darker than the bottom beside it, and it is not what a wall would look like. Walls come later.
+
+</details>
 
 ## What is not there yet
 
@@ -152,11 +176,19 @@ Asked for, each of these is refused with "not there yet" and is never silently i
 - **Objects wholly under water** are refused: the renderer would not show them. `orss check`
   says so too (`under_water`). It judges by the object's footprint, and by the water's level.
 
+<details markdown="1">
+<summary>Where the optics come from</summary>
+
 The absorption from 700 nm and the refractive index of water are Segelstein's (1981), and the
 pigments are measured cultures (Clementson and Wojtasiewicz, 2019). A run says so, and what is
 illustrative, in its notes and its `ATTRIBUTION.md`. Beyond 900 nm water absorbs nearly
 everything: pigments are taken as 0 beyond 800 nm, and the laws of particles and dissolved matter
 are carried on.
+
+</details>
+
+<details markdown="1">
+<summary>How it compares with measured water</summary>
 
 ### How it compares with measured water
 
@@ -172,6 +204,8 @@ Neither row was used to set a value of the model. (A first version set the stren
 cyanobacteria's absorption with the first row in view; it was replaced by measured cultures,
 see the physics notes.)
 
+</details>
+
 ## In the Studio
 
 The 3D view draws the water at its level inside the outline, over its bottom, one colour per part
@@ -179,8 +213,25 @@ of the bottom: the colour of that bottom seen through that much water. It is wor
 water as a run, under an even sky seen from straight above (no sun, shadow or ripple): a colour to
 look at, not the simulation. Clicking it says how deep
 it is there. No walls are
-drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material; what is in the water is set in the scene document. In Look, the
+drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group (below). In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
+
+In **Set up**, the Water group starts with what is in the water:
+
+- **Seven squares**, one for each preset; hover for the name, or pick it from the list under them.
+  A click saves the preset in the scene document, drops what the last one had in it, and can be
+  undone. A square shows endlessly deep water of the kind from above, all seven brightened alike.
+- **Visibility** is the Secchi depth of the chosen water under the run's sun.
+- **Adjust** (the sliders button) opens sediment, algae, cyanobacteria and brown matter
+  (`minerals_mg_l`, `chlorophyll_mg_m3`, `cyanobacteria.chlorophyll_mg_m3`,
+  `dissolved_440_per_m`). A changed preset is called, for example, "Coastal, adjusted", and
+  **Set back** returns to the preset. A value outside the document's range is refused at its field.
+  Salinity, phycocyanin and the minerals' backscatter share are set in the document.
+
+Below are the depth of each part of the bottom and the bottom's material.
+
+<details markdown="1">
+<summary>The true values a run can write</summary>
 
 ## Truth
 
@@ -191,3 +242,7 @@ over its water. Under a slanted view
 they differ beside a step. Water pixels have the class `water` in `class_mask`; their height is
 the water's level and they have no `surface_reflectance`. `shadow_fraction` on water is the
 shadow on the **water's surface**, not on the bottom seen through it.
+
+</details>
+
+**Next:** [A real place from OpenStreetMap](osm.md)

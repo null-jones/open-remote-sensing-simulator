@@ -36,6 +36,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.atmosphere.model import AtmosphereTables
+from orss.atmosphere.sky import provenance_spec
 from orss.core import interpolate_array
 from orss.core.grid import SpectralGrid
 from orss.errors import (
@@ -165,7 +166,7 @@ def _provenance(
         backend_version=tables.backend_version,
         solar_label=tables.solar_label,
         solar_is_synthetic=tables.solar_is_synthetic,
-        sky=tuple((basis.name, basis.to_spec()) for basis in tables.sky_bases),
+        sky=tuple((basis.name, provenance_spec(basis)) for basis in tables.sky_bases),
         gas_absorption=gas,
         environment=environment,
         two_way_resolved=tables.two_way_resolved,

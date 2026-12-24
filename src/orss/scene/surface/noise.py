@@ -353,6 +353,29 @@ def _distribution_table(
     return float(grid[0]), float(grid[1] - grid[0]), levels
 
 
+def turned_points(
+    points_m: npt.ArrayLike,
+    direction_deg: float,
+    stretch: float,
+    offset_m: tuple[float, float] = (0.0, 0.0),
+) -> FloatArray:
+    """The positions at which noise is read so that its features are ``stretch`` times longer
+    along ``direction_deg`` (degrees from east) than across, moved by ``offset_m``.
+
+    ``p = R(-direction) (x - offset)`` with the first axis of ``p`` divided by ``stretch``.
+    """
+    points = as_points(points_m)
+    moved = points - np.asarray(offset_m, dtype=np.float64)
+    if direction_deg == 0.0 and stretch == 1.0:
+        return np.asarray(moved if any(offset_m) else points, dtype=np.float64)
+    turn = np.radians(direction_deg)
+    cos, sin = np.cos(turn), np.sin(turn)
+    out = np.empty_like(moved)
+    out[:, 0] = (moved[:, 0] * cos + moved[:, 1] * sin) / stretch
+    out[:, 1] = moved[:, 1] * cos - moved[:, 0] * sin
+    return out
+
+
 @dataclass(frozen=True)
 class Warp:
     """Domain warping: moves a query point by two noise fields.

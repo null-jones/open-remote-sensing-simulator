@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 392" width="480" height="392" role="img" font-family="'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>How small a patch of bottom can a level water column still get right?</title>
+<desc>The share of its contrast that a dark square patch in bright sand keeps, against the side of the patch in water depths, for three waters. In turbid coastal water 5 metres deep a patch half a depth wide keeps half of it and one of four depths nearly all. Clear water 10 metres deep takes a fifth from the smallest patch. Pure water takes almost nothing.</desc>
+<rect width="480" height="392" rx="8" fill="#f6f6f6"/>
+<text x="20" y="26" font-size="16" fill="#1a1a1a" font-weight="600">Contrast that is left of a dark patch</text>
+<text x="20" y="48" font-size="15" fill="#595959">Dark patch in bright sand, seen from above</text>
+<path d="M64 270L456 270" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="275" font-size="15" fill="#595959" text-anchor="end">40 %</text>
+<path d="M64 203.3L456 203.3" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="208.3" font-size="15" fill="#595959" text-anchor="end">60 %</text>
+<path d="M64 136.7L456 136.7" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="141.7" font-size="15" fill="#595959" text-anchor="end">80 %</text>
+<path d="M64 70L456 70" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="75" font-size="15" fill="#595959" text-anchor="end">100 %</text>
+<text x="64" y="290" font-size="15" fill="#595959" text-anchor="middle">0.5</text>
+<text x="194.7" y="290" font-size="15" fill="#595959" text-anchor="middle">1</text>
+<text x="325.3" y="290" font-size="15" fill="#595959" text-anchor="middle">2</text>
+<text x="456" y="290" font-size="15" fill="#595959" text-anchor="middle">4</text>
+<text x="256" y="310" font-size="15" fill="#595959" text-anchor="middle">side of the patch, in water depths</text>
+<path d="M64 238.3L194.7 146.8L325.3 91.9L456 73" fill="none" stroke="#9a6500" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="64" cy="238.3" r="4.5" fill="#9a6500" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="194.7" cy="146.8" r="4.5" fill="#9a6500" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="325.3" cy="91.9" r="4.5" fill="#9a6500" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="456" cy="73" r="4.5" fill="#9a6500" stroke="#f6f6f6" stroke-width="2"/>
+<path d="M56 335L82 335" fill="none" stroke="#9a6500" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="89" y="340" font-size="16" fill="#1a1a1a">turbid coastal water, 5 m</text>
+<path d="M64 136.3L194.7 96.4L325.3 77.8L456 71.7" fill="none" stroke="#0672b0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 5"/>
+<circle cx="64" cy="136.3" r="4.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="194.7" cy="96.4" r="4.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="325.3" cy="77.8" r="4.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="456" cy="71.7" r="4.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<path d="M56 357L82 357" fill="none" stroke="#0672b0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 5"/>
+<text x="89" y="362" font-size="16" fill="#1a1a1a">clear water, 10 m</text>
+<path d="M64 73.3L194.7 73L325.3 72.6L456 72" fill="none" stroke="#9c4478" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="1.5 5"/>
+<circle cx="64" cy="73.3" r="4.5" fill="#9c4478" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="194.7" cy="73" r="4.5" fill="#9c4478" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="325.3" cy="72.6" r="4.5" fill="#9c4478" stroke="#f6f6f6" stroke-width="2"/>
+<circle cx="456" cy="72" r="4.5" fill="#9c4478" stroke="#f6f6f6" stroke-width="2"/>
+<path d="M56 379L82 379" fill="none" stroke="#9c4478" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="1.5 5"/>
+<text x="89" y="384" font-size="16" fill="#1a1a1a">pure water, 5 m</text>
+</svg>

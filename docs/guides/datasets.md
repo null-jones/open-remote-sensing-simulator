@@ -21,7 +21,7 @@ or wrong field is refused with its path and what would be valid.
 | Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1 |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
 | Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
-| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 4 cm or 0.4 to 1.4 cm; continental, urban, maritime |
+| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 3.8 cm or 0.4 to 1.1 cm; continental, urban, maritime |
 | View | ground pixel 0.10 to 0.15 m, up to 20° off nadir from any azimuth, any image heading, centre moved by up to a quarter of the paved area |
 | Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2 |
 
@@ -119,7 +119,7 @@ old and new car parks together without renaming. The same sets have eight surfac
 was among `other`, and containers' paint among `other` too).
 
 **Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
-`category_id` 1, the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
+`category_id` (1 vehicle, 2 container, 3 ship, 4 crane, 5 truck), the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
 RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
 amodal boxes). `visible_fraction` is the visible pixels over the vehicle's whole silhouette as
@@ -170,8 +170,7 @@ they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share
 ## Building a dataset
 
 ```sh
-export ORSS_ASSET_LIBRARY=...   ORSS_OPENSPECLIB_DIR=...
-export ORSS_SOLAR_SPECTRUM=...  ORSS_GAS_TABLE=...
+orss data get                              # once: spectra, sun and gas table; then found by themselves
 orss dataset plan  dataset.yaml                 # chips by split and recipe, disk
 orss dataset build dataset.yaml --out mini      # one chip at a time
 orss dataset check mini                         # again, later
@@ -186,9 +185,9 @@ that are not on this computer, with their size and the command that fetches them
 The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
 fails a check, 130 or 143 when stopped.
 
-**Sun and gas.** Without `ORSS_SOLAR_SPECTRUM` the sun is a synthetic black body (unless the
-measured spectrum lies under the working directory's `data/solar/`), and without
-`ORSS_GAS_TABLE` there is no gas absorption: no water vapour or oxygen bands. The build still
+**Sun and gas.** `orss data get` fetches the measured sun and the gas table, and they are then
+found by themselves ([data](data.md)). Without the sun a run uses a synthetic black body, and
+without the gas table there is no gas absorption: no water vapour or oxygen bands. The build still
 runs, and says so in its first lines and at the head of the card; such a set is not for release.
 
 **Resume.** Each finished chip stays in a cache (`--cache`, `$ORSS_DATASET_CACHE`, or the user's

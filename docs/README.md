@@ -13,10 +13,19 @@ New here? [Install ORSS](guides/install.md), then make [your first image](guides
 
 - [Overview](guides/README.md): the page for your task
 - [Use the Studio](guides/studio.md): work in the browser
+- [Make a scene](guides/make-a-scene.md): a car park, lawn, pool or terminal
+- [Your own 3D model](guides/own-model.md)
 - [Water](guides/water.md): a pool or a pond
 - [OpenStreetMap](guides/osm.md): a real place
 - [Terrain](guides/terrain.md): a scene on an elevation file
+- [Your own sensor](guides/own-sensor.md)
+- [Command line](guides/command-line.md)
+- [Very large images](guides/large-images.md)
+- [Read the results](guides/read-results.md): Python, GeoTIFF and ENVI
+- [Training images](guides/training-images.md): labelled chips
+- [Language models](guides/language-model.md)
 - [Data](guides/data.md): spectra, sunlight, air and models
+- [Fix a problem](guides/troubleshooting.md): messages and the way out
 
 ## Reference
 
@@ -44,6 +53,7 @@ New here? [Install ORSS](guides/install.md), then make [your first image](guides
 - [Water](science/physics/water.md)
 - [Spectral core](science/physics/spectral.md), [materials](science/physics/materials.md), [gap filling](science/physics/gap-filling.md)
 - [Geodesy](science/physics/geodesy.md): places and elevation
+- [Can I trust the numbers?](science/trust.md): what was compared with what
 - [Validation report](science/validation/l1-report.md): tests with known answers
 - Research notes: [gas and sun](science/research/gas-absorption-and-solar.md), [surface variation](science/research/surface-variation.md)
 

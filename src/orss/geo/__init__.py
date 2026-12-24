@@ -17,6 +17,7 @@ from orss.geo.elevation import (
     GeographicBox,
     GridCrs,
     read_elevation,
+    vertical_of,
 )
 from orss.geo.frames import (
     LOCAL_FRAME_MAX_LATITUDE_DEG,
@@ -73,4 +74,5 @@ __all__ = [
     "to_utm",
     "utm_projection",
     "utm_zone",
+    "vertical_of",
 ]

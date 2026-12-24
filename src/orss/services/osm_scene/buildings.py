@@ -149,6 +149,8 @@ class Solid:
     gable: gables.Gable | None = None
     flat_top_m: float = 0.0
     """``top_m`` of the same building without its gable."""
+    stands_with: "Solid | None" = None
+    """The solid of the same building whose level, on terrain, this one shares."""
 
     @property
     def key(self) -> ElementKey:
@@ -428,11 +430,33 @@ def prepare_buildings(
             if not _punch(solid, own):
                 report.group("outlines overlapping parts that reach beyond them", _name(source))
         kept.append(solid)
+    _share_levels(outlines, kept, within)
     built = [*kept, *parts]
     _mark_commercial(features, built)
     if options.pitched_roofs:
         _set_gables(built, seed, rows or {}, report)
     return built
+
+
+def _share_levels(
+    outlines: Sequence[Solid], kept: Sequence[Solid], within: Mapping[int, list[Solid]]
+) -> None:
+    """One building, one level: its parts, and what is built of its outline, stand with the
+    first of them that reaches the ground and has walls."""
+    built = {id(s) for s in kept}
+    for number, own in within.items():
+        outline = outlines[number]
+        members = [*([outline] if id(outline) in built else []), *own]
+        base = next(
+            (s for s in members if not s.base_m and not _open_sided(s.building)), members[0]
+        )
+        for solid in members:
+            if solid is not base:
+                solid.stands_with = base
+
+
+def _open_sided(building: Building) -> bool:
+    return building.value in _OPEN and not building.part
 
 
 def rows_of(extract: OsmExtract) -> dict[ElementKey, ElementKey]:
@@ -658,6 +682,7 @@ def build_objects(
     objects: dict[str, Any] = {}
     sources: dict[str, Source] = {}
     shaped, gabled = 0, 0
+    names: dict[int, str] = {}
     for instance, solid in enumerate(solids, start=1):
         building, source = solid.building, solid.building.source
         element = (source.kind, source.id)
@@ -702,7 +727,7 @@ def build_objects(
                 role = str(element_rng(seed, source, "roof").choice(roles, p=shares))
                 if stock == "plain_flat" and large:
                     role = "gravel"
-        open_sided = building.value in _OPEN and not building.part
+        open_sided = _open_sided(building)
         if open_sided:
             report.group("carports and open roofs built as slabs", _name(source))
             wall_material = use(role)
@@ -726,8 +751,13 @@ def build_objects(
             "semantic_class": "building",
             "instance_id": instance,
         }
+        if not open_sided and not solid.base_m:
+            # on terrain a building stands level, on a plinth down to the lowest ground;
+            # flat ground ignores it
+            entry["seat"] = "plinth"
         if tone:
             entry["dirt"] = {"material": use("grime"), "amount": tone}
+        names[id(solid)] = name
         roofs.setdefault(role, []).append((outline[: MAX_LINE_POINTS - 1], holes))
         objects[name] = entry
         sources[name] = source
@@ -742,6 +772,11 @@ def build_objects(
                     **part, "semantic_class": "building", "instance_id": instance, "group": name
                 }  # fmt: skip
                 sources[label] = source
+    for solid in solids:
+        if solid.stands_with is not None and id(solid.stands_with) in names:
+            entry = objects[names[id(solid)]]
+            entry.pop("seat", None)  # it takes the level, and the plinth, of the one named
+            entry["level_with"] = names[id(solid.stands_with)]
     if shaped:
         report.note(f"{shaped} mapped roof shape(s) built flat")
     if gabled:

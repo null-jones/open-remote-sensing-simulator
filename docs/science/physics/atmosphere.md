@@ -746,6 +746,22 @@ taken from the site upwards: `h0` with `p(h0)` equal to the surface pressure (0 
 about 3 km with `aod_550nm` above 0.3 the scale height can change at-sensor radiance by up to
 14 % (a run is warned).
 
+**Measured aerosol.** A document may give the optical depth at several wavelengths
+(`aod_measured`) with a single-scattering albedo and an asymmetry parameter. Between
+measurements `l_i <= lambda <= l_(i+1)`, `ln tau` is linear in `ln lambda`. Outside them
+`tau = tau_end (lambda / l_end)^-alpha`, with `alpha` the least-squares slope of `-ln tau`
+against `ln lambda` over all the measurements (not of the last pair, which a small error moves
+a great deal). With one measurement the document's Ångström exponent gives the whole law. The
+albedo and `g` are each one number, or values at several wavelengths, linear in wavelength
+between them and held at the nearest outside (`spectral_value`); each solve takes the value at
+its own wavelength. Without a gas table the solves are at 32 nodes and interpolated, which across
+a kink at a listed wavelength is off by up to 0.3 % (dust example of the specs guide). The
+single-scattering preview takes one number only.
+The phase function is Henyey-Greenstein, without the coarse particles' backscatter peak. Past
+the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation. At 1610 and
+2200 nm it can be 30 to 50 % too low with coarse particles and too high with purely fine ones;
+over dark ground that makes the result 6 to 9 % too dark at reflectance 0.02, below 2 % at 0.1.
+
 **Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:
 
 1. The sun on a black surface gives `L_path` (upward radiance at the sensor's height), the
@@ -777,7 +793,8 @@ wavelengths chosen for the case.
   `radiance[i][k] == radiance[i][36 − k]`.
 * Each shape is scaled to `horizontal_irradiance_factor = pi`, the sum of
   `radiance * sky_bin_irradiance_factors()`.
-* Serialised as `{solar_azimuth_deg, zenith_edges_deg, radiance}` under `"tabulated-sky"`.
+* Serialised as `{solar_azimuth_deg, zenith_edges_deg, radiance}` under `"tabulated-sky"`,
+  with `mirror_samples` (base64 of little-endian `float32`) where the shape has them.
 * A renderer that bins, per pixel, the response `H[i][k]` to unit radiance from each bin
   (cosine and visibility included) has `sum_ik radiance[i][k] H[i][k]` for any shape.
 
@@ -801,6 +818,62 @@ facing away from and across the sun, roofs tilted 20 and 45 degrees away, street
 In haze from 600 to 700 nm the error of a shaded surface moves by less than 1 % (second
 difference at 5 nm below 0.25 %), so no false spectral features appear. Radiance in a single
 direction is only as good as a 10 degree bin average: the solar aureole is flattened within it.
+
+**Mirror lookups** (WP-8.2b). A mirror shows the radiance of one direction, so it showed the
+edges of the bins: steps of 1 to 22 % across flat water, and a nadir value that moved with the
+sun's azimuth. Each shape therefore also carries the sky at the points the solver was asked at
+anyway, 39 zenith angles by 57 azimuths from the sun (0 to 180 degrees; the other half mirrors
+it), and one more row, the sky straight up, which the solver gives once. They are scaled by the
+same factor as the shape, so the same fitted coefficients serve them, and
+`TabulatedSky.evaluate_mirror` interpolates them linearly in zenith angle and azimuth. Below the
+lowest row (zenith 89.77 degrees) and within 0.6 degrees of the sun's plane the value is held.
+
+*Which lookups use them.* The sky seen in a level water surface, and every ray that leaves a
+narrow lobe or a mirror: glass, bare metal and gloss of roughness below 0.1
+(`specular.CAUSTIC_ALPHA`), and water's mirrored paths. Where next-event estimation of the sky
+meets such a surface, its lobe uses the samples too, so that both estimators of the multiple
+importance sampling integrate the same function; the energy lobe, a pane's interior and a
+paint's substrate keep the bins, as do rougher surfaces, matt surfaces, leaves, the light that
+enters water and the sampling density of the sky. So matt scenes are unchanged, and the bins
+still hold each bin's irradiance exactly (interpolated samples do not: a surface that collects
+light from the whole sky must not use them). The Rust loop has none of these surfaces and leaves
+such scenes to Python. A sky without samples (built by hand, or by the analytic backend, which
+is uniform) is looked up as before.
+
+*Error of the mirrored radiance*, against the solver's own sky at random directions, **for
+tables solved without a gas table**, asymmetry 0.70 (AOD 0.1 and 0.5, sun 20, 35 and 65 degrees
+from the zenith, 450 to 2200 nm; in brackets the bins):
+
+| zenith of the direction | largest error |
+|---|---|
+| to 60 degrees | 3.2 % (33 to 64 %) |
+| 60 to 90 degrees | 5.6 % (7 to 73 %) |
+| straight up | 1.1 % (7 to 44 %) |
+
+*Where it does not hold.* These are the known exceptions, all to 60 degrees from the zenith:
+
+| case | largest error | cause |
+|---|---|---|
+| with a gas table (**the default of a run**), sun 35 degrees, AOD 0.1, against 32 streams: 450 / 560 / 670 / 865 nm | 10 / 2.7 / 5.7 / 1.9 % | the shapes are taken from solves at 518 and 896 nm only, so a sky far from those in the ratio of molecular to aerosol scattering is not among their combinations |
+| the same at 1240 / 1640 / 2200 nm | 27 / 42 / 48 % | the same; the sky is faint there and mostly aerosol |
+| without a gas table, sun at 70 degrees, 450 nm | 19.5 % | the eight shapes are chosen greedily by the worst misfit, and a wavelength whose misfit is just below the worst can be passed over |
+| asymmetry 0.85 (sun 35 degrees, AOD 0.3) | 6.2 % | the aerosol's forward peak is narrower than the spacing of the samples (interpolation alone gives 6 %) |
+
+The first three are errors of the shapes, not of the lookup; more shapes at more wavelengths
+are work package WP-1.4o.
+
+*The step at roughness 0.1.* A lobe below 0.1 looks up the samples and one from 0.1 up the
+bins, so the sky that a surface reflects jumps between roughness 0.0999 and 0.1: by -3.4 to
++1.9 % for bare metal and gloss and -2.4 to +0.2 % for a glass pane (sun 35 degrees, AOD 0.1,
+450 to 1640 nm, views to 65 degrees).
+
+What is left is the fit of eight shapes (at 1240 nm, where the error is largest, the fit alone is
+2.8 % off on the bins) and the interpolation (1.4 %). The sun's disc is not in the sky; the glow
+around it is, sampled every 3 degrees.
+
+Each shape's samples are 9 kB; a table with eight shapes keeps about 100 kB of them (in
+base64), in memory, in the cache and in its content hash. A run's record holds their SHA-256
+instead.
 
 **Evidence** (tests in `tests/atmosphere/test_discrete_ordinates.py`).
 
@@ -921,7 +994,7 @@ smooth in wavelength).
 
 Ozone enters only through the gas table: the Rayleigh depth is molecular scattering and the
 aerosol depth is the document's particle depth, so neither holds it. With no `ozone_du` the
-profile's column is used (344 DU for US Standard) (300 DU gives an optical depth of 0.0415 at 603 nm with
+profile's column is used (344 DU for US Standard at sea level; 300 DU gives an optical depth of 0.0415 at 603 nm with
 the HITRAN-based table). What the table says it does not hold (`absent`) is in the run's
 warnings, key notes and provenance.
 

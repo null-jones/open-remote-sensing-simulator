@@ -139,8 +139,10 @@ def seen_by_camera(windows: list[Array], level: float, nir_level: float) -> tupl
 
 def recipe_windows(condition: float, seed: int) -> list[Array]:
     """The ground of a lawn without trees as linear (R, G, B, NIR) reflectance, and without the
-    worn lines people walk, which the photographed lawns do not have."""
+    worn lines people walk and the broad worn area, which the photographed windows do not have."""
     document = lawn(condition=condition, seed=seed, trees=0, desire_cover=0.0, spectra=SPECTRA)
+    ground = document["materials"]["lawn"]
+    ground["layers"] = [x for x in ground["layers"] if not x["name"].startswith("wear")]
     return _windows(document, CENTRES_M, seed)
 
 

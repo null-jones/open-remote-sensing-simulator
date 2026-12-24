@@ -1,6 +1,6 @@
 """Request bodies, and the few responses that are the adapter's own."""
 
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import (
     BaseModel,
@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from orss.scene.spec.water import WaterPreset
 from orss.services.data import DataFile
 from orss.services.jobs import JobInput, JobStatus
 from orss.services.model_jobs import ModelId
@@ -31,6 +32,7 @@ __all__ = [
     "JobSubmit",
     "ProjectCreate",
     "SchemaList",
+    "WaterChoice",
 ]
 
 
@@ -152,6 +154,20 @@ class Info(BaseModel):
     renderer: RendererInfo
     can_quit: bool = Field(
         default=False, description="Started by `orss studio`: the Studio offers to quit."
+    )
+
+
+class WaterChoice(_Body):
+    """Part of a scene document's ``water``, as it is written there."""
+
+    preset: WaterPreset = "pure_water"
+    salinity: str | None = None
+    content: dict[str, Any] | None = None
+    sun_zenith_deg: float | None = Field(
+        default=None,
+        ge=0,
+        le=180,
+        description="The run's sun, degrees from the zenith, for the Secchi depth; default 30.",
     )
 
 

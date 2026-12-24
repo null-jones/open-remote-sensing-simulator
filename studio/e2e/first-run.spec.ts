@@ -74,14 +74,15 @@ async function asBrightAsSimulated(page: Page, server: Server, run: string, with
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate' });
 const notice = (page: Page) => page.getByRole('note', { name: 'Material spectra' });
 
-base('without material spectra the flat site comes first', async ({ page }) => {
+base('wp217f: without material spectra the car park still comes first', async ({ page }) => {
   const server = await served(NO_PACK);
   try {
     await page.goto(server.url);
     await expect(page.getByRole('heading', { name: 'No projects yet' })).toBeVisible();
-    const flat = page.getByRole('button', { name: 'Flat site example' });
-    await expect(flat).toHaveAttribute('data-kind', 'main');
-    await expect(page.getByRole('button', { name: 'Car park example' })).toHaveAttribute(
+    const examples = page.locator('.start-actions button');
+    await expect(examples.first()).toHaveText('Car park example');
+    await expect(examples.first()).toHaveAttribute('data-kind', 'main');
+    await expect(page.getByRole('button', { name: 'Flat site example' })).toHaveAttribute(
       'data-kind',
       'plain',
     );
@@ -94,7 +95,7 @@ base('without material spectra the flat site comes first', async ({ page }) => {
     await expect(models).toHaveText('Cars here are simple shapes.');
     await expect(simulate(page)).toBeDisabled();
     // The button gets them (data.spec.ts); no command and no variable is named.
-    await expect(notice(page).getByRole('button', { name: /^Get data · / })).toBeVisible();
+    await expect(notice(page).getByRole('button', { name: /^Get spectra · / })).toBeVisible();
     await notice(page).getByRole('button', { name: 'About Data' }).click();
     await expect(notice(page)).not.toContainText(/orss |ORSS_/);
     await shot(page, '30-no-material-spectra');
@@ -164,7 +165,7 @@ base('a release folder without its files stops the run', async ({ page }) => {
     await expect(notice(page)).toContainText('lacks ');
     await expect(notice(page)).toContainText('.parquet');
     await expect(notice(page)).not.toContainText(/ORSS_|orss /);
-    await expect(notice(page).getByRole('button', { name: /^Get data/ })).toHaveCount(0);
+    await expect(notice(page).getByRole('button', { name: /^Get / })).toHaveCount(0);
     await expect(simulate(page)).toBeDisabled();
   } finally {
     await server.stop();

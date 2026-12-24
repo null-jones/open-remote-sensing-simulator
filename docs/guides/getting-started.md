@@ -6,17 +6,17 @@ ORSS must be open in your browser ([Install ORSS](install.md)). You need no othe
 
 ## 1. Make the example
 
-Press **Car park example**. The larger button beside it, **Flat site example**, is a different and simpler scene.
+Press **Car park example**, the green button. **Flat site example**, beside it, is a different and simpler scene.
 
 The page changes to **Set up**. After a short wait you see the car park in 3D. This is a quick drawing, not yet the simulation. On the right are the sun (**Light**), the **Air** and the sensor's **Bands**. A *sensor* is the camera. Here it is a drone camera.
 
 ## 2. Get the data
 
-Above the **Simulate** button it says **This scene needs data.** Press **Get data**. The button also shows the size, about 143 MB. You need this once. The data are the measured colours of the materials, the sunlight, the air and the 3D models of the cars and trees.
+Above the **Simulate** button it says **This scene needs data.** Press **Get data and models**. The button also shows the size, about 143 MB. You need this once. The data are the measured colours of the materials, the sunlight, the air and the 3D models of the cars and trees.
 
 Wait until the note has gone and **Simulate** turns green.
 
-<details>
+<details markdown="1">
 <summary>The note says something else</summary>
 
 If you pressed **Get data** on the first page, the note says **Some 3D models are not here** and the button says **Get models**. Press that.
@@ -55,7 +55,7 @@ On the right, press the number beside **Caveats**. It lists what to keep in mind
 
 To stop, press the ⓘ button at the top right, then **Quit ORSS**.
 
-<details>
+<details markdown="1">
 <summary>The same from the command line, or with another sensor</summary>
 
 The Studio's project is ordinary files. [Running a simulation](running.md) has the commands, [Spec documents](specs.md) the fields of a sensor and a scene.

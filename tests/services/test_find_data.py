@@ -284,6 +284,8 @@ def test_serve_looks_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     looked: list[bool] = []
     monkeypatch.setattr(cli, "use_found_data", lambda say: looked.append(True))
     monkeypatch.setattr(api_server, "serve", lambda *a, **k: None)
+    # no server is started, so another program's hold on the default port is nothing to this test
+    monkeypatch.setattr("orss.services.studio.port_in_use", lambda host, port: False)
     result = CliRunner().invoke(cli.app, ["serve", "--workspace", str(tmp_path / "w")])
     assert result.exit_code == 0, result.output
     assert looked == [True]

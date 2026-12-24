@@ -9,8 +9,9 @@ No version has been released yet. This is what ORSS does so far.
 - Simulates spectral images, 400 to 2500 nm, of a 3D scene as a camera would record it: radiance, digital numbers and reflectance, with labels for class, instance, material abundance, shadow and height.
 - A scattering atmosphere with gas absorption and measured sunlight. Sensors with their own bands, optical blur and noise, with presets such as Sentinel-2, Landsat 8, Dragonette, WorldView Legion and SEEING.
 - Scenes of shapes and models with worn and patched surfaces, glass and metal, on flat ground or real terrain; car park and lawn recipes; scenes from OpenStreetMap extracts.
+- Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
-- Datasets of labelled image chips from one command.
+- Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 
 Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
@@ -19,11 +20,45 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
+- An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere, and, where the document gave no column, 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change.
+- The surface pressure follows the atmosphere's `profile` where the document gives no `surface_pressure_hpa`: the sea-level pressure of its AFGL table, or its pressure at the ground's height (before: always US Standard 1976). It applies with and without a gas table, and the input hash of every run with another profile than `us_standard_1976` and no stated pressure changes. At sea level the change against the previous version is small: on Sentinel-2A over a plate of reflectance 0.3 at most about 0.2 % (B09, 0.028102 to 0.028150); over high ground it is larger.
+- `us_standard_1976` takes the height distribution of water vapour and ozone of AFGL table 1f in place of ORSS's own shapes (which put the water too low: half the column below about 1170 m, not 1560 m), and loses column over high ground like the other profiles where the document gives none (before: 1.42 cm and 344 DU at any height). Every `us_standard_1976` run with a gas table has a new input hash. On Sentinel-2A over a plate of reflectance 0.3, against the version before: at sea level B09 +2.1 %, other bands within 0.1 %; at 1000 m B05 +1.6 %, B09 +28 %, B03 (ozone) +0.2 %; at 2000 m B05 +2.7 %, B09 +52 %, B03 +0.3 %. The column at 1000 m is now 0.92 cm, at 2000 m 0.57 cm.
+- Two temperatures of the AFGL tables are corrected: subarctic winter at 8 km 220.6 K (was 220.9), subarctic summer at 27.5 km 231.0 K (was 231.1).
+- A water vapour column above what the profile's air can hold (relative humidity over 100 %) is used as before and now warned about, with the largest column below saturation.
+- Datasets made by `orss.factory` draw less water vapour: at most 3.8 cm from April (was 4.0) and 1.1 cm from October (was 1.4), inside saturation.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere with 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change. `us_standard_1976`, runs without a gas table and the surface pressure are unchanged.
+- Mirrors see a smooth sky (water, and glass or metal with a `roughness` below 0.1; a glass pane is 0.01 unless said otherwise, a metal 0.2). The reflected sky used to be constant within 10 degree rings and azimuth sectors, which showed as arcs and wedges in pictures of calm water. Old values against new, pure water 3 m deep over a dark bed, sun 35 degrees from overhead, aerosol optical depth 0.1, views to 60 degrees:
+
+  | Old, minus new (%) | 450 nm | 560 | 670 | 865 | 1640 | 2200 |
+  |---|---|---|---|---|---|---|
+  | Water | −7 to +9 | −8 to +10 | −18 to +29 | −27 to +49 | −30 to +55 | −31 to +56 |
+  | Water, straight down | −2 to +3 | −2 to +4 | −11 to +19 | −27 to +49 | −30 to +55 | −31 to +56 |
+  | Aluminium, roughness 0.01 | −5 to +11 | −6 to +15 | −7 to +17 | −8 to +18 | −8 to +17 | −8 to +16 |
+  | Glass pane, roughness 0.01 | −1.3 to +3.7 | −1.1 to +3.3 | −0.9 to +3.0 | −0.7 to +2.5 | −0.3 to +1.0 | −0.2 to +0.7 |
+
+  Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
+
+  How near the reflected sky now is to the solved sky, to 60 degrees from the zenith: within 3.2 % for tables without a gas table, asymmetry 0.70 and a sun up to 65 degrees. With a gas table (the default) it is not: with the sun at 35 degrees and clear air, 10 % at 450 nm, 2.7 % at 560, 5.7 % at 670, 1.9 % at 865, 27 % at 1240, 42 % at 1640 and 48 % at 2200 nm, because the sky's shapes are taken at 518 and 896 nm only. Without a gas table and the sun at 70 degrees, 19.5 % at 450 nm (a shape is passed over), and with asymmetry 0.85, 6.2 %. At roughness 0.1, where glass and metal change from one lookup to the other, the reflected sky steps by -3.4 to +1.9 %.
+
+### Small things that stopped a new user
+
+- A scene whose 3D models are fetched but not copied beside it is said to be that (it was "0.0 MB to download"), with the command that copies them. Only scenes a recipe or `scene new osm` wrote are told to be written again without a network.
+- In the Studio a button that fetches is named for what it fetches: **Get data**, **Get data and models**, **Get spectra**. **Car park example** is first.
+- `orss studio` says at most one line about data at start; `orss data list` and `orss doctor` have the details.
+- `car_park_demo` (cars as boxes, for the release smoke test) is no longer listed as an example.
+- With a material pack to hand, saving a run on a server and `orss check` no longer say that a scene's spectrum ids "cannot be checked without" one.
+- Roofs that a recipe laid on building models no longer warn that they streak on steep faces.
+- `orss serve` on a taken port says so and names `--port`.
+- The `air:` line of `orss check` is short; `--verbose` adds what the profile does.
+- `orss check` refuses a run whose scene names models that are not there, as `orss run` does.
 
 ### Added
 
+- Terrain from an elevation file you have: `orss scene new terrain` (also `import_terrain` over MCP and `POST /api/v1/projects/{slug}/terrain`) cuts the area out and writes a scene on it, or adds it to one. A check and a run say which elevation was used and its resolution against the pixel, and warn of objects that float over or sink into a slope. New OpenStreetMap imports give buildings `seat: plinth`, and the parts of one building one level, so they stand level on a slope; scenes on flat ground look as before. The plan view shades the relief and draws contour lines. An object with `level_with` may now be in a `group`.
+- A reference tracer of flat water (`validation/reference_water.py`), an independent Monte Carlo that checks the water column, and a stored table of how far light spreads sideways over a patchy bottom ([note](docs/science/physics/water-reference.md)). For developers; runs do not use it.
 - A run of a scene with an `origin` knows where it is on the map: the product and `summary.json` hold the coordinate system and pixel transform, `quicklook.tif` is a GeoTIFF of the picture, `orss geotiff OUTPUT LAYER` writes any layer as one, ENVI bundles carry `map info`, and the summary prints the place. A tilted view or strong terrain gives corners and the reason instead ([open it in QGIS](docs/guides/products.md#open-the-image-in-qgis)).
 - `acquisition.map_grid` in a run puts the image exactly on a UTM grid, so its pixels coincide with an existing raster's.
 - What is in the water: `water.content` (suspended minerals, algae, cyanobacteria with their phycocyanin, dissolved matter), `water.salinity` and six presets beside `pure_water` (`clear_sea`, `coastal`, `river_mouth`, `green_lake`, `cyanobacteria_bloom`, `bog_lake`). The pool recipe takes `water`. A run, `orss check` and the 3D view say the Secchi depth and `Kd(490)`. Parts of the optics are illustrative, and the run says which. The cyanobacteria are a bright surface bloom of vacuolate ones, with the absorption of a species without vacuoles standing in.
+- An atmosphere document may give measured aerosol optics, as a sun photometer reports them: `aod_measured` at one or several wavelengths, `angstrom_exponent`, `single_scattering_albedo` and `asymmetry_parameter` (`examples/atmospheres/measured_aerosol.yaml`, with invented numbers). The albedo and the asymmetry may each be one number or a list of values per wavelength.
+- In the Studio, Set up chooses what is in the water: the seven kinds with a colour each, the Secchi depth of the choice, and sediment, algae, cyanobacteria and brown matter to adjust ([in the Studio](docs/guides/water.md#in-the-studio)).
 - `detector.pattern_seed` in a sensor document: which specimen of the sensor, so which fixed pattern.
