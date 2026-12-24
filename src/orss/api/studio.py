@@ -138,7 +138,7 @@ def _serve(
     session = StudioSession(record)
     session.on_redeemed = lambda nonce: instance.sweep(used=nonce)
     register_user_operations()
-    use_found_data(say)
+    use_found_data(say, brief=True)
     application = create_app(
         ServerSettings(
             workspace=workspace,
