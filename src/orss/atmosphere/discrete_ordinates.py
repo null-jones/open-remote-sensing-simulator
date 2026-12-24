@@ -106,9 +106,8 @@ _LEVEL_MERGE_M = 1.0
 _SKY_ERROR_TEXT = (
     "sky radiance from fixed skies of the solver's own (to 60 degrees from the zenith within "
     "about 6 percent outside the deep water vapour bands, 33 percent near 1130 nm with a low "
-    "sun, moderately peaked aerosols; irradiance on shaded surfaces within about 2 percent of the light they "
-    "receive); "
-    "light thrown back by the ground is added as a level sky"
+    "sun, moderately peaked aerosols; irradiance on shaded surfaces within about 2 percent of "
+    "the light they receive); light thrown back by the ground is added as a level sky"
 )
 
 # US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.
