@@ -117,13 +117,13 @@ project has its first picture; after that the last choice stays.
 
 The car park takes spectra from a material pack: an OpenSpecLib release in
 `data/openspeclib/` (see above), or what `ORSS_MATERIAL_PACK` (a saved pack) or
-`ORSS_OPENSPECLIB_DIR` (a release folder) names. Without a usable one the flat
-site comes first, and a run that needs spectra cannot be started and offers the flat site.
+`ORSS_OPENSPECLIB_DIR` (a release folder) names. Without a usable one a
+run that needs spectra cannot be started; it offers **Get data** and the flat site.
 
 The car park is written by the [car park recipe](recipes.md) as the example is made. Its
 cars, plants and building are [published 3D models](recipes.md#published-models), and until they
 are on this computer the Studio says **Some 3D models are not here** and offers **Get models**
-with the size (with the data, **Get data**, if that is missing too). If the site cannot be reached,
+with the size (**Get data and models** where data is missing too). If the site cannot be reached,
 **Use simple shapes** beside **Try again** writes the scene again with box cars and no trees, and
 **Undo** brings the other back. With `ORSS_PUBLISHED_MODELS=off` where the server runs, and no
 library of your own with vehicles, there are fewer, simple box cars and no trees, and Set up, the
