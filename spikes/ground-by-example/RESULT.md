@@ -18,28 +18,28 @@ Photographs: 8 cm, Nieuwegein, De Bilt, Stichtse Vecht; fitted and judged on dis
 
 ## The six points
 
-1. **Looks.** I sorted the 24-patch sheet 24 of 24, twice, knowing the generator and with an earlier version of the sheet seen; colour helped more than texture. An outside sort is still open. A ridge classifier on patch statistics separates every candidate from the photographs (accuracy 1.00), but also two photographed regions from each other on lawn and meadow (.99 to 1.00), so it is saturated. A graded distance says more (8 cm; photograph against photograph in brackets):
+1. **Looks.** I sorted two versions of the 24-patch sheet without error, though I know the generator and had seen a version between them. An outside sort is still open. A ridge classifier on patch statistics separates every candidate from the photographs (accuracy 1.00), but also two photographed regions from each other on lawn and meadow (.99 to 1.00), so it is saturated. A graded distance says more (8 cm; photograph against photograph in brackets):
 
    | | today | p6 | A | C | D |
    |---|---|---|---|---|---|
-   | lawn (0.70) | 3.20 | 3.50 | 1.97 | 1.82 | 1.95 |
+   | lawn (0.70) | 3.20 | 3.50 | 1.78 | 1.65 | 1.75 (unlit 1.74) |
    | meadow (1.32) | 2.31 | 2.01 | 2.38 | 2.04 | 2.27 |
    | verge (0.19, both halves from one region) | 3.93 | 4.00 | 3.84 | 3.64 | 3.96 |
 
    **A clear gain on the lawn only.** On meadow and verge the case for C and D rests on the eye.
 2. **Repetition and seams** (200 m at 0.25 m): none seen. Largest autocorrelation beyond 6 m: C .025 to .038, D .024 to .027, shuffled noise .017 to .018. The gradient where three hexagons meet is 0 to 13 % above mid-hexagon.
 3. **Averages.** Mean shares miss the request by at most .004 (C) and .001 (D) at condition 0.1, 0.5 and 1. Prefiltering: a pyramid of the exemplar and tabulated fade factors of the broad terms give the mean μ and lost variance σ² of z; one table (161 μ × 25 σ) holds E[w]. Rms error of a share against 32 × 32 samples: at 1 m .005 lawn, .012 meadow and verge; at 3 and 10 m .008 to .011 lawn, .020 to .024 the others. One plain sample: .021 to .060. Bias at most .007, but .019 for C's verge at 10 m.
-4. **Cost.** Per lookup, lawn / meadow / verge: today 0.56 / 2.52 / 1.98 µs, p6 0.94 / 3.11 / 2.91, D in plain NumPy 1.16 / 1.05 / 1.03 (the lawn gets dearer). Timed on a busy machine. Rust, **estimated** from counts (13 to 16 noise octaves at a measured 9.8 ns, 13 hashes, 3 centre reads, about 6 cache lines, one table read): 0.2 to 0.35 µs. Memory: 273 kB with pyramid and 16 kB of centres per kind; 0.9 MB for three kinds, 1.7 MB with two variants each.
+4. **Cost.** Per lookup, lawn / meadow / verge: today 0.56 / 2.52 / 1.98 µs, p6 0.94 / 3.11 / 2.91, D in plain NumPy 1.16 / 1.05 / 1.03 (the lawn gets dearer). (busy machine). Rust, **estimated** from counts (13 to 16 noise octaves at a measured 9.8 ns, 13 hashes, 3 centre reads, about 6 cache lines, one table read): 0.2 to 0.35 µs. Memory: 273 kB with pyramid and 16 kB of centres per kind; 0.9 MB for three kinds, 1.7 MB with two variants each.
 5. **Labels.** Classes, shares and abundances are the same `w_k`, positive, summing to 1 within 4e-16. A grey factor (1 to 99 %: 0.73 to 1.33) scales reflectance only.
 6. **Same seed, same result.** Two processes, a shuffled order and seven parts are bit-identical, on **one machine only**. The generator uses exp, sin and FFT, so ship its baked 8-bit file (rounding moves a share by .0005 rms).
 
-The distances in point 1 and all of points 2 and 3 were measured **before the last change** (a sixth spectrum, new lawn shares). The final rerun never left the queue. The tiling did not change; the share errors should be measured again in package 4.
+The meadow and verge distances and all of points 2 and 3 were measured **before the last change** (a sixth spectrum, new shares) and not rerun. The tiling did not change; package 4 must measure the share errors again.
 
 ## What still looks wrong, and what stays baked in
 
 - Dry parts are greyer and pinker than the photographs' golden tan, and red/green follows red/NIR too tightly: a matter of spectra, not pattern. Shares and order of the six stops are my choice, tuned by eye and against the fitting regions.
 - D's lawn has a slightly regular, dimpled grain; wheel tracks are too short and even; C's verge repeats bright dots.
-- **Light.** C keeps the shade between tufts at the photograph's sun height, and red/NIR is free of it only to first order. **D as judged on the sheets is also lit from a fixed direction.** Half turns cancel the sun's sign on average, not its axis. The unlit variant looks about as good (one patch per kind, by eye). Only that, or a stored height field lit by the real sun, may ship.
+- **Light.** C keeps the shade between tufts at the photograph's sun height, and red/NIR is free of it only to first order. **D as judged on the sheets is also lit from a fixed direction.** Half turns cancel the sun's sign on average, not its axis. The unlit variant looks about as good (one patch per kind) and scores the same on the lawn. Only that, or a stored height field lit by the real sun, may ship.
 
 ## Licence and shipping
 
