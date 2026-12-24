@@ -65,6 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
+  air: profile midlatitude_summer sets the gas temperatures, pressures, gas heights and default columns of a run with a gas table, and nothing without one; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
