@@ -547,6 +547,10 @@ def _finish(
         clipped,
     )
     record = None if first is None else _first_pass_record(run, writer, accumulator, first, names)
+    seen: set[int] = set()
+    if plan.bundle.scene.scatter and "instance_mask" in names:
+        for where in _chunk_windows(writer, "instance_mask", run):
+            seen.update(np.unique(writer.read_block("instance_mask", *where)).tolist())
     return run_pipeline._describe(
         plan,
         described,
@@ -561,4 +565,5 @@ def _finish(
         commit,
         record,
         streamed=True,
+        seen_instances=seen,
     )

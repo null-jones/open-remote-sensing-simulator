@@ -23,6 +23,7 @@ from scipy import ndimage
 
 from orss.io import ZarrLayer, ZarrProduct
 from orss.services.products import open_product, product_revision
+from orss.truth.names import instance_name
 
 __all__ = ["PickedPixel", "PixelPicks", "choose_pixels", "pick_pixels"]
 
@@ -248,6 +249,12 @@ def _search(product: ZarrProduct) -> PixelPicks:
     if spectra.ndim == 2:
         spectra = spectra[:, :, None]
     names = _names(product.provenance.extra, layer) if layer else {}
+    chosen = choose_pixels(labels, spectra, shadow, purity)
+    table = product.provenance.extra.get("labels")
+    if layer == "instance_mask" and isinstance(table, Mapping):  # copies are in ranges
+        for _, _, value in chosen:
+            if value is not None and (name := instance_name(table, value)) is not None:
+                names[str(value)] = name
     picks = tuple(
         PickedPixel(
             row=row * step,
@@ -255,7 +262,7 @@ def _search(product: ZarrProduct) -> PixelPicks:
             value=value,
             name=None if value is None else names.get(str(value)),
         )
-        for row, col, value in choose_pixels(labels, spectra, shadow, purity)
+        for row, col, value in chosen
     )
     return PixelPicks(label_layer=layer, names=names, picks=picks)
 
