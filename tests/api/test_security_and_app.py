@@ -138,9 +138,11 @@ def test_cli_serve_and_openapi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr("orss.services.studio.port_in_use", lambda host, port: False)
     runner = CliRunner()
     workspace = str(tmp_path / "ws")
-    assert runner.invoke(cli, ["serve", "--workspace", workspace]).exit_code == 0
-    assert (calls[-1]["host"], calls[-1]["port"]) == ("127.0.0.1", 8000)
-    exposed = runner.invoke(cli, ["serve", "--workspace", workspace, "--host", "0.0.0.0"])  # noqa: S104
+    # port 0, so that nothing that runs on this computer can be in the way
+    free = ["serve", "--workspace", workspace, "--port", "0"]
+    assert runner.invoke(cli, free).exit_code == 0
+    assert (calls[-1]["host"], calls[-1]["port"]) == ("127.0.0.1", 0)
+    exposed = runner.invoke(cli, [*free, "--host", "0.0.0.0"])  # noqa: S104
     token = served[-1].state.context.token
     assert token
     assert f"?token={token}" in exposed.output

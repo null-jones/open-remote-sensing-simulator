@@ -8,7 +8,12 @@ import { said, scaleOf, unitOf, type Control, type Value } from './format';
 const SETTLE_MS = 400;
 
 /** The value while it is being dragged: written once it has stood still, and on leaving. */
-function useDraft(value: Value, commit: (value: Value) => void) {
+function useDraft(
+  value: Value,
+  commit: (value: Value) => void,
+  hold: (work: Promise<boolean>) => void,
+) {
+  const sent = useRef<() => void>(undefined);
   const [draft, setDraft] = useState<Value>();
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const latest = useLatest({ draft, commit });
@@ -17,12 +22,15 @@ function useDraft(value: Value, commit: (value: Value) => void) {
     const { draft, commit } = latest.current;
     if (draft !== undefined) commit(draft);
     latest.current.draft = undefined;
+    sent.current?.();
+    sent.current = undefined;
     setDraft(undefined);
   });
   useEffect(() => () => send.current(), []);
   const set = (next: Value) => {
     setDraft(next);
     latest.current.draft = next;
+    if (!sent.current) hold(new Promise((done) => (sent.current = () => done(true))));
     clearTimeout(timer.current);
     timer.current = setTimeout(send.current, SETTLE_MS);
   };
@@ -36,9 +44,10 @@ function Row(props: {
   open: boolean;
   onOpen: () => void;
   onChange: (value: Value) => void;
+  hold: (work: Promise<boolean>) => void;
 }) {
   const { control, open } = props;
-  const [value, set] = useDraft(props.value, props.onChange);
+  const [value, set] = useDraft(props.value, props.onChange, props.hold);
   const scale = scaleOf(control);
   const slider = (label: string, at: number, change: (v: number) => void) => (
     <Slider
@@ -89,6 +98,7 @@ export function Varies(props: {
   values: (control: Control) => Value;
   disabled: boolean;
   onChange: (control: Control, value: Value) => void;
+  hold: (work: Promise<boolean>) => void;
 }) {
   const [open, setOpen] = useState<string>();
   return (
@@ -104,6 +114,7 @@ export function Varies(props: {
             open={open === control.id}
             onOpen={() => setOpen(open === control.id ? undefined : control.id)}
             onChange={(value) => props.onChange(control, value)}
+            hold={props.hold}
           />
         ))}
       </ul>

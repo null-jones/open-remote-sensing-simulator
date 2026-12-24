@@ -29,9 +29,11 @@ from functools import lru_cache
 from typing import Protocol
 
 import numpy as np
+import numpy.typing as npt
 from numpy.typing import NDArray
 
 from orss.errors import InvalidSurfaceParameterError
+from orss.geo import HeightGrid
 from orss.scene.layered import layer_field
 from orss.scene.spec.models import (
     Box,
@@ -330,9 +332,23 @@ class GroundRule:
         return ok
 
 
-def ground_rules(scene: SceneSpec) -> tuple[dict[str, GroundRule], list[Problem]]:
+class _Unread:
+    """Stands for a layer whose terrain mask cannot be built where no file is opened."""
+
+    def evaluate(self, points_m: npt.ArrayLike) -> NDArray[np.float64]:
+        raise AssertionError("an unread layer is never evaluated")
+
+
+def ground_rules(
+    scene: SceneSpec, heights: HeightGrid | None = None, *, document_only: bool = False
+) -> tuple[dict[str, GroundRule], list[Problem]]:
     """The rule of every scatter entry with ``on`` or ``not_on``, and what is wrong with them
-    (errors, without rules then, and warnings)."""
+    (errors, without rules then, and warnings).
+
+    ``heights`` is the elevation grid, for layers with ``terrain`` masks or ``follow``. With
+    ``document_only`` (a check of the document alone, which opens no file) such layers are not
+    built, and then no rules are returned: the problems that need no file still are."""
+    unread: list[int] = []
     material = scene.ground.material
     surface = scene.materials[material]
     named: dict[str, int] = {}
@@ -346,8 +362,12 @@ def ground_rules(scene: SceneSpec) -> tuple[dict[str, GroundRule], list[Problem]
         if index not in fields:
             assert isinstance(surface, LayeredMaterial)  # noqa: S101 - it has named layers
             try:
-                fields[index] = layer_field(scene, material, surface, index)
+                fields[index] = layer_field(scene, material, surface, index, heights)
             except InvalidSurfaceParameterError as exc:
+                if exc.parameter == "terrain" and heights is None and document_only:
+                    unread.append(index)
+                    fields[index] = _Unread()
+                    return fields[index]
                 fields[index] = [f"materials.{material}.layers.{index}.masks cannot be used: {exc}"]
         return fields[index]
 
@@ -448,7 +468,7 @@ def ground_rules(scene: SceneSpec) -> tuple[dict[str, GroundRule], list[Problem]
         rules[name] = GroundRule(tuple(seen), entry.on is None)
     if any(p.severity is Severity.ERROR for p in problems):
         return {}, problems
-    return rules, problems
+    return ({} if unread else rules), problems
 
 
 def _point_ns(layer: Layer, surface: LayeredMaterial, scene: SceneSpec) -> int:

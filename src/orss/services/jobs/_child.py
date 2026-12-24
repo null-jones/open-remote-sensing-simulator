@@ -18,7 +18,14 @@ from typing import Literal
 from pydantic import JsonValue, ValidationError
 
 from orss import _os
-from orss.errors import DataError, JobCancelledError, JobError, SpecError, UnsafeJobOutputError
+from orss.errors import (
+    DataError,
+    DiskSpaceError,
+    JobCancelledError,
+    JobError,
+    SpecError,
+    UnsafeJobOutputError,
+)
 from orss.services.jobs._files import write_text
 from orss.services.jobs._layout import MAX_OUTCOME_BYTES, JobRecord, OutcomeFile
 from orss.services.jobs._project import current_project_id
@@ -62,7 +69,7 @@ def _failure(exc: BaseException) -> JobErrorInfo:
         )
     return JobErrorInfo(
         code="disk_full"
-        if _disk_full(exc)
+        if _disk_full(exc) or isinstance(exc, DiskSpaceError)
         else exc.code
         if isinstance(exc, DataError)
         else "operation_failed",

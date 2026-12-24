@@ -10,9 +10,11 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -28,7 +30,13 @@ from orss.errors import (
     RevisionConflictError,
 )
 from orss.services.dataset_kinds import dataset_document, kind_of
-from orss.services.dataset_view import JOURNAL, open_view, read_journal, time_left_s
+from orss.services.dataset_view import (
+    JOURNAL,
+    BuildView,
+    open_view,
+    read_journal,
+    time_left_s,
+)
 from orss.services.file_lock import held
 from orss.services.jobs.models import ACTIVE_STATES, JobStatus
 from orss.services.projects import (
@@ -46,6 +54,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DatasetList",
+    "DatasetProblem",
     "DatasetSummary",
     "DeletedDataset",
     "create_dataset",
@@ -62,6 +71,14 @@ _AUTHOR = "datasets"
 
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DatasetProblem(_Model):
+    """Why a set's build ended before every image was made."""
+
+    cause: Literal["disk_full", "images_failed", "other"]
+    detail: str = Field(description="One line: the most frequent cause, or what was said.")
+    failed: int = 0
 
 
 class DatasetSummary(_Model):
@@ -86,6 +103,11 @@ class DatasetSummary(_Model):
     left_s: float | None = None
     bytes: int = 0
     cover: tuple[str, ...] = ()
+    finishable: int = Field(
+        default=0,
+        description="The images a set finished now would have: those made from the first on.",
+    )
+    problem: DatasetProblem | None = None
     updated_utc: datetime
 
 
@@ -152,6 +174,12 @@ def _size(folder: Path) -> int:
     return total
 
 
+@lru_cache(maxsize=200_000)
+def _image_size(folder: str) -> int:
+    """The bytes of a made image, which does not change."""
+    return _size(Path(folder))
+
+
 def _state(job: JobStatus, complete: bool) -> SetState:
     if job.state == "queued":
         return "queued"
@@ -164,6 +192,36 @@ def _state(job: JobStatus, complete: bool) -> SetState:
         crashed = job.error is not None and job.error.code == "worker_crashed"
         return "paused" if crashed else "failed"
     return "ready" if complete else "failed"
+
+
+_MOST_DETAIL = 120
+
+
+def _stopped(folder: Path) -> str:
+    """Why a build that wrote its set stopped early, as its marker says."""
+    try:
+        return str(json.loads((folder / "dataset.json").read_text("utf-8")).get("stopped", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _problem(job: JobStatus, view: BuildView) -> DatasetProblem:
+    """What ended the failed build ``job``."""
+    failed = len(view.failed)
+    stopped = _stopped(view.folder)
+    said = job.error.message if job.error is not None else stopped
+    if (job.error is not None and job.error.code == "disk_full") or "disk was free" in stopped:
+        cause: Literal["disk_full", "images_failed", "other"] = "disk_full"
+    elif job.error is None and view.failed:
+        cause = "images_failed"
+        said = Counter(view.failed.values()).most_common(1)[0][0]
+        said = re.sub(r"^[A-Za-z]*(Error|Exception): ", "", said)
+    else:
+        cause = "other"
+    line = " ".join(said.split())
+    if len(line) > _MOST_DETAIL:
+        line = line[: _MOST_DETAIL - 1] + "…"
+    return DatasetProblem(cause=cause, detail=line, failed=failed)
 
 
 def _preview_of(runner: JobRunner, previews: list[JobStatus]) -> str | None:
@@ -183,6 +241,19 @@ def _preview_is_old(root: str, name: str, spec: DatasetSpec, job: JobStatus | No
     return shown.model_dump(exclude=skip) != spec.model_dump(exclude=skip)
 
 
+def _scene_changed(root: str, job: JobStatus) -> bool:
+    """Whether a site's scene has changed since the build of ``job`` was started."""
+    for item in job.inputs:
+        if item.kind == "scene":
+            try:
+                head = get_document(root, "scene", item.name).revision
+                built = get_document(root, "scene", item.name, item.revision_id).revision
+            except OrssError:
+                return True  # deleted
+            return built.content_hash != head.content_hash
+    return False
+
+
 def _summary(
     runner: JobRunner,
     root: str,
@@ -200,13 +271,15 @@ def _summary(
     if latest is not None:
         pinned = next(i for i in latest.inputs if i.kind == "dataset")
         built = get_document(root, "dataset", name, pinned.revision_id).revision
-        changed = built.content_hash != head.content_hash
+        changed = built.content_hash != head.content_hash or _scene_changed(root, latest)
         updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
     state: SetState = "draft"
     size = 0
     if latest is not None and view is not None:
         state = _state(latest, view.finished and len(made) >= view.count)
-        size = sum(_size(view.made[k]) for k in made)
+        size = sum(_image_size(str(view.made[k])) for k in made)
+        # finished early: the set has fewer images than its document asks for
+        changed = changed or (state == "ready" and view.count != spec.count)
     shown = _preview_of(runner, previews or [])
     preview = next((j for j in previews or [] if j.job_id == shown), None)
     return DatasetSummary(
@@ -223,6 +296,8 @@ def _summary(
         left_s=time_left_s(view) if view else None,
         bytes=size,
         cover=made[:_COVER],
+        finishable=view.finishable if view else 0,
+        problem=_problem(latest, view) if state == "failed" and latest and view else None,
         updated_utc=updated,
     )
 

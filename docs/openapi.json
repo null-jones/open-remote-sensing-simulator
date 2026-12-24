@@ -415,6 +415,18 @@
             "title": "Recipe",
             "type": "string"
           },
+          "samples_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.",
+            "title": "Samples Needed"
+          },
           "seconds": {
             "anyOf": [
               {
@@ -521,6 +533,18 @@
           "recipe": {
             "title": "Recipe",
             "type": "string"
+          },
+          "samples_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.",
+            "title": "Samples Needed"
           },
           "seconds": {
             "anyOf": [
@@ -1210,6 +1234,37 @@
         "title": "DatasetObjects",
         "type": "object"
       },
+      "DatasetProblem": {
+        "additionalProperties": false,
+        "description": "Why a set's build ended before every image was made.",
+        "properties": {
+          "cause": {
+            "enum": [
+              "disk_full",
+              "images_failed",
+              "other"
+            ],
+            "title": "Cause",
+            "type": "string"
+          },
+          "detail": {
+            "description": "One line: the most frequent cause, or what was said.",
+            "title": "Detail",
+            "type": "string"
+          },
+          "failed": {
+            "default": 0,
+            "title": "Failed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cause",
+          "detail"
+        ],
+        "title": "DatasetProblem",
+        "type": "object"
+      },
       "DatasetReport": {
         "additionalProperties": false,
         "description": "A summary of bounded size. The first four fields are the answer.",
@@ -1416,6 +1471,12 @@
             "title": "Cover",
             "type": "array"
           },
+          "finishable": {
+            "default": 0,
+            "description": "The images a set finished now would have: those made from the first on.",
+            "title": "Finishable",
+            "type": "integer"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -1466,6 +1527,16 @@
               }
             ],
             "title": "Preview Job Id"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetProblem"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "enum": [
@@ -5658,6 +5729,15 @@
             "title": "Scenes Looked At",
             "type": "integer"
           },
+          "site": {
+            "default": [],
+            "description": "For a dataset of one saved scene: blocks, placed objects and classes of each split.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Site",
+            "type": "array"
+          },
           "splits": {
             "additionalProperties": {
               "type": "integer"
@@ -7644,6 +7724,17 @@
       "TimeEstimate": {
         "additionalProperties": false,
         "properties": {
+          "basis": {
+            "default": "guess",
+            "description": "What the figures rest on: no timing, preview images, or images of builds.",
+            "enum": [
+              "guess",
+              "preview",
+              "images"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
           "high_s": {
             "title": "High S",
             "type": "number"

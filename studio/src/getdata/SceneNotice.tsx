@@ -1,5 +1,7 @@
 /** What a run's scene lacks, said once with one button: its material spectra, the sun and the
  * gases, its 3D models. */
+import { useId } from 'react';
+
 import { MaterialsNotice } from '../components/MaterialsNotice';
 import { Failure } from '../components/ui';
 import { useExample } from '../components/useExample';
@@ -26,13 +28,27 @@ function Unknown({ paths }: { paths: readonly string[] }) {
   );
 }
 
-export function SceneNotice(props: { problem?: string | null; needed: Needed }) {
+export function SceneNotice(props: {
+  problem?: string | null;
+  /** The run check has not arrived, so whether spectra are lacking is not known. */
+  checking: boolean;
+  needed: Needed;
+}) {
   const {
     problem,
-    needed: { lacking, unknown },
+    needed: { lacking, unknown, pending },
   } = props;
   const items = useData().items;
   const example = useExample();
+  const id = useId();
+  // A button now could fetch only part of what turns out to be needed. Its class keeps the
+  // 3D view's own button away too.
+  if ((props.checking || pending) && (wanted(items).length > 0 || lacking))
+    return (
+      <div className="notice row models-notice" role="status">
+        <span>Checking what is needed…</span>
+      </div>
+    );
   if (!lacking)
     return (
       <>
@@ -44,20 +60,24 @@ export function SceneNotice(props: { problem?: string | null; needed: Needed }) 
         )}
       </>
     );
-  const kinds: Provides[] = problem ? ['spectra', 'sun', 'gas'] : ['sun', 'gas'];
+  // no check at all (it failed): all that is missing, so that one click is enough
+  const kinds: Provides[] = problem !== null ? ['spectra', 'sun', 'gas'] : ['sun', 'gas'];
   const both = !!problem || wanted(items, kinds).length > 0;
   const asked = both ? kinds : [];
+  const why = both ? 'This scene needs data.' : 'Some 3D models are not here.';
   return (
     <div className="notice row models-notice" role="note" aria-label={both ? 'Data' : '3D models'}>
-      <span>{both ? 'This scene needs data.' : 'Some 3D models are not here.'}</span>
+      <span id={id} hidden>
+        {why}
+      </span>
       <span className="ui ui-row data-actions">
-        <GetData kinds={asked} lacking={lacking} />
+        <GetData kinds={asked} lacking={lacking} why={id} />
         {problem && (
           <Button disabled={example.isPending} onClick={() => example.start('flatSite')}>
             Use the flat site
           </Button>
         )}
-        <DataInfo kinds={asked} lacking={lacking} />
+        <DataInfo kinds={asked} lacking={lacking} why={why} />
         {problem && !wanted(items, ['spectra']).length && (
           <Info title="Material spectra">
             <p>Here, {problem}.</p>
