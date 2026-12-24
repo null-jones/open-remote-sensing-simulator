@@ -453,3 +453,4 @@ Design, criteria and planted faults: [ADR-0009](adr/0009-water.md) (proposed). A
 ## Backlog
 
 - On Simulate, Start run is off while the server is down (for the Simulate developer).
+- Terrain files of earlier cuts stay in the folder when `scene new terrain --into` or `import_terrain` cuts again; offer to remove those no scene or revision reads (from the review of WP-2.9c).

@@ -24,13 +24,7 @@ INDEXES = {"documentation.md", "guides/README.md"}
 
 #: Pages that do not have the shape yet, and the package that gives it to them. A package is done
 #: when its pages are gone from here; a page that has the shape must not be listed.
-PENDING = {
-    "guides/studio.md": "WP-2.17b",
-    "guides/water.md": "WP-2.17b",
-    "guides/osm.md": "WP-2.17b",
-    "guides/terrain.md": "WP-2.17b",
-    "guides/data.md": "WP-2.17b",
-}
+PENDING: dict[str, str] = {}
 
 #: Addresses that people, the program's messages and other sites already link to.
 ADDRESSES = (
@@ -88,7 +82,7 @@ def _reader_pages() -> list[str]:
 
 def words(text: str) -> int:
     """Words a reader reads: no code blocks, comments, addresses of links or folded details."""
-    text = re.sub(r"<details>.*?</details>", "", text, flags=re.S)
+    text = re.sub(r"<details[^>]*>.*?</details>", "", text, flags=re.S)
     text = re.sub(r"^ *(```|~~~).*?^ *\1", "", text, flags=re.S | re.M)
     text = re.sub(r"<!--.*?-->|<[^>]+>", " ", text, flags=re.S)
     text = re.sub(r"\]\([^)]*\)", "]", text)
@@ -123,6 +117,16 @@ def test_a_page_says_what_you_will_have_and_what_comes_next(page: str) -> None:
         assert problems, f"{page} has the shape now: take it out of PENDING"
     else:
         assert problems == []
+
+
+def test_folded_markdown_is_rendered_on_the_site() -> None:
+    """Without ``markdown="1"`` the site shows the text inside ``<details>`` as written."""
+    bare = [
+        str(page.relative_to(DOCS))
+        for page in DOCS.rglob("*.md")
+        if "development" not in page.parts and "\n<details>\n" in page.read_text("utf-8")
+    ]
+    assert bare == []
 
 
 def test_the_shape_is_checked() -> None:

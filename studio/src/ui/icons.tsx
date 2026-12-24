@@ -55,3 +55,4 @@ export const DocumentsIcon = icon(
   <path d="M6.500 3h9l5 5v15h-14zM15.500 3v5h5M10 13h7M10 18h7" />,
   26,
 );
+export const DatasetsIcon = icon(<path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z" />);

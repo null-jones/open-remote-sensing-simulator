@@ -67,6 +67,7 @@ from orss.services.specs.documents import dump_text
 from orss.services.specs.preset_catalog import list_presets
 from orss.services.specs.presets import load_preset
 from orss.services.sunpath import STEP_MINUTES, sun_path
+from orss.services.terrain_import import ProjectTerrainRequest, import_project_terrain
 from orss.specs.codes import IssueCode
 
 __all__ = ["TOOLS", "Context", "ToolSpec"]
@@ -210,6 +211,11 @@ class PatchDocument(_Args):
 class CheckDocuments(_Args):
     project: str = Project
     run: str | None = Field(default=None, max_length=64, description="One run; omit for all.")
+
+
+class ImportTerrain(ProjectTerrainRequest, _Args):
+    project: str = Project
+    message: str = Message
 
 
 class ViewPlan(_Args):
@@ -671,6 +677,7 @@ def _view_plan(context: Context, args: ViewPlan) -> types.CallToolResult:
         {
             "run": args.run,
             "problems": [p.code for p in check.geometry.problems],
+            "terrain": check.terrain_text(),
             "note": results.STORED_TEXT_NOTE,
         },
         "The next image is a top-down plan, north up: blue outline = what the image covers, "
@@ -1077,6 +1084,23 @@ def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
     return results.result(data)
 
 
+def _import_terrain(context: Context, args: ImportTerrain) -> types.CallToolResult:
+    root = context.workspace.path(args.project)
+    request = ProjectTerrainRequest.model_validate(args.model_dump(exclude={"project", "message"}))
+    made = import_project_terrain(root, request, author=context.author, message=args.message)
+    return results.result(
+        {
+            "valid": made.valid,
+            "saved": made.revision is not None,
+            "revision": made.revision,
+            "summary": list(made.summary),
+            "note": made.note,
+            "report": made.report.model_dump(mode="json"),
+            **results.issues(made.issues),
+        }
+    )
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     """One tool: what a model reads about it, its arguments and its handler."""
@@ -1143,6 +1167,16 @@ TOOLS: tuple[ToolSpec, ...] = (
         "instead of writing these by hand.",
         NewScene,
         _new_scene,
+        read_only=False,
+    ),
+    ToolSpec(
+        "import_terrain",
+        "A scene on real terrain from an elevation GeoTIFF the user has put in the project "
+        "folder: cuts the area out, writes the scene (or adds the terrain to one) and says "
+        "extent, lowest and highest ground, steepest slope, post spacing and the credit line. "
+        "Downloads nothing.",
+        ImportTerrain,
+        _import_terrain,
         read_only=False,
     ),
     ToolSpec(

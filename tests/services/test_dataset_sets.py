@@ -77,6 +77,8 @@ def test_wp24g1_1_the_kinds_say_what_a_page_draws() -> None:
     kinds = dataset_kinds()
     assert [k.id for k in kinds] == ["car-parks", "lawns", "terminals"]
     for kind in kinds:
+        assert set(kind.first.values) == {c.id for c in kind.controls}
+        assert kind.first.time.low_s < kind.first.time.high_s
         assert (kind.first.count, kind.first.time.measured_here) == (100, False)
         assert min(kind.first.bytes, kind.first.time.low_s) > 0
         assert kind_of(dataset_document(kind.id, 1)) == kind.id

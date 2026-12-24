@@ -85,6 +85,8 @@ class RunReport(_Model):
     partly_in_view: tuple[ObjectSource, ...] = ()
     """``counts.partly_in_view_names`` (the first few), with where each is written."""
     notes: tuple[str, ...] = ()
+    terrain: str | None = None
+    """The terrain the plan picture shows, in words; null on flat ground."""
     warnings: tuple[IssueInfo, ...] = ()
     """Warnings of the documents themselves."""
     simple_shapes: bool = False
@@ -212,6 +214,7 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         problems=tuple(_locate(p, lines) for p in check.geometry.problems),
         partly_in_view=_sources(check.geometry.counts.partly_in_view_names, lines),
         notes=check.geometry.notes,
+        terrain=check.terrain_text(),
         warnings=tuple(
             IssueInfo.from_issue(i) for i in (*missing_models_of(check), *check.warnings)
         ),
