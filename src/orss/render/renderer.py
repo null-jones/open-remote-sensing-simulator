@@ -780,9 +780,10 @@ class Renderer:
             self._notes.append(
                 f"water: approximated: walls show in {100 * walls.mean():.2g} % of the pixels "
                 "with water. Their light is that of level layers and of the floor in front; "
-                "against Monte Carlo half were within 10 % under a clear sky (16 % overcast), "
-                "nine in ten within 33 % (70 %), the worst 93 % (185 %) too bright, in "
-                "strongly absorbed light; walls do not hide the sky from the floor"
+                "against Monte Carlo, walls to 20 m, half were within 10 % under a clear sky "
+                "(8 % overcast), nine in ten within 36 % (25 %), from 97 % too dark to 69 % too "
+                "bright (79 % to 34 %); a second wall close by adds errors, and walls do not "
+                "hide the sky from the floor"
             )
 
     def _choose_loop(self) -> None:

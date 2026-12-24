@@ -83,13 +83,22 @@ It assumes level layers without end. These additions need no further solver runs
 
   In coastal water (2 and 5 m) the last column stays within 2.4 % up to 20° and 7 % at 30°.
 - **Upright walls, and surfaces that are not level (as built, WP-8.9a; reviewed).** `m·B` alone is not enough: the sky's `B_x` is 0, and a wall is also lit by the bed in front of it. Under level water the sky fills a cone of 48° only, so a wall gets `w` = 0.19 of what a level bed gets from above, not the half it would get in air. The rule built, `ρ` the surface's own reflectance, `ρb` that of the bed in front, `d` the surface's depth, `D` the bed's:
-  - sky: `[m_z + (1 − m_z)(w + (1 − w)·q(d)·ρb)]·B_z(d)·ρ / (1 − s(d)·ρb)`
-  - sun: `(m_z·B_z(d) + m_x·B_x(d))·ρ / (1 − s(d)·ρb)`, nothing where the sun in the water is behind the surface, plus `(1 − m_z)(1 − w)·q(D)·ρb·g·B_z(D)·ρ / (1 − s(D)·ρb)`
-  - `q = min(s(d)/s(0), 1)`: what the water takes on the way; 1 without absorption. `g`: the share of the floor the wall sees that the sun reaches, `h / √(h² + L²)` for `h` the height above the floor and `L` the wall's own shadow on it, times the sun test at one place `√(h² + L²)` in front. `ρb` is read at that place: of a bed of two materials the one there counts.
-  - The sun's bed part takes `B_z` at the **bed's** depth, because that light has gone down to the bed; at the wall's depth a shaded wall in red light was up to nine times too bright.
-  - A sloping bed is its own `ρb` and `D`. The white furnace stays exact.
+  - sky, on a wall: `[w·B_z(d) / (1 − s(d)·ρb) + (1 − w)·(q(D)·ρb·B_z(D) / (1 − s(D)·ρb) + P(D) − P(d))]·ρ`
+  - sun, on a wall: `m_x·B_x(d)·ρ / (1 − s(d)·ρb)`, nothing where the sun in the water is behind the wall, plus `(1 − w)·q(D)·ρb·g·B_z(D)·ρ / (1 − s(D)·ρb)`
+  - on a slope: sun `(m_z·B_z + m_x·B_x)(d)·ρ / (1 − s(d)·ρ)`; sky `[m_z + (1 − m_z)(q(d)·ρ)^8]·B_z(d)·ρ / (1 − s(d)·ρ)`
+  - `d`, `D`: depth of the point and of the bed in front. `q = min(s(d)/s(0), 1)`: what the water takes on the way; 1 without absorption. `P`: the path light of the sky, so that `P(D) − P(d)` is what the water between the point and the floor sends it; 0 without scattering. `g`: the share of the floor the wall sees that the sun reaches, `h / √(h² + L²)` for `h` the height above the floor and `L` the wall's own shadow on it, times the sun test at one place `√(h² + L²)` in front. `ρb` is read at that place: of a bed of two materials the one there counts.
+  - The bed's part takes `B_z` at the **bed's** depth, because that light has gone down to the bed; at the wall's depth a shaded wall in red light was up to nine times too bright, and an overcast one three times. The path light term is what keeps a white box of water that scatters at 1.
+  - The power 8 has no physics in it: it makes a slope `m_z·B_z` but where a white bed in water that takes nothing must give all of `B_z`.
 
-  **Measured** against `validation/reference_wall.py` (261 cases, three waters, three wavelengths; wall and bed 0.1 to 0.7, sun 0° to 60°, wall facing, 60° off and turned away): error of the light on a wall, mean / 9 in 10 within / worst: sky (so also an overcast day) 27 / 71 / 185 %, sun 17 / 47 / 111 %, both under a clear sky 14 / 33 / 93 %. The worst are a turned or unlit wall and strongly absorbed light. **Left out:** walls hiding the sky from the bed and the bed from walls; light mirrored or scattered sideways off walls; other walls' bed; the bed's light is one place's.
+  **Measured** against `validation/reference_wall.py` (three wavelengths; wall and bed 0.1 to 0.8, sun 0° to 75°, wall facing to turned away; 286 cases with walls to 5 m, 357 to 20 m), mean / 9 in 10 within / most too bright / most too dark, in %:
+
+  | Light on a wall | walls to 5 m | walls to 20 m |
+  |---|---|---|
+  | sky (so also an overcast day) | 11 / 25 / +30 / −46 | 11 / 25 / +34 / −79 |
+  | sun | 19 / 52 / +111 / −100 | 21 / 58 / +111 / −100 |
+  | both, clear sky | 15 / 36 / +38 / −73 | 15 / 36 / +69 / −97 |
+
+  The darkest are a turned or unlit wall, and light so deep that next to none is left. A second wall 1 to 6 m opposite (2 m deep, 9 cases): sky −16 to +51 %, sun −97 to +77 %, both −64 to +67 %. A slope, straight down: within 5 % to 20°, 8 % at 30° over a bed of 0.4 and 16 % over 0.7, 22 % at 45° over 0.7 and 31 % over 0.9. The agreement of `reference_wall.py` with the reviewer's own walk is weak evidence, both being built alike; independent of them are the white furnace and the closed form without scattering. **Left out:** walls hiding the sky from the bed and the bed from walls; light mirrored or scattered sideways off walls; other walls' bed; the bed's light is one place's.
 - **Sideways spread.** Light that scattered on its way up is seen from a displaced bottom point, drawn from a table that WP-8.4a makes. It depends on scattering depth **and on the view direction**. **Measured**, coastal, 0.2 depths from an edge: 0.27 of the bottom light comes from the other side at nadir; at 60° view it is 0.53 towards the viewer and 0.13 away from them.
 - **Shadows.** The sun is tested at the depth nodes along the refracted view ray, not only at the surface. **Measured**, beyond the shadow edge of a 2 m quay wall: mean error 9 to 14 % instead of 27 to 86 %, at worst −38 % close to the edge.
 - **Walls, ships and trees.** One ray a water hit goes up into the half-space, chosen by the light it could send into the water. It only corrects the open-sky table: minus the sky it finds hidden, plus the light of the object it hits. On open water it changes nothing and adds no noise.
@@ -268,7 +277,7 @@ Not proposed: cyanobacteria under a microscope (USGS, CC0, doi:10.5066/P9SY4PSK)
 | Mobley problems 1, 2, 6 | published means | twice the published spread, at least 1 %: the codes differ among themselves by 0.1 to 11 % at albedo 0.9 |
 | Column against our 3-D tracer, sun 30° **and 60°**, view 0°, 30°, 60° | independent estimator | \|z\| < 5 and 1.5 % |
 | **Sideways spread table** | closed form for narrow scattering, variance `b·σ²·d³/3` for each axis (**Measured**: within 0.5 %), and edge images from the tracer with other seeds and directions | 2 % and \|z\| < 5; 0.06 of the contrast |
-| Tilted bottom | the tracer, sun 30° and 60°, slopes to 30° | 3 % to 20°, 8 % at 30° |
+| Tilted bottom | the tracer, sun 30° and 60°, slopes to 30° | 5 % to 20°, 8 % at 30° over 0.4 (section 1.4) |
 | HydroLight, deep water, 3 sun angles | D2, files without Raman | 5 %, to be tightened once the sky and phase function are matched |
 | Glint | Cox and Munk slope density `p` times Fresnel: radiance over the sun's irradiance on a plane facing it, `p·F/(4 cosθ_v cos⁴β)` | 1 %, \|z\| < 5; total slope variance the same at 0.05, 0.5, 5 and 30 m pixels within 2 % |
 | Shallow water | Lee et al. (1998, 1999) formula | 10 %. The prototype differs by −3 to +8 %; the formula's own error is given as about 3 % (**Summary**) |

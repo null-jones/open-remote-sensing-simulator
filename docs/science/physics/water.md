@@ -77,9 +77,14 @@ ray to the sun in the water is tested the same way. `water_depth` is the depth t
 its depth, `ρ` its reflectance, and for the bed in front of it `ρ_b` its reflectance and `D` its
 depth:
 
-    sky:  [m_z + (1 - m_z)(w + (1 - w) q(d) ρ_b)] B_z(sky, d) ρ / (1 - s(d) ρ_b)
-    sun:  (m_z B_z(d) + m_x B_x(d)) ρ / (1 - s(d) ρ_b)          dark if the sun is behind it
-        + (1 - m_z)(1 - w) q(D) ρ_b g B_z(D) ρ / (1 - s(D) ρ_b)
+    on a wall
+    sky:  [w B_z(sky, d) / (1 - s(d) ρ_b)
+           + (1 - w)(q(D) ρ_b B_z(sky, D) / (1 - s(D) ρ_b) + P(D) - P(d))] ρ
+    sun:  m_x B_x(d) ρ / (1 - s(d) ρ_b)                        dark if the sun is behind it
+        + (1 - w) q(D) ρ_b g B_z(D) ρ / (1 - s(D) ρ_b)
+    on a slope
+    sky:  [m_z + (1 - m_z)(q(d) ρ)^8] B_z(sky, d) ρ / (1 - s(d) ρ)
+    sun:  (m_z B_z(d) + m_x B_x(d)) ρ / (1 - s(d) ρ)
     q(d) = min(s(d) / s(0), 1)        g = h / sqrt(h^2 + L^2) * sun on the bed there
 
 `w = 0.19` is the sky that reaches an upright wall from above, as a share of a level bed's: the
@@ -93,9 +98,11 @@ wall's half space looks at the bed. `q` is what the water takes of light on the 
 the floor, `L = (D - top) max(0, -m . step)` the shadow that the wall itself throws on it (`step`
 the travel towards the sun per metre risen), and `h / sqrt(h² + L²)` the share of the floor the
 wall sees that lies beyond the shadow (the view factor of a strip). Objects and other walls, and
-`ρ_b`, are read at one place, `sqrt(h² + L²)` in front. The sun by way of the floor has `B_z`
-of the floor's depth, since it has gone all the way down. On a slope the surface is its own bed;
-at 20° its sky differs from `m_z B_z` by 1.2 % over a black bed to 6.4 % over a white one.
+`ρ_b`, are read at one place, `sqrt(h² + L²)` in front. Light by way of the floor, sun and sky, has `B_z` of the floor's depth, since it has gone all
+the way down; `P` is the path light of the sky, so `P(D) - P(d)` is what the water between the
+point and the floor sends it (0 without scattering), and keeps a white box of scattering water
+at 1. A slope is its own bed and gets `m_z B_z`; the power 8 has no physics in it and only
+serves a white bed in water that takes nothing, which must give all of `B_z`.
 
 <details markdown="1">
 <summary>Errors against Monte Carlo, and what is left out</summary>
@@ -105,20 +112,24 @@ tilted 10° and 20° towards and away from the sun at 30° and 60°, clear and c
 3 % and the noise. Level layers are more than 15 % off the bed tilted 20° away from the sun.
 
 **Walls** (`validation/reference_wall.py`, which has the wall in it and imports nothing of
-`orss`): 261 cases at three wavelengths: clear and scattering water (`b` 0, 0.3, 2 m⁻¹), a wall
-1.5 to 5 m, the point at 0.2 to 0.9 of it, wall and bed 0.1 to 0.7, sun 0° to 60°, the wall
-facing, 60° off and turned away.
+`orss`), at three wavelengths: clear and scattering water (`b` 0 to 2.5 m⁻¹), sun 0° to 75°,
+the wall facing to turned away, wall and bed 0.1 to 0.8; 286 cases with walls of 0.8 to 5 m and
+71 more to 20 m, the point at 0.02 to 0.95 of the height.
 
-| Error of the light on a wall | mean | 9 in 10 within | worst |
-|---|---|---|---|
-| Sky (so also overcast) | 27 % | 71 % | +185 % |
-| Sun | 17 % | 47 % | +111 %, −89 % |
-| Both, clear sky (sky radiance 0.066 of the beam) | 14 % | 33 % | +93 %, −72 % |
+| Error of the light on a wall, walls to 5 m / to 20 m | mean | 9 in 10 within | most too bright | most too dark |
+|---|---|---|---|---|
+| Sky (so also overcast) | 11 / 11 % | 25 / 25 % | +30 / +34 % | −46 / −79 % |
+| Sun | 19 / 21 % | 52 / 58 % | +111 / +111 % | −100 / −100 % |
+| Both, clear sky (sky radiance 0.066 of the beam) | 15 / 15 % | 36 / 36 % | +38 / +69 % | −73 / −97 % |
 
-The sun's error is about 13 % on a facing wall and 50 % on a turned one, which has only the
-floor's light. The sky's is largest where water takes much of the light (deep, red) and on
-bright beds. At 550 nm, 0.6 m down a sunny wall in coastal water the renderer is 3 % low, in a
-green lake 14 % low.
+A turned wall has only the floor's light from the sun, and an unlit one none; the darkest sky
+and total are light so deep that next to none is left. **A second wall** 1 to 6 m opposite (2 m
+deep, 1 m down): sky −16 to +51 %, sun −97 to +77 %, both −64 to +67 %. **A slope**, straight
+down: within 5 % to 20°, 8 % at 30° over a bed of 0.4 and 16 % over 0.7, 22 % at 45° over 0.7,
+31 % over 0.9.
+
+This walk and the reviewer's own are built alike, so their agreement is weak evidence;
+independent of both are the white furnace and the closed form without scattering.
 
 **Left out:** walls do not hide the sky from the bed, nor the bed from walls; light mirrored or
 scattered sideways off walls; the floor beside a wall is one place's; other walls light no wall.

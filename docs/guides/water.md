@@ -43,7 +43,7 @@ Two limits matter most.
 
 - **The water is solved without walls.** The walls are drawn, but compared with a second
   simulation of a pool that has walls, the sunlight in the middle of the water comes out 1 to
-  14 % too bright, and on and next to walls it can be several times off.
+  14 % too bright, and on walls the light can be far off ([below](#walls-and-slopes)).
 - **Polarisation is ignored.** The reflected sky can be wrong by tens of per cent.
 
 A run says both, with the others, under its warnings.
@@ -113,7 +113,7 @@ view shows them. The bottom may also slope:
     depth: {type: slope, depth_m: 2.0, at_m: [0, 0], slope_deg: 8, down_toward_deg: 90}
 ```
 
-The light on walls is **approximate**: typically within 10 to 20 %, at worst several times off.
+The light on walls is **approximate**: typically within about 10 %, at worst 70 % too bright or next to dark.
 
 <details markdown="1">
 <summary>How walls are lit, and all about slopes</summary>
@@ -125,10 +125,11 @@ has the bottom material of the shallower part beside it (at the outline, of the 
 
 The light on a wall is worked out from water in level layers: the sky and the sun that reach it
 from above, and what the floor in front of it sends up. A run says how many of its pixels with
-water show a wall. Against a Monte Carlo with the wall in it, half of the cases are within 10 %
-under a clear sky (16 % under an overcast one) and nine in ten within a third (70 %); the worst,
-in strongly absorbed light, are nearly twice too bright under a clear sky and three times under
-an overcast one ([sizes](../science/physics/water.md)).
+water show a wall. Against a Monte Carlo with the wall in it, walls to 20 m, half of the cases
+are within 10 % under a clear sky (8 % under an overcast one) and nine in ten within 36 %
+(25 %). The worst go from 97 % too dark, on a wall turned from the sun or where next to no light
+is left, to 69 % too bright. A second wall close opposite, as in a narrow channel, adds errors
+([sizes](../science/physics/water.md)).
 
 A slope is a plane: `depth_m` deep at the place `at_m` (metres east and north), at `slope_deg`
 from level (0 to 45), deeper towards `down_toward_deg` (compass, clockwise from north). It needs
