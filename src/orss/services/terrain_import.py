@@ -16,7 +16,7 @@ import io
 import json
 import math
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,7 +24,7 @@ from typing import Annotated, Any, Literal, Self
 
 import numpy as np
 import tifffile
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 from orss._fsutil import atomic_write, read_untrusted
 from orss.errors import (
@@ -83,6 +83,16 @@ _SUFFIXES = (".yaml", ".yml", ".json")
 _Latitude = Annotated[float, Field(ge=-89.0, le=89.0, allow_inf_nan=False)]
 _Longitude = Annotated[float, Field(ge=-180.0, le=180.0, allow_inf_nan=False)]
 _Side = Annotated[float, Field(ge=MIN_SIZE_M, le=MAX_SIZE_M, allow_inf_nan=False)]
+
+
+_BOX_ALONE = "box: already says where and how large; drop centre and size_m"
+_BOX_ORDER = "box: is [south, west, north, east] with south < north, west < east"
+_NO_SIZE = "size_m: is needed (or give box)"
+_IN_FLAGS = {
+    _BOX_ALONE: "--box: already says where and how large; drop --centre and --size-m",
+    _BOX_ORDER: "--box: is south,west,north,east with south < north, west < east",
+    _NO_SIZE: "--size-m: is needed (or give --box)",
+}
 
 
 class TerrainImport(BaseModel):
@@ -144,15 +154,32 @@ class TerrainImport(BaseModel):
     def _place(self) -> Self:
         if self.box is not None:
             if self.centre is not None or self.size_m is not None:
-                raise ValueError("box: already says where and how large; drop centre and size_m")
+                raise ValueError(_BOX_ALONE)
             south, west, north, east = self.box
             if not (south < north and west < east):
-                raise ValueError(
-                    "box: is [south, west, north, east] with south < north, west < east"
-                )
+                raise ValueError(_BOX_ORDER)
         elif self.size_m is None:
-            raise ValueError("size_m: is needed (or give box)")
+            raise ValueError(_NO_SIZE)
         return self
+
+
+def request_from(values: Mapping[str, object], names: Names = "fields") -> TerrainImport:
+    """:class:`TerrainImport` of ``values``.
+
+    Raises:
+        InvalidArgumentError: a value does not serve; names each one as the caller knows it.
+    """
+    try:
+        return TerrainImport.model_validate(values)
+    except ValidationError as exc:
+        found = []
+        for error in exc.errors():
+            text = error["msg"].removeprefix("Value error, ")
+            if names == "flags":
+                text = _IN_FLAGS.get(text, text)
+            where = _name(str(error["loc"][0]), names) if error["loc"] else ""
+            found.append(f"{where}: {text}" if where else text)
+        raise InvalidArgumentError("; ".join(dict.fromkeys(found))) from None
 
 
 class TerrainReport(BaseModel):
@@ -236,49 +263,104 @@ _METRES = (
 )
 
 
-def _explained(error: GeoError) -> GeoError:
-    """``error`` again, saying which of the request's fields to change and how."""
+#: what each field of a request is called on the command line
+_FLAGS = {
+    "source": "ELEVATION",
+    "centre": "--centre",
+    "size_m": "--size-m",
+    "box": "--box",
+    "unit": "--unit",
+    "vertical_datum": "--vertical-datum",
+    "nodata": "--nodata",
+    "fill_holes_m": "--fill-holes-m",
+    "margin_m": "--margin-m",
+    "credit": "--credit",
+    "ground_class": "--ground-class",
+    "out": "-o",
+    "into": "--into",
+}
+Names = Literal["fields", "flags"]
+"""How a refusal names what to change: fields of a request, or flags of the command line."""
+
+
+def _name(field: str, names: Names) -> str:
+    return _FLAGS.get(field, field) if names == "flags" else field
+
+
+def _given(field: str, value: str, names: Names) -> str:
+    """``field`` set to ``value``, as the caller writes it."""
+    return f"{_name(field, names)}{' ' if names == 'flags' else ': '}{value}"
+
+
+def _explained(error: GeoError, names: Names, size: str) -> GeoError:
+    """``error`` again, naming what to change as the caller knows it (``size`` is the field
+    that said how large) and how, each thing once."""
     field, text = error.field, str(error)[len(error.field) + 1 :]
     cure: str | None = None
     if field == "unit":
-        cure = "If the heights are metres give unit m (--unit m)"
+        if text.startswith("is needed"):
+            text = (
+                "is needed: the file does not name the unit of its elevations. If they are in "
+                f"metres give {_given('unit', 'm', names)}; feet must be converted first (USGS "
+                "3DEP and Copernicus GLO-30 are metres)"
+            )
+        field = _name("unit", names)
     elif field == "vertical_datum":
-        cure = "Give vertical_datum (--vertical-datum) as the provider states it"
+        if text.startswith("is needed"):
+            text = (
+                "is needed: the file does not say what its heights are measured from. Give it "
+                "as the provider states it (USGS 3DEP is NAVD88, Copernicus GLO-30 is EGM2008)"
+            )
+        else:
+            cure = "Leave it out to take the file's"
+        field = _name("vertical_datum", names)
     elif field == "crop":
-        field = "place"
-        cure = "Choose a place inside the file, or a file that covers it"
+        field, cure = "place", "Choose a place inside the file, or a file that covers it"
     elif field in ("GeoKeyDirectory", "file"):
-        field, cure = "source", _AS_GEOTIFF
+        field, cure = _name("source", names), _AS_GEOTIFF
     elif field in _PROJECTION:
-        field, cure = f"source projection ({field})", _REPROJECT
+        field, cure = f"{_name('source', names)} projection ({field})", _REPROJECT
     elif field in ("VerticalUnitsGeoKey", "VerticalGeoKey", "VerticalCitationGeoKey"):
         field, cure = f"vertical unit ({field})", _METRES
     elif field == "fill_holes_m":
-        cure = "Give fill_holes_m (--fill-holes-m), choose another place or use a complete file"
+        fill = _name("fill_holes_m", names)
+        if text.startswith("is not set"):
+            text = text.replace(
+                "set it to the widest hole to fill", f"give {fill} the widest hole to fill"
+            )
+        elif "does not fill" in text:
+            cure = "Give a larger one, choose another place, or use a complete file"
+        field = fill
     elif field in ("extent_m", "elevation_m") or error.code == "elevation_limit":
-        field, cure = "size_m", "Ask for a smaller size_m (--size-m)"
+        field = _name(size, names)
+        if "ask for" in text:
+            text = text.replace("extent_m", field)
+        else:
+            cure = "Ask for a smaller area"
     elif field == "nodata":
-        cure = "Give nodata (--nodata) with the value that marks missing posts"
-    if cure is None:
+        field, cure = _name("nodata", names), "Leave it out to take the file's"
+    else:
         return error
-    again = type(error)(field, f"{text.rstrip('. ')}. {cure}")
-    return again
+    if cure is not None:
+        text = f"{text.rstrip('. ')}. {cure}"
+    return type(error)(field, text)
 
 
 @contextmanager
-def _refusals() -> Iterator[None]:
+def _refusals(names: Names = "fields", size: str = "size_m") -> Iterator[None]:
     try:
         yield
     except GeoError as exc:
-        raise _explained(exc) from None
+        raise _explained(exc, names, size) from None
     except UnsafePathError as exc:
         raise UnsafePathError(
-            f"source: {exc}. Give the elevation file itself: not a link, folder or device"
+            f"{_name('source', names)}: {exc}. Give the elevation file itself: not a link, "
+            "folder or device"
         ) from None
     except ProductNotFoundError as exc:
-        raise ProductNotFoundError(f"source: {exc}") from None
+        raise ProductNotFoundError(f"{_name('source', names)}: {exc}") from None
     except ProductAccessError as exc:
-        raise ProductAccessError(f"source: {exc}") from None
+        raise ProductAccessError(f"{_name('source', names)}: {exc}") from None
 
 
 class ProjectTerrainRequest(TerrainImport):
@@ -320,7 +402,7 @@ class _Cut:
 
 
 def _area(
-    request: TerrainImport, origin: tuple[float, float] | None
+    request: TerrainImport, origin: tuple[float, float] | None, names: Names
 ) -> tuple[LocalFrame, tuple[float, float, float, float]]:
     """The frame and the area ``[x_min, y_min, x_max, y_max]`` in it."""
     if request.box is not None:
@@ -330,7 +412,8 @@ def _area(
         middle = request.centre or origin  # type: ignore[assignment]
         if middle is None:
             raise InvalidArgumentError(
-                "centre: is needed (--centre LAT,LON), or give box; the scene has no origin"
+                f"{_name('centre', names)}: is needed, or give {_name('box', names)}; "
+                "the scene has no origin"
             )
     frame = LocalFrame(*(origin or middle))
     if request.box is not None:
@@ -354,18 +437,20 @@ def _area(
     x0, y0, x1, y1 = (round(v, 1) for v in extent)
     for side, length in (("east to west", x1 - x0), ("south to north", y1 - y0)):
         if not MIN_SIZE_M <= length <= MAX_SIZE_M:
+            size = _name("box" if request.box is not None else "size_m", names)
             raise InvalidArgumentError(
-                f"box: is {length:.0f} m {side}; it must be {MIN_SIZE_M:g} to {MAX_SIZE_M:g} m"
+                f"{size}: is {length:.0f} m {side}; it must be {MIN_SIZE_M:g} to {MAX_SIZE_M:g} m"
             )
     if max(map(abs, (x0, y0, x1, y1))) > MAX_SIZE_M:
         raise InvalidArgumentError(
-            f"centre: the area reaches more than {MAX_SIZE_M / 1000:g} km from the scene's "
-            "origin; a scene has one place: choose an area round its origin"
+            f"{_name('centre', names)}: the area reaches more than {MAX_SIZE_M / 1000:g} km "
+            "from the scene's origin; a scene has one place: choose an area round its origin"
         )
     if origin is not None and not (x0 <= 0 <= x1 and y0 <= 0 <= y1):
         raise InvalidArgumentError(
-            f"centre: the area does not hold the scene's origin ({origin[0]:g}, {origin[1]:g}); "
-            "leave centre out, or choose an area round it"
+            f"{_name('centre', names)}: the area does not hold the scene's origin "
+            f"({origin[0]:g}, {origin[1]:g}); "
+            f"leave {_name('centre', names)} out, or choose an area round it"
         )
     return frame, (x0, y0, x1, y1)
 
@@ -466,12 +551,13 @@ def _cut(
     source: Path,
     request: TerrainImport,
     scene: SceneSpec | None,
+    names: Names = "fields",
 ) -> _Cut:
     origin = None
     if scene is not None and scene.origin is not None:
         origin = (scene.origin.latitude_deg, scene.origin.longitude_deg)
-    with _refusals():
-        frame, extent = _area(request, origin)
+    with _refusals(names, "box" if request.box is not None else "size_m"):
+        frame, extent = _area(request, origin, names)
         # the area itself must be on the file; more round it is taken as far as the file goes
         inner = _read(source, request, frame, extent, cover=True)
         wanted = [extent]
@@ -487,11 +573,7 @@ def _cut(
             source, request, frame, _grow(box, COVER_MARGIN_M), cover=False, sha256=inner.sha256
         )
         if near.vertical_datum is None:
-            raise ElevationFileError(
-                "vertical_datum",
-                "is needed: the file does not say what its heights are measured from (USGS "
-                "3DEP is NAVD88, Copernicus GLO-30 is EGM2008)",
-            )
+            raise ElevationFileError("vertical_datum", "is needed")
         surface = build_terrain(near, frame, fill_holes_m=request.fill_holes_m)
         lowest, highest, slope = _measure(surface, extent)
         wide = _read(
@@ -614,6 +696,7 @@ def write_terrain_scene(
     into: str | os.PathLike[str] | None = None,
     ground_class: str | None = None,
     overwrite: bool = False,
+    names: Names = "fields",
 ) -> TerrainReport:
     """Cut ``source`` for ``request`` and write the terrain file beside a scene that uses it:
     a new one at ``out``, or the existing scene ``into``, changed in place (its comments and
@@ -628,28 +711,31 @@ def write_terrain_scene(
         ProductError: ``source`` is missing, a link or not a regular file.
         OSError: a file cannot be written.
     """
+    new, old = _name("out", names), _name("into", names)
     if (out is None) == (into is None):
         raise InvalidArgumentError(
-            "out: give out (-o) for a new scene or into (--into) for an existing one, not both"
+            f"{new}: give {new} for a new scene or {old} for an existing one, one of the two"
         )
     target = Path(into if out is None else out)  # type: ignore[arg-type]
     if target.suffix.lower() not in _SUFFIXES:
-        raise InvalidArgumentError(f"out: must end in {', '.join(_SUFFIXES)}")
+        raise InvalidArgumentError(f"{new}: must end in {', '.join(_SUFFIXES)}")
     if into is None and target.exists() and not overwrite:
         raise TargetExistsError(
-            f"out: {target} exists; give --overwrite to replace it, another name, or --into "
-            "to add terrain to it"
+            f"{new}: {target} exists; give {'--overwrite' if names == 'flags' else 'overwrite'} "
+            f"to replace it, another name, or {old} to add terrain to it"
         )
     text_format: Literal["yaml", "json"] = "json" if target.suffix.lower() == ".json" else "yaml"
     text, scene = "", None
     if into is not None:
         if ground_class is not None:
-            raise InvalidArgumentError("ground_class: an existing scene keeps its own material")
-        with _refusals():
+            raise InvalidArgumentError(
+                f"{_name('ground_class', names)}: an existing scene keeps its own material"
+            )
+        with _refusals(names):
             text = read_untrusted(target, "scene", MAX_DOCUMENT_BYTES).decode("utf-8-sig")
         scene = _parsed(text, text_format)
     source = Path(source)
-    cut = _cut(source, request, scene)
+    cut = _cut(source, request, scene, names)
     name = _elevation_name(target.stem, cut.sha256)
     if scene is None:
         document = _new_scene(cut, name, source.name, ground_class)

@@ -964,10 +964,12 @@ def _uneven(
     scene: SceneSpec,
     seats: Mapping[str, Placement],
     meshes: Mapping[str, Bounds],
+    buried: frozenset[str],
     found: _Found,
 ) -> None:
     """Objects that keep their shape on ground too uneven for them: one side hangs above it or
-    cuts into it by more than :data:`UNEVEN_M`."""
+    cuts into it by more than :data:`UNEVEN_M`. A thing already said to be ``buried`` is not
+    also said to sink."""
     reach: dict[str, tuple[float, float]] = {}  # thing -> (gap below it, depth into it)
     for name, seat in seats.items():
         if seat.seat not in ("lowest", "centre"):
@@ -983,28 +985,34 @@ def _uneven(
             max(gap, bottom - seat.ground_low_m),
             max(depth, seat.ground_high_m - bottom),
         )
-    for code, side, words, which in (
+    for code, side, one, many, which in (
         (
             "floats_over_terrain",
             0,
-            "hanging above the ground on one side",
+            "hangs above the ground on one side",
+            "hang above the ground on one side",
             "floats {0} m above the ground on its low side",
         ),
         (
             "sinks_into_terrain",
             1,
+            "cuts into the ground on one side",
             "cut into the ground on one side",
             "sinks {0} m into the ground on its high side",
         ),
     ):
-        names = [t for t, far in reach.items() if far[side] > UNEVEN_M]
+        names = [
+            t
+            for t, far in reach.items()
+            if far[side] > UNEVEN_M and not (code == "sinks_into_terrain" and t in buried)
+        ]
         if not names:
             continue
         names.sort(key=lambda t: -reach[t][side])
         lines = [f"{t} {which.format(_n(reach[t][side]))}" for t in names]
         found.add(
             code,
-            f"{_plural(len(names))} {words} by more than {UNEVEN_M:g} m",
+            f"{_plural(len(names))} {one if len(names) == 1 else many} by more than {UNEVEN_M:g} m",
             names,
             lines[:_EXAMPLES],
             "Move it to gentler ground, give it seat: plinth, drape or tilt, or level the "
@@ -1022,23 +1030,25 @@ def _terrain_checks(
     found: _Found,
 ) -> None:
     """Objects that the slope buries, and ground too steep for what is painted on it."""
-    buried: list[str] = []
-    examples: list[str] = []
+    deepest: dict[str, tuple[float, str]] = {}  # thing -> (ground above its top, in words)
     for name, seat in seats.items():
         if seat.seat in ("lowest", "plinth") and seat.ground_high_m > seat.pivot[2] + seat.top_m:
-            buried.append(scene.objects[name].group or name)
-            if len(examples) < _EXAMPLES:
-                rise = seat.ground_high_m - float(seat.pivot[2])
-                examples.append(f"{name} (top at {_n(seat.top_m)} m, ground rises {_n(rise)} m)")
+            thing = scene.objects[name].group or name
+            rise = seat.ground_high_m - float(seat.pivot[2])
+            over = rise - seat.top_m
+            if thing not in deepest or over > deepest[thing][0]:
+                words = f"{name} (top at {_n(seat.top_m)} m, ground rises {_n(rise)} m)"
+                deepest[thing] = (over, words)
+    buried = sorted(deepest, key=lambda thing: -deepest[thing][0])
     if buried:
         found.add(
             "buried_by_slope",
             "the ground under an object rises above its top",
-            list(dict.fromkeys(buried)),
-            examples,
+            buried,
+            [deepest[thing][1] for thing in buried[:_EXAMPLES]],
             "Make it taller, move it to gentler ground or split it into shorter parts",
         )
-    _uneven(scene, seats, meshes, found)
+    _uneven(scene, seats, meshes, frozenset(buried), found)
     if not len(items):
         return
     low, high = items.low.min(axis=0), items.high.max(axis=0)

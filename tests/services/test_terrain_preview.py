@@ -121,3 +121,21 @@ def test_c2_relief_is_exact_where_the_ground_is_and_nothing_where_it_is_not(
     assert relief.interval_m == 0.5  # 10 lines at most over just under 10 m
     assert math.isnan(read_relief(terrain, (0.0, 0.0), 1e5).height_m[0, 0])  # type: ignore[union-attr]
     assert read_relief(terrain, (4e4, 4e4), 100.0) is None
+
+
+def test_c1_a_buried_object_is_not_also_said_to_sink(tmp_path: Path) -> None:
+    # 100 m long on a grade of 0.1 rises 10 m: over the top of a 3 m box
+    scene_on_ramp(tmp_path, ("long", 100.0, 0.0), ("middle", 20.0, -100.0))
+    problems = {p.code: p for p in checked(tmp_path).geometry.problems}
+    assert problems["buried_by_slope"].objects == ("long",)
+    sinks = problems["sinks_into_terrain"]
+    assert sinks.objects == ("middle",)
+    assert sinks.message.startswith("1 object cuts into the ground")
+
+
+def test_c1_one_line_a_kind_names_the_three_worst(tmp_path: Path) -> None:
+    sides = {"a": 8.0, "b": 20.0, "c": 12.0, "d": 16.0, "e": 6.0}
+    scene_on_ramp(tmp_path, *((n, s, -150.0 + 60 * k) for k, (n, s) in enumerate(sides.items())))
+    (sinks,) = [p for p in checked(tmp_path).geometry.problems if p.code.endswith("_terrain")]
+    assert sinks.message.startswith("5 objects cut into the ground")
+    assert re.search(r": b sinks .*; d sinks .*; c sinks .*; and 2 more", sinks.message)

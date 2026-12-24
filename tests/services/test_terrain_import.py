@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pytest
@@ -14,8 +14,10 @@ from tests.geo.terrain_dems import GRADE, LATITUDE, LONGITUDE, MIDDLE_M, ramp, w
 from typer.testing import CliRunner, Result
 
 from orss.cli.main import app
+from orss.errors import GeoError
 from orss.geo import read_elevation
 from orss.services.geometry.run import check_run_file
+from orss.services.terrain_import import request_from, write_terrain_scene
 
 REPO = Path(__file__).resolve().parents[2]
 PLACE = ["--centre", f"{LATITUDE},{LONGITUDE}", "--size-m", "400x300"]
@@ -204,21 +206,21 @@ def refusal(tmp_path: Path, source: Path, *arguments: str) -> str:
             {"crs": 27700, "model": 1},
             PLACE,
             UNITS,
-            ["source projection (ProjectedCSTypeGeoKey)", "gdalwarp -t_srs EPSG:4326"],
+            ["ELEVATION projection (ProjectedCSTypeGeoKey)", "gdalwarp -t_srs EPSG:4326"],
             id="wrong-projection",
         ),
         pytest.param(
             {"tags": {34735: None}},
             PLACE,
             UNITS,
-            ["source is missing: this is not a GeoTIFF", "gdal_translate -of GTiff"],
+            ["ELEVATION is missing: this is not a GeoTIFF", "gdal_translate -of GTiff"],
             id="no-projection",
         ),
         pytest.param(
             {},
             PLACE,
             ["--vertical-datum", "EGM2008"],
-            ["unit is needed", "--unit m"],
+            ["--unit is needed", "give --unit m"],
             id="unit-unclear",
         ),
         pytest.param(
@@ -232,28 +234,28 @@ def refusal(tmp_path: Path, source: Path, *arguments: str) -> str:
             {},
             PLACE,
             ["--unit", "m"],
-            ["vertical_datum is needed", "--vertical-datum"],
+            ["--vertical-datum is needed"],
             id="datum-unclear",
         ),
         pytest.param(
             {},
             ["--centre", "45,-30", "--size-m", "90000"],
             UNITS,
-            ["size_m.0: Input should be less than or equal to 50000"],
+            ["--size-m: Input should be less than or equal to 50000"],
             id="too-large",
         ),
         pytest.param(
             {},
             ["--centre", "45,-30"],
             UNITS,
-            ["size_m: is needed (or give box)"],
+            ["--size-m: is needed (or give --box)"],
             id="no-size",
         ),
         pytest.param(
             {},
             ["--size-m", "400"],
             UNITS,
-            ["centre: is needed (--centre LAT,LON)"],
+            ["--centre: is needed, or give --box"],
             id="no-place",
         ),
     ],
@@ -266,13 +268,29 @@ def test_c1_refusals_name_the_field_and_the_cure(
         assert words in text
 
 
+@pytest.mark.parametrize("names", ["fields", "flags"])
+def test_c1_a_refusal_names_each_thing_once_as_its_interface_does(
+    tmp_path: Path, names: Literal["fields", "flags"]
+) -> None:
+    source = write_ramp(tmp_path)
+    request = request_from({"centre": [45.0, -30.0], "size_m": [400, 400]}, names)
+    with pytest.raises(GeoError) as refused:
+        write_terrain_scene(source, request, out=tmp_path / "s.yaml", names=names)
+    text = str(refused.value)
+    given = "--unit m" if names == "flags" else "unit: m"
+    assert text.startswith("--unit is needed" if names == "flags" else "unit is needed")
+    assert text.count(given) == 1
+    assert ("--" in text) == (names == "flags")
+
+
 def test_c1_gaps_are_refused_and_filled_when_asked(tmp_path: Path) -> None:
     values = ramp()
     values[99:102, 99:102] = -32000.0
     source = write_ramp(tmp_path, values=values, nodata="-32000")
     text = refusal(tmp_path, source, *PLACE, *UNITS)
-    assert "fill_holes_m is not set" in text
-    assert "--fill-holes-m" in text
+    assert "--fill-holes-m is not set" in text
+    assert "give --fill-holes-m the widest hole" in text
+    assert "fill_holes_m" not in text
     out = tmp_path / "scene.yaml"
     result = command(str(source), *PLACE, *UNITS, "-o", str(out), "--fill-holes-m", "60")
     assert result.exit_code == 0, result.output
@@ -284,18 +302,18 @@ def test_c1_what_is_not_a_geotiff_or_not_a_plain_file_is_refused(tmp_path: Path)
     junk = tmp_path / "junk.tif"
     junk.write_bytes(b"not a picture at all" * 10)
     text = refusal(tmp_path, junk, *PLACE, *UNITS)
-    assert "source is not a TIFF file" in text
+    assert "ELEVATION is not a TIFF file" in text
     assert "gdal_translate" in text
 
     junk.write_bytes(b"x\n")  # too short to hold even a header
-    assert refusal(tmp_path, junk, *PLACE, *UNITS).startswith("error: source ")
+    assert refusal(tmp_path, junk, *PLACE, *UNITS).startswith("error: ELEVATION ")
 
     real = write_ramp(tmp_path)
     link = tmp_path / "link.tif"
     link.symlink_to(real)
     assert "not a link, folder or device" in refusal(tmp_path, link, *PLACE, *UNITS)
-    assert "source:" in refusal(tmp_path, tmp_path, *PLACE, *UNITS)
-    assert "source:" in refusal(tmp_path, tmp_path / "none.tif", *PLACE, *UNITS)
+    assert "ELEVATION:" in refusal(tmp_path, tmp_path, *PLACE, *UNITS)
+    assert "ELEVATION:" in refusal(tmp_path, tmp_path / "none.tif", *PLACE, *UNITS)
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")

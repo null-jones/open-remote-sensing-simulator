@@ -1172,20 +1172,18 @@ def _add_terrain_command(new_app: typer.Typer) -> None:
         Exits 0 on success, 1 when something asked for or the file is not usable, and 2 when
         a file cannot be read or written.
         """
-        from pydantic import ValidationError
-
-        from orss.errors import InvalidArgumentError, OrssError, SpecValidationError
-        from orss.services.terrain_import import TerrainImport, write_terrain_scene
+        from orss.errors import OrssError, SpecValidationError
+        from orss.services.terrain_import import request_from, write_terrain_scene
 
         try:
             values: dict[str, object] = {}
             if centre is not None:
-                values["centre"] = _numbers(centre, "centre", (2,), "latitude,longitude")
+                values["centre"] = _numbers(centre, "--centre", (2,), "latitude,longitude")
             if size_m is not None:
-                sides = _numbers(size_m, "size_m", (1, 2), "metres: 2000 or 2000x1500")
+                sides = _numbers(size_m, "--size-m", (1, 2), "metres: 2000 or 2000x1500")
                 values["size_m"] = (sides[0], sides[-1])
             if box is not None:
-                values["box"] = _numbers(box, "box", (4,), "south,west,north,east")
+                values["box"] = _numbers(box, "--box", (4,), "south,west,north,east")
             given = {
                 "unit": unit,
                 "vertical_datum": vertical_datum,
@@ -1195,17 +1193,7 @@ def _add_terrain_command(new_app: typer.Typer) -> None:
                 "credit": credit,
             }
             values |= {key: value for key, value in given.items() if value is not None}
-            try:
-                request = TerrainImport.model_validate(values)
-            except ValidationError as exc:
-                raise InvalidArgumentError(
-                    "; ".join(
-                        ".".join(str(p) for p in e["loc"])
-                        + (": " if e["loc"] else "")
-                        + e["msg"].removeprefix("Value error, ")
-                        for e in exc.errors()
-                    )
-                ) from None
+            request = request_from(values, "flags")
             report = write_terrain_scene(
                 elevation,
                 request,
@@ -1213,6 +1201,7 @@ def _add_terrain_command(new_app: typer.Typer) -> None:
                 into=into,
                 ground_class=ground_class,
                 overwrite=overwrite,
+                names="flags",
             )
         except SpecValidationError as exc:
             for found in exc.issues:

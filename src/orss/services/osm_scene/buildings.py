@@ -726,6 +726,10 @@ def build_objects(
             "semantic_class": "building",
             "instance_id": instance,
         }
+        if not open_sided and not solid.base_m:
+            # on terrain a building stands level, on a plinth down to the lowest ground;
+            # flat ground ignores it
+            entry["seat"] = "plinth"
         if tone:
             entry["dirt"] = {"material": use("grime"), "amount": tone}
         roofs.setdefault(role, []).append((outline[: MAX_LINE_POINTS - 1], holes))

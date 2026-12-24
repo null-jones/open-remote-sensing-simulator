@@ -108,7 +108,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **From the map**
 
 - The flat ground, painted: land use, parks, paved and green areas, water, pavements, paths and roads.
-- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat.
+- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
 - Hedges, mapped trees, tree rows and street lamps.
 - Parking areas, with bays limited by `capacity` and turned by `orientation`.
 
