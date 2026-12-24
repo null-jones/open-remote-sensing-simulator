@@ -8,7 +8,8 @@ The best pictures go to the README and the site (WP-2.13g).
 - Written by a recipe (`orss scene new ...`), never by hand. The same seed gives the same bytes.
 - Placed by rules that read as real: lanes and clearances, gaps in rows, mixed colours and
   models, no overlaps (tested), wear that varies over the site.
-- Library models, no stand-in boxes for things that the library has. No company names, logos,
+- Library models only: no stand-in shape in any picture or worked example of the README, the
+  guides or the site (owner, 2026-12-23). No company names, logos,
   lettering or national marks. Military content only as generic classes without markings.
 - Judged against aerial photographs seen on public web pages (none saved), then reviewed.
   A picture that only an expert would forgive does not ship.

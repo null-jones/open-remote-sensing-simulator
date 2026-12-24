@@ -3,6 +3,7 @@ constants come from (ADR-0009, WP-8.3)."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -18,6 +19,26 @@ __all__ = ["BLACK_SHARE", "black_bands_note", "water_credit", "water_record"]
 BLACK_SHARE = 0.01
 """Water is black in a band where less than this share of the light comes back from the
 shallowest bottom (down and up, both straight)."""
+
+
+WATER_BRIEF = (
+    "Water: flat and clear, absorption only (illustrative below 700 nm); the sky on the bottom "
+    "is that of open water."
+)
+"""The one short line on what the water leaves out; the renderer's notes say it in full."""
+
+_SAID_BY_THE_BRIEF = (
+    "water: flat and clear",
+    "water: its absorption below 700 nm",
+    "water: the sky on the bottom",
+    "water: sunlight mirrored",
+    "water: polarisation",
+)
+
+
+def other_renderer_notes(issues: Sequence[str]) -> list[str]:
+    """The renderer's notes without those that :data:`WATER_BRIEF` stands for."""
+    return [text for text in issues if not text.startswith(_SAID_BY_THE_BRIEF)]
 
 
 def black_bands_note(bundle: RunBundle) -> str | None:

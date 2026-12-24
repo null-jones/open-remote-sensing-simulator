@@ -162,6 +162,8 @@ Blur also correlates the renderer's noise between neighbouring pixels (about 0.4
 4 x 4 pixels it is 1.7 times what independent pixels would give, while the sensor's noise is
 independent. "Blur lowers noise" holds per pixel, much less for a detector that pools pixels.
 
+**Fixed pattern.** If `sensor.detector` sets `prnu_relative_std`, `drnu_relative_std` or `offset_nonuniformity_electrons` above 0 (the default camera does not), every chip of the set has the same per-pixel pattern, as the images of one camera do: a model can learn it. `image.tif` and `rgb.png` hold it; `radiance.tif` and `surface_reflectance.tif` do not; the sensor noise in `chip.json` is the noise from frame to frame and does not count it. `chip.json` says this under `fixed_pattern`. `sensor.detector.pattern_seed` gives another specimen.
+
 **Thin lines** (bay lines, cracks, about 0.1 m wide) rarely have the largest share of a pixel, so
 they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share.
 
@@ -175,6 +177,11 @@ orss dataset build dataset.yaml --out mini      # one chip at a time
 orss dataset check mini                         # again, later
 orss dataset chip  dataset.yaml --index 7 --out chip7
 ```
+
+The recipes draw from the [published 3D models](recipes.md#published-models). `plan` names the ones
+that are not on this computer, with their size and the command that fetches them
+(`orss data get models ID...`), and `build` refuses until they are here. Without a network,
+`ORSS_PUBLISHED_MODELS=off` builds from simple shapes (and models of your own).
 
 The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
 fails a check, 130 or 143 when stopped.

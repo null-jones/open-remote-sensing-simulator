@@ -35,6 +35,7 @@ from orss.errors import (
     DataVerificationError,
     ModelArchiveError,
     ModelsMissingError,
+    OrssError,
     UnknownModelError,
 )
 from orss.factory.documents import scene_documents
@@ -78,12 +79,15 @@ __all__ = [
     "library_with_published",
     "missing_in_scene",
     "missing_model_issues",
+    "missing_sentence",
     "models_cache",
     "needed_models",
     "published_assets",
     "scene_models",
+    "scene_of_run",
     "scene_requests",
     "shipped_index",
+    "unfetched",
     "unknown_in_file",
 ]
 
@@ -386,6 +390,39 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
             size,
         ),
     )
+
+
+def unfetched(
+    document: Mapping[str, object], library: AssetLibrary | None, directory: str | os.PathLike[str]
+) -> SceneModels:
+    """The published models ``document`` names that are not whole under ``directory``, where
+    the document lies or will lie, with what fetching them downloads; none without a library.
+    """
+    if library is None:
+        return SceneModels(())
+    requests = _lacking(document, library, Path(directory))
+    return needed_models(requests) if requests else SceneModels(())
+
+
+def missing_sentence(found: SceneModels) -> str:
+    """What is missing and how large, as one clause: "3 3D models of this scene are not here
+    (4.0 MB to download)"."""
+    count = len(found.models)
+    what = f"{count} 3D models of this scene are" if count > 1 else "a 3D model of this scene is"
+    size = found.total_bytes
+    amount = f"{size / 1e6:.1f} MB to download" if size else "fetched, but not beside the scene"
+    return f"{what} not here ({amount})"
+
+
+def scene_of_run(run_path: str | os.PathLike[str]) -> Path | None:
+    """The scene file a run file names, or ``None`` if it cannot be told."""
+    try:
+        found = parse_yaml(Path(run_path).read_text(encoding="utf-8"), document="run").data
+    except (OSError, UnicodeDecodeError, OrssError):
+        return None
+    scene = found.get("scene") if isinstance(found, dict) else None
+    path = scene.get("path") if isinstance(scene, dict) else None
+    return Path(run_path).parent / path if isinstance(path, str) else None
 
 
 def file_requests(path: str | os.PathLike[str], library: AssetLibrary) -> dict[str, bool]:

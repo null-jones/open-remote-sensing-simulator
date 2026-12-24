@@ -66,6 +66,8 @@ export interface PinFacts {
   /** The label at the pixel, where the product does not say how it is mixed. */
   material?: string;
   shadow?: number;
+  /** The water's depth straight under the pixel, metres; absent outside water. */
+  depth_m?: number;
   /** The reflectance, where it is the same in every band. */
   level?: number;
 }
@@ -77,7 +79,13 @@ type Values = readonly (number | null)[] | undefined;
 
 /** What one pixel's readings say of it. */
 export function factsOf(
-  read: { label?: Values; abundance?: Values; shadow?: Values; reflectance?: Values },
+  read: {
+    label?: Values;
+    abundance?: Values;
+    shadow?: Values;
+    reflectance?: Values;
+    depth?: Values;
+  },
   mixes: readonly string[],
   names: Record<string, string>,
 ): PinFacts {
@@ -94,6 +102,7 @@ export function factsOf(
       (value === null || value === undefined ? undefined : names[String(value)]),
     shadow: read.shadow?.[0] ?? undefined,
     level: flatLevel(read.reflectance),
+    depth_m: read.depth?.[0] ?? undefined,
   };
 }
 
@@ -112,6 +121,7 @@ export function usePinFacts(
     has('abundance') && mixes ? 'abundance' : undefined,
     has('shadow_fraction') ? 'shadow_fraction' : undefined,
     has('surface_reflectance') ? 'surface_reflectance' : undefined,
+    has('water_depth') ? 'water_depth' : undefined,
   ];
   const results = useQueries({
     queries: selections.flatMap((s) =>
@@ -132,9 +142,9 @@ export function usePinFacts(
     ),
   });
   return selections.map((_, i) => {
-    const [label, abundance, shadow, reflectance] = wanted.map(
+    const [label, abundance, shadow, reflectance, depth] = wanted.map(
       (_, k) => results[i * wanted.length + k]?.data?.values,
     );
-    return factsOf({ label, abundance, shadow, reflectance }, mixes ?? [], names);
+    return factsOf({ label, abundance, shadow, reflectance, depth }, mixes ?? [], names);
   });
 }
