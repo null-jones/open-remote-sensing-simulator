@@ -22,7 +22,7 @@ A tick or a percentage beside a stage says how far you are. **failed** means the
 
 ## 1. Set up
 
-Start with **Car park example** or **Flat site example** on the first screen. The car park needs data and 3D models: press **Get data** when the Studio asks. Without them, the flat site works.
+Start with **Car park example** or **Flat site example** on the first screen. The car park needs data and 3D models: press **Get data and models** when the Studio asks. Without them, the flat site works.
 
 The large view shows the scene in 3D. It is a drawing, not a simulation.
 

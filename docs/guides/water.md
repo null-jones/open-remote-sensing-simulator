@@ -159,17 +159,22 @@ walls turned from the sun.
 
 ## How far to trust it
 
-The water is solved as level layers without end, so:
+What the whole simulator does not model is in [Can I trust the numbers?](../science/trust.md#what-is-not-modelled). For
+water: it is solved as level layers without end, so:
 
 - **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
-  deep, comes out 1 to 62 % too dark (1 % in pure water, 26 to 35 % in clear water 5 to 10 m
-  deep, 49 to 62 % in coastal water). Edges and depth steps are too sharp. This matters for
+  deep, comes out about 6 to 28 % too dark in the picture. In the light from the bottom alone,
+  which is what mapping a bottom uses, it is 1 to 62 %: least in pure water, most in coastal
+  water. Edges and depth steps are too sharp. This matters for
   mapping a patchy bottom at pixels of 1 to 5 m and for depth near a step; an even bottom is not
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
-- **The sky's reflection** is within about 3 % of the sky it mirrors down to 60° from straight
-  up, and 6 % nearer the horizon.
+- **The sky's reflection** can be well off the sky it mirrors in some colours. With a gas
+  table, which a run uses unless told otherwise, the error to 60° from straight up is about 2 to
+  10 % from 450 to 900 nm and 25 to 50 % from 1240 to 2200 nm, where the sky is faint (measured
+  with the sun 35° from straight up in clear air). Without a gas table it is within about 3 %
+  for a sun up to 65°, but it was 20 % at 450 nm with the sun at 70°.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
   none. In truth a narrow shadow dims turbid water less.
 

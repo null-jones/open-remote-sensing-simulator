@@ -6,7 +6,7 @@
 
 - No simulated image has been compared with field or satellite measurements. A pass means the renderer solves the mathematics of these scenes correctly, not that its images match reality.
 - Full image runs use a synthetic sunlight spectrum unless the user has fetched the measured TSIS-1 spectrum; no test below uses the measured one.
-- Gas absorption in the atmosphere (water vapour, oxygen, ozone, carbon dioxide and others) needs a gas table that each user builds from HITRAN lines; a run without one has none and says so. No test below uses the atmosphere.
+- Gas absorption in the atmosphere (water vapour, oxygen, ozone, carbon dioxide and others) needs the gas table that comes with ORSS or with 'orss data get' (made from HITRAN lines); a run without it has none and says so. No test below uses the atmosphere.
 
 ## This run
 

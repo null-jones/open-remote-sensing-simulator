@@ -16,14 +16,14 @@
 <path d="M91.7 35.5L99.4 31" fill="none" stroke="#e69f00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="70" cy="48" r="19" fill="#e69f00" stroke="#171717" stroke-width="2"/>
 <text x="140" y="34" font-size="16" fill="#ececec">1  Sunlight above the air</text>
-<text x="140" y="65" font-size="26" fill="#ececec" font-weight="600">1.48</text>
+<text x="140" y="65" font-size="26" fill="#ececec" font-weight="600">1.49</text>
 <text x="205.1" y="65" font-size="15" fill="#a8a8a8">W per m² per nm</text>
 <path d="M12 86L468 86L468 128L12 128Z" fill="#56b4e9" fill-opacity="0.14"/>
 <text x="140" y="112" font-size="15" fill="#ececec">the air scatters and absorbs some</text>
 <path d="M70 88L70 154" fill="none" stroke="#a8a8a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M63 146L70 154L77 146" fill="none" stroke="#a8a8a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="140" y="152" font-size="16" fill="#ececec">2  Reaches flat ground</text>
-<text x="140" y="183" font-size="26" fill="#ececec" font-weight="600">1.16</text>
+<text x="140" y="183" font-size="26" fill="#ececec" font-weight="600">1.15</text>
 <text x="205.1" y="183" font-size="15" fill="#a8a8a8">W per m² per nm</text>
 <path d="M24 204L116 204L108 216L32 216Z" fill="#b9d65c" fill-opacity="0.35"/>
 <path d="M30 204L28 194.4L26 188" fill="none" stroke="#b9d65c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -37,15 +37,15 @@
 <path d="M94 204L92 183.6L90 170" fill="none" stroke="#b9d65c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M102 204L104.5 194.4L107 188" fill="none" stroke="#b9d65c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M110 204L108 189L106 179" fill="none" stroke="#b9d65c" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="140" y="232" font-size="16" fill="#ececec">3  Grass reflects 4.1% of it</text>
-<text x="140" y="263" font-size="26" fill="#ececec" font-weight="600">0.0149</text>
+<text x="140" y="232" font-size="16" fill="#ececec">3  Grass reflects 4.2% of it</text>
+<text x="140" y="263" font-size="26" fill="#ececec" font-weight="600">0.0154</text>
 <text x="232.7" y="263" font-size="15" fill="#a8a8a8">W per m² per sr per nm</text>
 <path d="M70 216L70 404" fill="none" stroke="#a8a8a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M63 396L70 404L77 396" fill="none" stroke="#a8a8a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M12 298L468 298L468 340L12 340Z" fill="#56b4e9" fill-opacity="0.14"/>
 <text x="140" y="324" font-size="15" fill="#ececec">on the way out, the air takes some</text>
 <path d="M12 340L468 340L468 366L12 366Z" fill="#56b4e9" fill-opacity="0.14"/>
-<text x="140" y="358" font-size="15" fill="#ececec">and adds light of its own: 0.0075</text>
+<text x="140" y="358" font-size="15" fill="#ececec">and adds light of its own: 0.0077</text>
 <rect x="24" y="415" width="30" height="18" fill="#56b4e9"/>
 <path d="M34 415L34 433" fill="none" stroke="#171717" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M44 415L44 433" fill="none" stroke="#171717" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
@@ -56,7 +56,7 @@
 <rect x="59" y="411" width="22" height="26" fill="#ececec"/>
 <path d="M63 437L77 437L81 447L59 447Z" fill="#ececec" fill-opacity="1"/>
 <text x="140" y="396" font-size="16" fill="#ececec">4  Arrives at the satellite</text>
-<text x="140" y="427" font-size="26" fill="#ececec" font-weight="600">0.0216</text>
+<text x="140" y="427" font-size="26" fill="#ececec" font-weight="600">0.0222</text>
 <text x="232.7" y="427" font-size="15" fill="#a8a8a8">W per m² per sr per nm</text>
 <path d="M16 450L464 450" fill="none" stroke="#363636" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="140" y="472" font-size="16" fill="#a8a8a8" font-weight="600">Inside the camera</text>
@@ -68,13 +68,13 @@
 <circle cx="83" cy="534" r="5" fill="#d98bb8" stroke="#171717" stroke-width="2"/>
 <circle cx="56" cy="535" r="5" fill="#d98bb8" stroke="#171717" stroke-width="2"/>
 <text x="140" y="498" font-size="16" fill="#ececec">5  Light frees electrons</text>
-<text x="140" y="529" font-size="26" fill="#ececec" font-weight="600">6,463</text>
+<text x="140" y="529" font-size="26" fill="#ececec" font-weight="600">4,462</text>
 <text x="218.9" y="529" font-size="15" fill="#a8a8a8">electrons</text>
 <path d="M70 546L70 572" fill="none" stroke="#a8a8a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M63 564L70 572L77 564" fill="none" stroke="#a8a8a8" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="36" y="578" width="68" height="46" fill="none" stroke="#ececec" stroke-width="2"/>
-<text x="70" y="608" font-size="22" fill="#ececec" font-weight="600" text-anchor="middle">68</text>
+<text x="70" y="608" font-size="22" fill="#ececec" font-weight="600" text-anchor="middle">93</text>
 <text x="140" y="578" font-size="16" fill="#ececec">6  The digital number in the file</text>
-<text x="140" y="609" font-size="26" fill="#ececec" font-weight="600">68</text>
+<text x="140" y="609" font-size="26" fill="#ececec" font-weight="600">93</text>
 <text x="177.6" y="609" font-size="15" fill="#a8a8a8">on a scale from 0 to 1023</text>
 </svg>

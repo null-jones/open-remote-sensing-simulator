@@ -36,8 +36,8 @@
   "input": "sha256:13aecf1f91fd2b159833a9c629386ca0018bbf501664c35c0ebdbe9225f1010f"
  },
  "recipe:car_park-default": {
-  "content": "706962c40127a9888112e598d78c92941ca9d8191dcccfd33141fbbdbc93428c",
-  "input": "sha256:c26c9f042881cab41dcb57f4e50cbea84b12c89510955444268629e194452705",
+  "content": "3ecd49aa64c9b987e12006fadfe151ae850cb1639129d4365f7a06e6882ba0cb",
+  "input": "sha256:7e8abde62f1ce4b0b9359c67c3775ce16e9b4945bf968a5864e43d77f9ab7df5",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -67,6 +67,7 @@
     "name:weeds",
     "name:litter",
     "name:verge",
+    "name:verge_drifts",
     "name:verge_leaves",
     "name:verge_edge",
     "name:verge_soil",
@@ -204,8 +205,8 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "4944f195f2852f727f7385c1c7db622fd8986b1862b849016389e74107aba670",
-  "input": "sha256:2abb0a235015551818bbea304276499ef7c8e426d46e17f9a4c15bad1e3a069c",
+  "content": "ac7541bf45c2702a04b0e822a135aba4d0ed1b1542a319059a3b89483b58b3c7",
+  "input": "sha256:2dd607a69c90d832816303150cd58cf808331e8e4c23a801330a874bd0cab48c",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -235,6 +236,7 @@
     "name:weeds",
     "name:litter",
     "name:verge",
+    "name:verge_drifts",
     "name:verge_leaves",
     "name:verge_edge",
     "name:verge_soil",
@@ -372,13 +374,15 @@
   }
  },
  "recipe:lawn-default": {
-  "content": "db960990d93bafb827a6381d7a11b86265841a8df6532fa087f080979845b76a",
-  "input": "sha256:b1adb55c5fb40dd2f32bd0ecab1fbf882df1621211adc5b6301dbc76baf8e11e",
+  "content": "82bab564013a4063c57ae67db043776a75a731f2650e094f08e9a7a04c77eaa0",
+  "input": "sha256:b46a15bdc44cb39b72992e364e250ab031b75fb1e79d35c81488fbffff23ef55",
   "layers": {
    "lawn": [
     "name:leaves",
     "name:speckle",
     "name:mowing",
+    "name:wear",
+    "name:wear_soil",
     "name:weeds",
     "name:trampled",
     "name:under_trees",
@@ -392,13 +396,15 @@
   }
  },
  "recipe:lawn-other": {
-  "content": "6ef95952417f471471c1d81f9263e51d91b949df0025e401a06eb70c83f9fea9",
-  "input": "sha256:cd6a5c205b7518bb52240acec97c8544b5e0fdb11cf3d7d18017d22cc9246c8b",
+  "content": "dd99635d86e6d73f4219f49882325b2f14c44fae2e07d7f3e584e210db041b07",
+  "input": "sha256:3ff99432310604e81a70b20d7a08df7f0a13610b001ec1876fa63ead8017b6fd",
   "layers": {
    "lawn": [
     "name:leaves",
     "name:speckle",
     "name:mowing",
+    "name:wear",
+    "name:wear_soil",
     "name:weeds",
     "name:trampled",
     "name:under_trees",

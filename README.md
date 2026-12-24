@@ -59,7 +59,7 @@ mise run studio-build
 mise exec -- uv run orss studio
 ```
 
-The last command opens ORSS in your browser. Choose **Car park example**, press **Get data** (143 MB, once), then **Simulate**. [Step by step](docs/guides/getting-started.md).
+The last command opens ORSS in your browser. Choose **Car park example**, press **Get data and models** (143 MB, once), then **Simulate**. [Step by step](docs/guides/getting-started.md).
 
 If something is missing, `mise run doctor` says what; `mise run check` runs the tests.
 <!-- getting-started:end -->
@@ -72,7 +72,7 @@ If something is missing, `mise run doctor` says what; `mise run check` runs the 
 
 ## Can I trust it?
 
-Each part is tested against published numbers, exact solutions or a second program. The whole chain is not: no simulated image has been compared with a real one. Every run lists its own doubts and records its inputs. [What is computed, and how it is tested](docs/science/README.md).
+Each part is tested against published numbers, exact solutions or a second program. The whole chain is not: no simulated image has been compared with a real one. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
 
 ## Use it from a language model
 

@@ -268,13 +268,14 @@ def synthetic() -> dict[str, Document]:
 
 
 def open_grounds() -> dict[str, tuple[Document, str]]:
-    """The ramp and leaves of each kind of ``open_ground``, over 100 m."""
+    """The ramp, structure and leaves of each kind of ``open_ground``, over 100 m."""
     found = {}
     kinds: tuple[Kind, ...] = ("lawn", "meadow", "verge")
     for kind in kinds:
         use = Materials(RecipeParams(seed=1))
         ground = open_ground(use, kind, 0.5, seed=1)
-        document = scene_of(surface(ground.grain("leaves"), base=ground.ramp))
+        layers = [*ground.details(), ground.grain("leaves")]
+        document = scene_of(surface(*layers, base=ground.ramp))
         document["materials"].update(use.table)
         found[f"open_{kind}"] = (document, "ground")
     return found

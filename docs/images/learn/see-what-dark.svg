@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 526" width="480" height="526" role="img" font-family="'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>What can each sensor make out?</title>
+<desc>Bars show how long a painted line, a car, a lorry, a house and a small field are. Below them dots show the pixel size of five sensors on the same scale: from about a third of a metre for WorldView Legion's sharpest band to 60 metres for Sentinel-2's coarsest bands. A car is longer than the finest pixels and shorter than those of Sentinel-2.</desc>
+<rect width="480" height="526" rx="8" fill="#171717"/>
+<text x="16" y="30" font-size="16" fill="#ececec" font-weight="600">Things: how long they are</text>
+<text x="16" y="64" font-size="16" fill="#ececec">a painted line</text>
+<path d="M176 59L201.2 59" fill="none" stroke="#e69f00" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="211.2" y="64" font-size="16" fill="#ececec">0.1 m</text>
+<text x="16" y="98" font-size="16" fill="#ececec">a car</text>
+<path d="M176 93L340.5 93" fill="none" stroke="#e69f00" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="350.5" y="98" font-size="16" fill="#ececec">5 m</text>
+<text x="16" y="132" font-size="16" fill="#ececec">a lorry</text>
+<path d="M176 127L350.6 127" fill="none" stroke="#e69f00" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="360.6" y="132" font-size="16" fill="#ececec">6 m</text>
+<text x="16" y="166" font-size="16" fill="#ececec">a house</text>
+<path d="M176 161L381.8 161" fill="none" stroke="#e69f00" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="391.8" y="166" font-size="16" fill="#ececec">14 m</text>
+<text x="16" y="200" font-size="16" fill="#ececec">a small field</text>
+<path d="M176 195L426.8 195" fill="none" stroke="#e69f00" stroke-width="10" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="436.8" y="200" font-size="16" fill="#ececec">50 m</text>
+<text x="16" y="252" font-size="16" fill="#ececec" font-weight="600">Sensors: the side of one pixel</text>
+<text x="16" y="286" font-size="16" fill="#ececec">WorldView Legion</text>
+<path d="M245.6 281L295.9 281" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="245.6" cy="281" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<circle cx="295.9" cy="281" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<text x="16" y="320" font-size="16" fill="#ececec">SEEING 230</text>
+<path d="M285.9 315L311 315" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="285.9" cy="315" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<circle cx="311" cy="315" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<text x="16" y="354" font-size="16" fill="#ececec">Dragonette</text>
+<path d="M345.3 349L345.3 349" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="345.3" cy="349" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<circle cx="345.3" cy="349" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<text x="16" y="388" font-size="16" fill="#ececec">Sentinel-2</text>
+<path d="M368.4 383L433.5 383" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="368.4" cy="383" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<circle cx="433.5" cy="383" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<text x="16" y="422" font-size="16" fill="#ececec">Landsat 8</text>
+<path d="M408.3 417L408.3 417" fill="none" stroke="#56b4e9" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="408.3" cy="417" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<circle cx="408.3" cy="417" r="6" fill="#56b4e9" stroke="#171717" stroke-width="2"/>
+<path d="M201.2 438L201.2 443" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="201.2" y="459" font-size="15" fill="#a8a8a8" text-anchor="middle">0.1</text>
+<path d="M284.8 438L284.8 443" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="284.8" y="459" font-size="15" fill="#a8a8a8" text-anchor="middle">1</text>
+<path d="M368.4 438L368.4 443" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="368.4" y="459" font-size="15" fill="#a8a8a8" text-anchor="middle">10</text>
+<path d="M452 438L452 443" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="452" y="459" font-size="15" fill="#a8a8a8" text-anchor="middle">100</text>
+<text x="314" y="481" font-size="15" fill="#a8a8a8" text-anchor="middle">metres (each step is ten times)</text>
+</svg>

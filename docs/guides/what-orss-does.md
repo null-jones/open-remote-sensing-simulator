@@ -30,6 +30,6 @@ You can choose all four in the **Studio**, the part of ORSS that you use in a we
 - Not yet: cameras that scan line by line, heat images (thermal infrared), LiDAR, radar, clouds, and rendering on a graphics card.
 - Water is flat and perfectly clean: no waves, mud or algae. The light on a pool's walls is approximate ([Water](water.md)).
 
-The longer list is in [the limits of a run](running.md#limits), and what has been tested is in [the science pages](../science/README.md#validation-and-what-is-not-validated).
+The longer list is in [the limits of a run](running.md#limits), and what has been tested is in [Can I trust the numbers?](../science/trust.md).
 
 **Next:** [Install ORSS](install.md)

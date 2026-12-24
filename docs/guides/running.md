@@ -10,7 +10,6 @@ In a checkout of the repository the command is `mise exec -- uv run orss`; it is
 
 ```bash
 orss run examples/vehicles_uav.run.yaml                      # writes outputs/vehicles_uav/
-orss run examples/car_park_demo.run.yaml --pack starter.parquet
 orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
 
@@ -285,8 +284,8 @@ opaque by intent.
 
 ## Sampling noise
 
-The image is computed from random light paths, so every pixel carries noise, which falls as one
-over the square root of `samples_per_pixel`. In the car park example at 64 samples the median noise
+The image is computed from random light paths, so every pixel carries noise, which falls at
+least as fast as one over the square root of `samples_per_pixel`, and often faster. In the car park example at 64 samples the median noise
 of a pixel is 0.4 to 0.5 % in sunlight and, in full shadow (lit only by sky and surroundings), 2.3 %
 at 560 nm and 4.4 % at 840 nm. It is shared between bands, so in a spectrum it looks like real
 variation and **averaging bands does not remove it**.
@@ -414,6 +413,9 @@ keep workspaces and outputs near the root of a drive. What differs:
   permissions of files elsewhere are not read. Set the variable for it otherwise.
 
 ## Limits
+
+What was compared with what, and the full list of what is not modelled:
+[Can I trust the numbers?](../science/trust.md)
 
 - Results are not yet validated against field measurements.
 - Gas absorption only with a gas table, and then without the water-vapour continuum, NO2 and line

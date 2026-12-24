@@ -91,6 +91,7 @@ __all__ = [
     "shipped_index",
     "unfetched",
     "unknown_in_file",
+    "written_by_orss",
 ]
 
 BASE_URL = (
@@ -395,16 +396,15 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
     requests = _lacking(document, library, scene_dir)
     if not requests:
         return ()
-    size = needed_models(requests).total_bytes
-    ids = sorted(requests)
-    what = f"{len(ids)} 3D models of this scene are" if len(ids) > 1 else "a 3D model is"
+    found = needed_models(requests)
+    ids = ", ".join(sorted(requests))
     return (
         Issue(
             "scene",
             "/objects",
             IssueCode.MISSING_MODELS,
-            f"{what} not here ({size / 1e6:.1f} MB to download): {', '.join(ids)}",
-            size,
+            f"{missing_sentence(found)}: {ids}",
+            found.total_bytes,
         ),
     )
 
@@ -422,13 +422,28 @@ def unfetched(
 
 
 def missing_sentence(found: SceneModels) -> str:
-    """What is missing and how large, as one clause: "3 3D models of this scene are not here
-    (4.0 MB to download)"."""
+    """What is wrong, as one clause: "3 3D models of this scene are not here (4.0 MB to
+    download)", or, with nothing left to download, "... are fetched but not beside the scene"."""
     count = len(found.models)
     what = f"{count} 3D models of this scene are" if count > 1 else "a 3D model of this scene is"
     size = found.total_bytes
-    amount = f"{size / 1e6:.1f} MB to download" if size else "fetched, but not beside the scene"
-    return f"{what} not here ({amount})"
+    if not size:
+        return f"{what} fetched but not beside the scene"
+    amount = f"{size / 1e6:.1f} MB" if size >= 50_000 else "under 0.1 MB"
+    return f"{what} not here ({amount} to download)"
+
+
+def written_by_orss(path: str | os.PathLike[str]) -> bool:
+    """Whether the scene file at ``path`` says a recipe or ``scene new osm`` wrote it, so that
+    writing it again is something its owner can do; ``False`` if it cannot be read."""
+    try:
+        document = _file_document(Path(path))
+    except (OrssError, OSError):
+        return False
+    metadata, provenance = document.get("metadata"), document.get("provenance")
+    text = metadata.get("description") if isinstance(metadata, Mapping) else None
+    credit = provenance.get("attribution") if isinstance(provenance, Mapping) else None
+    return "recipe; edit freely." in str(text) or "OpenStreetMap" in str(credit)
 
 
 def scene_of_run(run_path: str | os.PathLike[str]) -> Path | None:

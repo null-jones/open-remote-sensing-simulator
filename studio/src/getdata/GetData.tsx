@@ -1,6 +1,6 @@
 /** The button that gets what is missing, with its size; and what is in it behind the mark. */
 import { Button, Info } from '../ui';
-import { megabytes, remaining, titleOf, wanted, type Item, type Provides } from './data';
+import { megabytes, nameOf, remaining, titleOf, wanted, type Item, type Provides } from './data';
 import { useData } from './DataContext';
 import type { Lacking } from './models';
 import './data.css';
@@ -28,7 +28,7 @@ export function GetData(props: {
       onClick={() => data.start(chosen, lacking?.fetch)}
       className="data-get"
     >
-      Get {chosen.length ? 'data' : 'models'}
+      {['Get', nameOf(data.items, chosen, !!lacking)].filter(Boolean).join(' ')}
       {bytes > 0 && ` · ${megabytes(bytes)}`}
     </Button>
   );
