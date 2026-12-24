@@ -4405,9 +4405,20 @@
             "title": "Overview",
             "type": "boolean"
           },
+          "start_east_m": {
+            "default": 0.0,
+            "description": "Middle of the box a map starts with: where most buildings are.",
+            "title": "Start East M",
+            "type": "number"
+          },
+          "start_north_m": {
+            "default": 0.0,
+            "title": "Start North M",
+            "type": "number"
+          },
           "start_side_m": {
             "default": 300.0,
-            "description": "The box a map starts with, at the middle (0, 0).",
+            "description": "Side of the box a map starts with.",
             "title": "Start Side M",
             "type": "number"
           },

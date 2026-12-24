@@ -12,10 +12,13 @@ answered quickly. Which features touch a box is asked of the importer's own test
 
 import contextlib
 import dataclasses
+import math
 import os
 import threading
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from time import perf_counter
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -114,10 +117,14 @@ class MapPlan(BaseModel):
         default=False, description="Only water and the larger streets are drawn."
     )
     outlines_cut: bool
+    start_east_m: float = Field(
+        default=0.0, description="Middle of the box a map starts with: where most buildings are."
+    )
+    start_north_m: float = 0.0
     min_side_m: float = MIN_SIDE_M
     max_side_m: float = MAX_SIDE_M
     start_side_m: float = Field(
-        default=DEFAULT_SIDE_M, description="The box a map starts with, at the middle (0, 0)."
+        default=DEFAULT_SIDE_M, description="Side of the box a map starts with."
     )
 
 
@@ -173,6 +180,10 @@ class _Read:
     heights: dict[ElementKey, bool | None]
     """Of each building that a box has asked about: whether its height is guessed; ``None``
     for one that is not built."""
+    start_m: tuple[float, float]
+    """Middle of the box to start with."""
+    read_s: float
+    """How long reading the file took."""
 
 
 def _within(features: Features, rect: tuple[float, float, float, float]) -> Selection:
@@ -181,6 +192,31 @@ def _within(features: Features, rect: tuple[float, float, float, float]) -> Sele
         name: tuple(f for f in getattr(features, name) if _touches(f, rect)) for name in _CATEGORIES
     }
     return Selection(dataclasses.replace(features, **chosen), rect, ())  # type: ignore[arg-type]
+
+
+def _most_buildings(
+    features: Features, data_m: tuple[float, float, float, float]
+) -> tuple[float, float]:
+    """Where a box of the default size holds the most building centres, on a grid of a third of
+    its side; the middle (0, 0) unless a place on the grid holds more."""
+    cell = DEFAULT_SIDE_M / 3
+    count: Counter[tuple[int, int]] = Counter()
+    in_middle = 0
+    for building in features.buildings:
+        ring = building.polygons[0].outer
+        x = sum(p[0] for p in ring) / len(ring)
+        y = sum(p[1] for p in ring) / len(ring)
+        count[math.floor(x / cell), math.floor(y / cell)] += 1
+        in_middle += max(abs(x), abs(y)) <= DEFAULT_SIDE_M / 2
+    best, start = in_middle, (0.0, 0.0)
+    for i, j in sorted(count, key=lambda c: (abs(c[0]) + abs(c[1]), c)):
+        held = sum(count.get((i + a, j + b), 0) for a in (-1, 0, 1) for b in (-1, 0, 1))
+        if held > best:
+            best, start = held, ((i + 0.5) * cell, (j + 0.5) * cell)
+    east, north = (
+        round(min(max(v, data_m[axis]), data_m[axis + 2])) for axis, v in enumerate(start)
+    )
+    return float(east), float(north)
 
 
 def _heights(features: Features, cache: dict[ElementKey, bool | None]) -> None:
@@ -221,14 +257,20 @@ class MapReader:
         """:func:`~orss.services.place_map.keep_data`, and read the map for its plan at once,
         from the same parsing."""
         found: list[OsmExtract] = []
+        begun = perf_counter()
         kept = keep_data(root, data, shown, on_read=found.append)
+        read_s = perf_counter() - begun
         # What a plan would refuse, the plan says.
         with contextlib.suppress(OrssError):
-            self.read(root, kept.name, found.pop())
+            self.read(root, kept.name, found.pop(), read_s)
         return kept
 
     def read(
-        self, root: str | os.PathLike[str], name: str, extract: OsmExtract | None = None
+        self,
+        root: str | os.PathLike[str],
+        name: str,
+        extract: OsmExtract | None = None,
+        read_s: float = 0.0,
     ) -> _Read:
         path = map_path(root, name)
         info = path.stat()
@@ -242,7 +284,7 @@ class MapReader:
             given = [extract] if extract is not None else []
             del extract  # so that the parsed file is let go as soon as its features are made
             try:
-                self._last = self._load(root, name, key, given)
+                self._last = self._load(root, name, key, given, read_s)
             except OrssError as exc:
                 # A map that was refused is not read again to be refused again.
                 if len(self._refused) >= 16:
@@ -257,8 +299,14 @@ class MapReader:
         name: str,
         key: tuple[str, int, int],
         given: list[OsmExtract],
+        read_s: float,
     ) -> _Read:
-        extract = given.pop() if given else load_map(root, name).extract
+        if given:
+            extract = given.pop()
+        else:
+            begun = perf_counter()
+            extract = load_map(root, name).extract
+            read_s = perf_counter() - begun
         bounds = extract.bounds()
         if bounds is None:
             raise PlaceMapError(f"map: nothing is mapped in {name!r}")
@@ -279,13 +327,8 @@ class MapReader:
         )
         features = features_from_extract(extract, frame)
         del extract
-        return _Read(
-            key,
-            frame,
-            (float(x[0]), float(y[0]), float(x[1]), float(y[1])),
-            features,
-            {},
-        )
+        data_m = (float(x[0]), float(y[0]), float(x[1]), float(y[1]))
+        return _Read(key, frame, data_m, features, {}, _most_buildings(features, data_m), read_s)
 
     def plan(
         self,
@@ -357,6 +400,8 @@ class MapReader:
             ),
             outlines=tuple(outlines),
             outlines_cut=cut,
+            start_east_m=read.start_m[0],
+            start_north_m=read.start_m[1],
             overview=overview,
         )
 
@@ -425,6 +470,6 @@ class MapReader:
             empty=next(lines_of(selection), None) is None,
             too_much=too_much,
             smaller=smaller,
-            time=box_time(box_work(selection), request.width_m * request.height_m),
+            time=box_time(box_work(selection), request.width_m * request.height_m, read.read_s),
             credit=f"{ATTRIBUTION} ({LICENCE}, {LICENCE_URL})",
         )

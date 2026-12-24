@@ -3492,8 +3492,19 @@ export interface components {
              */
             overview: boolean;
             /**
+             * Start East M
+             * @description Middle of the box a map starts with: where most buildings are.
+             * @default 0
+             */
+            start_east_m: number;
+            /**
+             * Start North M
+             * @default 0
+             */
+            start_north_m: number;
+            /**
              * Start Side M
-             * @description The box a map starts with, at the middle (0, 0).
+             * @description Side of the box a map starts with.
              * @default 300
              */
             start_side_m: number;

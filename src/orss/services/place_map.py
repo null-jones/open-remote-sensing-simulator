@@ -460,6 +460,7 @@ class Outline(BaseModel):
 # 300 m, 3.6 work, 5.5 s; 600 m, 6.4 work, 9 to 15 s; 600 m, 14.8 work, 34 s.
 _TIME_S, _TIME_POWER, _LEAST_S = 1.05, 1.3, 2.0
 _LOW, _HIGH, _HIGH_ADD_S = 0.4, 2.0, 5.0
+_READ_HIGH = 3.0
 """The range round the fit: a busy computer took up to 1.8 times the time of a quiet one."""
 WARN_ABOVE_S = 60.0
 ADVISE_BELOW_S = 30.0
@@ -487,14 +488,17 @@ def box_work(selection: Selection) -> float:
     return points / 1000 + things / 100
 
 
-def box_time(work: float, area_m2: float) -> BoxTime:
-    """The range of the time of a box of ``area_m2`` holding ``work`` (:func:`box_work`).
+def box_time(work: float, area_m2: float, read_s: float = 0.0) -> BoxTime:
+    """The range of the time of a box of ``area_m2`` holding ``work`` (:func:`box_work`), of a
+    map that took ``read_s`` to read: the build reads it again, on a busier machine perhaps.
     The advice assumes the same things per square metre in a smaller box."""
     middle = max(_TIME_S * work**_TIME_POWER, _LEAST_S)
-    low, high = round(_LOW * middle), round(_HIGH * middle + _HIGH_ADD_S)
+    low = round(_LOW * middle + read_s)
+    high = round(_HIGH * middle + _HIGH_ADD_S + _READ_HIGH * read_s)
     warning = None
     if high > WARN_ABOVE_S:
-        quick = ((ADVISE_BELOW_S - _HIGH_ADD_S) / _HIGH / _TIME_S) ** (1 / _TIME_POWER)
+        spare = max(ADVISE_BELOW_S - _HIGH_ADD_S - _READ_HIGH * read_s, 1.0)
+        quick = (spare / _HIGH / _TIME_S) ** (1 / _TIME_POWER)
         side = max(int(math.sqrt(area_m2 * quick / work) / 10) * 10, int(MIN_SIDE_M))
         warning = (
             f"Building this box may take up to {high} s. A box of about {side} x {side} m "

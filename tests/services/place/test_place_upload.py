@@ -1,5 +1,7 @@
 """WP-2.10c7a (tests named wp210c7a): a map file sent in pieces, its plan and a box of it."""
 
+import math
+import os
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -19,7 +21,7 @@ from orss.geo.frames import LocalFrame
 from orss.osm import limits as osm_limits
 from orss.services import place_plan
 from orss.services.place_job import PlaceParameters, make_place_scene
-from orss.services.place_map import LoadedMap, keep_data
+from orss.services.place_map import KeptMap, LoadedMap, keep_data
 from orss.services.place_plan import BoxRequest, MapReader
 from orss.services.place_upload import MapUploads
 from orss.services.projects import create_project, get_document
@@ -381,3 +383,116 @@ def test_wp210c7a_criterion4_reading_stops_at_the_limit_of_elements(
     with pytest.raises(OsmLimitError, match="MAX_ELEMENTS"):
         keep_data(project, hamlet().xml(), "the file")
     assert not list((project / "documents").rglob("*.osm"))
+
+
+def test_wp210c7a_criterion1_the_job_counts_only_what_the_box_can_see(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    town = Map()
+    town.box(-5, -5, 5, 5, building="house")
+    town.way(
+        [(3000 + 100 * math.cos(a / 50), 100 * math.sin(a / 50)) for a in range(314)],
+        closed=True,
+        natural="water",
+    )
+    kept = keep_data(project, town.xml(), "a map")
+    reader = MapReader()
+    plan = reader.plan(project, kept.name)
+    at = BoxRequest(east_m=plan.start_east_m, north_m=plan.start_north_m)
+    found = reader.box(project, kept.name, at)
+    assert found.buildings == 1
+    monkeypatch.setattr(osm_limits, "MAX_BOX_AREA_EDGES", 100)
+    make_place_scene(project, PlaceParameters(map=kept.name, box=found.box))
+    assert get_document(project, "scene", "place").data["objects"]
+
+
+def test_wp210c7a_criterion2_a_street_is_where_the_map_has_it(project: Path) -> None:
+    town = Map()
+    town.way([(-10, 40), (0, 40), (10, 40)], highway="residential", name="High Street")
+    town.way([(-200, -40), (200, -40)], highway="service")
+    kept = keep_data(project, town.xml(), "a map")
+    (street,) = MapReader().streets(project, kept.name).streets
+    assert (street.east_m, street.north_m) == pytest.approx((0, 40), abs=0.5)
+
+
+def test_wp210c7a_criterion5_the_summary_counts_the_box_it_was_asked_about(project: Path) -> None:
+    town = Map()
+    town.box(-5, -5, 5, 5, building="house")
+    town.box(153, 0, 160, 8, building="house")  # 3 m beyond the box
+    town.box(-160, 0, -153, 8, building="house")
+    kept = keep_data(project, town.xml(), "a map")
+    assert MapReader().box(project, kept.name, BoxRequest()).buildings == 1
+
+
+def test_wp210c7a_criterion6_another_map_gives_another_plan(project: Path) -> None:
+    reader = MapReader()
+    first = keep_data(project, hamlet().xml(), "a map")
+    second = keep_data(project, street_map().xml(), "a map")
+    assert len(reader.plan(project, first.name).outlines) > 10
+    assert len(reader.plan(project, second.name).outlines) < 10
+    assert len(reader.plan(project, first.name).outlines) > 10
+
+
+def test_wp210c7a_criterion4_a_file_that_is_all_there_waits_for_its_turn(project: Path) -> None:
+    data = hamlet().xml()
+    waiting = MapUploads(piece_bytes=PIECE, idle_s=0.05, complete_s=60)
+    try:
+        upload = send(waiting, project, data)
+        time.sleep(0.3)  # behind another map, far longer than a silent upload may be
+        assert waiting.finish(project, upload).size_bytes == len(data)
+    finally:
+        waiting.close()
+
+
+def test_wp210c7a_criterion4_stop_while_reading_takes_the_file_away(
+    project: Path, uploads: MapUploads
+) -> None:
+    data = hamlet().xml()
+
+    def stopped(root: str | os.PathLike[str], given: bytes, shown: str) -> KeptMap:
+        uploads.cancel(project, upload)
+        return keep_data(root, given, shown)
+
+    upload = send(uploads, project, data)
+    with pytest.raises(UploadNotFoundError):
+        uploads.finish(project, upload, stopped)
+    assert not list((project / "documents").rglob("*.osm"))
+    # a file the project had already is not taken from it
+    keep_data(project, data, "a map")
+    upload = send(uploads, project, data)
+    with pytest.raises(UploadNotFoundError):
+        uploads.finish(project, upload, stopped)
+    assert len(list((project / "documents").rglob("*.osm"))) == 1
+
+
+def test_wp210c7a_criterion7_the_time_to_build_has_the_reading_of_the_map_in_it(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = keep_data(project, hamlet().xml(), "a map")
+    quick = MapReader().box(project, kept.name, BoxRequest()).time
+    ticks = iter((0.0, 20.0))
+    monkeypatch.setattr(place_plan, "perf_counter", lambda: next(ticks))
+    slow = MapReader().box(project, kept.name, BoxRequest()).time
+    assert slow.low_s - quick.low_s == pytest.approx(20, abs=2)
+    assert slow.high_s - quick.high_s == pytest.approx(60, abs=2)
+
+
+@pytest.mark.parametrize(
+    ("houses_at", "start"),
+    [(((600.0, 600.0), (620.0, 600.0), (600.0, 620.0)), True), (((0.0, 0.0),), False)],
+    ids=["a village off the middle", "at the middle"],
+)
+def test_wp210c7a_criterion1_the_box_starts_where_the_most_buildings_are(
+    project: Path, houses_at: tuple[tuple[float, float], ...], start: bool
+) -> None:
+    town = Map()
+    for x, y in houses_at:
+        town.box(x, y, x + 10, y + 10, building="house")
+    for y in (-700, 700):  # so that the middle of the data is where the map was drawn from
+        town.way([(-700, y), (700, y)], highway="residential")
+    kept = keep_data(project, town.xml(), "a map")
+    reader = MapReader()
+    plan = reader.plan(project, kept.name)
+    box = BoxRequest(east_m=plan.start_east_m, north_m=plan.start_north_m)
+    assert reader.box(project, kept.name, box).buildings == len(houses_at)
+    assert ((plan.start_east_m, plan.start_north_m) != (0, 0)) is start

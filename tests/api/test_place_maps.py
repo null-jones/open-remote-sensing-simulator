@@ -1,6 +1,8 @@
 """WP-2.10c7a (tests named wp210c7a): a map file sent over HTTP, its plan and a box of it."""
 
 import base64
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -8,6 +10,7 @@ import pytest
 from apihelpers import Server
 from tests.services.place.small_map import hamlet
 
+from orss.services.place_plan import MapReader, MapStreets
 from orss.services.place_upload import PIECE_BYTES
 
 
@@ -154,3 +157,26 @@ def test_wp210c7a_criterion9_the_streets_and_a_wider_plan_are_routes(
     assert any(o["name"] == "Mill Lane" for o in plan.json()["outlines"])
     wrong = client.get(f"/projects/{project}/maps/{name}/plan", params={"span_m": "nan"})
     assert wrong.status_code == 422
+
+
+def test_wp210c7a_criterion4_maps_are_read_one_at_a_time(
+    client: httpx.Client, project: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reading: list[int] = [0]
+    most: list[int] = []
+
+    def slow(self: MapReader, root: object, name: str) -> MapStreets:
+        reading[0] += 1
+        most.append(reading[0])
+        time.sleep(0.3)
+        reading[0] -= 1
+        return MapStreets(streets=())
+
+    monkeypatch.setattr(MapReader, "streets", slow)
+    url = f"{client.base_url}projects/{project}/maps/x.osm/streets"
+    asks = [threading.Thread(target=lambda: client.get(url).raise_for_status()) for _ in range(3)]
+    for ask in asks:
+        ask.start()
+    for ask in asks:
+        ask.join()
+    assert most == [1, 1, 1]

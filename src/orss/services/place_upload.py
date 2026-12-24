@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from orss.errors import UploadNotFoundError, UploadRefusedError, UploadStateError
 from orss.osm import limits as osm_limits
-from orss.services.place_map import KeptMap, keep_data
+from orss.services.place_map import KeptMap, keep_data, kept_maps, map_path
 from orss.services.projects import open_project
 
 __all__ = ["IDLE_S", "MAX_UPLOADS", "PIECE_BYTES", "MapUploads", "UploadStatus"]
@@ -32,6 +32,10 @@ server's limit of a body."""
 MAX_UPLOADS = 3
 """Uploads under way at once, which bounds the disk they take."""
 IDLE_S = 60.0
+"""An upload with pieces still to come is closed after this long without one."""
+COMPLETE_S = 600.0
+"""How long a file whose bytes are all there waits to be finished, which may be behind another
+map being read."""
 _SHOWN = "the file"
 
 
@@ -54,6 +58,7 @@ class _Upload:
         self.received = 0
         self.pieces = 0
         self.file: IO[bytes] = tempfile.TemporaryFile(dir=root)  # noqa: SIM115 - closed below
+        self.cancelled = False
         self.timer: threading.Timer | None = None
 
 
@@ -66,10 +71,13 @@ class MapUploads:
         piece_bytes: int = PIECE_BYTES,
         max_uploads: int = MAX_UPLOADS,
         idle_s: float = IDLE_S,
+        complete_s: float = COMPLETE_S,
     ) -> None:
         self.piece_bytes = piece_bytes
         self.max_uploads = max_uploads
         self.idle_s = idle_s
+        self.complete_s = complete_s
+        self._finishing: dict[str, _Upload] = {}
         self._open: dict[str, _Upload] = {}
         self._lock = threading.RLock()
 
@@ -85,7 +93,8 @@ class MapUploads:
     def _wait(self, upload_id: str, upload: _Upload) -> None:
         if upload.timer is not None:
             upload.timer.cancel()
-        upload.timer = threading.Timer(self.idle_s, self._drop, (upload_id,))
+        seconds = self.complete_s if upload.received == upload.size else self.idle_s
+        upload.timer = threading.Timer(seconds, self._drop, (upload_id,))
         upload.timer.daemon = True
         upload.timer.start()
 
@@ -175,6 +184,8 @@ class MapUploads:
         keep: Callable[[str | os.PathLike[str], bytes, str], KeptMap] = keep_data,
     ) -> KeptMap:
         """Read the file that arrived and keep it in the project. The upload ends either way.
+        A :meth:`cancel` while it is being read takes the kept file away again, unless the
+        project had that file already.
 
         Raises:
             UploadNotFoundError: no such upload.
@@ -184,6 +195,25 @@ class MapUploads:
         with self._lock:
             upload = self._find(os.path.realpath(root), upload_id)
             del self._open[upload_id]
+            self._finishing[upload_id] = upload
+        try:
+            had = set(kept_maps(root))
+            kept = self._finish(root, upload, keep)
+        finally:
+            with self._lock:
+                del self._finishing[upload_id]
+        if upload.cancelled:
+            if kept.name not in had:
+                map_path(root, kept.name).unlink(missing_ok=True)
+            raise UploadNotFoundError("upload_id: the upload was stopped")
+        return kept
+
+    def _finish(
+        self,
+        root: str | os.PathLike[str],
+        upload: _Upload,
+        keep: Callable[[str | os.PathLike[str], bytes, str], KeptMap],
+    ) -> KeptMap:
         if upload.timer is not None:
             upload.timer.cancel()
         with upload.file:
@@ -198,9 +228,11 @@ class MapUploads:
     def cancel(self, root: str | os.PathLike[str], upload_id: str) -> None:
         """Remove an upload; one that is not there is no error."""
         with self._lock:
-            upload = self._open.get(upload_id)
-            if upload is not None and upload.root == os.path.realpath(root):
-                self._drop(upload_id)
+            upload = self._open.get(upload_id) or self._finishing.get(upload_id)
+            if upload is None or upload.root != os.path.realpath(root):
+                return
+            upload.cancelled = True
+            self._drop(upload_id)
 
     def open_count(self) -> int:
         with self._lock:
