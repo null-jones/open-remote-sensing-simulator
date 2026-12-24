@@ -393,7 +393,7 @@ def trace_block(
     check: Callable[[], None] | None = None,
     budget_bytes: int = DEFAULT_BUDGET_BYTES,
     history_limit_bytes: int | None = None,
-    hold: Callable[[int, int], None] | None = None,
+    hold: Callable[..., None] | None = None,
 ) -> TraceResult:
     """:func:`orss.render.tracer.trace_block` with the loop in the core, for a scene that
     :func:`unsupported_features` finds nothing in; ``compiled`` is :func:`compile_scene`'s.
@@ -457,7 +457,7 @@ def trace_block(
                 tile.rays(origin.ravel(), direction.ravel())
                 if hold is not None:  # the core's table as it may be after this answer
                     pair = 24 + 8 * n_channels
-                    hold(tile.table_bytes() + 2 * count * pair, 0)
+                    hold(tile.table_bytes(), 0, count * pair)
                 if wanted == _HITS:
                     if check is not None:
                         check()

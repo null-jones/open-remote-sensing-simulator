@@ -303,13 +303,13 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     most, likely = history_bytes(plain, 32 * 32)
     monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 1000)
     assert history_bytes(plain, 32 * 32)[0] == most - renderer_module._HISTORY_COPIES * (
-        200 * 6 * 32 * 32 * 64 - 1000  # fewer samples than would fill the limit
+        288 * 2**20 - 1000
     )
     monkeypatch.undo()
     assert 0 < likely < most
     # a small tile cannot have more histories than its samples make
-    few = settings(samples_per_pixel=4, tile_size=16)
-    assert history_bytes(few, 16 * 16)[0] < 16 * 2**20
+    few = settings(samples_per_pixel=1, tile_size=8, max_depth=2)
+    assert history_bytes(few, 8 * 8)[0] < 16 * 2**20
     made = _renderer(_leaves(), workers=8)
     estimate = estimate_render(made.scene, made.camera, made.settings, 2, 100)
     figures = made.tile_figures(100)

@@ -42,7 +42,7 @@ def test_the_estimate_counts_the_history_budget_of_the_machine(
         one[gib] = estimate_run(small).memory_bytes
     if (os.cpu_count() or 1) > 1:  # one tile at a time needs no more than one tile's histories
         assert found[8] == found[12] < found[24]
-    assert one[8] == one[12] == one[24] < 1e9
+    assert one[8] == one[12] == one[24] < 1.6e9  # no 2 GiB budget for a small run
 
 
 def test_a_small_machine_is_told_of_one_tile_at_least(

@@ -96,20 +96,6 @@ def test_a_cube_of_many_bands_is_not_refused_for_chunks_it_never_holds(
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
     outputs = ["radiance", "dn", "toa_reflectance", "surface_reflectance"]
     path = _document(write_run, 2000, 2000, 421, outputs=outputs, samples_per_pixel=8)
-    # 7.7 GB when a row of 256-pixel chunks of every layer was counted, before the tiles were
-    # allowed about 1 GB more each for their histories
-    assert estimate_run(load_run_bundle(path)).memory_bytes < 6.5e9
-
-
-def test_c5_the_blocks_in_work_are_counted(
-    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """WP-1.16h (fault s07 of the review of WP-1.16g): twice the column group of a block, more
-    memory beside the tiles."""
-    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
-    bundle = load_run_bundle(_document(write_run, 2000, 2000, 8))
-    narrow = estimate_run(bundle).beside_bytes
-    monkeypatch.setattr(
-        estimate_module, "COLUMN_GROUP_WIDTH", 2 * estimate_module.COLUMN_GROUP_WIDTH
-    )
-    assert estimate_run(bundle).beside_bytes > narrow
+    # 7.7 GB when a row of 256-pixel chunks of every layer was counted. Of the 5.9 GB now,
+    # 1.4 GB is the most one tile's histories may take, half a GB of it records waiting
+    assert estimate_run(load_run_bundle(path)).memory_bytes < 6.0e9

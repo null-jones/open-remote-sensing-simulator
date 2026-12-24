@@ -167,8 +167,8 @@ fewest used.
 ## Memory
 
 A tile's memory has two parts. The fixed part follows from the settings (`tile_bytes`,
-`scene_water_bytes`): `settings.memory_budget_bytes` (default: a quarter of the machine's memory,
-at most 2 GiB) limits it, and with the processors it gives the tiles in flight
+`scene_water_bytes`): `settings.memory_budget_bytes` (default: a third of the machine's memory,
+at most 2.5 GiB) limits it, and with the processors it gives the tiles in flight
 (`renderer.tiles_in_flight`). The path histories depend on the scene, so they are counted as they
 grow: the bytes of the merged table, from the numbers of (pixel, history) pairs and histories,
 and of the records waiting to be merged.

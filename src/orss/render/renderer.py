@@ -121,8 +121,8 @@ class RenderSettings:
     #: blurs their caustics and takes away their fireflies; biased
     #: (docs/science/physics/rendering.md)
     caustic_roughening: bool = True
-    #: memory for tiles being worked on, without their path histories, bytes; 0: a quarter of
-    #: the machine's, up to 2 GiB
+    #: memory for tiles being worked on, without their path histories, bytes; 0: a third of
+    #: the machine's, up to 2.5 GiB
     memory_budget_bytes: int = 0
     #: memory the path histories of the tiles in flight may take together, bytes; 0: a sixth of
     #: the machine's, 2 to 4 GiB (a quarter on a machine of less than 8 GiB). The image does not
@@ -215,10 +215,9 @@ _SUBMERGED_M = 0.01
 TABLE_LIMIT_BYTES = 288 * 2**20
 #: what merging and shading a table takes, as a multiple of the table itself
 _HISTORY_COPIES = 3
-#: the merged table of a camera sample, bytes, for two shadow splits and fewer and more in
-#: proportion: the most seen (leaves at 1024 samples, 850 at four splits), and what the median
-#: tile of the example scenes takes
-_MOST_SAMPLE_BYTES, _LIKELY_SAMPLE_BYTES = 200, 64
+#: the merged table of a camera sample, bytes: the most a record of one can take, and what the
+#: median tile of the example scenes takes
+_RECORD_TABLE_BYTES, _LIKELY_SAMPLE_BYTES = 200, 64
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -304,7 +303,8 @@ def memory_budget(settings: RenderSettings) -> int:
         physical = _os.physical_memory_bytes()
     except (AttributeError, OSError, ValueError):  # pragma: no cover - it cannot be told
         physical = 8 * 2**30
-    return int(min(physical // 4, 2 * 2**30))
+    # room for two tiles of 64 samples and about a hundred wavelengths from 8 GiB of memory
+    return int(min(physical // 3, 5 * 2**29))
 
 
 def history_budget(settings: RenderSettings) -> int:
@@ -353,16 +353,19 @@ def tile_bytes(
     return pixels * (trace + sampler + split + values + noise + seen)
 
 
-def history_bytes(settings: RenderSettings, pixels: int) -> tuple[int, int]:
+def history_bytes(
+    settings: RenderSettings, pixels: int, spectra_per_hit: int = 0
+) -> tuple[int, int]:
     """``(most, likely)``: what the path histories of a tile of ``pixels`` take, bytes. Most is
-    bounded by :data:`TABLE_LIMIT_BYTES`, and for a small tile by its samples."""
+    bounded by :data:`TABLE_LIMIT_BYTES`, and for a very small tile by the records its samples
+    can make: a sun and a sky record at every vertex of every way of a split path."""
     samples = pixels * settings.samples_per_pixel
-    # a sample makes about eight records, which wait to be merged in a buffer
-    waiting = _RECORD_BYTES * min(settings.buffer_limit, 8 * samples)
-    ways = max(2 + settings.shadow_splits, 4)
-    most = min(TABLE_LIMIT_BYTES, _MOST_SAMPLE_BYTES * ways * samples)
-    most = _HISTORY_COPIES * most + waiting
-    likely = _HISTORY_COPIES * _LIKELY_SAMPLE_BYTES * samples + waiting
+    ways = settings.shadow_splits * 2 * (settings.max_depth + 1) * max(spectra_per_hit, 1)
+    records = samples * ways
+    waiting = _RECORD_BYTES * min(settings.buffer_limit, records)
+    most = _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, _RECORD_TABLE_BYTES * records) + waiting
+    likely = _HISTORY_COPIES * _LIKELY_SAMPLE_BYTES * samples
+    likely += _RECORD_BYTES * min(settings.buffer_limit, 8 * samples)
     return most, min(most, likely)
 
 
@@ -405,7 +408,7 @@ def tile_figures(
     tiles = -(-rows // size) * -(-cols // size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // fixed))
-    most, likely = history_bytes(settings, min(size, rows) * min(size, cols))
+    most, likely = history_bytes(settings, min(size, rows) * min(size, cols), spectra_per_hit)
     held = max(most, min(history_budget(settings), most + (in_flight - 1) * likely))
     return TileFigures(in_flight, fixed, held, most)
 
@@ -1096,8 +1099,10 @@ class Renderer:
         table passes ``limit`` bytes."""
         settings, key = self._trace_settings(), self._key()
 
-        def hold(table_bytes: int, waiting_records: int) -> None:
-            waiting = _RECORD_BYTES * min(waiting_records, self.settings.buffer_limit)
+        def hold(table_bytes: int, waiting_records: int, coming_bytes: int = 0) -> None:
+            waiting = (
+                _RECORD_BYTES * min(waiting_records, self.settings.buffer_limit) + coming_bytes
+            )
             # no more than a tile may take: a table past its limit is given up at once
             share.hold(min(_HISTORY_COPIES * table_bytes + waiting, share.limit_bytes))
 
@@ -1313,7 +1318,8 @@ class Renderer:
         )
         camera = replace(self.camera, rows=rows, cols=cols)
         water = _water_bytes(self.scene, settings, camera, bases, n_wavelengths)
-        return each + water + history_bytes(settings, rows * cols)[0]
+        split = _split_spectra(self.scene)
+        return each + water + history_bytes(settings, rows * cols, split)[0]
 
     def tiles(self, wavelength_nm: ArrayLike | None = None) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time; see
