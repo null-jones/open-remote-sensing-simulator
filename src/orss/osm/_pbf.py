@@ -50,6 +50,8 @@ class _Pbf:
         self.block = 0
         self.offset = 0
         self.work = 0
+        self.unused = 0
+        self.groups = 0
         self.element = ""
         self.strings: list[memoryview] = []
         self.decoded: dict[int, str] = {}
@@ -90,6 +92,13 @@ class _Pbf:
             bound = limits.MAX_PBF_FIELDS
             raise self.builder.over("units of decoding work", "MAX_PBF_FIELDS", bound)
 
+    def useless(self) -> None:
+        """Count a field that carries nothing."""
+        self.unused += 1
+        if self.unused > limits.MAX_PBF_UNUSED_FIELDS:
+            bound = limits.MAX_PBF_UNUSED_FIELDS
+            raise self.builder.over("fields that carry nothing", "MAX_PBF_UNUSED_FIELDS", bound)
+
     def fields(self, data: memoryview, known: tuple[int, ...]) -> Iterator[tuple[int, _Value]]:
         """``(field number, value)``: an ``int`` for a number, a view for bytes.
 
@@ -108,15 +117,19 @@ class _Pbf:
                     self.spend(1)  # a long number takes longer to decode
                 if not groups:
                     yield number, value
+                else:
+                    self.useless()
                 continue
             if wire == 3:
                 if len(groups) >= _MAX_GROUP_DEPTH:
                     raise self.fail("groups are nested too deeply")
+                self.useless()
                 groups.append(number)
                 continue
             if wire == 4:
                 if not groups or groups.pop() != number:
                     raise self.fail("a group ends that did not start")
+                self.useless()
                 continue
             if wire == 2:
                 size, at = self.varint(data, at)
@@ -130,6 +143,8 @@ class _Pbf:
                 raise self.fail(f"field {number} has a fixed width, which OSM PBF does not use")
             if wire == 2 and not groups:
                 yield number, data[at : at + size]
+            else:
+                self.useless()
             at += size
         if groups:
             raise self.fail("a group does not end")
@@ -143,6 +158,8 @@ class _Pbf:
         found: dict[int, _Value] = {}
         longer: dict[int, bytearray] = {}
         for number, value in self.fields(data, (*numbers, *joined)):
+            if number not in joined and (number not in numbers or number in found):
+                self.useless()
             if number in joined:
                 if isinstance(value, int):
                     value = memoryview(_varint_bytes(value))
@@ -209,7 +226,11 @@ class _Pbf:
 
     def header(self, data: memoryview) -> None:
         unsupported: list[str] = []
+        seen: set[int] = set()
         for number, value in self.fields(data, (1, 4, 16, 32)):
+            if number not in (1, 4, 16, 32) or (number != 4 and number in seen):
+                self.useless()
+            seen.add(number)
             if number == 32 and isinstance(value, int):
                 self.timestamp(_signed(value))
             elif not isinstance(value, memoryview):
@@ -245,12 +266,18 @@ class _Pbf:
         self.spend(_BLOCK_WORK)
         self.strings, self.decoded = [], {}
         scale: dict[int, _Value] = {}
+        seen: set[int] = set()
         for number, value in self.fields(data, (1, 2, 17, 19, 20)):
+            if number not in (1, 2, 17, 19, 20) or (number != 2 and number in seen):
+                self.useless()
+            seen.add(number)
             if number == 1:
                 if not isinstance(value, memoryview):
                     raise self.fail("the string table is not a message")
                 for entry, raw in self.fields(value, (1,)):
-                    if entry == 1 and isinstance(raw, memoryview):
+                    if entry != 1:
+                        self.useless()
+                    elif isinstance(raw, memoryview):
                         if len(self.strings) >= limits.MAX_PBF_STRINGS:
                             bound = limits.MAX_PBF_STRINGS
                             raise self.builder.over(
@@ -269,6 +296,10 @@ class _Pbf:
                 continue
             if not isinstance(group, memoryview):
                 raise self.fail("a primitive group is not a message")
+            self.groups += 1
+            if self.groups > limits.MAX_PBF_GROUPS:
+                bound = limits.MAX_PBF_GROUPS
+                raise self.builder.over("primitive groups", "MAX_PBF_GROUPS", bound)
             for kind, item in self.fields(group, (1, 2, 3, 4)):
                 if not isinstance(item, memoryview):
                     raise self.fail("a primitive group entry is not a message")
@@ -281,6 +312,8 @@ class _Pbf:
                     self.way(item)
                 elif kind == 4:
                     self.relation(item)
+                else:
+                    self.useless()
                 self.element = ""
 
     # ---------------------------------------------------------------- elements

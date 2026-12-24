@@ -1360,7 +1360,7 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
         name: Annotated[str, _NAME] = "main",
         base_revision: Annotated[int | None, _BASE] = None,
     ) -> None:
-        """A pool over sand: clear water 1, 3 and 10 m deep, a deck and a few things."""
+        """A pool over sand, 1, 3 and 10 m deep, with a deck. Pure water; --set water=green_lake."""
         values = {"deep_m": deep_m, "deck_m": deck_m, "seed": seed}
         _new_scene("pool", values, settings, out, project, name, base_revision, None)
 

@@ -2,7 +2,7 @@
 
 This page lists what `orss run` does, which data it uses and its limits. To make a first picture from a terminal, start with [Run from the command line](command-line.md).
 
-`orss run` turns a run document and the documents it references ([specs.md](specs.md)) into a
+`orss run` turns a run document and the documents it references ([Spec documents](specs.md)) into a
 spectral image, a picture and labels.
 
 In a checkout of the repository the command is `mise exec -- uv run orss`; it is shortened to
@@ -40,7 +40,7 @@ the flat site); the atmosphere is then cached. The job's progress names that ste
 gas absorption, start with `ORSS_GAS_TABLE=` (empty). The line says why a table is no good if it
 does not load or its checksum does not hold, if it has no ozone, or if it does not cover 400 to
 2500 nm: get it again with `orss data get gas-table`
-([gas-table-build.md](../science/physics/gas-table-build.md)).
+([building the gas table](../science/physics/gas-table-build.md)).
 
 A variable that is set wins, and one set to nothing (`ORSS_ASSET_LIBRARY=`) means none. The
 models are outside this repository, so they are used only if that folder's `pyproject.toml`
@@ -125,7 +125,7 @@ picture's path. Every warning, with the document and field it comes from, is in 
 
 ### The atmosphere
 
-Runs use the multiple-scattering backend ([physics/atmosphere.md](../science/physics/atmosphere.md), §7).
+Runs use the multiple-scattering backend ([the atmosphere notes](../science/physics/atmosphere.md), §7).
 These environment variables apply to it:
 
 | Variable | Meaning |
@@ -189,7 +189,7 @@ Every other run keeps the whole image in scratch files until it is assembled.
 
 A run whose product could not be written or read back is refused too, by `orss check` as well as
 by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
-(16384 x 16384), or a layer above a limit that readers apply ([products.md](products.md),
+(16384 x 16384), or a layer above a limit that readers apply ([Products](products.md),
 section 8), the usual one being 32 GiB for one layer (pixels x bands x 4 bytes for radiance:
 16384 x 16384 pixels allow 32 bands). The message names the layer and what to change: fewer
 bands, a smaller frame, larger pixels, fewer `outputs`, or `noise_estimate: false`. A preview
@@ -209,7 +209,7 @@ looked into), and leaf transmittances are left to the run.
 
 | File | Contents |
 |---|---|
-| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, for a scene with [water](water.md) `water_depth` and `water_depth_below`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
+| `product.zarr` | Layers with wavelengths and units ([Products](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, for a scene with [water](water.md) `water_depth` and `water_depth_below`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [the atmosphere notes](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, and, under "Data files", the measured sun and the gas table the run used (name, data version, SHA-256, citation, licence, changes; also in provenance as `extra.data_files`), with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
@@ -222,7 +222,7 @@ So a pixel half covered by a car is a car in both masks. They can still differ w
 class has a strictly larger share than the object's, for example a pixel shared by two ground
 classes and one vehicle, or a layer with a class of its own (dirt, markings).
 
-**Blur.** A sensor with `optics.blur` or a band with `native_gsd_m` ([specs.md](specs.md)) renders a
+**Blur.** A sensor with `optics.blur` or a band with `native_gsd_m` ([Spec documents](specs.md)) renders a
 margin beyond the frame, blurs radiance (and so `dn`, `toa_reflectance` and the sampling noise),
 averages coarser bands over their own pixels and leaves the labels and `surface_reflectance` as
 they are; `provenance.extra.blur` records what was applied. The blur is applied to whole pixels, so single
@@ -247,7 +247,7 @@ says so. The same documents, seed and pack give identical files.
 
 Identical files are promised for **the same machine and the same core** (the same seed,
 documents, pack and versions). ORSS can compute with its Python version or with the Rust core
-([rust.md](../development/rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+([the Rust core](../development/rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
 bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products
@@ -298,7 +298,7 @@ true noise in every region of its calibration (three scenes, 64 samples), never 
 figure, or a median, can be far too low where few light paths carry the noise (0.28 to 0.39 of the
 truth in the sunlit parts of a building at 840 nm); in pixels that glint it can be up to three
 times too low (see below), and it reads low on a checkerboard aligned with the pixels
-([rendering.md](../science/physics/rendering.md)). When the number of samples is not a power of two the
+([the rendering notes](../science/physics/rendering.md)). When the number of samples is not a power of two the
 estimate in partial shadow is coarser, about 4 times the true error; 256 samples and other counts
 were not calibrated.
 `summary.json` (`sampling_noise`) gives the root mean square and the median for sunlit and for
@@ -309,7 +309,7 @@ instead, and the note quotes their median.
 
 **Shadow is noisier than sunlight**, and `shadow_splits` in the run document (default 4) buys it
 down: a camera hit that gets no direct sun is followed that many times, for more rays in shadow
-and no change in wholly sunlit pixels ([rendering.md](../science/physics/rendering.md#shadow-split)). 16
+and no change in wholly sunlit pixels ([the rendering notes](../science/physics/rendering.md#shadow-split)). 16
 halves the noise in shadow again against 4 and costs more; 1 turns it off.
 
 The image is the same with or without the estimate; `noise_estimate: false` in the run document
@@ -328,10 +328,10 @@ glint that every sample missed does not show in it at all.
 ## As a job
 
 The operation `render.run` runs the same simulation in the background, with progress by tile,
-cancellation and a cost estimate ([jobs.md](jobs.md)).
+cancellation and a cost estimate ([Jobs](jobs.md)).
 
 - `orss serve` offers it: `POST /api/v1/projects/<slug>/jobs` with
-  `{"operation": "render.run", "run_name": "main"}` ([http-api.md](http-api.md)).
+  `{"operation": "render.run", "run_name": "main"}` ([HTTP API](http-api.md)).
 - `orss mcp` offers the tool `start_run`, which returns a job id and the estimate at once;
   `watch_job` shows progress and, when done, the picture.
 - From Python:
@@ -357,7 +357,7 @@ reads whatever file they name.
 
 ### Live preview
 
-A full `render.run` job shows the frame while it works ([http-api.md](http-api.md#live-preview)):
+A full `render.run` job shows the frame while it works ([HTTP API](http-api.md#live-preview)):
 first a coarse picture of the whole frame (at most 256 pixels a side, 4 samples or the run's if fewer), refined while
 the first tiles are traced and replaced tile by tile with finished ones. It is made beside the run:
 the products are the same bytes with it or without, it is not recorded in them, its files live in
@@ -425,11 +425,11 @@ What was compared with what, and the full list of what is not modelled:
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.
 - Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
-  bare metal ([specs.md](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
+  bare metal ([Spec documents](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
   damage) are rendered. Glossy paint cannot yet be written in a scene.
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
-  ([specs.md](specs.md)).
+  ([Spec documents](specs.md)).
 - Uniform plates, orientation and label alignment are tested; general scenes are not compared
   with an independent renderer through the whole chain.
 - The live picture is without the sensor's blur; the state says so (`without_blur`), Studio does not show it yet, and with a blur its tile grid is off by the traced margin, a few pixels.

@@ -356,6 +356,9 @@ def _codes(run: dict[str, Any]) -> set[str]:
 
 
 def test_a_clean_check_shows_warnings(project: Call) -> None:
+    # without air: with it, a sun this low is refused, as a run would refuse it
+    none = [{"op": "replace", "path": "/model", "value": {"type": "none"}}]
+    project("patch_document", project="demo", kind="atmosphere", name="main", patch=none)
     project(
         "patch_document",
         project="demo",

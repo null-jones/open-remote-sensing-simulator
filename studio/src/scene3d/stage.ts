@@ -48,6 +48,7 @@ import {
   type Info,
   type Vec3,
 } from './geometry';
+import { between, GroundHeights } from './ground';
 
 export type Mode = 'natural' | 'class' | 'material';
 export type View = 'orbit' | 'top' | 'sensor';
@@ -125,6 +126,10 @@ export class Stage {
   private selection = new Group();
   private footprint = new Group();
   private surround = new Group();
+  /** The drawn ground of a scene on terrain; none on flat ground, whose height is 0. */
+  private ground: GroundHeights | undefined;
+  /** Where on terrain the last click landed, (east, north, up). */
+  private spot: Vec3 | undefined;
   private pins = new Group();
   private stops = 0;
   private sun = new DirectionalLight(0xffffff, 0);
@@ -152,7 +157,10 @@ export class Stage {
 
   constructor(
     private canvas: HTMLCanvasElement,
-    private events: { pick: (id: string | undefined) => void; overlay: (o: Overlay) => void },
+    private events: {
+      pick: (id: string | undefined, spot?: Vec3) => void;
+      overlay: (o: Overlay) => void;
+    },
   ) {
     // Transparent where nothing is drawn: the page's neutral sky shows there.
     this.renderer = new WebGLRenderer({
@@ -174,8 +182,10 @@ export class Stage {
     let down: [number, number] | undefined;
     canvas.addEventListener('pointerdown', (e) => (down = [e.clientX, e.clientY]));
     canvas.addEventListener('pointerup', (e) => {
-      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && e.button === 0)
-        this.events.pick(this.pickAt(e.clientX, e.clientY));
+      if (down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && e.button === 0) {
+        const picked = this.pickAt(e.clientX, e.clientY);
+        this.events.pick(picked, picked === 'ground' ? this.spot : undefined);
+      }
       down = undefined;
     });
   }
@@ -262,7 +272,8 @@ export class Stage {
     });
     for (const copy of this.copies)
       if (copy.extras.ground) {
-        copy.mesh.castShadow = false;
+        // Flat ground casts none; hills do, as in the simulation.
+        copy.mesh.castShadow = !!info.terrain;
         behind(copy.mesh.material as Material);
       } else if (copy.extras.water) {
         // One colour per part of the bottom: a straight shadow in air would not be the one
@@ -270,6 +281,7 @@ export class Stage {
         copy.mesh.castShadow = false;
         copy.mesh.receiveShadow = false;
       }
+    this.ground = info.terrain ? this.groundHeights() : undefined;
     this.light();
     this.drawSurround();
     this.drawPins();
@@ -282,6 +294,38 @@ export class Stage {
     else this.setView(this.view, true);
   }
 
+  /** The triangles of the drawn ground, in world axes. */
+  private groundHeights() {
+    const positions: number[] = [];
+    const indices: number[] = [];
+    this.content.updateMatrixWorld(true);
+    for (const { mesh, extras } of this.copies) {
+      if (!extras.ground) continue;
+      const first = positions.length / 3;
+      const points = mesh.geometry.getAttribute('position');
+      const at = new Vector3();
+      for (let i = 0; i < points.count; i += 1) {
+        at.fromBufferAttribute(points, i).applyMatrix4(mesh.matrixWorld);
+        positions.push(at.x, at.y, at.z);
+      }
+      const index = mesh.geometry.getIndex()!;
+      for (let i = 0; i < index.count; i += 1) indices.push(first + index.getX(i));
+    }
+    return new GroundHeights(positions, indices);
+  }
+
+  /** The scene's z of the ground at `(east, north)`: 0 on flat ground. */
+  up(east: number, north: number): number {
+    if (!this.ground) return 0;
+    const [x, , z] = toWorld([east, north, 0], this.info!.origin_m);
+    return this.ground.height(x, z) + this.info!.origin_m[2];
+  }
+
+  /** A point of the ground, `(east, north)`, in world axes. */
+  private onGround(east: number, north: number): Vec3 {
+    return toWorld([east, north, this.up(east, north)], this.info!.origin_m);
+  }
+
   private bounds() {
     const info = this.info!;
     const low = toWorld(info.bounds_min_m, info.origin_m);
@@ -290,7 +334,7 @@ export class Stage {
     // What could not be drawn must still be in the picture, by its pin.
     for (const o of info.objects) {
       if (o.drawn) continue;
-      const place = toWorld([o.center_m[0], o.center_m[1], 0], info.origin_m);
+      const place = this.onGround(o.center_m[0], o.center_m[1]);
       box.expandByPoint(new Vector3(...place));
     }
     const size = box.getSize(new Vector3());
@@ -368,12 +412,27 @@ export class Stage {
         ] as const;
       }),
     );
-    const points = spokes.flatMap((spoke) =>
-      spoke.map(([east, north]) => toWorld([east, north, level], info.origin_m)),
-    );
+    // On terrain the surroundings leave the edge of the mesh at its own height, outwards from
+    // the middle.
+    const edge = info.terrain?.edge_m;
+    const [midEast, midNorth] = [(w + e) / 2, (s + n) / 2];
+    const rim = edge?.map((p) => {
+      const [dx, dy] = [p[0]! - midEast, p[1]! - midNorth];
+      const long = Math.hypot(dx, dy) || 1;
+      return [
+        toWorld(p, info.origin_m),
+        toWorld([p[0]! + (reach * dx) / long, p[1]! + (reach * dy) / long, p[2]!], info.origin_m),
+      ];
+    });
+    const points = rim
+      ? rim.flat()
+      : spokes.flatMap((spoke) =>
+          spoke.map(([east, north]) => toWorld([east, north, level], info.origin_m)),
+        );
     const index: number[] = [];
-    for (let i = 0; i < spokes.length; i += 1) {
-      const [a, b] = [2 * i, 2 * ((i + 1) % spokes.length)];
+    const around = points.length / 2;
+    for (let i = 0; i < around; i += 1) {
+      const [a, b] = [2 * i, 2 * ((i + 1) % around)];
       index.push(a, a + 1, b + 1, a, b + 1, b);
     }
     const geometry = new BufferGeometry();
@@ -421,8 +480,9 @@ export class Stage {
     const info = this.info!;
     const height = Math.max(this.bounds().radius * 0.12, 2);
     const half = height / 6;
+    const base = this.up(east, north);
     const at = (x: number, y: number, z: number): Vec3 =>
-      toWorld([east + x, north + y, z], info.origin_m);
+      toWorld([east + x, north + y, base + z], info.origin_m);
     const top = at(0, 0, height + half);
     const bottom = at(0, 0, height - half);
     const sides = [at(half, 0, height), at(0, half, height), at(-half, 0, height)];
@@ -468,12 +528,20 @@ export class Stage {
     const info = this.info!;
     const corners = info.camera?.footprint_m;
     if (!corners) return;
-    const points = [...corners, corners[0]!].map((c) => toWorld([c[0], c[1], 0], info.origin_m));
+    // On hills the frame and its pixels' edges are laid along the ground, piece by piece.
+    const pieces = this.ground ? 64 : 1;
+    const along = (a: readonly number[], b: readonly number[], count: number) =>
+      between(a, b, count).map(([east, north]) => this.onGround(east, north));
+    const sides = corners.flatMap((c, i) => along(c, corners[(i + 1) % 4]!, pieces).slice(0, -1));
+    const points = [...sides, this.onGround(corners[0]![0]!, corners[0]![1]!)];
     this.footprint.add(this.line(points, 0xffd000));
     const { columns, rows } = info.camera!;
-    const ends = pixelLines(corners, columns, rows).map(
-      (p) => new Vector3(...toWorld([p[0], p[1], 0], info.origin_m)),
-    );
+    const lines = pixelLines(corners, columns, rows);
+    const ends = lines.flatMap((from, i) => {
+      if (i % 2) return [];
+      const laid = along(from, lines[i + 1]!, this.ground ? 24 : 1);
+      return laid.slice(1).flatMap((to, j) => [new Vector3(...laid[j]!), new Vector3(...to)]);
+    });
     const grid = new LineSegments(
       new BufferGeometry().setFromPoints(ends),
       new LineBasicMaterial({
@@ -728,7 +796,8 @@ export class Stage {
   private aim() {
     const info = this.info!;
     const { box, centre, radius } = this.bounds();
-    const target = new Vector3(centre.x, 0, centre.z);
+    // On terrain the middle of what is framed is up there with it.
+    const target = new Vector3(centre.x, this.ground ? centre.y : 0, centre.z);
     if (this.view === 'top') {
       const span = box.getSize(new Vector3());
       const half = Math.max(span.z / 2, span.x / 2 / this.aspect(), 3) * 1.15;
@@ -747,6 +816,14 @@ export class Stage {
     const from = new Vector3(-0.25, 0.7, 0.67).normalize();
     // The camera's frame, as far as it lies on the scene: a camera looking near the horizon
     // sees kilometres of ground, which would leave the scene a dot.
+    // On terrain the whole box is framed: the hills as much as what stands on them.
+    if (this.ground) {
+      const [a, b] = [box.min, box.max];
+      const all = [0, 1, 2, 3, 4, 5, 6, 7].map(
+        (i) => new Vector3(i & 1 ? b.x : a.x, i & 2 ? b.y : a.y, i & 4 ? b.z : a.z),
+      );
+      return this.fit(all, from, away);
+    }
     const corners = info.camera?.footprint_m?.map((c) => {
       const point = new Vector3(...toWorld([c[0], c[1], 0], info.origin_m));
       point.x = Math.min(Math.max(point.x, box.min.x), box.max.x);
@@ -773,7 +850,7 @@ export class Stage {
       const values = info.objects.map((o) => o.center_m[axis]).sort((a, b) => a - b);
       return values[values.length >> 1] ?? 0;
     };
-    const centre = new Vector3(...toWorld([middle(0), middle(1), 0], info.origin_m));
+    const centre = new Vector3(...this.onGround(middle(0), middle(1)));
     const { box, radius } = this.bounds();
     const half = widthM / 2;
     const camera = new OrthographicCamera(
@@ -782,11 +859,11 @@ export class Stage {
       (half * height) / width,
       (-half * height) / width,
       0.1,
-      radius * 10 + box.max.y,
+      radius * 10 + box.max.y - Math.min(info.terrain?.lowest_m ?? 0, 0),
     );
     camera.up.set(0, 0, -1);
     camera.position.set(centre.x, box.max.y + radius * 4, centre.z);
-    camera.lookAt(centre.x, 0, centre.z);
+    camera.lookAt(centre.x, this.ground ? centre.y : 0, centre.z);
     const overlays = [this.pins, this.marks, this.selection, this.footprint];
     const seen = overlays.map((g) => g.visible);
     overlays.forEach((g) => (g.visible = false));
@@ -894,8 +971,8 @@ export class Stage {
     const reach = SKIRT * Math.max(e - w, n - s);
     const [west, south, east, north] = [w - reach, s - reach, e + reach, n + reach];
     const deepest = info.water ? info.water.level_m - info.water.zones[0]!.depth_m : 0;
-    const bottom = Math.min(info.bounds_min_m[2], deepest, 0);
-    const top = Math.max(info.bounds_max_m[2], 0);
+    const bottom = Math.min(info.bounds_min_m[2], info.terrain?.lowest_m ?? 0, deepest, 0);
+    const top = Math.max(info.bounds_max_m[2], info.terrain?.highest_m ?? 0, 0);
     const forward = camera.getWorldDirection(new Vector3());
     let nearest = Infinity;
     let far = 0;
@@ -914,7 +991,10 @@ export class Stage {
       const [, ground] = toWorld([0, 0, 0], info.origin_m);
       const half = Math.tan((this.persp.fov * Math.PI) / 360);
       const corner = 1 / Math.hypot(1, half, half * this.persp.aspect);
-      const height = Math.abs(camera.position.y - ground);
+      const { x, y, z } = camera.position;
+      const height = this.ground
+        ? this.ground.distance(x, y, z)
+        : Math.abs(camera.position.y - ground);
       const nearestSolid = this.solids.reduce(
         (d, box) => Math.min(d, box.distanceToPoint(camera.position)),
         height,
@@ -990,9 +1070,10 @@ export class Stage {
     camera.updateMatrixWorld();
     const forward = camera.getWorldDirection(new Vector3());
     // Where the middle of the view meets the ground.
+    const level = this.ground ? this.ground.height(camera.position.x, camera.position.z) : 0;
     const target =
       this.controls?.target.clone() ??
-      camera.position.clone().addScaledVector(forward, -camera.position.y / forward.y);
+      camera.position.clone().addScaledVector(forward, (level - camera.position.y) / forward.y);
     const step = Math.max(camera.position.distanceTo(target) / 100, 0.01);
     const a = target.clone().project(camera);
     const b = target
@@ -1020,7 +1101,12 @@ export class Stage {
     const pinned = ray.intersectObjects(targets, false)[0];
     if (pinned) return pinned.object.userData['pin'] as string;
     const hit = ray.intersectObject(this.content, true)[0];
+    this.spot = undefined;
     if (!hit) return undefined;
+    if (this.info!.terrain) {
+      const { origin_m } = this.info!;
+      this.spot = [hit.point.x + origin_m[0], origin_m[1] - hit.point.z, hit.point.y + origin_m[2]];
+    }
     const found = this.copies.find(
       (c) => c.mesh === hit.object && (hit.instanceId ?? 0) === c.index,
     )?.extras;

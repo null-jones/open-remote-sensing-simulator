@@ -18,6 +18,7 @@ import {
   niceLength,
   place,
   type Info,
+  type Vec3,
   type ViewObject,
   onlyTooSmall,
 } from './geometry';
@@ -175,11 +176,19 @@ function Scene3D({
     setDrawn(undefined);
   }
   const [room, setRoom] = useState<{ width: number; height: number }>();
+  /** Where on terrain the ground was last clicked. */
+  const [spot, setSpot] = useState<Vec3>();
 
   useEffect(() => {
     const element = canvas.current!;
     try {
-      const made = new Stage(element, { pick: (id) => setSelected(id), overlay: setOverlay });
+      const made = new Stage(element, {
+        pick: (id, at) => {
+          setSelected(id);
+          setSpot(at);
+        },
+        overlay: setOverlay,
+      });
       stage.current = made;
       // For tests, which check where points of the scene land on the screen.
       (element as HTMLCanvasElement & { orssStage?: Stage }).orssStage = made;
@@ -540,6 +549,7 @@ function Scene3D({
             info={data}
             mode={mode}
             selected={selected}
+            spot={spot}
             onSelect={select}
             onShow={show}
           />
@@ -638,6 +648,7 @@ function Details(props: {
   info: Info;
   selected: string;
   onShow: (check: Check) => void;
+  spot?: Vec3;
 }) {
   const { slug, info, selected } = props;
   const scene = info.scene;
@@ -666,6 +677,14 @@ function Details(props: {
       <section aria-label="Selected" className="view3d-selected">
         <h2>Ground</h2>
         <dl>
+          {info.terrain && props.spot && (
+            <>
+              <dt>Place</dt>
+              <dd>
+                {place(props.spot[0], props.spot[1])}, {metres(props.spot[2])} m up
+              </dd>
+            </>
+          )}
           <dt>Class</dt>
           <dd>{info.ground.semantic_class}</dd>
           <dt>Material</dt>
@@ -778,7 +797,8 @@ function AboutScene({ info }: { info: Info }) {
       </p>
       <p>
         The ground is drawn {formatLength(ground.extent_m[2] - ground.extent_m[0])} by{' '}
-        {formatLength(ground.extent_m[3] - ground.extent_m[1])}; in the simulation it has no end.
+        {formatLength(ground.extent_m[3] - ground.extent_m[1])}
+        {info.terrain ? ', from the elevation file.' : '; in the simulation it has no end.'}
       </p>
       <Textures textures={info.textures} />
       {info.notes.map((n) => (
@@ -836,6 +856,7 @@ function Side(props: {
   selected: string | undefined;
   onSelect: (id: string | undefined) => void;
   onShow: (check: Check) => void;
+  spot?: Vec3;
 }) {
   const { info, mode, selected } = props;
   const [filter, setFilter] = useState('');
@@ -870,6 +891,7 @@ function Side(props: {
           source={props.source}
           info={info}
           selected={selected}
+          spot={props.spot}
           onShow={props.onShow}
         />
       )}
