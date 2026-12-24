@@ -1232,6 +1232,37 @@
       "title": "CrossingStroke",
       "type": "object"
     },
+    "Cyanobacteria": {
+      "additionalProperties": false,
+      "description": "Blue-green algae with gas vacuoles, which scatter strongly backwards.",
+      "properties": {
+        "chlorophyll_mg_m3": {
+          "default": 0.0,
+          "description": "Chlorophyll-a of the cyanobacteria, mg/m3, 0 to 2000 (above 500: a surface scum forms, which is not modelled). Lake blooms have 20 to 500.",
+          "maximum": 2000,
+          "minimum": 0,
+          "title": "Chlorophyll mg m3",
+          "type": "number"
+        },
+        "phycocyanin_mg_m3": {
+          "anyOf": [
+            {
+              "maximum": 5000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Their phycocyanin, the blue pigment, mg/m3, 0 to 5000; default: as the measured culture has for that chlorophyll (about 1.5 times it, an estimate).",
+          "title": "Phycocyanin mg m3"
+        }
+      },
+      "title": "Cyanobacteria",
+      "type": "object"
+    },
     "Cylinder": {
       "additionalProperties": false,
       "description": "A closed cylinder centred on the object origin with its axis along local +z.",
@@ -6295,14 +6326,45 @@
     },
     "WaterBody": {
       "additionalProperties": false,
-      "description": "A level body of clear water (ADR-0009). It absorbs light and scatters it a little, as\npure water does: no particles, waves or walls.",
+      "description": "A level body of water (ADR-0009): pure, or with minerals, algae, cyanobacteria and\ndissolved matter in it, the same at every depth. No waves or walls.",
       "properties": {
         "preset": {
-          "const": "pure_water",
           "default": "pure_water",
-          "description": "Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. It absorbs light and scatters it as pure water does; turbidity and algae are not there yet. Below 700 nm its absorption is still illustrative, not measured.",
+          "description": "Which water. A preset fills salinity and content where the document leaves them out; a value that is given stays. 'pure_water': real, pure water, which scatters a little and has no turbidity (its absorption below 700 nm is illustrative). 'clear_sea': open blue sea. 'coastal': a little sediment and algae. 'river_mouth': yellow-brown with sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. 'bog_lake': brown with dissolved matter.",
+          "enum": [
+            "pure_water",
+            "clear_sea",
+            "coastal",
+            "river_mouth",
+            "green_lake",
+            "cyanobacteria_bloom",
+            "bog_lake"
+          ],
           "title": "Preset",
           "type": "string"
+        },
+        "salinity": {
+          "default": "fresh",
+          "description": "'sea' or 'fresh' water: salt water scatters 30 % more. Its absorption is that of pure water.",
+          "enum": [
+            "fresh",
+            "sea"
+          ],
+          "title": "Salinity",
+          "type": "string"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaterContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What is in the water; default: nothing, or what the preset says. Its absorption below 700 nm rests on the illustrative absorption of pure water.",
+          "title": "Content"
         },
         "outline": {
           "anyOf": [
@@ -6386,6 +6448,59 @@
         "depth"
       ],
       "title": "WaterBottom",
+      "type": "object"
+    },
+    "WaterContent": {
+      "additionalProperties": false,
+      "description": "What is in the water, the same at every depth. Everything adds up; all of it 0 is pure\nwater.",
+      "properties": {
+        "minerals_mg_l": {
+          "default": 0.0,
+          "description": "Suspended minerals (sediment), mg/L, 0 to 1000 (fits end near 100). Clear sea under 0.5, coast 1 to 10, a river in flood above 50.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Minerals mg l",
+          "type": "number"
+        },
+        "minerals_backscatter_fraction": {
+          "default": 0.018,
+          "description": "Share of the minerals' scattering that goes backwards, 0.002 to 0.05.",
+          "maximum": 0.05,
+          "minimum": 0.002,
+          "title": "Minerals backscatter fraction",
+          "type": "number"
+        },
+        "chlorophyll_mg_m3": {
+          "default": 0.0,
+          "description": "Chlorophyll-a of algae (not cyanobacteria), mg/m3, 0 to 1000 (fits end near 25). Open sea 0.05 to 0.5, coast 1 to 10, a green lake 10 to 100.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Chlorophyll mg m3",
+          "type": "number"
+        },
+        "cyanobacteria": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cyanobacteria"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Cyanobacteria; default: none.",
+          "title": "Cyanobacteria"
+        },
+        "dissolved_440_per_m": {
+          "default": 0.0,
+          "description": "Absorption of coloured dissolved organic matter at 440 nm, 1/m, 0 to 100. Sea 0.01 to 0.3, lake 0.3 to 3, brown bog water 5 to 20.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Dissolved 440 per (m)",
+          "type": "number"
+        }
+      },
+      "title": "WaterContent",
       "type": "object"
     },
     "WaterOutline": {

@@ -19,6 +19,16 @@ Optical constants of glass, metals and water
   (M. N. Polyanskiy, Sci. Data 11, 94, 2024), under CC0 1.0. The licence text is beside them,
   and each file cites the measurements it holds.
 
+Phytoplankton absorption
+  src/orss/render/water_data/phytoplankton_absorption.csv is derived from L. A. Clementson and
+  B. Wojtasiewicz, Data in Brief 25, 104020 (2019), doi:10.1016/j.dib.2019.104020, under
+  CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); the changes are listed in the
+  README.md beside it.
+
+Chlorophyll-specific absorption of bloom-forming cyanobacteria at 675 nm, nine values used to set
+one factor: B. Wojtasiewicz and J. Ston-Egiert, J. Appl. Phycol. 28, 2299 (2016),
+doi:10.1007/s10811-015-0774-3, CC BY 4.0 (tables 2 and 9, the latter citing others).
+
 Sensor presets
   The files in src/orss/instrument/spec/presets/ hold nominal figures. The Sentinel-2
   presets take band centres and widths from ESA publications and the Landsat 8 preset from
