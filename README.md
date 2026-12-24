@@ -24,7 +24,7 @@
 <table>
   <tr>
     <td width="50%"><img src="docs/images/terminal-nir.webp" alt="The same terminal and ship in near infrared false colour, with the grass corner in red"><br><em>Near infrared false colour, simulated.</em></td>
-    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as flat colours: containers orange, ship dark blue, cranes light blue, cars and lorries red, water olive"><br><em>The class label of each pixel: containers orange, ship dark blue, cranes light blue, cars maroon.</em></td>
+    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as flat colours: containers orange, ship dark blue, cranes light blue, vehicles dark red, water olive"><br><em>The class label of each pixel: containers orange, ship dark blue, cranes light blue, vehicles dark red.</em></td>
   </tr>
 </table>
 
@@ -32,13 +32,13 @@ The same ground from high up, three ways:
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/terminal-aerial.webp" alt="The quay and ship seen at a slight slant, with sharp containers, cranes and lorries"><br><em>Aerial camera, 25 cm pixels, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-aerial.webp" alt="The quay and ship seen at a slight slant, with sharp containers, cranes and lorries"><br><em>Aerial camera, 28 cm pixels, simulated.</em></td>
     <td width="33%"><img src="docs/images/terminal-legion.webp" alt="The same ground with softer detail: the ship, the stacks and the cranes are still told apart"><br><em>WorldView Legion, 0.34 m pan and 1.36 m colour, simulated.</em></td>
     <td width="33%"><img src="docs/images/terminal-sentinel2.webp" alt="The same ground as a few large blocks of colour: water dark, quay and stacks mottled"><br><em>Sentinel-2A, 10 m pixels, simulated.</em></td>
   </tr>
 </table>
 
-![Mean spectra of red, blue and green containers, the quay and the water, from the WorldView Legion bands](docs/images/terminal-spectra.svg)
+![Mean spectra of red and blue containers, the quay and the water in eight WorldView Legion bands; red rises above 600 nm](docs/images/terminal-spectra.svg)
 
 *Mean spectra as WorldView Legion's bands record them, simulated.*
 

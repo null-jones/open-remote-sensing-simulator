@@ -94,7 +94,7 @@ On real hills (USGS 3DEP, west of Boulder, Colorado) with pine woods and houses 
 
 ![Pine woods climbing steep slopes with a long shadowed gully, and houses with cars at the foot of the hills](../images/foothills.webp)
 
-*Real relief, made-up woods and houses, simulated: 30 cm pixels at the centre ([credits](../images/CREDITS.md)).*
+*Real relief, made-up woods and houses, simulated: about 40 cm pixels ([credits](../images/CREDITS.md)).*
 
 ## Credit the elevation data
 

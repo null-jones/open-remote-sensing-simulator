@@ -119,6 +119,61 @@
     ],
     "data": []
   },
+  "foothills.webp": {
+    "shows": "houses and pine woods below the hills",
+    "size": [
+      960,
+      600
+    ],
+    "scene": "scripts/picture_scenes.py: foothills()",
+    "sensor": {
+      "columns": 960,
+      "rows": 600,
+      "focal_mm": 8.0,
+      "pitch_um": 4.0,
+      "altitude_m": 520.0
+    },
+    "sun_zenith_azimuth_deg": [
+      68.0,
+      150.0
+    ],
+    "view_zenith_azimuth_deg": [
+      54.0,
+      108.0
+    ],
+    "centre_m": [
+      -60.0,
+      -10.0
+    ],
+    "samples": 16,
+    "seed": 3,
+    "display": "true_colour",
+    "stand_ins": 0,
+    "crop": null,
+    "models": [
+      "farmhouse_american",
+      "hatchback_compact",
+      "pickup_extended_cab",
+      "rural_bungalow",
+      "rural_two_storey_house",
+      "suv_compact",
+      "suv_large",
+      "wooden_hall_porch"
+    ],
+    "credits": [
+      "Single-storey family house with porch: AleixoAlonso, CC-BY-4.0, https://sketchfab.com/3d-models/american-house-798ffaeadacf4e08a2665785422fb45d",
+      "Compact five-door hatchback: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Extended-cab pickup: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Rural bungalow with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf",
+      "Two-storey rural house with shopfront: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf",
+      "Compact five-door sport utility vehicle: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d",
+      "Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Timber hall with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf"
+    ],
+    "data": [
+      "Elevation: US Geological Survey, 3D Elevation Program, tile n40w106 (public domain)."
+    ]
+  },
   "terminal-aerial.webp": {
     "shows": "from above, 25 cm pixels",
     "size": [

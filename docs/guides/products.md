@@ -2,7 +2,7 @@
 
 A run writes a product: named image layers (radiance, labels and so on) with a record of how they were made.
 
-![The car park's vehicle labels: every parked car is a solid red shape on grey asphalt, beside green, brown roof and pale paving](../images/car-park-classes.webp)
+![The car park's class labels: parked cars solid green on purple asphalt, planting islands orange, lamp posts red, kerbs pale blue](../images/car-park-classes.webp)
 
 *The `class_mask` layer of the car park example, simulated: 6 cm pixels, a colour for each class ([credits](../images/CREDITS.md)).*
 

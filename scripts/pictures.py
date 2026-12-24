@@ -153,7 +153,7 @@ RUNS: dict[str, Run | Example | Dataset] = {
         Frame(960, 600, 8.0, 4.0, 520.0),
         sun=(68.0, 150.0),
         view=(54.0, 108.0),
-        centre_m=(-60.0, -10.0),
+        centre_m=(-28.0, -20.0),
         samples=16,
     ),
     "marina": Run(

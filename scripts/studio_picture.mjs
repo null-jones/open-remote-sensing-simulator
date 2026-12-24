@@ -16,7 +16,7 @@ page.setDefaultTimeout(1_200_000);
 await page.goto(url);
 await page.getByRole('button', { name: 'Car park example' }).click();
 await page.getByRole('button', { name: 'Simulate', exact: true }).click();
-await page.getByRole('button', { name: 'Open image' }).click();
+await page.locator('.simulate-bar').getByRole('link', { name: 'Look' }).click();
 const image = page.getByRole('application');
 await image.waitFor();
 await page.mouse.move(0, 0);
