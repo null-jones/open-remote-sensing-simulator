@@ -236,3 +236,99 @@ def test_criterion_8_the_command_line_plans_builds_and_checks(
 
 
 BASE_DIGEST = "761cc87079e730d71c5469cdc4b08b60da258e45b4ef0ce032fee3e94d318b39"
+
+
+def _refused(folder: Path, match: str, spec: Any = None, **kwargs: Any) -> None:
+    with pytest.raises(datasets.OrssError, match=match):
+        dataset_site.open_site(spec or site_spec(), folder, **kwargs)
+
+
+def test_criterion_1_what_cannot_be_a_site_is_refused_with_the_reason(tmp_path: Path) -> None:
+    folder = write_scene(tmp_path)
+    scene = folder / "scenes" / "town.yaml"
+    _refused(
+        folder, "not_found|does not exist|no such", site_spec(site={"scene": "scenes/no.yaml"})
+    )
+    scene.write_bytes(b"\xff\xfe")
+    _refused(folder, "not UTF-8")
+    write_scene(folder, scene_data(objects={}, scatter={}))
+    _refused(folder, "give site.area_m")
+    write_scene(folder, scene_data(ground={"type": "flat", "material": "nothing"}))
+    _refused(folder, "nothing")
+    tall = scene_data()
+    tall["objects"]["house"]["geometry"]["size_m"] = [8.0, 6.0, 200.0]
+    tall["objects"]["house"]["transform"]["translation_m"] = [0.0, 0.0, 100.0]
+    write_scene(folder, tall)
+    _refused(folder, "raise sensor.altitude_m")
+    arctic = scene_data(origin={"latitude_deg": 88.0, "longitude_deg": 5.0})
+    write_scene(folder, arctic)
+    _refused(folder, "hardly ever", site_spec(sun={"max_zenith_deg": 40.0}))
+    terrain = scene_data(
+        ground={
+            "type": "terrain",
+            "material": "grass_green",
+            "dem": {"path": "dem.tif", "sha256": "0" * 64},
+        }
+    )
+    write_scene(folder, terrain)
+    with pytest.raises(datasets.OrssError):
+        dataset_site.open_site(site_spec(), folder)
+
+
+def test_criterion_4_a_scene_with_a_mesh_and_a_table_is_read_again_when_they_change(
+    tmp_path: Path,
+) -> None:
+    corners = "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nv 0 0 2\n"
+    faces = "f 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n"
+    table = b"id,choice,x_m,y_m,heading_deg\n1,a,5,5,0\n2,a,-5,5,90\n"
+    scene = scene_data()
+    scene["objects"]["rock"] = {
+        "geometry": {"type": "mesh", "path": "rock.obj"},
+        "material": "roof",
+        "semantic_class": "building",
+        "instance_id": 9,
+    }
+    scene["scatter"]["rows"] = {
+        "layout": {
+            "type": "table",
+            "path": "rows.csv",
+            "sha256": hashlib.sha256(table).hexdigest(),
+        },
+        "choices": [
+            {
+                "name": "a",
+                "geometry": {"type": "sphere", "radius_m": 1.0},
+                "material": "paint",
+                "semantic_class": "tree",
+            }
+        ],
+    }
+    scene["scatter"]["round"] = {
+        "count": 3,
+        "seed": 1,
+        "region": {"type": "polygon", "vertices_m": [[-20, -20], [20, -20], [0, 20]]},
+        "choices": scene["scatter"]["trees"]["choices"],
+    }
+    scene["sun"] = {"type": "angles", "solar_zenith_deg": 30.0, "solar_azimuth_deg": 150.0}
+    folder = write_scene(tmp_path, scene)
+    mesh = folder / "scenes" / "rock.obj"
+    mesh.write_text(corners + faces, encoding="utf-8")
+    (folder / "scenes" / "rows.csv").write_bytes(table)
+    spec = site_spec(site={"vary_sun": False})
+    site = dataset_site.open_site(spec, folder)
+    assert site.facts.written_sun == ("", 30.0, 150.0)
+    assert set(site.facts.scatter_ids) == {"trees", "round"}  # the table is not drawn
+    draw = draw_scene(spec, 0, site.facts)
+    drawn = scene_documents(spec, draw, site=site).site.expanded
+    assert drawn.objects["rows-1"] == site.expanded.objects["rows-1"]
+    assert drawn.objects["rock"] == site.expanded.objects["rock"]
+    bundle = dataset_site.site_bundle(scene_documents(spec, draw, site=site))
+    assert bundle.run is not None
+    assert dataset_site.open_site(spec, folder).digest == site.digest
+    mesh.write_text(corners.replace("v 0 0 2", "v 0 0 8") + faces + "\n", encoding="utf-8")
+    again = dataset_site.open_site(spec, folder)
+    assert again.digest != site.digest
+    assert again.facts.top_m == pytest.approx(8.0, rel=1e-6, abs=0)
+    mesh.unlink()
+    with pytest.raises(datasets.OrssError):
+        dataset_site.open_site(spec, folder)
