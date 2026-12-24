@@ -17,7 +17,8 @@ orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 
 [`orss data get`](data.md) fetches what is missing. `orss serve`, `run`, `check`, `dataset` and `mcp`
 all look in the same order: the variable, the checkout's `data/` (a git worktree without it looks
-in the main checkout), the data folder, then what came with ORSS. Each says what it uses, and
+in the main checkout), the data folder, then what came with ORSS. Each says what it uses (`run`
+and `check` in one short line; `--verbose` adds the folders), and
 `orss doctor` lists the same. Python code reads only what the environment names.
 
 In the data folder, a file you put there yourself (`solar/`, `hitran/`, `packs/`) comes before what `orss data get` fetched (`data-v1/`).

@@ -26,13 +26,26 @@ function Unknown({ paths }: { paths: readonly string[] }) {
   );
 }
 
-export function SceneNotice(props: { problem?: string | null; needed: Needed }) {
+export function SceneNotice(props: {
+  problem?: string | null;
+  /** The run check has not arrived, so whether spectra are lacking is not known. */
+  checking: boolean;
+  needed: Needed;
+}) {
   const {
     problem,
-    needed: { lacking, unknown },
+    needed: { lacking, unknown, pending },
   } = props;
   const items = useData().items;
   const example = useExample();
+  // A button now could fetch only part of what turns out to be needed. Its class keeps the
+  // 3D view's own button away too.
+  if ((props.checking || pending) && (wanted(items).length > 0 || lacking))
+    return (
+      <div className="notice row models-notice" role="status">
+        <span>Checking what is needed…</span>
+      </div>
+    );
   if (!lacking)
     return (
       <>
@@ -44,7 +57,8 @@ export function SceneNotice(props: { problem?: string | null; needed: Needed }) 
         )}
       </>
     );
-  const kinds: Provides[] = problem ? ['spectra', 'sun', 'gas'] : ['sun', 'gas'];
+  // no check at all (it failed): all that is missing, so that one click is enough
+  const kinds: Provides[] = problem !== null ? ['spectra', 'sun', 'gas'] : ['sun', 'gas'];
   const both = !!problem || wanted(items, kinds).length > 0;
   const asked = both ? kinds : [];
   return (

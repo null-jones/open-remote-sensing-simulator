@@ -284,7 +284,8 @@ def test_serve_looks_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     looked: list[bool] = []
     monkeypatch.setattr(cli, "use_found_data", lambda say: looked.append(True))
     monkeypatch.setattr(api_server, "serve", lambda *a, **k: None)
-    result = CliRunner().invoke(cli.app, ["serve", "--workspace", str(tmp_path / "w")])
+    arguments = ["serve", "--workspace", str(tmp_path / "w"), "--port", "0"]
+    result = CliRunner().invoke(cli.app, arguments)
     assert result.exit_code == 0, result.output
     assert looked == [True]
 

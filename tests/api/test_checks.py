@@ -256,6 +256,7 @@ def test_serve_says_how_to_build_the_studio(
 ) -> None:
     monkeypatch.setattr(api_server, "serve", lambda *args, **kwargs: None)
     arguments = ["serve", "--workspace", str(tmp_path / "w"), "--studio", str(tmp_path / "none")]
+    arguments += ["--port", "0"]  # a port that is free whatever else runs here
     unbuilt = CliRunner().invoke(cli, arguments)
     assert unbuilt.exit_code == 0, unbuilt.output
     assert "mise run studio-setup && mise run studio-build" in unbuilt.output
