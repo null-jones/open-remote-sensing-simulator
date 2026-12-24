@@ -65,7 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
-  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
+  air: profile midlatitude_summer; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
@@ -409,6 +409,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 
 | Field | Meaning |
 |---|---|
+| `kind`, `schema_version` | `scene` and `0` |
 | `metadata` | `name` (one line, up to 200 characters), `description` (up to 4000), `references` (up to 50) |
 | `origin` | `latitude_deg`, `longitude_deg`, `height_m` (of the ground above the WGS 84 ellipsoid, default 0). Required for a `time` sun and for terrain |
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
@@ -416,10 +417,12 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
 | `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
+| `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
+| `water` | A level body of clear water over a bottom ([water](water.md)). Without it there is no water |
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
-An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `detail` (maps over the surfaces of a mesh with texture coordinates, or the name of a set in the scene's `details`), `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
 
 **Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
 
@@ -596,7 +599,7 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 |---|---|---|
 | `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
-| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `areas` | Materials in an order: grass, thin, dry, soil |
+| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `warp`, `areas` | Materials in an order: grass, thin, dry, soil |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
 | `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
@@ -604,6 +607,8 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share`, `factor` | Oil, litter, weeds |
 
 `factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
+
+A ramp's own `brightness` is one light and shade over all its stops, so that the hue stays (give it on the ramp or on the stops, not both).
 
 A **ramp** orders 2 to 8 `stops` (`material` or `class`, `share`, optionally `brightness` and `semantic_class`), so that soil lies inside dry grass and dry inside thin:
 
@@ -644,6 +649,10 @@ Further options, all off by default:
 | `strength` | noise, patches | Below 1, the ground shows through |
 | `grain_m`, `edge_m` | noise; patches, spots | Soft edges that break into grain |
 | `spread`, `modulation` | noise | Cover that varies smoothly, not on or off |
+| `stretch`, `direction_deg` | noise | Streaks: longer along the direction than across |
+| `offset_m` | noise | The pattern moved, for a lit and a shaded side from one seed |
+| `factor` | noise | The same material, darker |
+| `warp` | noise, ramp | Ragged shapes; in a ramp, a direction that drifts |
 | `fade_m`, `vary`, `wander_m` | paths | Fading ends, uneven width, a curved track |
 | `semantic_class` | any layer | Labels what the layer covers, for example `road_marking` |
 | `name`, `seed` | any layer | Keeps the random pattern while you tune or insert layers. Changing density or size still moves patches, spots and cracks |

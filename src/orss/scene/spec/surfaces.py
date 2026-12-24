@@ -413,6 +413,13 @@ class RampArea(AreaShape):
         return self
 
 
+class WarpSpec(SpecModel):
+    """Domain warping, which turns round blobs into ragged ones."""
+
+    amplitude_m: Distance = Field(description="How far positions are moved, metres.")
+    scale_m: NoiseScale = Field(description="Size of the distortion, metres.")
+
+
 class _Ramp(SpecModel):
     """Materials in an order, one noise value per point saying where between the first and the
     last the point lies. A base and a layer share these fields."""
@@ -441,6 +448,17 @@ class _Ramp(SpecModel):
     direction_deg: Angle = Field(
         default=0.0, description="Direction of the long side of the patches, from east."
     )
+    warp: Annotated[WarpSpec | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Bend the patches: positions are moved before they are turned and "
+        "stretched, so that the direction of the patches drifts over the ground.",
+    )
+    brightness: Annotated[Brightness | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Light and shade over all the stops alike, so that the hue stays: one "
+        "variation, stretched and drifting with the patches. Instead of the stops' own "
+        "'brightness'.",
+    )
     areas: Annotated[tuple[RampArea, ...], Field(max_length=MAX_AREAS)] = Field(
         default=(),
         description="Outlines (fields), each with its own part of the ramp. Where several "
@@ -450,6 +468,14 @@ class _Ramp(SpecModel):
     @model_validator(mode="after")
     def _check_ramp(self) -> Self:
         problems = []
+        if self.brightness is not None and any(s.brightness is not None for s in self.stops):
+            problems.append(
+                _problem(
+                    "brightness",
+                    "give 'brightness' on the ramp or on its stops, not both",
+                    IssueCode.CONFLICTING_FIELDS,
+                )
+            )
         total = sum(stop.share for stop in self.stops)
         if abs(total - 1.0) > 1e-6:
             problems.append(_problem("stops", f"the shares must add to 1; they add to {total:.6g}"))
@@ -691,13 +717,6 @@ Stroke = Annotated[
 # --------------------------------------------------------------------------- layers
 
 
-class WarpSpec(SpecModel):
-    """Domain warping, which turns round blobs into ragged ones."""
-
-    amplitude_m: Distance = Field(description="How far positions are moved, metres.")
-    scale_m: NoiseScale = Field(description="Size of the distortion, metres.")
-
-
 class _LayerCommon(SpecModel):
     name: Id | None = Field(
         default=None,
@@ -735,6 +754,13 @@ class Cluster(SpecModel):
 
 _CLUSTER_HELP = "Gather into some places instead of spreading evenly."
 _EDGE_HELP = "Above 0: the edge thins out through finer and finer grain over this width in metres."
+
+
+_Darker = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, lt=1)]
+_DARKER_HELP = (
+    "The material's reflectance times this, at every wavelength: the same material, darker "
+    "(a seam or a patch on its own roof)."
+)
 
 
 class NoiseLayer(_LayerCommon, _Painted):
@@ -777,6 +803,25 @@ class NoiseLayer(_LayerCommon, _Painted):
         default=0.0,
         description="Above 0: the soft edge (see softness) breaks into grains of this size, "
         "metres.",
+    )
+    stretch: Annotated[
+        Annotated[float, Strict(), AllowInfNan(False), Field(ge=1, le=20)],
+        Added(NEW_FIELD, neutral=1.0),
+    ] = Field(
+        default=1.0,
+        description="Blotches are this many times longer along direction_deg than across it "
+        "(streaks, swathes, stems).",
+    )
+    direction_deg: Annotated[Angle, Added(NEW_FIELD, neutral=0.0)] = Field(
+        default=0.0, description="Direction of the long side of the blotches, from east."
+    )
+    offset_m: Annotated[Point2, Added(NEW_FIELD, neutral=(0.0, 0.0))] = Field(
+        default=(0.0, 0.0),
+        description="The pattern is moved this far east and north, masks stay. Two layers with "
+        "the same seed, one moved, give a lit and a shaded side.",
+    )
+    factor: Annotated[_Darker | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description=_DARKER_HELP
     )
 
 
@@ -918,13 +963,6 @@ class CracksLayer(_LayerCommon, _Painted):
                 problems.append(_problem("width_m", "must be below spacing_m"))
         raise_problems(problems)
         return self
-
-
-_Darker = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, lt=1)]
-_DARKER_HELP = (
-    "The material's reflectance times this, at every wavelength: the same material, darker "
-    "(a seam or a patch on its own roof)."
-)
 
 
 class MarkingsLayer(_LayerCommon, _Painted):

@@ -165,10 +165,7 @@ def test_the_readme_is_short_and_puts_the_downloads_first() -> None:
 
 
 #: Button names that the Studio puts together from parts, as its source writes them.
-COMPOSED = {
-    "Get data": "Get {chosen.length ? 'data' : 'models'}",
-    "Get models": "Get {chosen.length ? 'data' : 'models'}",
-}
+COMPOSED = dict.fromkeys(("Get data", "Get models", "Get data and models"), "nameOf(data.items")
 
 
 def test_every_name_in_the_first_image_is_in_the_studio() -> None:
@@ -323,3 +320,16 @@ def test_the_first_use_of_a_word_is_found() -> None:
     words_of = {"radiance": ("Radiance",), "path-radiance": ("Path radiance",)}
     text = "The path radiance. [Radiance](glossary.md#radiance) and radiance."
     assert first_uses(text, words_of) == {"path-radiance": False, "radiance": True}
+
+
+def test_the_table_of_scene_fields_names_every_field() -> None:
+    """``specs.md`` against the models: a field added to a scene or an object is added there."""
+    from orss.scene.spec.models import SceneObject, SceneSpec
+
+    text = (DOCS / "guides/specs.md").read_text("utf-8")
+    section = text.split("### Scene fields", 1)[1].split("**Groups:**", 1)[0]
+    rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    scene = {name for row in rows for name in re.findall(r"`(\w+)`", row)}
+    assert set(SceneSpec.model_fields) - scene == set()
+    paragraph = next(p for p in section.split("\n\n") if p.startswith("An **object** has"))
+    assert set(SceneObject.model_fields) - set(re.findall(r"`(\w+)`", paragraph)) == set()

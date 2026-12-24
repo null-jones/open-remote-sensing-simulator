@@ -1,8 +1,10 @@
-# The car park with measured surroundings, from a UAV camera. Needs a material pack (--pack).
+# A test scene, not an example to learn from: cars are boxes, so that it runs without 3D
+# models. The release smoke test uses it. For a car park, run car_park.run.yaml.
+# Needs a material pack (--pack).
 kind: run
 schema_version: 0
 metadata:
-  name: Car park demo, oblique UAV view
+  name: Test scene, cars as boxes, oblique UAV view
 scene: {path: scenes/car_park_demo.yaml}
 sensor: {path: sensors/uav_multispectral.yaml}
 atmosphere: {preset: midlatitude_summer_clear}
