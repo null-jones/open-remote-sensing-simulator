@@ -261,3 +261,26 @@ def test_wp217f_the_air_line_is_short_unless_asked(tmp_path: Path) -> None:
     (long,) = [x for x in orss("check", "-v", example).splitlines() if x.startswith("  air:")]
     assert "nothing without one" in long
     assert "nothing without one" not in short
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_wp217f_check_with_a_pack_does_not_say_there_is_none(
+    published: AssetLibrary, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Point 7, on the command line: with and without another problem in the way."""
+    scene = hand_written(tmp_path, published)
+    text = scene.read_text().replace(
+        "{reflectance: 0.3}", "{reflectance: {type: library, spectrum_ids: ['lib:held']}}"
+    )
+    if not fails:
+        text = text[: text.index("objects:")]
+    scene.write_text(text)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", str(tmp_path / "pack"))
+    pack = SimpleNamespace(ids=("lib:held",), classes=(), absent_files=())
+    monkeypatch.setattr(run_plan, "pack_to_hand", lambda: pack)
+    monkeypatch.setattr(run_plan, "open_materials", lambda *_, **__: pack)
+    monkeypatch.setattr(run_plan, "spectra_issues", lambda *_, **__: ())
+    said = orss("check", "run.yaml", code=int(fails))
+    assert "cannot be checked" not in said
+    assert ("missing_models" in said) is fails

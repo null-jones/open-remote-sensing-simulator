@@ -429,7 +429,8 @@ def missing_sentence(found: SceneModels) -> str:
     size = found.total_bytes
     if not size:
         return f"{what} fetched but not beside the scene"
-    return f"{what} not here ({size / 1e6:.1f} MB to download)"
+    amount = f"{size / 1e6:.1f} MB" if size >= 50_000 else "under 0.1 MB"
+    return f"{what} not here ({amount} to download)"
 
 
 def written_by_orss(path: str | os.PathLike[str]) -> bool:
