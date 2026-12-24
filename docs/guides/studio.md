@@ -66,6 +66,20 @@ The file is plain text that a spreadsheet opens: one row for each wavelength, on
 
 **Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
 
+While a set is built, its images appear on the page, with how long is left. The page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a second one waits and says for which.
+
+- **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
+- **Full** (the choice for a new set) has enough samples per pixel to meet the noise rule of a release in most images. **Quick** is noisier and faster, for trying; a preview is always quick.
+- The image size is in pixels; beside it, how wide the ground in one image is. A large image of a car park shows mostly the ground around it.
+- A finished set gives the path of its folder, with a button that copies it.
+- A preview says how long it still needs, and **Cancel preview** stops it.
+- A build that stops says why (a full disk, failed images); the icon beside it says what to do.
+- Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
+- A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it. A set made at Quick says that it is for trying.
+- **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
+
+The time is a guess (`≈`) until a preview or a build has been timed on this computer.
+
 ## 4. Documents
 
 Everything you chose is kept in text files, the *documents*. **Documents** opens them in an editor. Beside a run document you see what the run will record, its layout problems (a click goes to the line) and a plan seen from above. The plan is also reachable from the keyboard: `+`, `-` and `0` zoom it.

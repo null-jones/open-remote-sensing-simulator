@@ -46,6 +46,7 @@ _CONFLICT = (
     "hand_edit_not_discardable",
     "run_output",
     "run_resources",
+    "site_changed",
 )
 _INVALID = (
     "render_error",
@@ -149,6 +150,7 @@ INTERNAL_CODES: frozenset[str] = frozenset(
         "data_download",
         "data_verification",
         "data_space",
+        "disk_full",
         "data_cancelled",
         "model_archive_refused",
         "job_error",

@@ -121,7 +121,7 @@ _SURFACE_OF = {
     "concrete": ("concrete", "concrete_new", "footway_concrete", "slab_darker", "slab_dirtier",
                  "coping", "joint", "far_paving"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
-    "grass": ("grass_lush", "grass_thin", "grass_dry", "grass_leaf", "grass_herb", "thatch",
+    "grass": ("lawn", "grass_lush", "grass_thin", "grass_dry", "grass_leaf", "grass_herb", "thatch",
               "turf_pale", "turf_dark", "far_lush_field", "far_pasture_field",
               "far_stubble_field", "straw"),
     "soil": ("soil", "dirt", "far_ploughed_field", "far_gravel", "rut"),
@@ -176,18 +176,29 @@ def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]
 
 
 def surface_abundance(
-    abundance: NDArray[Any], materials: list[str], ground: NDArray[np.bool_]
+    abundance: NDArray[Any],
+    materials: list[str],
+    ground: NDArray[np.bool_],
+    *,
+    others: bool = False,
 ) -> NDArray[np.float32]:
     """``(rows, columns, len(SURFACES))``: the run's abundances ``(rows, columns, materials)``
     summed by surface group (fractions of the pixel). Grime counts as asphalt in ``ground``
-    pixels and as ``other`` on objects."""
+    pixels and as ``other`` on objects. With ``others`` a material without a group is
+    ``other`` (a saved scene names its materials as it likes); else it is refused."""
     out = np.zeros((*abundance.shape[:2], len(SURFACES)), np.float32)
     for i, material in enumerate(materials):
         if material.removeprefix("illustrative_") == "grime":
             out[:, :, SURFACES.index("asphalt")] += np.where(ground, abundance[:, :, i], 0)
             out[:, :, SURFACES.index("other")] += np.where(ground, 0, abundance[:, :, i])
         else:
-            out[:, :, surface_index(material)] += abundance[:, :, i]
+            try:
+                group = surface_index(material)
+            except OrssError:
+                if not others:
+                    raise
+                group = SURFACES.index("other")
+            out[:, :, group] += abundance[:, :, i]
     return out
 
 

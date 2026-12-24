@@ -28,6 +28,7 @@ from orss.services.dataset_kinds import (
     FEW_TRAIN_IMAGES,
     ClassForecast,
     Need,
+    dataset_document,
     dataset_kinds,
     few_of,
     kind_of,
@@ -38,6 +39,7 @@ __all__ = [
     "cached_forecast",
     "class_forecast",
     "data_needs",
+    "kind_needs",
     "model_needs",
 ]
 
@@ -103,7 +105,9 @@ def class_forecast(
     """``(scenes drawn, forecast per class of the set's kind)``. The same document gives the
     same figures; a set of up to 400 images is counted scene by scene, a larger one from its
     first 400. Only the kind's main class is given a number of images that would do, for which
-    only scenes of the test and train splits are drawn."""
+    only scenes of the test and train splits are drawn. Nothing is forecast for a site."""
+    if spec.recipe == "site":
+        return 0, ()
     kind = next(k for k in dataset_kinds() if k.id == kind_of(spec))
     memo: dict[int, dict[str, int]] = {}
     has_test = spec.splits.test > 0
@@ -198,6 +202,21 @@ def data_needs() -> tuple[tuple[Need, str], ...]:
             )
             out.append((need, item.name))
     return tuple(out)
+
+
+def kind_needs(kind: str) -> tuple[Need, ...]:
+    """What a new set of ``kind`` lacks before one is written: exactly what getting its data
+    would download, the data of the catalogue and the models its scenes name.
+
+    Raises:
+        UnknownDatasetKindError: no such kind.
+    """
+    from orss.services.models import dataset_requests, needed_models
+    from orss.services.recipes import asset_library
+
+    requests = dataset_requests(dataset_document(kind, 1), asset_library(None))
+    models = model_needs(needed_models(requests).models if requests else ())
+    return tuple(need for need, _ in data_needs()) + (() if models is None else (models,))
 
 
 def model_needs(found: Sequence[NeededModel]) -> Need | None:

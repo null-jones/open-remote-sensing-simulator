@@ -2,9 +2,10 @@
 
 For a scene with an ``origin``, the image gets a coordinate reference system and a pixel
 transform (:mod:`orss.geo.mapgrid`): of the scene's own frame, or of ``acquisition.map_grid``.
-The transform is exact for a camera straight down on the flat plane it looks at. It is left
-out, with the reason, where the ground of some pixel would be more than
-:data:`MAX_DISPLACEMENT_PX` from where the transform puts it: a tilted view, or terrain.
+The transform is exact for a camera straight down on the flat plane it looks at, and for a map
+grid at any tilt (the camera's image plane is then level). It is left out, with the reason, where
+the ground of some pixel would be more than :data:`MAX_DISPLACEMENT_PX` from where the transform
+puts it: a tilted view off a grid, or terrain.
 """
 
 from __future__ import annotations

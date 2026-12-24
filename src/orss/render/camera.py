@@ -7,6 +7,11 @@ the boresight allows; with heading 0 at nadir, up is north and right is east.
 The boresight passes through the target; the camera is ``altitude_m`` above it, in the
 direction (view zenith, view azimuth) from it. ``gsd_m`` is altitude times the pixel's angular
 size (pixel pitch / focal length): the pixel at nadir on the ground.
+
+A ``level`` camera has its image plane parallel to the ground instead of square to the boresight
+(a shift lens). Every pixel then sees an equal square of level ground at the target's height,
+however far off nadir: what an image that has to lie on a map grid needs. It is the same pinhole
+in the same place, so raised things lean as in any tilted view, and at nadir nothing differs.
 """
 
 from __future__ import annotations
@@ -28,6 +33,9 @@ FloatArray = NDArray[np.float64]
 
 Projection = Literal["perspective", "orthographic"]
 
+#: axes further from square than this (a dot product) are a level camera's, not rounding
+_SQUARE = 1e-9
+
 
 def direction_vector(zenith_deg: float, azimuth_deg: float) -> FloatArray:
     """Unit vector (east, north, up) towards zenith angle and azimuth (clockwise from north)."""
@@ -46,27 +54,34 @@ def project_points(
 ) -> tuple[FloatArray, FloatArray]:
     """Where a perspective (pinhole) camera sees points: the inverse of :meth:`Camera.rays`.
 
-    With ``d = (p - position) . forward`` the depth along the boresight, and the image plane at
-    distance ``altitude_m``: ``u = cols/2 + (p - position) . right * altitude / (d * gsd)`` and
-    ``v = rows/2 - (p - position) . up * altitude / (d * gsd)``.
+    With ``(a, b, k)`` the coefficients of ``p - position = a right + b up + k forward``, and the
+    image plane reached at ``altitude_m`` times ``forward``: ``u = cols/2 + a * altitude / (k *
+    gsd)`` and ``v = rows/2 - b * altitude / (k * gsd)``. For perpendicular axes ``a``, ``b`` and
+    ``k`` are the dot products with them.
 
     Args:
         points_m: ``(..., 3)`` points (east, north, up), metres.
         position_m: the camera's position, metres.
-        axes: unit vectors (right, up, forward) of the image.
+        axes: unit vectors (right, up, forward) of the image; ``right`` and ``up`` are square to
+            ``forward``, or (a level camera) lie in the ground plane.
         altitude_m, gsd_m: the camera's altitude and pixel size at that distance, metres.
         rows, cols: image size in pixels.
 
     Returns:
         ``(..., 2)`` image points ``(u, v)`` in pixels (u across from the left edge, v down
-        from the top) and the depths in metres. Points with depth <= 0 (behind the camera) are
-        NaN.
+        from the top) and the depths along ``forward`` in metres. Points behind the camera (for a
+        level one, at or above its height) are NaN.
     """
     right, up, forward = axes
     relative = np.asarray(points_m, dtype=np.float64) - position_m
     depth = relative @ forward
+    along = depth
+    if max(abs(right @ forward), abs(up @ forward)) > _SQUARE:  # a level camera's axes
+        # the dual basis: its dot products give the coefficients in (right, up, forward)
+        right, up, plane = np.linalg.inv(np.column_stack(axes))
+        along = relative @ plane
     with np.errstate(divide="ignore", invalid="ignore"):
-        scale = np.where(depth > 0, altitude_m / depth, np.nan) / gsd_m
+        scale = np.where(along > 0, altitude_m / along, np.nan) / gsd_m
         u = cols / 2 + (relative @ right) * scale
         v = rows / 2 - (relative @ up) * scale
     return np.stack([u, v], axis=-1), depth
@@ -85,6 +100,8 @@ class Camera:
         target_m: the point the boresight passes through (east, north, up).
         projection: ``"perspective"``, or ``"orthographic"`` (parallel rays, pixels of
             ``gsd_m`` perpendicular to the boresight).
+        level: the image plane is parallel to the ground (perspective only); ``right`` and
+            ``up`` are then level, not square to ``forward``.
     """
 
     rows: int
@@ -96,6 +113,7 @@ class Camera:
     heading_deg: float = 0.0
     target_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
     projection: Projection = "perspective"
+    level: bool = False
 
     def __post_init__(self) -> None:
         if self.rows < 1 or self.cols < 1:
@@ -109,6 +127,8 @@ class Camera:
                 f"projection must be 'perspective' or 'orthographic', got {self.projection!r}; "
                 "pushbroom cameras are not supported yet"
             )
+        if self.level and self.projection != "perspective":
+            raise RenderError("a level camera is a perspective camera")
 
     def on_terrain(self, terrain: TerrainSurface) -> Camera:
         """This camera with its target's height moved onto the terrain (ADR-0003, decision 2):
@@ -124,6 +144,12 @@ class Camera:
     def axes(self) -> tuple[FloatArray, FloatArray, FloatArray]:
         """Unit vectors (right, up, forward) of the image."""
         forward = -direction_vector(self.view_zenith_deg, self.view_azimuth_deg)
+        if self.level:
+            sin, cos = (
+                math.sin(math.radians(self.heading_deg)),
+                math.cos(math.radians(self.heading_deg)),
+            )
+            return np.array([cos, -sin, 0.0]), np.array([sin, cos, 0.0]), forward
         heading = direction_vector(90.0, self.heading_deg)
         up = heading - (heading @ forward) * forward
         up = up / np.linalg.norm(up)

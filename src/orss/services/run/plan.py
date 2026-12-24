@@ -46,6 +46,7 @@ from orss.render.view_geometry import slant_range_m
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.models import TerrainGround
+from orss.scene.terrain import follow_memory_bytes
 from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
@@ -220,6 +221,7 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    digest.update(_map_grid_mark(bundle))
     model = bundle.atmosphere.model
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
@@ -234,6 +236,18 @@ def _input_hash(
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
+
+
+def _map_grid_mark(bundle: RunBundle) -> bytes:
+    """What the input hash holds of how a map grid is seen: a tilted view's rays changed, for
+    unchanged documents, so its old results must not be taken for new ones."""
+    asked = bundle.run.acquisition
+    if asked is None or asked.map_grid is None:
+        return b""
+    zenith = asked.view_zenith_deg
+    if zenith is None:
+        zenith = bundle.sensor.platform.view_zenith_deg
+    return b"|map-grid:level" if zenith > 0 else b""
 
 
 def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list[Issue]:
@@ -885,7 +899,10 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + estimate.beside_bytes,
+        memory_bytes=traced
+        + estimate.beside_bytes
+        + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
+        follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

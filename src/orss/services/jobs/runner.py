@@ -1027,7 +1027,18 @@ class JobRunner:
             raise InvalidJobRequestError(
                 escape_text(exc, 500), field_errors=[("parameters.dataset", "not found")]
             ) from exc
-        return (*found.inputs, JobInput(kind="dataset", name=name, revision_id=head.revision_id))
+        inputs = (*found.inputs, JobInput(kind="dataset", name=name, revision_id=head.revision_id))
+        if any(i.kind == "scene" for i in inputs):
+            return inputs
+        return (*inputs, *JobRunner._site_input(found.root, name))
+
+    @staticmethod
+    def _site_input(root: str, name: str) -> tuple[JobInput, ...]:
+        """The saved scene of a site dataset at its current revision, so that the job builds
+        that one; nothing for another dataset, or one the job will refuse."""
+        from orss.services.dataset_jobs import site_scene_input
+
+        return site_scene_input(root, name)
 
     def _check_free_dir(self, output_dir: object, *, check_empty: bool) -> str | None:
         if output_dir is None:

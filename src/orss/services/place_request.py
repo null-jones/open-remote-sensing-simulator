@@ -5,7 +5,6 @@ long to read. It checks the names, the box and the size, and that the map is a p
 time it states comes from the box's area and the file's size.
 """
 
-import math
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -15,8 +14,8 @@ from orss.osm import limits as osm_limits
 from orss.scene.spec.common import MAX_SEED
 from orss.services.jobs.models import CostEstimate
 from orss.services.osm_scene import BuilderOptions
-from orss.services.place_map import MIN_SIDE_M, PlaceBox, map_path
-from orss.services.projects import document_history, list_documents
+from orss.services.place_map import PlaceBox, map_path
+from orss.services.projects import document_history, revision_number
 
 __all__ = [
     "AUTHOR",
@@ -69,9 +68,7 @@ class PlaceParameters(BaseModel):
 
 def head(root: str, kind: str, name: str) -> int | None:
     """The current revision number of a document, ``None`` if there is none."""
-    if not any(d.name == name for d in list_documents(root, kind).documents):
-        return None
-    return document_history(root, kind, name, limit=1).revisions[0].number
+    return revision_number(root, kind, name)
 
 
 def left_over(root: str, name: str) -> bool:
@@ -103,7 +100,6 @@ _FULL_S, _BASE_S = 90.0, 10.0
 _READ_BYTES_PER_S = {"pbf": 1e6, "other": 7e6}
 _READ_MOST_S = 10.0
 WARN_ABOVE_S = 60.0
-ADVISE_BELOW_S = 30.0
 
 
 def estimate_place(
@@ -124,12 +120,8 @@ def estimate_place(
     high = round(_BASE_S + 2 * read + per_m2 * width * height)
     basis = "the box's area and the size of the map file; the map is read by the job"
     if high > WARN_ABOVE_S:
-        area = max(ADVISE_BELOW_S - _BASE_S - 2 * read, 0.0) / per_m2
-        side = max(int(math.sqrt(area) / 10) * 10, int(MIN_SIDE_M))
-        basis = (
-            f"Building this box may take up to {high} s. A box of about {side} x {side} m "
-            f"would take under {ADVISE_BELOW_S:.0f} s. From {basis}."
-        )
+        # no smaller side is advised here: that needs what the map holds (summarise_place)
+        basis = f"Building this box takes at most about {high} s. From {basis}."
     return CostEstimate(
         time_s=max(1.0, float(round(read + 1.0))),
         time_max_s=float(high),

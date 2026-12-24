@@ -75,10 +75,6 @@ def render_check(check: RunCheck, *, verbose: bool = False) -> str:
             f"  sun: zenith {sun.solar_zenith_deg:g}, azimuth {sun.solar_azimuth_deg:g}; {shadow}"
         )
     lines.append(f"  outputs: {', '.join(s.outputs)}")
-    lines.append(
-        f"  size: {s.samples_per_pixel} samples per pixel, {s.camera_rays:.3g} camera rays "
-        "(no cost estimate yet)"
-    )
     counts = g.counts
     lines.append(
         f"Objects: {counts.total} ({counts.in_view} in view, {counts.partly_in_view} partly, "

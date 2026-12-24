@@ -117,7 +117,6 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   air: profile midlatitude_summer; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile) above sea level, less over high ground
   sun: zenith 60, azimuth 250; shadows fall towards azimuth 70, 1.732 m per metre of height
   outputs: radiance
-  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east 69 to 81, north -44 to -36, up 0 to 5 m
   Terrain on the plan, heights above EGM2008: highest 145.0 m at east -30, north 10; lowest 100.0 m at east 108, north 193. Contour lines every 2 m, relief shaded as lit from the north-west.

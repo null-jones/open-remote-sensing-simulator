@@ -54,6 +54,7 @@ from orss.io import read_zarr
 from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
 from orss.truth.instances import Instances, instance_statistics
+from orss.truth.names import instance_name
 
 __all__ = [
     "CHIP_FORMAT_VERSION",
@@ -149,13 +150,23 @@ def _refuse_other_documents(
     centres: list[float],
     made: Mapping[str, Any],
     input_hash: str | None,
+    partial: bool,
 ) -> None:
-    """Refuse a run that was not made from these documents."""
+    """Refuse a run that was not made from these documents. With ``partial`` the run need not
+    name every object."""
     wrong = []
     if input_hash is not None and made["input_documents_hash"] != input_hash:
         wrong.append("the input hash")
-    names = {int(k): v for k, v in extra["labels"]["instance_mask"].items() if int(k)}
-    if names != {o.instance_id: k for k, o in scene.objects.items()} and not scene.scatter:
+    labels = extra["labels"]
+    names = {int(k): v for k, v in labels["instance_mask"].items() if int(k)}
+    named = {o.instance_id: o.group or k for k, o in scene.objects.items()}
+    # a saved scene's product names its scattered copies by ranges, and only those of a
+    # table that the image shows
+    if not scene.scatter and (
+        any(named.get(i) != n for i, n in names.items())
+        or any(instance_name(labels, i) not in (None, n) for i, n in named.items())
+        or (not partial and names.keys() != named.keys())
+    ):
         wrong.append("the object names")
     bands = [b.center_nm for b in sensor.band_table()]
     if len(bands) != len(centres) or not np.allclose(bands, centres, rtol=0, atol=1e-6):
@@ -344,6 +355,7 @@ def export_chip(
     input_hash: str | None = None,
     sources: Mapping[str, str] | None = None,
     extent: Sequence[tuple[float, float, float, float]] | None = None,
+    other_surfaces: bool = False,
 ) -> dict[str, Any]:
     """Write the chip of the run in ``run_dir`` into the new folder ``out``.
 
@@ -369,6 +381,7 @@ def export_chip(
         extent: the ground the scene describes, as rectangles (west, south, east, north),
             metres; ground seen outside them has no class and no surface
             (:data:`~orss.factory.labels.NO_LABEL`, zero abundance).
+        other_surfaces: a material without a surface group is ``other``, not refused.
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
@@ -384,7 +397,7 @@ def export_chip(
     if out.exists():
         raise exists
     layers, extra, centres, made = _load(run_dir)
-    _refuse_other_documents(scene, sensor, extra, centres, made, input_hash)
+    _refuse_other_documents(scene, sensor, extra, centres, made, input_hash, other_surfaces)
     if scene.scatter:
         from orss.services.specs.crosscheck import expand_scene
 
@@ -419,7 +432,9 @@ def export_chip(
 
     labels = extra["labels"]
     ground = layers["instance_mask"] == 0
-    grouped = surface_abundance(layers["abundance"], labels["abundance"], ground)
+    grouped = surface_abundance(
+        layers["abundance"], labels["abundance"], ground, others=other_surfaces
+    )
     surfaces = surface_map(grouped)
     classes = ground_classes(
         class_map(layers["class_mask"], labels["class_mask"]), surfaces, ground
@@ -546,7 +561,10 @@ def export_chip(
         _instances_table(staging / INSTANCES_NAME, seen, scene)
         _json(staging / "attributions.json", attributions)
         _json(staging / "chip.json", chip)
-        shutil.copyfile(run_dir / _ATTRIBUTION, staging / _ATTRIBUTION)
+        if (run_dir / _ATTRIBUTION).is_file():
+            shutil.copyfile(run_dir / _ATTRIBUTION, staging / _ATTRIBUTION)
+        else:  # nothing to credit: a scene of constant reflectances under a synthetic sun
+            (staging / _ATTRIBUTION).write_text("# Attribution\n", encoding="utf-8", newline="\n")
         with (staging / _ATTRIBUTION).open("a", encoding="utf-8", newline="\n") as attribution:
             attribution.write(_sources_section(sources or {}))
         staging.chmod(0o755)

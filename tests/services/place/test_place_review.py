@@ -230,7 +230,11 @@ def _killed_at(project: Path, given: PlaceParameters, at: int) -> int:
         real(*args, **kwargs)
 
     dead = SimpleNamespace(
-        locked=journal.locked, start=journal.start, finish=journal.finish, undo=lambda root: None
+        locked=journal.locked,
+        start=journal.start,
+        made=journal.made,
+        finish=journal.finish,
+        undo=lambda root: (),
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(place_commit, "journal", dead)
@@ -560,14 +564,21 @@ def test_wp210c2_the_run_before_its_scene_is_not_for_interfaces(project: Path) -
     assert save_run_before_scene(project, "place", run, "place", scene).valid
 
 
-def test_wp210c2_warnings_of_one_sort_are_said_once(project: Path) -> None:
+def test_wp210c2_warnings_of_one_sort_are_said_once(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # every material of the scene names library spectra, and the pack named cannot be read
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", str(project / "none.npz"))
     result = make_place_scene(project, parameters(project, hamlet()))
-    # every material of the scene names library spectra that no pack is there to check
     (said,) = [w for w in result.warnings if w.startswith("scene: ")]
     assert "spectrum ids cannot be checked" in said
     assert "more)" in said
     assert not any("there is no file" in w for w in result.warnings)
     assert json.loads(result.model_dump_json())["warnings"] == list(result.warnings)
+    # without a pack named, the starter pack's ids settle them all: nothing to warn of
+    monkeypatch.delenv("ORSS_MATERIAL_PACK")
+    settled = make_place_scene(project, parameters(project, hamlet(), name="second"))
+    assert not any("cannot be checked" in w for w in settled.warnings)
 
 
 def test_wp210c2_progress_moves_and_cancel_is_heard_while_the_scene_is_built(

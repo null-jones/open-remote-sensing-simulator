@@ -128,6 +128,10 @@ class TimeEstimate(_Model):
     low_s: float
     high_s: float
     measured_here: bool = Field(description="Whether this computer's own images were timed.")
+    basis: Literal["guess", "preview", "images"] = Field(
+        default="guess",
+        description="What the figures rest on: no timing, preview images, or images of builds.",
+    )
 
 
 class ClassForecast(_Model):
@@ -163,6 +167,39 @@ class FirstSet(_Model):
     )
 
 
+class Samples(_Model):
+    """``samples_per_pixel`` of a dataset document."""
+
+    car_park: int
+    lawn: int
+    terminal: int
+
+
+class Qualities(_Model):
+    """The samples of the two choices of quality. ``full`` meets the noise rule of a release in
+    most images; ``quick`` takes about a quarter of the time and is for trying."""
+
+    quick: Samples
+    full: Samples
+
+
+QUALITIES = Qualities(
+    quick=Samples(car_park=32, lawn=8, terminal=8),
+    full=Samples(car_park=192, lawn=32, terminal=32),
+)
+
+Quality = Literal["quick", "full"]
+
+
+def quality_of(spec: DatasetSpec) -> Quality | None:
+    """The quality whose samples ``spec`` has; None for other numbers."""
+    have = spec.samples_per_pixel.model_dump()
+    for name in ("quick", "full"):
+        if have == getattr(QUALITIES, name).model_dump():
+            return name
+    return None
+
+
 class DatasetKind(_Model):
     id: str
     title: str
@@ -176,6 +213,7 @@ class DatasetKind(_Model):
     )
     unavailable: str | None = None
     first: FirstSet
+    quality: Qualities = QUALITIES
 
 
 _LAYERS = {
@@ -345,7 +383,7 @@ _KIND_PATCH: dict[str, dict[str, Any]] = {
     "lawns": _LAWNS_PATCH,
     "terminals": _TERMINALS_PATCH,
 }
-_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None}
+_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None, "site": None}
 
 _TERMINAL_CONTROLS = (
     _control(
@@ -423,6 +461,8 @@ def _sensor(kind: str) -> SensorChoice:
 
 def kind_of(spec: DatasetSpec) -> str:
     """The kind a dataset document belongs to."""
+    if spec.recipe == "site":
+        return "site"  # not one a person starts from here: it needs a saved scene
     if spec.lawn.share >= 1 and spec.splits.test_assets == 0:
         return "lawns"
     return "terminals" if spec.terminal.share >= 0.5 else "car-parks"
@@ -441,10 +481,15 @@ def require_kind(kind: str) -> str:
     return kind
 
 
-def dataset_document(kind: str, seed: int, count: int = FIRST_COUNT) -> DatasetSpec:
-    """The document of a new set of ``kind``, every field written out."""
+def dataset_document(
+    kind: str, seed: int, count: int = FIRST_COUNT, quality: Quality | None = None
+) -> DatasetSpec:
+    """The document of a new set of ``kind``, every field written out; without ``quality`` it
+    has the samples a document has by default."""
     patch = _KIND_PATCH[require_kind(kind)]
     base: dict[str, Any] = {"kind": "dataset", "schema_version": 0, "seed": seed, "count": count}
+    if quality is not None:
+        base["samples_per_pixel"] = getattr(QUALITIES, quality).model_dump()
     return DatasetSpec.model_validate({**base, **patch})
 
 
@@ -452,7 +497,7 @@ def _first(kind: str, controls: tuple[Control, ...]) -> FirstSet:
     from orss.services.dataset_jobs import estimate_of_spec
     from orss.services.dataset_timing import estimate_time
 
-    spec = dataset_document(kind, 1)
+    spec = dataset_document(kind, 1, quality="full")
     disk = estimate_of_spec(spec)[1]
     guess = estimate_time(spec, range(spec.count), [])
     time = TimeEstimate(

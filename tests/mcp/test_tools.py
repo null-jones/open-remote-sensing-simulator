@@ -650,3 +650,18 @@ def test_a_cursor_that_is_too_long_is_an_invalid_cursor_too(project: Call) -> No
     # the schema still says how long one may be, and other mistakes are still the schema's
     other = project("open_project", cursor=5)
     assert other.data["error"]["code"] == "invalid_arguments"
+
+
+def test_wp217i_a_name_beyond_the_first_page_is_still_found(
+    project: Call, workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = tools.list_documents
+
+    def beyond(*args: Any, **kwargs: Any) -> Any:
+        return real(*args, **kwargs).model_copy(update={"documents": ()})
+
+    monkeypatch.setattr(tools, "list_documents", beyond)
+    assert tools._exists(workspace.path("demo"), "scene", "main")
+    text = content.example("scene", "full").replace("material: concrete", "material: concrte")
+    rejected = project("write_document", project="demo", kind="scene", name="main", content=text)
+    assert "base_revision=1" in rejected.data["next"]
