@@ -31,7 +31,7 @@ from PythonicDISORT.pydisort import pydisort
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from orss.atmosphere._common import real_scalar
-from orss.atmosphere._sky_fit import SkyFit, bin_sky, sample_points
+from orss.atmosphere._sky_fit import SkyFit, bin_sky, mirror_table, sample_points
 from orss.atmosphere.analytic import (
     MAX_ZENITH_DEG,
     RAYLEIGH_SECOND_MOMENT,
@@ -263,6 +263,8 @@ class _Node:
     upward_diffuse: float | FloatArray
     spherical_albedo: float
     sky_bins: FloatArray
+    #: :func:`~orss.atmosphere._sky_fit.mirror_table` of this sky; empty without ``sky``
+    sky_mirror: FloatArray
 
 
 def _interpolate(nodes_nm: FloatArray, values: FloatArray, wavelength_nm: FloatArray) -> FloatArray:
@@ -383,7 +385,7 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         base = (
-            f"3+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"4+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
@@ -679,6 +681,7 @@ class DiscreteOrdinatesBackend:
             np.stack([n.sky_bins for n in solved]),
             np.array([n.diffuse_irradiance for n in solved]),
             self.sky_shapes,
+            samples=np.stack([n.sky_mirror for n in solved]),
         )
         targets = fit.targets
         if nodes_nm.size != wavelength.size:
@@ -687,7 +690,10 @@ class DiscreteOrdinatesBackend:
         azimuth = geometry.solar_azimuth_deg
         bases: tuple[SkyBasis, ...] = (
             IsotropicSky(),
-            *(TabulatedSky(azimuth, shape.tolist()) for shape in fit.shapes),
+            *(
+                TabulatedSky(azimuth, shape.tolist(), mirror)
+                for shape, mirror in zip(fit.shapes, fit.mirror_shapes, strict=True)
+            ),
         )
 
         if nodes is None:
@@ -861,12 +867,16 @@ class _Solver:
         diffuse = max(float(np.ravel(sun[2](bottom)[0])[0]), 0.0)
         albedo = min(max(float(np.ravel(lit[2](bottom)[0])[0]) / math.pi, 0.0), 1.0)
 
-        sky_bins = np.empty(0)
+        sky_bins, sky_mirror = np.empty(0), np.empty(0)
         if sky:
             mu, from_sun, _, _ = sample_points()
             radiance = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
-            sky_bins = bin_sky(np.maximum(radiance.reshape(mu.size, from_sun.size), 0.0))
-        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins)
+            samples = np.maximum(radiance.reshape(mu.size, from_sun.size), 0.0)
+            sky_bins = bin_sky(samples)
+            # straight up, where every azimuth is the same direction
+            zenith = max(_value(sun[4](-1.0, bottom, 0.0)), 0.0)
+            sky_mirror = mirror_table(samples, zenith)
+        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins, sky_mirror)
 
     def _lattice(
         self,

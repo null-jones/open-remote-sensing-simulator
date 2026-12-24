@@ -45,6 +45,7 @@ from orss.render.materials import (
     sample_texture,
 )
 from orss.render.sampling import ScrambledNet, SkyImportance, link_blocks, nested_points
+from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import FirstHitSplit, split_first_hits
 from orss.render.streams import (
     BSDF,
@@ -171,6 +172,8 @@ class _Paths:
     pdf: Float32  # density of the direction, if it was sampled at a surface
     stream: NDArray[np.uint64]  # what the path's random numbers are drawn from (streams)
     diffused: NDArray[np.bool_]  # has bounced off something that is not a sharp mirror
+    #: the direction was drawn from a narrow lobe or a mirror: it sees the sky unbinned
+    narrow: NDArray[np.bool_]
     split: NDArray[np.int32] | None = None  # number of the split camera hit, -1 for none
     extra: NDArray[np.bool_] | None = None  # a further replicate of a shadow split
 
@@ -186,6 +189,7 @@ class _Paths:
             self.pdf[index],
             self.stream[index],
             self.diffused[index],
+            self.narrow[index],
             None if self.split is None else self.split[index],
             None if self.extra is None else self.extra[index],
         )
@@ -414,8 +418,12 @@ class _Tracer:
         out: Float32 = (point + offset * side * normal).astype(np.float32)
         return out
 
-    def sky_values(self, direction: Float32) -> Float32:
-        """``(n, bases)`` radiance of each sky basis towards ``direction``; 0 below the horizon."""
+    def sky_values(self, direction: Float32, mirror: np.ndarray | None = None) -> Float32:
+        """``(n, bases)`` radiance of each sky basis towards ``direction``; 0 below the horizon.
+
+        Where ``mirror`` ``(n,)`` is true the direction is one a narrow lobe or a mirror shows,
+        and a basis that has ``evaluate_mirror`` answers with it (:mod:`orss.atmosphere.sky`).
+        """
         d = direction.astype(np.float64)
         up = d[:, 2] > 0
         out = np.zeros((len(d), len(self.sky)), np.float32)
@@ -424,8 +432,16 @@ class _Tracer:
             zenith = np.degrees(np.arctan2(np.hypot(z[:, 0], z[:, 1]), z[:, 2]))
             zenith = np.minimum(zenith, 90.0)
             azimuth = np.degrees(np.arctan2(z[:, 0], z[:, 1])) % 360.0
+            sharp = np.zeros(len(z), bool) if mirror is None else mirror[up]
+            values = np.empty(len(z))
             for j, basis in enumerate(self.sky):
-                out[up, j] = basis.evaluate(zenith, azimuth)
+                unbinned = getattr(basis, "evaluate_mirror", None)
+                if unbinned is None or not sharp.any():
+                    out[up, j] = basis.evaluate(zenith, azimuth)
+                    continue
+                values[sharp] = unbinned(zenith[sharp], azimuth[sharp])
+                values[~sharp] = basis.evaluate(zenith[~sharp], azimuth[~sharp])
+                out[up, j] = values
         return out
 
 
@@ -531,7 +547,9 @@ def trace_block(
                     truth.miss(gone.pixel // groups)
                 elif sky:
                     tracer.count_edge(1, gone.origin, gone.direction)
-                    weight = tracer.sky_values(gone.direction) * (gone.weight[:, None] / spp)
+                    weight = tracer.sky_values(gone.direction, gone.narrow) * (
+                        gone.weight[:, None] / spp
+                    )
                     if tracer.sky_importance is not None:
                         # the share of this direction that next-event estimation did not take
                         other = tracer.sky_importance.density(gone.direction)
@@ -683,6 +701,7 @@ def _camera_paths(
         np.zeros(count, np.float32),
         stream,
         np.zeros(count, bool),
+        np.zeros(count, bool),
     )
 
 
@@ -791,10 +810,22 @@ def _scatter(
             other = _bsdf_density(
                 table, material[index], shading[index], wo[index], wi, cos_o[index]
             )
-            share = tracer.sky_values(wi) / (
-                (density[index] + other)[:, None] * settings.samples_per_pixel
+            below = (density[index] + other)[:, None] * settings.samples_per_pixel
+            share = tracer.sky_values(wi) / below
+            lobe_share = None
+            narrow = _narrow_lobes(table, material[index])
+            if narrow.any():  # their lobes see the sky as a mirror does
+                lobe_share = (tracer.sky_values(wi, narrow) / below).astype(np.float32)
+            _light_records(
+                tracer,
+                histories,
+                vertex,
+                index,
+                wi,
+                1,
+                share.astype(np.float32),
+                lobe_share,
             )
-            _light_records(tracer, histories, vertex, index, wi, 1, share.astype(np.float32))
 
     # the next direction, and the spectrum of the sampled term
     mixed = np.flatnonzero(mix > 0)
@@ -812,8 +843,9 @@ def _scatter(
     gloss_pick = (
         uniform(paths.stream, bounce, GLOSS_NUMBERS)[:, 0] if (kind == GLOSS).any() else None
     )
+    narrow = np.zeros(len(material), bool)  # the sampled term is a narrow lobe or a mirror
     new_direction, symbol, factor = _sample(
-        table, material, symbol, shading, wo, cos_o, u, gloss_pick, tint
+        table, material, symbol, shading, wo, cos_o, u, gloss_pick, tint, narrow
     )
     extra = None
     sharp = np.zeros(len(material), bool)
@@ -831,6 +863,7 @@ def _scatter(
         new_direction[fresnel] = sampled
         factor[fresnel] = gain.astype(np.float32)
         symbol[fresnel] = chosen_symbols[:, 0]
+        narrow[fresnel] = sharp[fresnel]
         extra = np.full((len(material), specular.TERM_SYMBOLS - 1), NO_SYMBOL)
         extra[fresnel] = chosen_symbols[:, 1:]
     weight = weight * factor
@@ -873,6 +906,7 @@ def _scatter(
         pdf,
         paths.stream[index],
         paths.diffused[index] | ~sharp[index],
+        narrow[index],
         None if paths.split is None else paths.split[index],
         None if paths.extra is None else paths.extra[index],
     )
@@ -1069,7 +1103,7 @@ def _joined(first: _Paths, second: _Paths) -> _Paths:
         for f in fields(_Paths)
         if f.name not in ("symbols", "split", "extra")
     ]
-    pixel, origin, direction, weight, key, length, pdf, stream, diffused = merged
+    pixel, origin, direction, weight, key, length, pdf, stream, diffused, narrow = merged
     return _Paths(
         pixel,
         origin,
@@ -1081,6 +1115,7 @@ def _joined(first: _Paths, second: _Paths) -> _Paths:
         pdf,
         stream,
         diffused,
+        narrow,
         optional("split", -1),
         optional("extra", 0),
     )
@@ -1146,11 +1181,14 @@ def _light_records(
     wi: np.ndarray,
     channel: int,
     share: np.ndarray,
+    lobe_share: np.ndarray | None = None,
 ) -> None:
     """One record per spectral term of the BSDF for light arriving from ``wi``.
 
     ``index`` selects the lit vertices; ``wi`` and ``share`` (the light's weight per channel,
-    ``(n, k)``) have one row for each of them.
+    ``(n, k)``) have one row for each of them. ``lobe_share``, if given, replaces ``share`` for
+    the lobes of glass, bare metal and gloss (its rows equal ``share``'s where the lobe is not
+    narrow).
     """
     if not len(index):
         return
@@ -1182,8 +1220,11 @@ def _light_records(
     _record(
         tracer, histories, paths, vertex.symbol_2[index], channel, share * (base * mix)[:, None]
     )
+    lobe = share if lobe_share is None else lobe_share
     if len(fresnel):
-        _specular_records(tracer, histories, vertex, index, paths, wi, channel, share, fresnel)
+        _specular_records(
+            tracer, histories, vertex, index, paths, wi, channel, share, lobe, fresnel
+        )
     if len(glossy):
         value, schlick = _ggx_term(
             normal[glossy],
@@ -1197,9 +1238,9 @@ def _light_records(
         f0 = table.second[material[glossy]]
         white = np.full(len(glossy), NO_SYMBOL)
         _record(
-            tracer, histories, part, f0, channel, share[glossy] * (value * (1 - schlick))[:, None]
+            tracer, histories, part, f0, channel, lobe[glossy] * (value * (1 - schlick))[:, None]
         )
-        _record(tracer, histories, part, white, channel, share[glossy] * (value * schlick)[:, None])
+        _record(tracer, histories, part, white, channel, lobe[glossy] * (value * schlick)[:, None])
 
 
 def _specular_records(
@@ -1211,6 +1252,7 @@ def _specular_records(
     wi: np.ndarray,
     channel: int,
     share: np.ndarray,
+    lobe_share: np.ndarray,
     rows: np.ndarray,
 ) -> None:
     """The records of the Fresnel surfaces among the lit vertices (``rows`` of ``index``)."""
@@ -1224,8 +1266,9 @@ def _specular_records(
         vertex.cos_o[at],
     )
     part = paths.take(rows)
-    for symbols, value in found:
-        weight = share[rows] * (vertex.weight[at] * value.astype(np.float32))[:, None]
+    for number, (symbols, value) in enumerate(found):
+        light = lobe_share if number < specular.LOBE_TERMS else share
+        weight = light[rows] * (vertex.weight[at] * value.astype(np.float32))[:, None]
         keep = np.flatnonzero(np.any(weight != 0, axis=1))
         if not len(keep):
             continue
@@ -1258,6 +1301,16 @@ def _record(
         weight[index],
         None if paths.split is None else paths.split[index],
     )
+
+
+def _narrow_lobes(table: MaterialTable, material: np.ndarray) -> NDArray[np.bool_]:
+    """Which materials have a lobe so narrow that it looks the sky up as a mirror does: glass,
+    bare metal and gloss of roughness below :data:`~orss.render.specular.CAUSTIC_ALPHA`."""
+    kind = table.kind[material]
+    out: NDArray[np.bool_] = ((kind == SPECULAR) | (kind == GLOSS)) & (
+        table.alpha[material].astype(np.float64) < CAUSTIC_ALPHA
+    )
+    return out
 
 
 def _bsdf_density(
@@ -1362,8 +1415,11 @@ def _sample(
     u: Float32,
     gloss_pick: Float32 | None,
     tint: np.ndarray,
+    narrow: np.ndarray | None = None,
 ) -> tuple[Float32, np.ndarray, Float32]:
-    """Next direction, the symbol of the sampled term and its wavelength-independent weight."""
+    """Next direction, the symbol of the sampled term and its wavelength-independent weight.
+
+    ``narrow`` is set where the sampled term is a narrow lobe of gloss."""
     count = len(material)
     kind = table.kind[material]
     two_pi = np.float32(2 * math.pi)
@@ -1380,7 +1436,19 @@ def _sample(
     if len(gloss):
         assert gloss_pick is not None  # noqa: S101 - drawn where there is gloss
         _sample_gloss(
-            gloss, table, material, n, wo, cos_o, u, gloss_pick, direction, symbol, factor, tint
+            gloss,
+            table,
+            material,
+            n,
+            wo,
+            cos_o,
+            u,
+            gloss_pick,
+            direction,
+            symbol,
+            factor,
+            tint,
+            np.zeros(count, bool) if narrow is None else narrow,
         )
     return direction.astype(np.float32), symbol, factor
 
@@ -1398,6 +1466,7 @@ def _sample_gloss(
     symbol: np.ndarray,
     factor: np.ndarray,
     tint: np.ndarray,
+    narrow: np.ndarray,
 ) -> None:
     """One-sample mixture of cosine and GGX-normal sampling, then one spectral term.
 
@@ -1427,6 +1496,7 @@ def _sample_gloss(
     symbol[index] = np.where(
         is_diffuse, symbol[index], np.where(is_f0, table.second[material[index]], NO_SYMBOL)
     )
+    narrow[index] = ~is_diffuse & (a.astype(np.float64) < CAUSTIC_ALPHA)
     mapped = np.where(is_diffuse, tint[index], 1.0)  # the substrate's map
     factor[index] = np.where(ok, mapped * total / np.maximum(pdf, 1e-12), 0.0)
     direction[index] = wi

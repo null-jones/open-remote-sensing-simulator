@@ -15,15 +15,28 @@ A renderer that accumulates, per pixel, the response ``H[i][k]`` to unit radianc
 ``sum_ik radiance[i][k] H[i][k]``; :func:`sky_bin_indices` gives the bin of a direction. Every
 shape a backend produces is scaled to ``horizontal_irradiance_factor = pi``, like the isotropic
 one, and is symmetric about the sun's vertical plane.
+
+**Mirror lookups.** A mirror shows the sky's radiance in one direction, so it would show the
+edges of the bins as steps. A shape may therefore also carry ``mirror_samples``: the same sky at
+:data:`MIRROR_ZENITH_DEG` by :data:`MIRROR_AZIMUTH_DEG` (azimuth from the sun, one half of the
+sky, as the other mirrors it), ``float32``, scaled like the bins.
+:meth:`TabulatedSky.evaluate_mirror` interpolates them linearly in zenith angle and azimuth; the
+first row is the zenith itself, one value, repeated; beyond the last row and column the value is
+held. A shape without samples answers with its bins. The bins stay what matt surfaces and the
+sampling of the sky use: they hold each bin's irradiance exactly, which interpolation does not.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
+import hashlib
 import math
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from numpy.polynomial.legendre import leggauss
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere._common import real_scalar
@@ -31,9 +44,12 @@ from orss.atmosphere.model import SkyBasis, register_sky_basis
 from orss.errors import InvalidGeometryError, InvalidSkyBasisSpecError
 
 __all__ = [
+    "MIRROR_AZIMUTH_DEG",
+    "MIRROR_ZENITH_DEG",
     "SKY_AZIMUTH_BINS",
     "SKY_ZENITH_EDGES_DEG",
     "TabulatedSky",
+    "provenance_spec",
     "sky_bin_indices",
     "sky_bin_irradiance_factors",
 ]
@@ -48,6 +64,47 @@ SKY_ZENITH_EDGES_DEG: tuple[float, ...] = (
 SKY_AZIMUTH_BINS = 36
 _SHAPE = (len(SKY_ZENITH_EDGES_DEG) - 1, SKY_AZIMUTH_BINS)
 _AZIMUTH_WIDTH_DEG = 360.0 / SKY_AZIMUTH_BINS
+#: Gauss points in each direction of a bin at which a backend evaluates its sky.
+POINTS_PER_BIN = 3
+
+
+def _gauss(low: float, high: float, n: int) -> tuple[FloatArray, FloatArray]:
+    """Gauss-Legendre points and weights of ``[low, high]``."""
+    x, w = leggauss(n)
+    return 0.5 * (low + high) + 0.5 * (high - low) * x, 0.5 * (high - low) * w
+
+
+def _mirror_nodes() -> tuple[FloatArray, FloatArray]:
+    cosines = np.cos(np.radians(SKY_ZENITH_EDGES_DEG))
+    mu = np.concatenate(
+        [_gauss(cosines[i + 1], cosines[i], POINTS_PER_BIN)[0] for i in range(_SHAPE[0])]
+    )
+    width = 2.0 * math.pi / SKY_AZIMUTH_BINS
+    phi = np.concatenate(
+        [
+            _gauss(max((k - 0.5) * width, 0.0), min((k + 0.5) * width, math.pi), POINTS_PER_BIN)[0]
+            for k in range(SKY_AZIMUTH_BINS // 2 + 1)
+        ]
+    )
+    zenith = np.concatenate([[0.0], np.sort(np.degrees(np.arccos(mu)))])
+    return zenith, np.degrees(phi)
+
+
+_ZENITH_NODES, _AZIMUTH_NODES = _mirror_nodes()
+#: Zenith angles of the rows of ``mirror_samples``, degrees, increasing: the zenith, then the
+#: points of the bins.
+MIRROR_ZENITH_DEG: tuple[float, ...] = tuple(float(v) for v in _ZENITH_NODES)
+#: Azimuths from the sun of the columns of ``mirror_samples``, degrees, increasing, in [0, 180].
+MIRROR_AZIMUTH_DEG: tuple[float, ...] = tuple(float(v) for v in _AZIMUTH_NODES)
+_MIRROR_SHAPE = (len(MIRROR_ZENITH_DEG), len(MIRROR_AZIMUTH_DEG))
+
+
+def _interval(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64], FloatArray]:
+    """The interval of each value among ``nodes`` and its share of the upper node, held at the
+    ends."""
+    low = np.clip(np.searchsorted(nodes, values, side="right") - 1, 0, nodes.size - 2)
+    part = np.clip((values - nodes[low]) / (nodes[low + 1] - nodes[low]), 0.0, 1.0)
+    return low, part
 
 
 def sky_bin_indices(
@@ -92,6 +149,9 @@ class TabulatedSky:
         solar_azimuth_deg: azimuth towards the sun, degrees, in [0, 360): the origin of the
             table's azimuth.
         radiance: 13 rows (zenith) of 36 values (azimuth from the sun), finite and >= 0.
+        mirror_samples: ``None``, or the sky at the mirror nodes, ``len(MIRROR_ZENITH_DEG)`` by
+            ``len(MIRROR_AZIMUTH_DEG)`` finite values >= 0, scaled as ``radiance``; kept as
+            little-endian ``float32`` bytes (an array of that shape is taken too).
 
     Raises:
         InvalidSkyBasisSpecError: a table of the wrong shape or with a value out of range.
@@ -99,6 +159,7 @@ class TabulatedSky:
 
     solar_azimuth_deg: float
     radiance: tuple[tuple[float, ...], ...]
+    mirror_samples: bytes | FloatArray | None = None
 
     def __post_init__(self) -> None:
         azimuth = real_scalar(
@@ -120,6 +181,8 @@ class TabulatedSky:
             )
         object.__setattr__(self, "solar_azimuth_deg", azimuth)
         object.__setattr__(self, "radiance", tuple(tuple(row) for row in table.tolist()))
+        if self.mirror_samples is not None:
+            object.__setattr__(self, "mirror_samples", _sample_bytes(self.mirror_samples))
 
     @property
     def name(self) -> str:
@@ -137,12 +200,17 @@ class TabulatedSky:
         return float(np.sum(self.table * sky_bin_irradiance_factors()))
 
     def to_spec(self) -> dict[str, Any]:
-        """``solar_azimuth_deg``, ``zenith_edges_deg`` and the ``radiance`` rows."""
-        return {
+        """``solar_azimuth_deg``, ``zenith_edges_deg`` and the ``radiance`` rows; with mirror
+        samples also ``mirror_samples``, their bytes in base64."""
+        spec: dict[str, Any] = {
             "solar_azimuth_deg": self.solar_azimuth_deg,
             "zenith_edges_deg": list(SKY_ZENITH_EDGES_DEG),
             "radiance": [list(row) for row in self.radiance],
         }
+        if self.mirror_samples is not None:
+            assert isinstance(self.mirror_samples, bytes)  # noqa: S101 - __post_init__
+            spec["mirror_samples"] = base64.b64encode(self.mirror_samples).decode("ascii")
+        return spec
 
     def evaluate(self, zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArray:
         """The value of the bin holding each direction (arguments broadcast).
@@ -153,16 +221,82 @@ class TabulatedSky:
         i, k = sky_bin_indices(zenith_deg, azimuth_deg, self.solar_azimuth_deg)
         return np.asarray(self.table[i, k], dtype=np.float64)
 
+    def evaluate_mirror(self, zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArray:
+        """The radiance a mirror shows from each direction (arguments broadcast): the mirror
+        samples, linear in zenith angle and azimuth; :meth:`evaluate` without samples.
+
+        Raises:
+            InvalidGeometryError: as :func:`sky_bin_indices`.
+        """
+        if self.mirror_samples is None:
+            return self.evaluate(zenith_deg, azimuth_deg)
+        zenith = np.asarray(zenith_deg, dtype=np.float64)
+        azimuth = np.asarray(azimuth_deg, dtype=np.float64)
+        if not (np.isfinite(zenith).all() and np.isfinite(azimuth).all()):
+            raise InvalidGeometryError("zenith_deg and azimuth_deg must be finite")
+        if ((zenith < 0.0) | (zenith > 90.0)).any():
+            raise InvalidGeometryError(
+                "zenith_deg must be in [0, 90] for an upper-hemisphere basis"
+            )
+        zenith, azimuth = np.broadcast_arrays(zenith, azimuth)
+        from_sun = np.abs(np.mod(azimuth - self.solar_azimuth_deg + 180.0, 360.0) - 180.0)
+        i, u = _interval(_ZENITH_NODES, zenith)
+        k, v = _interval(_AZIMUTH_NODES, from_sun)
+        assert isinstance(self.mirror_samples, bytes)  # noqa: S101 - __post_init__
+        table = np.frombuffer(self.mirror_samples, dtype="<f4").reshape(_MIRROR_SHAPE)
+        low = table[i, k] * (1.0 - v) + table[i, k + 1] * v
+        high = table[i + 1, k] * (1.0 - v) + table[i + 1, k + 1] * v
+        return np.asarray(low * (1.0 - u) + high * u, dtype=np.float64)
+
+
+def provenance_spec(basis: SkyBasis) -> dict[str, Any]:
+    """``basis.to_spec()`` with its mirror samples, tens of kilobytes a shape, replaced by their
+    SHA-256, for a run's record."""
+    spec = basis.to_spec()
+    if "mirror_samples" in spec:
+        digest = hashlib.sha256(spec["mirror_samples"].encode("ascii")).hexdigest()
+        spec["mirror_samples"] = f"sha256:{digest}"
+    return spec
+
+
+def _sample_bytes(samples: object) -> bytes:
+    """``mirror_samples`` as its bytes, checked."""
+    count = _MIRROR_SHAPE[0] * _MIRROR_SHAPE[1]
+    message = (
+        f"mirror_samples must be {_MIRROR_SHAPE[0]} rows of {_MIRROR_SHAPE[1]} finite values "
+        ">= 0 (or their little-endian float32 bytes)"
+    )
+    try:
+        if isinstance(samples, bytes):
+            values = np.frombuffer(samples, dtype="<f4")
+        else:
+            table = np.asarray(samples, dtype=np.float64)
+            if table.shape != _MIRROR_SHAPE:
+                raise InvalidSkyBasisSpecError(message)
+            values = table.astype("<f4").ravel()
+    except (TypeError, ValueError) as exc:
+        raise InvalidSkyBasisSpecError(message) from exc
+    if values.size != count or not (np.isfinite(values).all() and (values >= 0.0).all()):
+        raise InvalidSkyBasisSpecError(message)
+    return values.tobytes()
+
 
 def _factory(spec: dict[str, Any]) -> SkyBasis:
-    if set(spec) != {"solar_azimuth_deg", "zenith_edges_deg", "radiance"} or spec[
+    required = {"solar_azimuth_deg", "zenith_edges_deg", "radiance"}
+    if not required <= set(spec) <= required | {"mirror_samples"} or spec[
         "zenith_edges_deg"
     ] != list(SKY_ZENITH_EDGES_DEG):
         raise InvalidSkyBasisSpecError(
-            "a tabulated-sky spec has solar_azimuth_deg, radiance and zenith_edges_deg = "
-            f"{list(SKY_ZENITH_EDGES_DEG)}"
+            "a tabulated-sky spec has solar_azimuth_deg, radiance, zenith_edges_deg = "
+            f"{list(SKY_ZENITH_EDGES_DEG)} and, optionally, mirror_samples (base64)"
         )
-    return TabulatedSky(spec["solar_azimuth_deg"], spec["radiance"])
+    samples = None
+    if "mirror_samples" in spec:
+        try:
+            samples = base64.b64decode(spec["mirror_samples"], validate=True)
+        except (TypeError, ValueError, binascii.Error) as exc:
+            raise InvalidSkyBasisSpecError(f"mirror_samples must be base64: {exc}") from exc
+    return TabulatedSky(spec["solar_azimuth_deg"], spec["radiance"], samples)
 
 
 register_sky_basis("tabulated-sky", _factory)
