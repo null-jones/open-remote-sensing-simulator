@@ -29,7 +29,7 @@ The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped 
 
 `orss.render.water_solver` fills the same column for water that scatters; `water_column` picks it or the closed form and keeps the last four solutions under a SHA-256 of the optics, wavelengths, sun and settings.
 
-**Method.** A homogeneous slab over a black bottom, in 16 quadrature directions a hemisphere (half within the critical angle) and 8 Fourier modes of azimuth. It starts as a slab of optical thickness below 10⁻⁸ with single scattering only and is doubled (van de Hulst); the depth nodes are a factor 2^(1/3) apart, so three doubling chains give all of them. The surface is then put on top: Fresnel reflection from below, `n` and `k` of the wavelength. The phase matrix is built from 16 Legendre moments after delta-M scaling (Wiscombe 1977: the share `f` of the forward peak counts as not scattered) and scaled, keeping reciprocity, so that no light is made or lost on the quadrature. The single scattering of the sun, and of the sky towards each view, is then replaced by the exact one of the uncut phase function (the TMS correction of Nakajima and Tanaka 1988, restated; the paper was not read). Wavelengths whose scattering albedo is below 10⁻⁴ take the closed form. 64 wavelengths are solved at a time.
+**Method.** A homogeneous slab over a black bottom, in 16 quadrature directions a hemisphere (half within the critical angle) and 8 Fourier modes of azimuth. It starts as a slab of optical thickness below 10⁻⁸ with single scattering only and is doubled (van de Hulst); the depth nodes are a factor 2^(1/3) apart, so three doubling chains give all of them. The surface is then put on top: Fresnel reflection from below, `n` and `k` of the wavelength. The phase matrix is built from 16 Legendre moments after delta-M scaling (Wiscombe 1977: the share `f` of the forward peak counts as not scattered) and scaled, keeping reciprocity, so that no light is made or lost on the quadrature. The single scattering of the sun, and of the sky towards each view, is then replaced by the exact one of the uncut phase function (the TMS correction of Nakajima and Tanaka 1988, restated; the paper was not read). Wavelengths whose scattering albedo is below 10⁻⁴ take the closed form. Wavelengths are solved in classes of extinction `a + b`, each a factor of 16 wide, at most 64 at a time, so that the doubling of each, and so its result, does not depend on what it is solved with (beside water of `a` = 10⁴ m⁻¹ a shared start lost up to 11 % of a clear wavelength's furnace); the blocks run in up to 4 threads, never more than the run's workers, with the same bytes for any number. The bottom's light, cubic between depth nodes, is kept from dipping below 0 where nothing of it is left.
 
 **What scatters.** `pure_water(salinity)` scatters by its molecules (Morel 1974, not read; the values of ADR-0009, section 3): `b = 0.00193 (550/λ)^4.32` m⁻¹ in sea water, 1.30 times less in fresh, phase function `(1 + 0.835 cos²ψ)/(1 + 0.835/3)`. `pure_water(None)` does not scatter. Anything else is added with `optics.with_scatterer(b_per_m, phase)`; particles take the function of Fournier and Forand (formula as in the Ocean Optics Web Book; `n` 1.10, `μ` 3.5835 give backscattering 0.0183, near Petzold's average particle). Choosing by backscattering fraction, and constituents by concentration, are WP-8.5. The absorption below 700 nm stays illustrative.
 
@@ -40,7 +40,7 @@ The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped 
 | Sun 30° | 3.2 % | 0.65 % | 0.09 % |
 | Sun 60° | 1.9 % | 0.60 % | 0.22 % |
 
-Every other term is closer (below 0.03 % at 16 for clear, turbid and albedo-0.99 water), and 16 azimuth modes change nothing that 8 do not. 16 is chosen: it halves the error of 8 at least twice over, and 32 costs several times the time for an error already far below that of the column's other assumptions. A starting slab of 10⁻⁶ instead of 10⁻⁸ loses up to 1.6 % of the light of a deep conservative slab; below 10⁻¹⁰ rounding shows.
+Every other term is closer (below 0.03 % at 16 for clear, turbid and albedo-0.99 water), and for `|u|` ≤ 1 (every view of flat water) 8 azimuth modes are within 0.6 % of 16. Beyond, steeper than the critical angle, they are not: up to 21 % with 16 nodes (median 0.05 to 0.4 %; in very thin layers single nodes near `|u|` 1.3 are off 10 to 33 times). Flat water never looks there; waves (WP-8.7) will, and must settle it. 16 is chosen: it halves the error of 8 at least twice over, and 32 costs several times the time for an error already far below that of the column's other assumptions. A starting slab of 10⁻⁶ instead of 10⁻⁸ loses up to 1.6 % of the light of a deep conservative slab; below 10⁻¹⁰ rounding shows.
 
 **White furnace** (no absorption, white bottom, uniform sky; views to 75°, depths to 325 m, scattering 0.001 to 10 m⁻¹, both phase functions): the worst pixel is off by 0.05 %; the tolerance is 0.5 %.
 
@@ -48,9 +48,18 @@ Every other term is closer (below 0.03 % at 16 for clear, turbid and albedo-0.99
 
 **What the column leaves out**, beside [the limits below](#declared-limits-with-sizes):
 
-- *Sideways spread* (WP-8.4a). All light from the bottom is taken from the point the view ray meets. In water of albedo 0.83 and optical depth 2.4 (2 m, `a` 0.2, `b` 1.0, particles), nadir view, **7 %** of the light from the bottom left it farther than half the depth from that point, and **3 %** farther than one depth (10 % and 4 % at albedo 0.9, depth 3). So over a dark patch as wide as the water is deep (bottom 0.05 in sand of 0.4) the light from the bottom is about 0.93 · 0.05 + 0.07 · 0.4 = 0.075 where the column gives 0.05: a third too dark in that part, before the patch's own shading of the water is counted.
-- *Shadows.* The sun on `P` is tested where the view ray enters the surface, not along it (WP-8.11).
-- *Sky glow.* The sky is a uniform sky's table weighted by what each basis sends through the surface. The rule of ADR-0009 1.3 that treats the glow around the sun as sunlight is **not** in: its error for the sky's part was measured there as −19 to +12 %.
+- *Sideways spread* (WP-8.10a). All light from the bottom is taken from the point the view ray meets; in truth much of it comes from around that point, so a dark patch on a bright bottom looks brighter than the column says and edges and depth steps are softer. Measured by the scientific review's Monte Carlo, a square patch of albedo 0.05 in sand of 0.4, side equal to the depth, seen from straight above; true radiance over the column's:
+
+| Water (`a`, `b` m⁻¹) and depth | true / column | the column is |
+|---|---|---|
+| `a` 0.2, `b` 1.0, 2 m | 1.45 | 31 % too dark |
+| clear, 5 m / 10 m | 1.35 / 1.54 | 26 / 35 % too dark |
+| coastal (0.15, 2.0), 2 m / 5 m | 1.95 / 2.61 | 49 / 62 % too dark |
+| blue water 10 m / pure water | 1.13 / 1.01 | 12 / 1 % too dark |
+
+  A view 40° from nadir is worse (to 3.19). A patch of half the depth: 1.8 to 4.6 times; twice the depth: 1.13 to 1.45; four times: 1.02 to 1.13. The share of the bottom's light that comes from outside a square pixel of 1, 2, 5 and 10 m: clear water 5 m deep 26, 15, 5, 2 %; clear 10 m 60, 43, 20, 8 %; coastal 5 m 82, 59, 23, 6 %. This harms mapping of patchy bottoms at pixels of 1 to 5 m and bathymetry at steps; depth over an even bottom is not harmed.
+- *Shadows.* The sun on `P` is tested where the view ray enters the surface, not along it (WP-8.11): all or nothing. In truth a 2 m wide shadow leaves 0.36 to 0.88 of the light of open turbid water, a 10 m wide one 0.07 to 0.83.
+- *Sky glow* (WP-8.10b). The sky is a uniform sky's table weighted by what each basis sends through the surface; the rule of ADR-0009 1.3 that treats the glow around the sun as sunlight is **not** in. Error of the sky's own part, bottom 0.3, by the review's Monte Carlo: CIE clear sky, nadir −3 to +4 %; view 60°, −12 % (deep water, away from the sun, sun 60°), −10 % (blue water, towards the sun), +7 %; hazy glow −10.6 to +9 %; a brighter or darker horizon alone at most 3.5 %, mostly under 2; bright shallow bottoms within about 2 %. **Assuming** the sky gives 40 % of the light (450 nm, sun 60°), this is at most about 5 % of the water-leaving light off nadir and 1.5 % at nadir; less at a sensor. In absorbing water with a horizon-bright sky it is larger (below, +17 % at `a d` = 2).
 - *Tilted bottoms* use `B_z` and `B_x` once the tracer has them (WP-8.9). `P` of a tilted bottom is that of the level depth.
 - No layers in depth, no waves, no Raman scattering, no fluorescence.
 
@@ -159,7 +168,7 @@ Backward paths from the viewer; validation only.
 
 ## Comparison with published values
 
-Mobley et al. (1993), means of several codes and their spread (CV), as tabulated in the [AOMC documentation](https://mgimond.github.io/aomc/input_docs/comparison.html) (read 2026-12-23; the paper itself was not read); sun 60°, 0.5 W m⁻² nm⁻¹ on the level surface, `n` = 1.34, `τ` optical depth. `Ed` downward irradiance, `Eou` upward scalar irradiance, `Lu` nadir radiance. "Own MC" is the plain forward Monte Carlo of `tests/render/water_mc.py`, 1.6 million photons, sharing no code.
+Mobley et al. (1993), means of several codes and their spread (CV), as tabulated in the [AOMC documentation](https://mgimond.github.io/aomc/input_docs/comparison.html) (read 2026-12-23); sun 60°, 0.5 W m⁻² nm⁻¹ on the level surface, `n` = 1.34, `τ` optical depth. `Ed` downward irradiance, `Eou` upward scalar irradiance, `Lu` nadir radiance. "Own MC" is the plain forward Monte Carlo of `tests/render/water_mc.py`, 1.6 million photons, sharing no code.
 
 | Problem 1 (Rayleigh) | `τ` | Published `Ed`, `Eou`, `Lu` | Solver | Own MC |
 |---|---|---|---|---|
@@ -177,7 +186,7 @@ All within twice the published spread (at least 1 %), with a few per cent more w
 | `τ` = 1 | 0.162, 9.81e-4, 6.84e-5 | 0.1624, 9.49e-4, 7.42e-5 | 0.1626, 9.12e-4 ± 0.26e-4, 7.34e-5 ± 0.13e-5 |
 | `τ` = 5 (the bottom) | 0.00228, 0.00228, 0.00036 | 0.002303, 0.002303, 0.0003666 | 0.002299, 0.002271, 0.000366 |
 
-Problem 6 uses Petzold's average particle, whose table was not read: here Fournier and Forand's function (backscattering 0.0183) stands in, so `Eou` and `Lu` at `τ` = 1, which follow the backward part, differ by −3 and +8 %. Problem 2 (Petzold, deep) agreed with the stand-in to 9 % or better and is not part of the tests.
+Fournier and Forand's function (backscattering 0.0183), the particle that ORSS ships, stands in above for Petzold's average particle, so `Eou` and `Lu` at `τ` = 1, which follow the backward part, differ by −3 and +8 %. With Petzold's own table (Table 2 of Mobley et al., read on the publisher's page, typed into the test only) the solver is within twice the published spread for problems 2 and 6: problem 6 within 1.3 %, problem 2 within 1.2 % on `Ed` and within 6.2 % on `Eou` and `Lu` except `Lu` at albedo 0.2, `τ` 5 and 10 (+27 and +14 %, published spread 36 and 25 %). The published values of that test are those of the paper's Table 5 (the AOMC page prints 3.29e-3 for problem 2, albedo 0.9, `τ` 5, `Lu`, where the paper has 3.26e-3).
 
 ## Constants
 
