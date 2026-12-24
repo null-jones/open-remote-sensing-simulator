@@ -23,6 +23,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
+- A reference tracer of flat water (`validation/reference_water.py`), an independent Monte Carlo that checks the water column, and a stored table of how far light spreads sideways over a patchy bottom ([note](docs/science/physics/water-reference.md)). For developers; runs do not use it.
 - A run of a scene with an `origin` knows where it is on the map: the product and `summary.json` hold the coordinate system and pixel transform, `quicklook.tif` is a GeoTIFF of the picture, `orss geotiff OUTPUT LAYER` writes any layer as one, ENVI bundles carry `map info`, and the summary prints the place. A tilted view or strong terrain gives corners and the reason instead ([open it in QGIS](docs/guides/products.md#open-the-image-in-qgis)).
 - `acquisition.map_grid` in a run puts the image exactly on a UTM grid, so its pixels coincide with an existing raster's.
 - What is in the water: `water.content` (suspended minerals, algae, cyanobacteria with their phycocyanin, dissolved matter), `water.salinity` and six presets beside `pure_water` (`clear_sea`, `coastal`, `river_mouth`, `green_lake`, `cyanobacteria_bloom`, `bog_lake`). The pool recipe takes `water`. A run, `orss check` and the 3D view say the Secchi depth and `Kd(490)`. Parts of the optics are illustrative, and the run says which. The cyanobacteria are a bright surface bloom of vacuolate ones, with the absorption of a species without vacuoles standing in.
