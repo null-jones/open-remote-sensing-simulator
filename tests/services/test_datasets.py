@@ -820,6 +820,8 @@ def test_wp27_a_low_disk_stop_is_said_everywhere(
     report = build_dataset(small(3), tmp_path / "out", cache=tmp_path / "c", render=counting)
     assert (report.complete, report.chips, report.failed) == (False, 1, 0)
     assert "of disk was free" in report.stopped
+    marker = json.loads((tmp_path / "out" / "dataset.json").read_text())
+    assert marker["stopped_code"] == "disk_full"  # wp217i
     check = json.loads((tmp_path / "out" / "check.json").read_text())
     assert check["stopped"] == report.stopped
     assert f"The build stopped: {report.stopped}." in (tmp_path / "out" / CARD_NAME).read_text()
