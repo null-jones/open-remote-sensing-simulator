@@ -85,8 +85,9 @@ _CHUNK = 200_000
 """About the most points looked at in one go."""
 _POINT_NS = 50
 """What laying out a point costs beside the layers, ns."""
-_FEWEST_POINTS = 100
-"""A layer is charged for at least this many points each time: a call costs as much."""
+_CALL_POINTS = 1000
+"""Each evaluation of a layer is charged as this many points beside its own: what a call costs
+whatever it looks at."""
 
 
 class BudgetSpentError(Exception):
@@ -314,7 +315,7 @@ class GroundRule:
         for layer in self.layers:
             if not len(points):
                 break
-            charge(layer.point_ns * max(len(points), _FEWEST_POINTS))
+            charge(layer.point_ns * (len(points) + _CALL_POINTS))
             covered = layer.field.evaluate(points) >= SHOWS_AT
             if layer.allowed is False:
                 ok[owners[covered]] = False

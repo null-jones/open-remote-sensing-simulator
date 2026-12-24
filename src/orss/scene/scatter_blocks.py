@@ -83,12 +83,11 @@ class _Proposals:
     def more(self, k: int) -> None:
         """Draw further places for one copy of the block."""
         done = len(self.places[k])
-        rows = []
         # more at a time the longer a copy has looked
-        for round_ in range(done, done + min(max(done, _ROUNDS), 16 * _ROUNDS)):
-            points, inside = self.job.area.points(self.uniform(round_, self.start + k, 1))
-            rows.append((k, points[0], bool(inside[0])))
-        self.look(rows)
+        rounds = range(done, done + min(max(done, _ROUNDS), 16 * _ROUNDS))
+        drawn = np.concatenate([self.uniform(round_, self.start + k, 1) for round_ in rounds])
+        points, inside = self.job.area.points(drawn)
+        self.look([(k, p, i) for p, i in zip(points, inside.tolist(), strict=True)])
 
     def look(self, rows: list[tuple[int, NDArray[np.float64], bool]]) -> list[bool]:
         """Add a place to the copy of each row, and return which of them would do now."""

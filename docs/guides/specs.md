@@ -743,11 +743,12 @@ True
 ```
 
 - A copy stands where **what of it touches the ground** is allowed: the part below 0.5 m above its lowest point, after `scale`. A tree counts with its trunk, so its crown may reach over a path; a car or a container counts with nearly its whole outline. For a mesh it is the turned rectangle around the vertices that low, for a sphere the circle its lowest half metre covers. With `on`, every point of it must be on one of those layers; with `not_on`, none on any of them. Spacing between copies and keeping clear of objects still use the whole footprint.
-- A layer *shows* at a point where its coverage (strength, softness and fades included) is at least 0.5 and no higher `blend`, `noise`, `patches` or `paths` layer covers as much. Cracks, markings and spots can be named but hide nothing. Where no layer shows is the base, which has no name: `on` leaves it out.
+- A layer *shows* at a point where its coverage (strength, softness and fades included) is at least 0.5 and no higher `blend`, `noise`, `ramp`, `patches` or `paths` layer covers as much. Cracks, markings and spots can be named but hide nothing, so a copy on one is still refused if `not_on` names the ground under it. Where no layer shows is the base, which has no name: `on` leaves it out.
 - With `density_per_ha` the places are drawn over the whole `region` and those off the ground are dropped, so the density holds on the ground where a copy fits. With `count`, and in rows, other places are tried.
-- A layer that can never reach 0.5 is refused, naming the field and the most it covers: a `strength` or blend `coverage` below 0.5, or a `noise` layer whose `spread` thins it too far. So is a layer masked by the classes of scattered copies.
+- A layer that can never reach 0.5 is refused, naming the field and the most it covers: a `strength`, or a `blend` or `ramp` `coverage`, below 0.5, or a `noise` layer whose `spread` thins it too far. So is a named layer masked by the classes of scattered copies. A higher layer that is masked that way hides the ground around the listed objects only, and the entry gets a warning: scattered copies are not counted.
+- Only what the model draws counts: a tree's roots or a building's foundations keep nothing off a path unless the model has them in its lowest 0.5 m.
 - The outline is looked at in points 0.25 m apart (coarser above about 250 m²), so a narrower strip of other ground can pass between them. `orss check` does not open mesh files and judges a mesh copy at its origin; loading a run uses its real outline.
-- `orss check` places such a scene once and keeps the result for loading it (mesh files are read only then, so a scene with meshes is placed twice). 20,000 copies take a few seconds.
+- `orss check` places such a scene once and keeps the result for loading it (mesh files are read only then, so a scene with meshes is placed twice). 20,000 copies take a few seconds. A scene that would need more than about 40 s of looking at the ground (many layers, many or very large copies) is refused.
 
 #### Tables of places
 
