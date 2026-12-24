@@ -5,13 +5,15 @@
 DIR keeps the pictures as they were (``before``), what is done (``done.json``) and a sheet with each
 picture old beside new (``old-new.jpg``). Run the same command again to go on where it stopped;
 remove DIR to start over. ``--via`` is put before each step, for a queue that runs one heavy
-command at a time. The environment is that of ``scripts/pictures.py``.
+command at a time. The environment is that of ``scripts/pictures.py``; a ``HOME`` made for the runs
+is left out of the steps that need mise, which keeps its tools under the user's own.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -67,6 +69,15 @@ def shrink(path: Path = SOCIAL) -> None:
     small.save(path, "PNG", optimize=True)
 
 
+def environment(command: list[str]) -> dict[str, str]:
+    """The environment of one command."""
+    if command[0] != "mise":
+        return dict(os.environ)
+    import pwd  # not on Windows, where HOME is not what mise goes by
+
+    return os.environ | {"HOME": pwd.getpwuid(os.getuid()).pw_dir}
+
+
 def files() -> list[Path]:
     """Every picture that is made again."""
     return [*sorted(pictures.IMAGES.glob("*.webp")), SOCIAL]
@@ -114,7 +125,12 @@ def remake(folder: Path, via: list[str]) -> int:
             for command in commands:
                 extra = ["--work", str(work)] if command[1].endswith("pictures.py") else []
                 found = subprocess.run(  # noqa: S603
-                    [*via, *command, *extra], cwd=ROOT, stdout=log, stderr=log, check=False
+                    [*via, *command, *extra],
+                    cwd=ROOT,
+                    env=environment(command),
+                    stdout=log,
+                    stderr=log,
+                    check=False,
                 )
                 if found.returncode:
                     break
