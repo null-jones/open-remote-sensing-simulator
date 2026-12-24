@@ -86,6 +86,7 @@
         - "0006 Rust core": 0006-rust-rendering-core.md
         - "0007 Thermal": 0007-thermal.md
         - "0008 Releases": 0008-releases.md
+        - "0009 Water": 0009-water.md
     - Asset library: ASSET_LIBRARY.md
     - Designs:
         - Documentation: design/documentation.md

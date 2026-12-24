@@ -1,6 +1,8 @@
 # Water: what it can do today
 
-A scene may hold one body of level water, pure or with sediment, algae, cyanobacteria and dissolved matter in it. This page says what that is and what it is not.
+**At the end:** you have a pool or a pond in a scene, and you know what the water cannot do yet.
+
+A scene may hold one body of level water, pure or with sediment, algae, cyanobacteria and dissolved matter in it.
 
 ```bash
 orss scene new pool --out pool.yaml
@@ -61,6 +63,9 @@ water:
 | `cyanobacteria_bloom` | fresh | 5 | | 100 | 1 | 0.38 | 4.0 |
 | `bog_lake` | fresh | 1 | 3 | | 8 | 1.4 | 3.7 |
 
+<details markdown="1">
+<summary>Where the presets come from, and all fields</summary>
+
 The amounts are chosen by ORSS as typical of such waters; no preset is one measured water. The
 Secchi depth and `Kd(490)` are for a sun 30° from the zenith. A Secchi depth over 50 m is only
 said to be over 50 m. `river_mouth` is yellow-brown. `green_lake` is on the clear side of measured
@@ -78,6 +83,8 @@ and its `Rrs` at 560 and 665 nm is near their 35th and 23rd percentile.
 | `dissolved_440_per_m` | 1/m | 0 to 100 | 20 |
 
 `water.salinity` is `fresh` (default) or `sea`. Everything is the same at every depth.
+
+</details>
 
 - **Minerals** brighten the water, above all in the red and near infrared, and colour it brown.
 - **Algae** absorb blue and red light, so the water turns green.
@@ -112,6 +119,9 @@ Dark strips beside the pool's edges and at steps in a picture are no fault: they
 shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
 without a wall.
 
+<details markdown="1">
+<summary>How far to trust the values</summary>
+
 ## How far to trust it
 
 What the whole simulator does not model is in [Can I trust the numbers?](../science/trust.md#what-is-not-modelled). For
@@ -129,6 +139,11 @@ water: it is solved as level layers without end, so:
 
 [The physics notes](../science/physics/water.md) give the figures.
 
+</details>
+
+<details markdown="1">
+<summary>A pool has no walls yet</summary>
+
 ## A pool has no walls yet
 
 Nothing stands between the water and the ground beside it. A slanted view looks under the far
@@ -137,6 +152,8 @@ as `depth × tan(refracted angle)` (0.33 m at 1 m deep seen 25 degrees from stra
 for deeper water and flatter views), which gets **no direct sunlight** unless the sun slants in
 under the edge from the water's side. It keeps the light of the sky, as open water. So the band
 is darker than the bottom beside it, and it is not what a wall would look like. Walls come later.
+
+</details>
 
 ## What is not there yet
 
@@ -159,6 +176,9 @@ illustrative, in its notes and its `ATTRIBUTION.md`. Beyond 900 nm water absorbs
 everything: pigments are taken as 0 beyond 800 nm, and the laws of particles and dissolved matter
 are carried on.
 
+<details markdown="1">
+<summary>How it compares with measured water</summary>
+
 ### How it compares with measured water
 
 Against GLORIA (M. K. Lehmann et al., Sci. Data 10, 100, 2023, CC BY 4.0), a collection of
@@ -173,6 +193,8 @@ Neither row was used to set a value of the model. (A first version set the stren
 cyanobacteria's absorption with the first row in view; it was replaced by measured cultures,
 see the physics notes.)
 
+</details>
+
 ## In the Studio
 
 The 3D view draws the water at its level inside the outline, over its bottom, one colour per part
@@ -183,6 +205,9 @@ it is there. No walls are
 drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material; what is in the water is set in the scene document. In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
 
+<details markdown="1">
+<summary>The true values a run can write</summary>
+
 ## Truth
 
 With water in the scene a run can write `water_depth` (depth in metres where the ray from the
@@ -192,3 +217,7 @@ over its water. Under a slanted view
 they differ beside a step. Water pixels have the class `water` in `class_mask`; their height is
 the water's level and they have no `surface_reflectance`. `shadow_fraction` on water is the
 shadow on the **water's surface**, not on the bottom seen through it.
+
+</details>
+
+**Next:** [A real place from OpenStreetMap](osm.md)

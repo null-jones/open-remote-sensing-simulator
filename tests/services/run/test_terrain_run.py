@@ -739,3 +739,19 @@ def test_s6_a_hill_towards_an_oblique_camera_is_kept(write_run: RunWriter, tmp_p
     assert plan.ground.surface.vertices_m[..., 0].max() > 420.0
     ground_m = _layers(plan, tmp_path / "out")["ground_elevation"]
     assert np.median(ground_m) > 150.0  # the ridge's face, not the floor behind it
+
+
+def test_wp29c1_a_run_says_which_elevation_and_its_resolution_against_the_pixel(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    """WP-2.9c (3): in the report, the summary and the notes a user sees first."""
+    sha = _dem(tmp_path / "case", _plane(1.0))
+    plan = _plan(write_run, _scene(sha, hut=False))
+    report = execute_run(plan, tmp_path / "out")
+    (said,) = [c for c in report.caveats if c.code == "terrain_elevation"]
+    assert said.severity == "note"
+    assert re.match(r"[\d.]+ m elevation under [\d.]+ m pixels \(dem\.tif, ", said.text)
+    assert said.text in report.brief
+    assert said.text in report.notes
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    assert said.text in summary["key_warnings"]

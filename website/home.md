@@ -82,7 +82,7 @@ What happens to the light from the sun to the sensor, with references and limits
 
 Small images that each come with the truth per pixel: object, material, shadow and height.
 
-[Datasets and image chips](datasets.md)
+[Make training images](training-images.md)
 
 </div>
 

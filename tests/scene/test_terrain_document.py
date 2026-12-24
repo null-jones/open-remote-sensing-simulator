@@ -122,12 +122,15 @@ def test_level_with_names_an_outline_without_chains() -> None:
         ({"level_with": "hut"}, "is not an extruded polygon"),
         ({"level_with": "b"}, "no chains"),
         ({"level_with": "a", "seat": "centre"}, "seat must be 'lowest'"),
-        ({"level_with": "a", "group": "c"}, "cannot be combined with 'group'"),
     ]
     for extra, said in cases:
         data = copy.deepcopy(base)
         data["objects"]["c"] = outline(9, instance_id=4, **extra)
         assert said in problems(data), extra
+    # a gabled part of a building: a group that stands level with the rest
+    data = copy.deepcopy(base)
+    data["objects"]["c"] = outline(9, instance_id=4, level_with="a", group="c")
+    SceneSpec.model_validate(data)
 
 
 def test_a_missing_credit_and_a_surface_model_are_warnings() -> None:
