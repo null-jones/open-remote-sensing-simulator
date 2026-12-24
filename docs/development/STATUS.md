@@ -169,6 +169,12 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-2.4g1 to g4 | Datasets as documents, plan, preview and data, as services | **Merged** 2026-12-24 | wp/2.4g4-preview | Combined review, findings done; the page itself is WP-2.4g5 to g10 |
 | WP-2.16 design | Comparison with real Sentinel-2 images: design and pass criteria | **Merged** 2026-12-24 | wp/2.16-sentinel2-design | Downloads wait for the owner |
 | WP-2.17 design | Documentation: audit, structure, README, first three concept plots | **Merged** 2026-12-24 | wp/2.17-docs | Writers at work on the pages (WP-2.17a to d) and on what stumbles in the program (e) |
+| WP-2.17a, c, e | Install and First image pages, Learn pages with seven figures and a glossary, seven stumbling blocks in the program | **Merged** 2026-12-24 | `integrate/sixth` | b (How to) and d (more Learn pages) in progress; `air` figure is recomputed after WP-1.4n |
+| WP-1.13p-2 | Lawns, meadows and verges on one ramp | **Merged** 2026-12-24 | `integrate/sixth` | Lawns close to photographs; meadows too smooth (p-2b in progress) |
+| WP-2.10d | Images on a map grid, GeoTIFF | **Merged** 2026-12-24 | `integrate/sixth` | Position confirmed with GDAL |
+| WP-8.5a | Turbidity, algae, cyanobacteria, dissolved matter | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review passed after fixes. Attenuation of algae 50 to 64 % below Morel's sea average, stated in the physics page |
+| WP-8.2b | Mirrored sky without steps | In progress | `wp/8.2b-mirrored-sky` | Defect in main: brightness of dark smooth water wrong by up to about 20 % (560 nm) and 50 % (865 nm) at nadir |
+| WP-8.9a | Side walls and sloping bottoms of water | In progress | `wp/8.9a-bed-shape` | |
 | Windows | The standard tests on GitHub's Windows machine | **Merged** 2026-12-24 | integrate/sixth | About 16,500 passed; 27 failures explained and fixed or skipped with a reason |
 
 ## Unverified or deferred
