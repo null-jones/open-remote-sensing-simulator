@@ -179,6 +179,11 @@ quarters under the same rule, down to one pixel; a pixel alone over the limit is
 `renderer.issues` says so. The limit is a constant (in the provenance, `table_limit_bytes`), so
 which tiles are split depends on the scene, the view, the seed and the settings alone.
 
+**Freed memory.** macOS keeps large blocks that a process has freed, so its memory passed the
+plan by up to 0.6 of the histories. `orss` starts itself again with `MallocLargeCache=0`, which
+jobs inherit; a program that uses ORSS as a library is planned with 0.6 more for its histories
+unless it was started with that setting.
+
 **All tiles.** The histories of the tiles in flight share a budget B
 (`settings.history_budget_bytes`, default a sixth of the machine's memory, 2 to 4 GiB; a quarter
 on a machine of less than 8 GiB). Before a tile's histories grow it counts them

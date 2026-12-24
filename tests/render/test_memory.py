@@ -3,6 +3,7 @@ limit is traced as quarters, to the same picture on every machine."""
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -330,6 +331,42 @@ def test_c3_tiles_split_sooner_only_at_many_samples(
     assert _renderer(_leaves(), samples_per_pixel=255).table_limit_bytes == 288 * 2**20
     many = _renderer(_leaves(), samples_per_pixel=256)
     assert many.table_limit_bytes == 288 * 2**20 * 3 // copies
+
+
+def test_c1_a_process_that_keeps_freed_blocks_is_planned_with_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On macOS without ``MallocLargeCache=0``: 0.6 more of the histories; the ledger and the
+    split are the same, so the bytes of the output are too."""
+    made = _renderer(_leaves())
+    returned, one = made.tile_figures(10), made.tile_memory((0, 0, 48, 48), 10)
+    total = returned.total_bytes
+    monkeypatch.setattr(renderer_module._os, "large_blocks_are_kept", lambda: True)
+    kept = made.tile_figures(10)
+    assert (kept.history_bytes, kept.most_bytes) == (returned.history_bytes, returned.most_bytes)
+    assert kept.total_bytes - total == int(0.6 * returned.history_bytes)
+    assert made.tile_memory((0, 0, 48, 48), 10) - one == int(0.6 * returned.most_bytes)
+
+
+@pytest.mark.parametrize(
+    ("platform", "value", "kept", "changed"),
+    [
+        ("darwin", None, True, True),
+        ("darwin", "0", False, False),
+        ("darwin", "1", True, False),  # the user's setting stays
+        ("linux", None, False, False),
+    ],
+)
+def test_c1_the_processes_started_return_freed_blocks(
+    platform: str, value: str | None, kept: bool, changed: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(renderer_module._os.sys, "platform", platform)
+    monkeypatch.delenv("MallocLargeCache", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MallocLargeCache", value)
+    assert renderer_module._os.large_blocks_are_kept() is kept
+    assert renderer_module._os.keep_no_large_blocks() is changed
+    assert os.environ.get("MallocLargeCache") == ("0" if changed else value)  # noqa: SIM112
 
 
 def test_c3_the_tiles_in_flight_do_not_count_their_histories_at_their_worst() -> None:

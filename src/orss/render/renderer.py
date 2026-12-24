@@ -181,6 +181,9 @@ TARGET_TOLERANCE_M = 0.01
 _FRAME_POINTS = 257
 #: stands in a traced block for histories that are kept elsewhere or gone
 _NO_HISTORIES = Histories(0, 1)
+#: what an allocator that keeps freed blocks adds to the histories, as a share of them
+#: (measured on macOS without ``MallocLargeCache=0``: up to 0.59)
+_KEPT_BLOCKS_SHARE = 0.6
 #: interpreter, libraries and the assembly's working memory, bytes (measured, as the two below)
 PROCESS_BYTES = 600_000_000
 #: tracing state of one tile per pixel of it, bytes
@@ -445,7 +448,14 @@ class TileFigures:
 
     @property
     def total_bytes(self) -> int:
-        return self.in_flight * self.fixed_bytes + self.history_bytes
+        return self.in_flight * self.fixed_bytes + _with_kept_blocks(self.history_bytes)
+
+
+def _with_kept_blocks(history_bytes: int) -> int:
+    """The process memory that ``history_bytes`` of histories may come to."""
+    if not _os.large_blocks_are_kept():
+        return history_bytes
+    return history_bytes + int(_KEPT_BLOCKS_SHARE * history_bytes)
 
 
 def tile_figures(
@@ -1436,7 +1446,8 @@ class Renderer:
         )
         water = scene_water_bytes(self.scene, n_wavelengths)
         rays = scene_rays(self.scene, waiting=self._compiled is None)
-        return each + water + history_bytes(settings, rows * cols, bases, rays)[0]
+        most = history_bytes(settings, rows * cols, bases, rays)[0]
+        return each + water + _with_kept_blocks(most)
 
     def tiles(self, wavelength_nm: ArrayLike | None = None) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time; see

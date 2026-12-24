@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import resource
 import shutil
 import subprocess
@@ -412,6 +413,7 @@ def measured(name: str, workers: int = 0, tile: int = 0) -> dict[str, float]:
         text=True,
         check=False,
         cwd=ROOT,
+        env={**os.environ, "MallocLargeCache": "0"},  # as the processes ORSS starts
     )
     if code.returncode:
         raise RuntimeError(f"case {name} failed:\n{code.stderr[-2000:]}")

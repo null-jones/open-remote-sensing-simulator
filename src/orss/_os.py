@@ -62,7 +62,9 @@ __all__ = [
     "is_group_leader",
     "is_link",
     "is_link_path",
+    "keep_no_large_blocks",
     "kill_self",
+    "large_blocks_are_kept",
     "listdir",
     "lock",
     "lock_argument",
@@ -1085,6 +1087,26 @@ else:  # pragma: no cover - measured by the Windows CI job only
             return path.resolve().is_relative_to(Path.home().resolve())
         except (OSError, RuntimeError):
             return False
+
+
+#: macOS's allocator keeps large freed blocks for later unless this is "0" when a process starts
+_LARGE_CACHE = "MallocLargeCache"
+
+
+def large_blocks_are_kept() -> bool:
+    """Whether this process's allocator may keep the large blocks it has freed, so that its
+    memory passes what it holds (macOS, unless started with ``MallocLargeCache=0``)."""
+    return sys.platform == "darwin" and os.environ.get(_LARGE_CACHE) != "0"
+
+
+def keep_no_large_blocks() -> bool:
+    """Have the programs this process starts from now on return large blocks at once
+    (macOS; a value the user has set stays). True if the environment was changed, so that this
+    program would have to be started again to have it itself."""
+    if sys.platform != "darwin" or _LARGE_CACHE in os.environ:
+        return False
+    os.environ[_LARGE_CACHE] = "0"
+    return True
 
 
 @contextlib.contextmanager

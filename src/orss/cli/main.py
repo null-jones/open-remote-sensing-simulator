@@ -1594,6 +1594,9 @@ def _open_standard_streams() -> None:
 
 def main() -> None:
     """Console-script entry point."""
+    # macOS reads the setting as a process starts, so this one starts itself again
+    if _os.keep_no_large_blocks() and not getattr(sys, "frozen", False):
+        os.execv(sys.executable, sys.orig_argv)  # noqa: S606 - the program that is running
     _open_standard_streams()
     _os.utf8_output()
     app()

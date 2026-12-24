@@ -62,6 +62,7 @@ def supervise(
     group: _os.ProcessGroup | None = None
     try:
         with _os.open_append(paths.worker_log) as log:
+            _os.keep_no_large_blocks()  # for the operation: a run's plan counts on it
             group = _os.ProcessGroup(  # the child makes the lock close-on-exec
                 [sys.executable, "-P", "-m", "orss.services.jobs._child", str(store.root), job_id],
                 held,
