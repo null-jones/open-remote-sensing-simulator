@@ -235,8 +235,9 @@ def test_type_tags(model: type[BaseModel]) -> None:
         return
     field = model.model_fields["type"]
     assert get_origin(field.annotation) is typing.Literal
-    # flat ground is the default member of its union, so that ``ground`` may leave ``type`` out
-    if model in UNION_MEMBERS and model.__name__ != "FlatGround":
+    # flat ground and a constant depth are the default members of their unions, so that
+    # ``ground`` and ``water.bottom.depth`` may leave ``type`` out
+    if model in UNION_MEMBERS and model.__name__ not in ("FlatGround", "ConstantDepth"):
         assert field.is_required(), f"{model.__name__}.type must be required in its union"
     else:
         assert not field.is_required(), f"{model.__name__}.type should default (single variant)"

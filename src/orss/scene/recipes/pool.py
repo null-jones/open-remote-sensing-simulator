@@ -139,7 +139,7 @@ def pool(library: object = None, **parameters: object) -> Document:
             "Pool over sand",
             f"Clear water over sand, 1 m, 3 m and {p.deep_m:g} m deep from west to east, in a "
             "12 m square with a deck round it. The water is pure: it absorbs light and "
-            "scatters it a little, with no particles, waves or walls.",
+            "scatters it a little, with no particles or waves.",
             objects,
             None,
         ),

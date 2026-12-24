@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from orss.scene.spec.surfaces import AreaShape
 from orss.scene.spec.terrain import TerrainGround
+from orss.scene.spec.water import MAX_DEPTH_M
 from orss.specs.base import Problem
 from orss.specs.codes import IssueCode, Severity
 
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from orss.scene.spec.models import SceneSpec
+    from orss.scene.spec.water import WaterBody
     from orss.scene.surface.areas import InsideAreas
 
 __all__ = ["areas_overlap", "water_errors", "water_warnings"]
@@ -26,6 +28,8 @@ _GRID = 96
 _NO_WIDTH_M = 1e-9
 #: a depth below this is practically no water: more likely a mistake of units, m
 _HARDLY_M = 0.001
+#: a bottom steeper than this is warned of, degrees (ADR-0009, section 2)
+_STEEP_DEG = 20.0
 
 Box = tuple[float, float, float, float]
 
@@ -130,7 +134,62 @@ def _bottom_materials(scene: "SceneSpec") -> list[tuple[tuple[str | int, ...], s
     for number, zone in enumerate(water.bottom.zones):
         if zone.material is not None:
             found.append((("water", "bottom", "zones", number, "material"), zone.material))
+    if water.bottom.wall_material is not None:
+        found.append((("water", "bottom", "wall_material"), water.bottom.wall_material))
     return found
+
+
+def _slope_errors(water: "WaterBody") -> list[Problem]:
+    """A sloping bottom that is not under water everywhere inside the outline."""
+    import numpy as np
+
+    depth = water.bottom.depth
+    if depth.type != "slope" or depth.slope_deg == 0:
+        return []
+    path = ("water", "bottom", "depth")
+    if water.outline is None:
+        return [
+            Problem(
+                (*path, "slope_deg"),
+                IssueCode.CONFLICTING_FIELDS,
+                "a sloping bottom without water.outline rises above the water somewhere: give "
+                "an outline, or slope_deg 0",
+                depth.slope_deg,
+            )
+        ]
+    corners = np.array([p for a in water.outline.areas for p in a.outer_m], np.float64)
+    azimuth = np.radians(depth.down_toward_deg)
+    along = (corners - depth.at_m) @ (np.sin(azimuth), np.cos(azimuth))
+    rise = np.tan(np.radians(depth.slope_deg))
+    depths = depth.depth_m + rise * along
+    low, high = int(np.argmin(depths)), int(np.argmax(depths))
+    problems = []
+    if depths[low] < -1e-9:
+        x, y = corners[low]
+        most = np.degrees(np.arctan(depth.depth_m / -along[low]))
+        least = -rise * along[low]
+        problems.append(
+            Problem(
+                (*path, "depth_m"),
+                IssueCode.INVALID_RANGE,
+                f"the sloping bottom would be {-depths[low]:.3g} m above the water at the "
+                f"outline's corner ({x:g}, {y:g}): make depth_m at least {least:.4g}, or "
+                f"slope_deg at most {most:.4g}",
+                depth.depth_m,
+            )
+        )
+    if depths[high] > MAX_DEPTH_M:
+        x, y = corners[high]
+        problems.append(
+            Problem(
+                (*path, "slope_deg"),
+                IssueCode.OUT_OF_RANGE,
+                f"the sloping bottom would be deeper than {MAX_DEPTH_M:g} m at ({x:g}, {y:g}): "
+                "reduce slope_deg or depth_m",
+                depth.slope_deg,
+            )
+        )
+    return problems
 
 
 def water_errors(scene: "SceneSpec") -> list[Problem]:
@@ -138,7 +197,7 @@ def water_errors(scene: "SceneSpec") -> list[Problem]:
     water = scene.water
     if water is None:
         return []
-    problems: list[Problem] = []
+    problems: list[Problem] = _slope_errors(water)
     if isinstance(scene.ground, TerrainGround):
         problems.append(
             Problem(
@@ -212,7 +271,20 @@ def water_warnings(scene: "SceneSpec") -> list[Problem]:
         (("water", "bottom", "zones", i, "depth_m"), zone.depth_m)
         for i, zone in enumerate(water.bottom.zones)
     ]
-    return [
+    steep = []
+    bed = water.bottom.depth
+    if bed.type == "slope" and bed.slope_deg > _STEEP_DEG:
+        steep.append(
+            Problem(
+                ("water", "bottom", "depth", "slope_deg"),
+                IssueCode.APPROXIMATED,
+                f"a bottom steeper than {_STEEP_DEG:g} degrees: its light is approximate "
+                "(errors to 7 % at 30 degrees, not tested beyond)",
+                bed.slope_deg,
+                severity=Severity.WARNING,
+            )
+        )
+    return steep + [
         Problem(
             path,
             IssueCode.APPROXIMATED,

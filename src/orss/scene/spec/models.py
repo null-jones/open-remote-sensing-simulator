@@ -1819,6 +1819,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     if isinstance(bottom, Mapping):
         if bottom.get("material") is not None:
             check_material(("water", "bottom", "material"), bottom.get("material"))
+        if bottom.get("wall_material") is not None:
+            check_material(("water", "bottom", "wall_material"), bottom.get("wall_material"))
         zones = bottom.get("zones")
         for number, zone in enumerate(zones if isinstance(zones, list | tuple) else ()):
             if len(problems) <= limit and isinstance(zone, Mapping) and zone.get("material"):
