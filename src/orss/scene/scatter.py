@@ -1,4 +1,5 @@
-"""Expand a scene's ``scatter`` entries into ordinary objects.
+"""Expand a scene's ``scatter`` entries: the copies, as arrays (:mod:`orss.scene.copies`) or as
+ordinary objects.
 
 Random layout is random sequential addition: copies are drawn one at a time (which
 choice, rotation, scale) and each is dropped at uniform random points of its
@@ -47,6 +48,7 @@ another block size (a constant here), but results never depend on it.
 
 import dataclasses
 import hashlib
+import itertools
 import math
 import threading
 from collections import OrderedDict
@@ -56,6 +58,7 @@ from typing import TYPE_CHECKING
 
 from orss.errors import SpecValidationError
 from orss.scene.contact import CONTACT_HEIGHT_M
+from orss.scene.copies import CopyList, EntryCopies, Expansion, copy_object
 from orss.scene.obstacle_index import ObstacleIndex
 from orss.scene.spec.common import polygon_area_m2
 from orss.scene.spec.models import (
@@ -77,11 +80,9 @@ from orss.scene.spec.models import (
     Sphere,
     TableLayout,
     TerrainGround,
-    Transform,
 )
-from orss.scene.spec.surfaces import Dirt
 from orss.scene.tables import PlaceRow
-from orss.specs.base import Problem
+from orss.specs.base import ID_MAX_LENGTH, Problem
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import issues_from_problems
 
@@ -93,7 +94,15 @@ if TYPE_CHECKING:  # numpy is imported when something is placed: the document ch
     from orss.scene.footprints import Rings
     from orss.scene.scatter_ground import GroundRule
 
-__all__ = ["MAX_ATTEMPTS", "Bounds", "Tables", "expand_scatter", "scatter_problems", "tallest_m"]
+__all__ = [
+    "MAX_ATTEMPTS",
+    "Bounds",
+    "Tables",
+    "expand_copies",
+    "expand_scatter",
+    "scatter_problems",
+    "tallest_m",
+]
 
 type Bounds = tuple[tuple[float, float, float], tuple[float, float, float]]
 """Lowest and highest corner of a mesh in its own frame (z up), metres."""
@@ -101,10 +110,10 @@ type MeshBounds = Mapping[str, Bounds]
 type Tables = Mapping[str, Sequence[PlaceRow]]
 """The rows of each table entry, by scatter id."""
 
-MAX_PLACES = 100_000
+MAX_PLACES = MAX_SCENE_OBJECTS
 """Most places a rows layout may have before empty places and obstacles."""
 _FLAT_MESH_M = 0.01
-MAX_ATTEMPTS = 600_000
+MAX_ATTEMPTS = 2_000_000
 """Most placement attempts for one scene."""
 MAX_CHECKS = 20_000_000
 """Most distance comparisons for one scene (a few seconds of work)."""
@@ -129,16 +138,6 @@ def _footprint_diameter_m(geometry: Geometry) -> float | None:
     if isinstance(geometry, Sphere | Cylinder):
         return 2 * geometry.radius_m
     return None
-
-
-def _rest_height_m(geometry: Geometry) -> float:
-    if isinstance(geometry, Box):
-        return geometry.size_m[2] / 2
-    if isinstance(geometry, Cylinder):
-        return geometry.height_m / 2
-    if isinstance(geometry, Sphere):
-        return geometry.radius_m
-    return 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,20 +333,42 @@ def _obstacle(obj: SceneObject, meshes: MeshBounds) -> _Shape | None:
     geometry, t = obj.geometry, obj.transform
     if isinstance(geometry, ExtrudedPolygon):
         return _polygon_obstacle(geometry, obj)
+    return _solid_obstacle(geometry, t.translation_m, t.rotation_deg, t.scale, meshes)
+
+
+def _solid_obstacle(
+    geometry: Geometry,
+    translation_m: Sequence[float],
+    rotation_deg: Sequence[float],
+    scale: Sequence[float],
+    meshes: MeshBounds,
+) -> _Shape | None:
+    """The obstacle of a shape that is not an extruded polygon, placed."""
     bounds = None if isinstance(geometry, Plane) else _local_bounds(geometry, meshes)
     if bounds is None:
         return None
     if isinstance(geometry, Mesh) and bounds[1][2] - bounds[0][2] < _FLAT_MESH_M:
         return None
-    x, y = t.translation_m[0], t.translation_m[1]
-    rx, ry, rz = t.rotation_deg
-    low, high = ([v * f for v, f in zip(corner, t.scale, strict=True)] for corner in bounds)
+    x, y = translation_m[0], translation_m[1]
+    rx, ry, rz = rotation_deg
+    low, high = ([v * f for v, f in zip(corner, scale, strict=True)] for corner in bounds)
     if rx or ry:  # tilted: the circle that holds the whole shape
         reach = math.hypot(*(max(abs(a), abs(b)) for a, b in zip(low, high, strict=True)))
         return _Shape(x, y, 0.0, 0.0, reach)
     if isinstance(geometry, Sphere | Cylinder):
         return _Shape(x, y, 0.0, 0.0, max(high[0], high[1]))
     return _placed_shape(low, high, x, y, rz)
+
+
+def _copy_obstacle(copies: CopyList, k: int, meshes: MeshBounds) -> _Shape | None:
+    scale = copies.scale[k]
+    return _solid_obstacle(
+        copies.choices[copies.choice[k]].geometry,
+        (copies.x_m[k], copies.y_m[k]),
+        (0.0, 0.0, copies.heading_deg[k]),
+        (scale, scale, scale),
+        meshes,
+    )
 
 
 def _reaches(obstacle: _Shape, areas: Iterable["_Area"], spacing: float) -> bool:
@@ -649,29 +670,8 @@ def tallest_m(entry: Scatter, meshes: MeshBounds) -> float:
 
     scale = entry.scale[1]
     return max(
-        footprint("copy", _copy(choice, 0.0, 0.0, 0.0, scale, 1), meshes).top_m
+        footprint("copy", copy_object(choice, 0.0, 0.0, 0.0, scale, 1), meshes).top_m
         for choice in entry.choices
-    )
-
-
-def _copy(
-    choice: ScatterChoice, x: float, y: float, heading: float, scale: float, instance_id: int
-) -> SceneObject:
-    z = choice.z_m if choice.z_m is not None else _rest_height_m(choice.geometry) * scale
-    return SceneObject(
-        geometry=choice.geometry,
-        transform=Transform(
-            translation_m=(x, y, round(z, 6)),
-            rotation_deg=(0.0, 0.0, heading),
-            scale=(scale, scale, scale),
-        ),
-        # With 'materials' each copy's own is drawn afterwards (:func:`_drawn`).
-        material=choice.materials[0].material if choice.materials else choice.material,
-        slots=choice.slots,
-        detail=choice.detail,
-        semantic_class=choice.semantic_class,
-        instance_id=instance_id,
-        seat=choice.seat,
     )
 
 
@@ -689,6 +689,9 @@ class _Job:
     ground: "GroundRule | None" = None
     looked_at: int = 0
     """Places of rows whose ground was looked at."""
+
+    def copy_list(self) -> CopyList:
+        return CopyList(self.name, self.entry.choices, self.scene_seed, self.entry.seed)
 
     def foot(self, geometry: Geometry, heading: float, scale: float) -> tuple[float, ...]:
         """What of a copy at the origin stands on the ground: centre, half sides, radius,
@@ -709,15 +712,11 @@ class _Job:
         return clearance
 
 
-def _numbered(job: _Job, choice: ScatterChoice, number: int, copy: SceneObject) -> SceneObject:
-    return _drawn(job.scene_seed, job.entry.seed, f"{job.name}-{number:04d}", choice, copy)
-
-
 @dataclass(slots=True)
 class _Placed:
     """What placing the copies of one entry came to."""
 
-    copies: list[SceneObject]
+    copies: CopyList
     dropped: int
     """Copies left out because their ground does not allow them (with ``density_per_ha``)."""
     attempts: int
@@ -732,12 +731,13 @@ def _random(job: _Job, placer: _Placer, count: int, attempts: int, room: int) ->
         from orss.scene.scatter_blocks import random_on_ground
 
         return random_on_ground(job, job.ground, placer, count, attempts, room)
-    copies: list[SceneObject] = []
+    copies = job.copy_list()
     weights = [c.weight for c in job.entry.choices]
     headings = job.entry.rotation_deg or (0.0, 360.0)
     rng = job.rng
     for _ in range(count):
-        choice = _choose(job.entry.choices, weights, float(rng.random()))
+        chosen = _choose(weights, float(rng.random()))
+        choice = job.entry.choices[chosen]
         heading = _between(headings, float(rng.random()))
         scale = _between(job.entry.scale, float(rng.random()))
         clearance = job.clearance(choice, scale)
@@ -754,8 +754,7 @@ def _random(job: _Job, placer: _Placer, count: int, attempts: int, room: int) ->
         if point is None:
             break
         placer.add(*point, job.spacing)
-        copy = _copy(choice, *point, heading, scale, 1)
-        copies.append(_numbered(job, choice, len(copies) + 1, copy))
+        copies.add(chosen, *point, heading, scale)
     return _Placed(copies, 0, attempts)
 
 
@@ -791,10 +790,10 @@ def _rows(
     places: Sequence[tuple[float, float]],
     placer: _Placer,
     limit: int,
-) -> list[SceneObject]:
+) -> CopyList:
     """Copies in the free places, at most ``limit``. The ground is looked at only for places
     free of objects and of the copies of earlier entries."""
-    copies: list[SceneObject] = []
+    copies = job.copy_list()
     taken: list[tuple[float, float]] = []
     weights = [c.weight for c in job.entry.choices]
     for start in range(0, len(places), GROUND_BLOCK):
@@ -802,14 +801,15 @@ def _rows(
             break
         block = places[start : start + GROUND_BLOCK]
         # Every place draws the same numbers, so changing one setting moves nothing else.
-        free: list[tuple[ScatterChoice, float, float, float, float]] = []
+        free: list[tuple[int, float, float, float, float]] = []
         for (px, py), u in zip(block, job.rng.random((len(block), 7)).tolist(), strict=True):
             if job.ground is None and (len(copies) + len(free) >= limit or placer.spent()):
                 break
             empty, which, turn, size, jx, jy, jr = u
             if empty < rows.empty_fraction:
                 continue
-            choice = _choose(job.entry.choices, weights, which)
+            chosen = _choose(weights, which)
+            choice = job.entry.choices[chosen]
             base = rows.headings_deg[
                 min(int(turn * len(rows.headings_deg)), len(rows.headings_deg) - 1)
             ]
@@ -827,14 +827,13 @@ def _rows(
                     rows.direction_deg,
                 )
             if placer.apart(x, y, job.spacing) and placer.clear(shape):
-                free.append((choice, heading, scale, x, y))
+                free.append((chosen, heading, scale, x, y))
         if job.ground is not None and free and not placer.spent():
             job.looked_at += len(free)
             free = _allowed_in_rows(job, job.ground, placer, free)
-        for choice, heading, scale, x, y in free[: max(limit - len(copies), 0)]:
+        for chosen, heading, scale, x, y in free[: max(limit - len(copies), 0)]:
             taken.append((x, y))
-            copy = _copy(choice, x, y, heading, scale, 1)
-            copies.append(_numbered(job, choice, len(copies) + 1, copy))
+            copies.add(chosen, x, y, heading, scale)
     # Added afterwards: within one entry the rows themselves set the spacing.
     for x, y in taken:
         placer.add(x, y, job.spacing)
@@ -845,14 +844,16 @@ def _allowed_in_rows(
     job: _Job,
     ground: "GroundRule",
     placer: _Placer,
-    drawn: list[tuple[ScatterChoice, float, float, float, float]],
-) -> list[tuple[ScatterChoice, float, float, float, float]]:
+    drawn: list[tuple[int, float, float, float, float]],
+) -> list[tuple[int, float, float, float, float]]:
     """The drawn places of a row whose ground allows the copy; none once the budget is spent."""
     import numpy as np
 
     from orss.scene.scatter_ground import BudgetSpentError
 
-    feet = np.array([job.foot(c.geometry, h, size) for c, h, size, _, _ in drawn])
+    feet = np.array(
+        [job.foot(job.entry.choices[c].geometry, h, size) for c, h, size, _, _ in drawn]
+    )
     feet[:, :2] += [(x, y) for _, _, _, x, y in drawn]
     try:
         allowed = ground.allows(feet, placer)
@@ -871,23 +872,23 @@ def _over_limit(total: int) -> Problem:
     )
 
 
-def _from_tables(scene: SceneSpec, tables: Tables) -> dict[str, list[SceneObject]]:
-    """The copies of every table entry, in row order, still without their instance ids."""
-    found: dict[str, list[SceneObject]] = {}
+def _from_tables(scene: SceneSpec, tables: Tables) -> dict[str, CopyList]:
+    """The copies of every table entry, in row order."""
+    found: dict[str, CopyList] = {}
     for name, entry in scene.scatter.items():
         if not isinstance(entry.layout, TableLayout):
             continue
-        choices = {c.name: c for c in entry.choices}
-        copies = []
+        choices = {c.name: index for index, c in enumerate(entry.choices)}
+        copies = CopyList(name, entry.choices, scene.seed, entry.seed, from_table=True)
         for row in tables[name]:
-            choice = choices[row.choice]
-            copy = _copy(choice, row.x_m, row.y_m, row.heading_deg, 1.0, 1)
-            copies.append(_drawn(scene.seed, entry.seed, f"{name}-{row.id}", choice, copy))
+            copies.add(choices[row.choice], row.x_m, row.y_m, row.heading_deg, 1.0, row.id)
         found[name] = copies
     return found
 
 
-_PLACEMENTS: "OrderedDict[str, tuple[dict[str, SceneObject], list[Problem]]]" = OrderedDict()
+type _Placement = tuple[tuple[EntryCopies, ...], list[Problem]]
+"""The copies of each entry that has some, in the order of the entries, and the problems."""
+_PLACEMENTS: "OrderedDict[str, _Placement]" = OrderedDict()
 _PLACEMENTS_LOCK = threading.Lock()
 
 
@@ -919,7 +920,7 @@ def _place(
     meshes: MeshBounds,
     tables: Tables | None,
     heights: "HeightGrid | None" = None,
-) -> tuple[dict[str, SceneObject], list[Problem]]:
+) -> _Placement:
     """:func:`_placement`, kept for scenes with ``on`` or ``not_on``: checking a scene and then
     expanding it places it once."""
     if all(e.on is None and e.not_on is None for e in scene.scatter.values()):
@@ -933,7 +934,7 @@ def _place(
             _PLACEMENTS[key] = found
             while len(_PLACEMENTS) > _PLACEMENTS_KEPT:
                 _PLACEMENTS.popitem(last=False)
-    return dict(found[0]), list(found[1])
+    return found[0], list(found[1])
 
 
 def _placement(
@@ -941,14 +942,14 @@ def _placement(
     meshes: MeshBounds,
     tables: Tables | None,
     heights: "HeightGrid | None" = None,
-) -> tuple[dict[str, SceneObject], list[Problem]]:
+) -> _Placement:
     """The copies of every entry. With ``tables`` of ``None`` (checking a document alone, which
     opens no file) the table entries are left out."""
     import numpy as np
 
     spacings, problems = _spacings(scene)
     if any(p.severity is Severity.ERROR for p in problems):
-        return {}, problems
+        return (), problems
     grounds: dict[str, GroundRule] = {}
     if any(e.on is not None or e.not_on is not None for e in scene.scatter.values()):
         from orss.scene.scatter_ground import ground_rules
@@ -956,7 +957,7 @@ def _placement(
         grounds, wrong = ground_rules(scene, heights, document_only=tables is None)
         problems += wrong
         if any(p.severity is Severity.ERROR for p in wrong):
-            return {}, problems
+            return (), problems
     rules = {
         name: entry
         for name, entry in scene.scatter.items()
@@ -1006,7 +1007,7 @@ def _placement(
     if total > MAX_SCENE_OBJECTS:
         problems.append(_over_limit(total))
     if any(p.severity is Severity.ERROR for p in problems):
-        return {}, problems
+        return (), problems
 
     from_tables = {} if tables is None else _from_tables(scene, tables)
     placer = _Placer(1.0, {}, [], MAX_CHECKS)
@@ -1016,21 +1017,19 @@ def _placement(
             _footprint_diameter_m(c.geometry) or 0.0 for e in rules.values() for c in e.choices
         )
         margin = widest + largest * max(e.scale[1] for e in rules.values())
-        solid = [*scene.objects.values(), *(o for c in from_tables.values() for o in c)]
-        obstacles = [
-            o
-            for obj in solid
-            if (o := _obstacle(obj, meshes)) is not None and _reaches(o, areas.values(), margin)
-        ]
+        solid = itertools.chain(
+            (_obstacle(obj, meshes) for obj in scene.objects.values()),
+            (_copy_obstacle(c, k, meshes) for c in from_tables.values() for k in range(len(c))),
+        )
+        obstacles = [o for o in solid if o is not None and _reaches(o, areas.values(), margin)]
         placer = _Placer(widest, {}, obstacles, MAX_CHECKS)
-    placed: dict[str, SceneObject] = {}
+    placed: list[CopyList] = []
     budget = MAX_ATTEMPTS
     of_rules = 0  # copies placed by random and rows entries so far
     for name, entry in scene.scatter.items():
         if isinstance(entry.layout, TableLayout):
             if tables is not None:
-                for row, copy in zip(tables[name], from_tables[name], strict=True):
-                    placed[f"{name}-{row.id}"] = copy
+                placed.append(from_tables[name])
             continue
         rng = np.random.default_rng(np.random.SeedSequence([entry.seed, *name.encode("ascii")]))
         job = _Job(
@@ -1061,10 +1060,10 @@ def _placement(
                         job.ground if job.looked_at else None,
                     )
                 )
-                return {}, problems
+                return (), problems
             if len(copies) > room:
                 problems.append(_over_limit(explicit + listed + of_rules + len(copies)))
-                return {}, problems
+                return (), problems
         else:
             attempts = min(budget, _ATTEMPTS_PER_COPY * counts[name] + _ATTEMPTS_FLOOR)
             budget -= attempts
@@ -1073,7 +1072,7 @@ def _placement(
             budget += done.attempts  # unused attempts go to later entries
             if len(copies) > room:
                 problems.append(_over_limit(explicit + listed + of_rules + len(copies)))
-                return {}, problems
+                return (), problems
             if len(copies) + dropped < counts[name]:
                 if placer.ground_ns < 0:
                     problem = _ground_spent(name, entry)
@@ -1093,36 +1092,50 @@ def _placement(
                         done.allowed,
                     )
                 problems.append(problem)
-                return {}, problems
+                return (), problems
             if dropped and not copies:
                 problems.append(_none_on_ground(name, entry, counts[name]))
+        if len(copies) and len(f"{name}-{len(copies):04d}") > ID_MAX_LENGTH:
+            problems.append(_id_too_long(name, len(copies)))
+            return (), problems
         of_rules += len(copies)
-        for index, copy in enumerate(copies):
-            placed[f"{name}-{index + 1:04d}"] = copy
+        placed.append(copies)
     return _with_instance_ids(scene, placed, problems)
 
 
+def _id_too_long(name: str, count: int) -> Problem:
+    most = 10 ** (ID_MAX_LENGTH - len(name) - 1) - 1
+    return Problem(
+        ("scatter", name),
+        IssueCode.INVALID_ID,
+        f"has {count} copies, whose names '{name[:64]}-<number>' would be longer than the "
+        f"{ID_MAX_LENGTH} characters of an id; use a scatter id of at most "
+        f"{ID_MAX_LENGTH - 1 - len(str(count))} characters, or at most {most} copies",
+    )
+
+
 def _with_instance_ids(
-    scene: SceneSpec, placed: dict[str, SceneObject], problems: list[Problem]
-) -> tuple[dict[str, SceneObject], list[Problem]]:
-    """The copies numbered in order, above the largest instance id in ``objects``."""
+    scene: SceneSpec, placed: Sequence[CopyList], problems: list[Problem]
+) -> _Placement:
+    """The copies numbered entry by entry, above the largest instance id in ``objects``."""
     first = 1 + max((o.instance_id for o in scene.objects.values()), default=0)
-    if placed and first + len(placed) - 1 > MAX_INSTANCE_ID:
+    total = sum(map(len, placed))
+    if total and first + total - 1 > MAX_INSTANCE_ID:
         problems.append(
             Problem(
                 ("scatter",),
                 IssueCode.OUT_OF_RANGE,
                 "copies get instance ids above the largest in objects; keep every instance_id "
-                f"in objects at most {MAX_INSTANCE_ID - len(placed)} for these {len(placed)} "
-                "copies",
+                f"in objects at most {MAX_INSTANCE_ID - total} for these {total} copies",
             )
         )
-        return {}, problems
-    numbered = {
-        name: copy.model_copy(update={"instance_id": number})
-        for number, (name, copy) in enumerate(placed.items(), first)
-    }
-    return numbered, problems
+        return (), problems
+    entries: list[EntryCopies] = []
+    for copies in placed:
+        if len(copies):
+            entries.append(copies.arrays(first))
+            first += len(copies)
+    return tuple(entries), problems
 
 
 def _none_on_ground(name: str, entry: Scatter, wanted: int) -> Problem:
@@ -1177,44 +1190,14 @@ def _rows_full(
     return Problem(("scatter", name), IssueCode.TOO_MANY, f"the region is too full: {why}", wanted)
 
 
-def _choose(choices: Sequence[ScatterChoice], weights: Sequence[float], u: float) -> ScatterChoice:
+def _choose(weights: Sequence[float], u: float) -> int:
+    """Which choice, by weight."""
     target = u * sum(weights)
-    for choice, weight in zip(choices, weights, strict=True):
+    for index, weight in enumerate(weights):
         target -= weight
         if target < 0:
-            return choice
-    return choices[-1]  # pragma: no cover - only rounding at u close to 1
-
-
-def _unit(*parts: object) -> float:
-    """A number in [0, 1) from a hash of ``parts``; it does not use the placement's generator."""
-    text = "\x00".join(str(part) for part in parts).encode()
-    return int.from_bytes(hashlib.sha256(text).digest()[:6], "little") / 2**48
-
-
-def _drawn(
-    scene_seed: int, entry_seed: int, name: str, choice: ScatterChoice, copy: SceneObject
-) -> SceneObject:
-    """The copy called ``name`` with its own material and dirt, drawn from the scene seed,
-    the entry's seed and the copy's id, so that no other copy affects them."""
-    key = (scene_seed, entry_seed, name)
-    update: dict[str, object] = {}
-    if choice.materials is not None:
-        target = _unit(*key, "material") * sum(m.weight for m in choice.materials)
-        for entry in choice.materials:
-            target -= entry.weight
-            if target < 0:
-                break
-        update["material"] = entry.material
-    if choice.dirt is not None:
-        low, high = choice.dirt.amount
-        update["dirt"] = Dirt.model_validate(
-            {
-                **choice.dirt.model_dump(by_alias=True, exclude={"amount"}, exclude_none=True),
-                "amount": low + (high - low) * _unit(*key, "dirt"),
-            }
-        )
-    return copy.model_copy(update=update) if update else copy
+            return index
+    return len(weights) - 1  # pragma: no cover - only rounding at u close to 1
 
 
 def _between(limits: tuple[float, float], u: float) -> float:
@@ -1239,7 +1222,8 @@ def expand_scatter(
     tables: Tables | None = None,
     heights: "HeightGrid | None" = None,
 ) -> SceneSpec:
-    """``scene`` with every scatter entry replaced by its objects.
+    """``scene`` with every scatter entry replaced by its objects: :func:`expand_copies`, then
+    the adapter (:meth:`~orss.scene.copies.Expansion.spec`).
 
     Copies are named ``<scatter id>-0001``, ... (``<scatter id>-<row id>`` from a table) and
     numbered with instance ids
@@ -1255,8 +1239,19 @@ def expand_scatter(
         SpecValidationError: a region is too full, a needed spacing is missing or
             a limit is passed; each issue names the scatter entry.
     """
+    return expand_copies(scene, mesh_bounds, tables, heights).spec()
+
+
+def expand_copies(
+    scene: SceneSpec,
+    mesh_bounds: MeshBounds | None = None,
+    tables: Tables | None = None,
+    heights: "HeightGrid | None" = None,
+) -> Expansion:
+    """``scene`` with the copies of its scatter entries as arrays; arguments and errors as for
+    :func:`expand_scatter`."""
     if not scene.scatter:
-        return scene
+        return Expansion.of(scene)
     meshes = mesh_bounds or {}
     unknown = [
         Problem(
@@ -1294,10 +1289,8 @@ def expand_scatter(
         ]
     if unknown:
         raise SpecValidationError(issues_from_problems(unknown, "scene"))
-    placed, problems = _place(scene, meshes, given, heights)
+    entries, problems = _place(scene, meshes, given, heights)
     errors = [p for p in problems if p.severity is Severity.ERROR]
     if errors:
         raise SpecValidationError(issues_from_problems(errors, "scene"))
-    objects = dict(sorted({**scene.objects, **placed}.items()))
-    # Every part is already validated; building without validation keeps expansion cheap.
-    return scene.model_copy(update={"objects": objects, "scatter": {}})
+    return Expansion(scene, entries, sort=True)

@@ -18,7 +18,6 @@ from orss.scene.scatter_ground import BudgetSpentError
 if TYPE_CHECKING:
     from orss.scene.scatter import _Job, _Placed, _Placer
     from orss.scene.scatter_ground import GroundRule
-    from orss.scene.spec.models import ScatterChoice, SceneObject
 
 type _Place = tuple[float, float, bool] | None
 """A place drawn for a copy: ``x``, ``y`` and whether the ground allows the copy there (not
@@ -58,14 +57,15 @@ class _Proposals:
         weights = [c.weight for c in entry.choices]
         headings = entry.rotation_deg or (0.0, 360.0)
         self.start = start
-        self.drawn: list[tuple[ScatterChoice, float, float]] = []
+        self.drawn: list[tuple[int, float, float]] = []
         for u in self.attributes.random((size, 3)).tolist():
-            choice = scatter._choose(entry.choices, weights, u[0])
+            chosen = scatter._choose(weights, u[0])
             self.drawn.append(
-                (choice, scatter._between(headings, u[1]), scatter._between(entry.scale, u[2]))
+                (chosen, scatter._between(headings, u[1]), scatter._between(entry.scale, u[2]))
             )
-        self.feet = np.array([self.job.foot(c.geometry, h, s) for c, h, s in self.drawn])
-        self.clearances = [self.job.clearance(c, s) for c, _, s in self.drawn]
+        choices = entry.choices
+        self.feet = np.array([self.job.foot(choices[c].geometry, h, s) for c, h, s in self.drawn])
+        self.clearances = [self.job.clearance(choices[c], s) for c, _, s in self.drawn]
         self.places: list[list[_Place]] = [[] for _ in range(size)]
         self.seen = [False] * size  # a place inside the region has been drawn
         self.gone = [False] * size  # thinned away: its first place is off the ground
@@ -137,7 +137,7 @@ def random_on_ground(
     """:func:`orss.scene.scatter._random` for an entry with ``on`` or ``not_on``."""
     thin = job.entry.density_per_ha is not None
     proposals = _Proposals(job, ground, placer, thin)
-    copies: list[SceneObject] = []
+    copies = job.copy_list()
     dropped = 0
 
     def done() -> "_Placed":
@@ -151,7 +151,7 @@ def random_on_ground(
             proposals.block(start, size)
         except BudgetSpentError:
             break
-        for k, (choice, heading, scale) in enumerate(proposals.drawn):
+        for k, (chosen, heading, scale) in enumerate(proposals.drawn):
             places, clearance = proposals.places[k], proposals.clearances[k]
             # When thinning, the first place in the region decides by its ground alone whether
             # the copy exists; spacing and obstacles only move it about the allowed ground.
@@ -182,8 +182,7 @@ def random_on_ground(
                 continue
             assert point is not None  # noqa: S101 - the loop ends with a place or a drop
             placer.add(*point, job.spacing)
-            copy = scatter._copy(choice, *point, heading, scale, 1)
-            copies.append(scatter._numbered(job, choice, len(copies) + 1, copy))
+            copies.add(chosen, *point, heading, scale)
             if len(copies) > room:
                 return done()
     return done()
