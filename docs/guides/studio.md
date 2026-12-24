@@ -3,6 +3,10 @@
 The Studio is the browser interface of ORSS: projects, documents, runs and the image viewer.
 `orss studio` or `orss serve` serves it with the API, on your own machine.
 
+![The Studio in its dark theme: the simulated car park in the image viewer with three pixels picked and their spectra plotted](../images/studio-look.webp)
+
+*The car park example simulated in the Studio, with three pixels read ([credits](../images/CREDITS.md)).*
+
 The build also writes the licence notices of everything it put into the pages
 (`studio/dist/THIRD-PARTY-NOTICES.txt`, linked from **About**), and fails for a package
 without a licence text or under a licence that is not allowed. `mise run notices` writes the

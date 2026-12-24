@@ -4,6 +4,10 @@
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
+![A street seen at a slant in evening sun: parked cars in bays and a row of houses with pitched roofs, porches and paths](../images/car-park-street.webp)
+
+*The car park recipe's `roadside` layout, simulated: 7 cm pixels ([credits](../images/CREDITS.md)).*
+
 The asset library of 3D models is not public yet. Everything on this page works without it, with
 simple shapes: cars are boxes and trees are spheres.
 

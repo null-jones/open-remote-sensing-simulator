@@ -10,6 +10,10 @@ orss run examples/pool.run.yaml
 The second command simulates the shipped example, "Pool over sand": a 12 m square of water over
 sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera.
 
+![A wooden jetty with cabin cruisers and small boats moored over turquoise shallows that darken with depth](../images/marina.webp)
+
+*Boats over a sandy bed 0.3 to 4.5 m deep, simulated from straight above: 5 cm pixels ([credits](../images/CREDITS.md)).*
+
 ## Writing water
 
 ```yaml

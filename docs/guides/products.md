@@ -2,6 +2,10 @@
 
 A run writes a product: named image layers (radiance, labels and so on) with a record of how they were made.
 
+![The car park's vehicle labels: every parked car is a solid red shape on grey asphalt, beside green, brown roof and pale paving](../images/car-park-classes.webp)
+
+*The `class_mask` layer of the car park example, simulated: 6 cm pixels, a colour for each class ([credits](../images/CREDITS.md)).*
+
 ## Do this first
 
 A run writes `product.zarr` in its output folder. This makes a tiny one of the same kind and reads it:

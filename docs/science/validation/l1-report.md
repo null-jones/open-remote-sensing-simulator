@@ -65,7 +65,7 @@
 
 ## L1 figures
 
-Maps show one image at one wavelength; the bar charts show a consistency check at all wavelengths. The difference always has a scale of its own, so noise looks large in it: read its size from the scale. Grey pixels: nothing is expected there.
+Maps show one image at one wavelength; the bar charts show a consistency check at all wavelengths. The difference always has a scale of its own, so noise looks large in it: read its size from the scale. Grey pixels: nothing is expected there. The scenes are plain shapes on purpose: each has an answer that can be worked out by hand.
 
 ### horizontal_plate_0: pass
 

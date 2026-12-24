@@ -31,21 +31,21 @@ Today ORSS runs from source: it is developed on macOS and tested on Ubuntu, not 
 </div>
 
 <figure class="home-picture" markdown>
-![A car park seen from above, simulated: box-shaped cars, worn asphalt, grass, trees and shadows](images/car-park-simulated.png)
-<figcaption>Simulated by ORSS. Pre-alpha: no image has been compared with field or satellite
-measurements.</figcaption>
+![A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows](images/terminal-hero.webp)
+<figcaption>A made-up container terminal, simulated by ORSS. Pre-alpha: no image has been compared
+with field or satellite measurements. <a href="images/CREDITS/">Credits</a>.</figcaption>
 </figure>
 
 <div class="home-gallery" markdown>
 
 <figure markdown>
-![The same simulated car park in evening light, with long shadows](images/first-run-evening.png)
-<figcaption>The same scene with a low sun.</figcaption>
+![The same terminal and ship in near infrared false colour, with the grass corner in red](images/terminal-nir.webp)
+<figcaption>Near infrared false colour, simulated.</figcaption>
 </figure>
 
 <figure markdown>
-![Spectra of four simulated pixels: grass, concrete, asphalt and a blue car](images/car-park-spectra.svg)
-<figcaption>Spectra of four pixels, 450 to 900 nm.</figcaption>
+![The same view as flat colours: containers orange, ship dark blue, cranes light blue, water olive](images/terminal-classes.webp)
+<figcaption>The class label of each pixel.</figcaption>
 </figure>
 
 </div>

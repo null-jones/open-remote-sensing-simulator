@@ -19,13 +19,32 @@
 
 <p align="center"><sub>When there is one: the Mac download, <code>ORSS-macos-arm64.dmg</code>, holds an application (Apple silicon, macOS 14 or later). It is not signed or notarised, so macOS will refuse it the first time; <a href="#opening-orss-on-a-mac">what to do, and why</a>.</sub></p>
 
-![A car park seen from above, simulated by ORSS: parked box-shaped cars, worn asphalt, grass, trees and shadows](docs/images/car-park-simulated.png)
+![A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows](docs/images/terminal-hero.webp)
 
-*Simulated by ORSS from a car park that it generates. The cars are simple shapes.*
+*A made-up container terminal, simulated: four bands, 12 cm pixels at the centre.*
 
-<!-- Showcase picture: change only the file name, alt text and caption above. If it shows CC BY models, add one credit line here:
-<sub>3D models: TITLE by AUTHOR, CC BY 4.0.</sub>
--->
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/terminal-nir.webp" alt="The same terminal and ship in near infrared false colour, with the grass corner in red"><br><em>Near infrared false colour, simulated.</em></td>
+    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as flat colours: containers orange, ship dark blue, cranes light blue, cars and lorries red, water olive"><br><em>The class label of each pixel: containers orange, ship dark blue, cranes light blue, cars maroon.</em></td>
+  </tr>
+</table>
+
+The same ground from high up, three ways:
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/terminal-aerial.webp" alt="The quay and ship seen at a slight slant, with sharp containers, cranes and lorries"><br><em>Aerial camera, 25 cm pixels, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-legion.webp" alt="The same ground with softer detail: the ship, the stacks and the cranes are still told apart"><br><em>WorldView Legion, 0.34 m pan and 1.36 m colour, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-sentinel2.webp" alt="The same ground as a few large blocks of colour: water dark, quay and stacks mottled"><br><em>Sentinel-2A, 10 m pixels, simulated.</em></td>
+  </tr>
+</table>
+
+![Mean spectra of red, blue and green containers, the quay and the water, from the WorldView Legion bands](docs/images/terminal-spectra.svg)
+
+*Mean spectra as WorldView Legion's bands record them, simulated.*
+
+Every picture here and in the guides is what ORSS computes, from published 3D models ([credits](docs/images/CREDITS.md)), stretched for display only: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2. Nothing is retouched or sharpened. [`scripts/pictures.py`](scripts/pictures.py) makes them again.
 
 **Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 

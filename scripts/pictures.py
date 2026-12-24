@@ -12,26 +12,30 @@ is retouched or sharpened. A picture coarser than its file is enlarged by repeat
 ``docs/images/CREDITS.md`` is written from it. ``tests/test_pictures.py`` holds both to the list.
 
 It needs what the runs need: the spectra (``ORSS_OPENSPECLIB_DIR``), the renderer, and the
-published 3D models (``orss data get models``). It fetches nothing. The OpenStreetMap and terrain
-pictures also need an extract (``ORSS_PICTURES_OSM``) and an elevation file
-(``ORSS_PICTURES_DEM``); see ``OSM`` and ``DEM`` below. Unset ``ORSS_ASSET_LIBRARY``: only
+published 3D models (``orss data get models``). It fetches nothing. The terrain picture also needs
+the USGS 3DEP elevation tile n40w106 (``ORSS_PICTURES_DEM``). Unset ``ORSS_ASSET_LIBRARY``: only
 published models belong in these pictures.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import picture_scenes
 import yaml
+from picture_scenes import VILLAGE_BBOX
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "docs" / "images"
@@ -47,6 +51,14 @@ SCREENSHOTS = ("studio-look.webp",)
 
 
 # ------------------------------------------------------------------------------- the list
+
+#: the car park in the example's 1280 x 960 frame, so that it fills most of the picture
+CAR_PARK_CROP = (170, 170, 1150, 870)
+
+#: the time the car park example is written with
+EXAMPLE_TIME = "2024-06-21T10:30:00Z"
+#: why a picture of this set is rendered again before a release
+GRASS = "after wp/1.13p2-open-ground, which changes the grass"
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,34 @@ class Run:
 
 
 @dataclass(frozen=True)
+class Example:
+    """A run of the Studio's car park example, as docs/guides/getting-started.md makes it."""
+
+    time_utc: str = EXAMPLE_TIME
+    #: fewer than the example's 64: the picture is to be rendered again
+    samples: int | None = 16
+    scene: str = "car_park"
+    #: the 46 narrow bands of step 6 of the guide
+    spectrometer: bool = False
+    preview: bool = False
+
+
+@dataclass(frozen=True)
+class Dataset:
+    """A small dataset; its picture is the contact sheet that ``orss dataset build`` writes."""
+
+    document: str = """\
+kind: dataset
+schema_version: 0
+seed: 2027
+count: 10
+car_park: {occupancy: {min: 0.45, max: 0.9}}
+lawn: {share: 0}
+samples_per_pixel: {car_park: 32}
+"""
+
+
+@dataclass(frozen=True)
 class Picture:
     name: str
     run: str
@@ -88,6 +128,8 @@ class Picture:
     style: str = "true_colour"  # or "nir", "classes"
     width: int = 0  # enlarge to this width by repeating pixels; 0 keeps the pixels
     quality: int = 88
+    render_again: str = ""  # why, if it is not the final picture
+    crop: tuple[int, int, int, int] | None = None  # left, top, right, bottom in pixels
 
     @property
     def file(self) -> str:
@@ -99,15 +141,49 @@ HERO_VIEW: dict[str, Any] = {
     "view": (50.0, 140.0),
     "centre_m": (-40.0, -95.0),
 }
-NADIR: dict[str, Any] = {"sun": (60.0, 235.0), "centre_m": (-40.0, -90.0)}
+NADIR: dict[str, Any] = {"sun": (60.0, 235.0), "centre_m": (-55.0, -95.0)}
+#: the same, off nadir: an aircraft and an agile satellite looking sideways
+SLANT: dict[str, Any] = {**NADIR, "view": (28.0, 180.0)}
 
-RUNS: dict[str, Run] = {
-    "terminal": Run("terminal", Frame(1280, 720, 6.0, 3.75, 190.0), samples=48, **HERO_VIEW),
-    "terminal-aerial": Run(
-        "terminal", Frame(960, 720, 24.0, 3.75, 1600.0), samples=32, **NADIR
+RUNS: dict[str, Run | Example | Dataset] = {
+    "dataset": Dataset(),
+    "village": Run(
+        "village",
+        Frame(1024, 768, 7.0, 3.75, 260.0),
+        sun=(55.0, 240.0),
+        view=(38.0, 180.0),
+        centre_m=(-15.0, 10.0),
+        samples=16,
     ),
+    "foothills": Run(
+        "foothills",
+        Frame(960, 600, 8.0, 4.0, 520.0),
+        sun=(68.0, 150.0),
+        view=(54.0, 108.0),
+        centre_m=(-60.0, -10.0),
+        samples=16,
+    ),
+    "marina": Run(
+        "marina",
+        Frame(1024, 768, 6.0, 3.75, 74.0),
+        sun=(45.0, 215.0),
+        centre_m=(0.0, 12.0),
+    ),
+    "roadside": Run(
+        "roadside",
+        Frame(1024, 768, 12.0, 3.75, 150.0),
+        sun=(65.0, 250.0),
+        view=(45.0, 135.0),
+        centre_m=(6.0, 6.0),
+        samples=48,
+    ),
+    "car-park-day": Example(),
+    "car-park-evening": Example("2024-06-21T17:00:00Z"),
+    "car-park-spectrometer": Example(samples=None, spectrometer=True, preview=True),
+    "terminal": Run("terminal", Frame(1920, 1080, 6.0, 2.5, 190.0), samples=32, **HERO_VIEW),
+    "terminal-aerial": Run("terminal", Frame(960, 720, 24.0, 3.75, 1600.0), samples=32, **SLANT),
     "terminal-legion": Run(
-        "terminal", Preset("worldview_legion", 240.0, 180.0), samples=32, **NADIR
+        "terminal", Preset("worldview_legion", 240.0, 180.0), samples=32, **SLANT
     ),
     "terminal-sentinel2": Run(
         "terminal", Preset("sentinel2a_msi", 240.0, 180.0), samples=64, **NADIR
@@ -115,6 +191,50 @@ RUNS: dict[str, Run] = {
 }
 
 PICTURES: tuple[Picture, ...] = (
+    Picture(
+        "car-park-day",
+        "car-park-day",
+        "the car park example",
+        render_again=GRASS,
+        crop=CAR_PARK_CROP,
+    ),
+    Picture(
+        "car-park-evening",
+        "car-park-evening",
+        "the same in evening light",
+        render_again=GRASS,
+        crop=CAR_PARK_CROP,
+    ),
+    Picture(
+        "car-park-classes",
+        "car-park-day",
+        "the class label of each pixel",
+        "classes",
+        render_again=GRASS,
+        crop=CAR_PARK_CROP,
+    ),
+    Picture(
+        "village",
+        "village",
+        "a made-up village from a file in OpenStreetMap's format",
+        render_again=GRASS,
+    ),
+    Picture("foothills", "foothills", "houses and pine woods below the hills"),
+    Picture("marina", "marina", "boats at a jetty over a sandy bed"),
+    Picture(
+        "car-park-street",
+        "roadside",
+        "a street with parking and houses",
+        render_again=GRASS,
+    ),
+    Picture(
+        "dataset-chips",
+        "dataset",
+        "ten chips of a dataset with their boxes",
+        "chips",
+        quality=85,
+        render_again=GRASS,
+    ),
     Picture("terminal-hero", "terminal", "a container terminal at a slant in low sun"),
     Picture("terminal-nir", "terminal", "the same in near infrared false colour", "nir", 0, 85),
     Picture("terminal-classes", "terminal", "the class label of each pixel", "classes"),
@@ -128,11 +248,14 @@ PICTURES: tuple[Picture, ...] = (
 
 
 def _orss(*args: str, cwd: Path) -> None:
-    subprocess.run([sys.executable, "-m", "orss", *args], cwd=cwd, check=True)
+    subprocess.run([sys.executable, "-m", "orss", *args], cwd=cwd, check=True)  # noqa: S603
 
 
 #: scene name -> the ``orss scene new`` command that writes it
 COMMANDS: dict[str, str] = {
+    "roadside": "orss scene new car-park --bays 30 --seed 5 --set layout=roadside "
+    "--set pixel_m=0.1 --out scene.yaml",
+    "village": f"orss scene new osm area.osm --bbox {VILLAGE_BBOX} --seed 7 -o scene.yaml",
     "terminal": "orss scene new container-terminal --seed 1 --set pixel_m=0.15 "
     "--set surroundings_m=250 --set sea_m=300 --out scene.yaml",
 }
@@ -141,8 +264,22 @@ COMMANDS: dict[str, str] = {
 def build_scene(name: str, folder: Path) -> str:
     """Write the scene ``name`` as ``folder / "scene.yaml"``; returns how it was made."""
     folder.mkdir(parents=True, exist_ok=True)
+    built = (folder / "scene.yaml").is_file()
+    if name == "marina":
+        if not built:
+            picture_scenes.marina(folder)
+        return "scripts/picture_scenes.py: marina()"
+    if name == "foothills":
+        elevation = os.environ.get("ORSS_PICTURES_DEM")
+        if not elevation:
+            sys.exit("set ORSS_PICTURES_DEM to the USGS 3DEP tile n40w106 (see DEM)")
+        if not built:
+            picture_scenes.foothills(folder, Path(elevation))
+        return "scripts/picture_scenes.py: foothills()"
+    if name == "village":
+        (folder / "area.osm").write_text(picture_scenes.village_extract(), "utf-8")
     command = COMMANDS[name]
-    if not (folder / "scene.yaml").is_file():
+    if not built:
         _orss(*command.split()[1:], cwd=folder)
     return command
 
@@ -152,7 +289,7 @@ def build_scene(name: str, folder: Path) -> str:
 
 def _sensor_document(sensor: Frame | Preset) -> str:
     if isinstance(sensor, Preset):
-        from orss.services.catalog import get_preset  # noqa: PLC0415
+        from orss.services.catalog import get_preset
 
         document = yaml.safe_load(get_preset("sensor", sensor.name).text)
         document["camera"] |= {
@@ -220,15 +357,80 @@ def _run_document(run: Run) -> str:
     )
 
 
+def _car_park(folder: Path) -> None:
+    """The example's documents, laid out as the guide copies them."""
+    from orss.services.car_park_example import save_car_park_example
+    from orss.services.projects import create_project
+
+    if (folder / "car_park.run.yaml").is_file():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    create_project(folder / "project", "example")
+    save_car_park_example(folder / "project", author="pictures")
+    documents = folder / "project" / "documents"
+    for part in ("scenes", "sensors"):
+        shutil.copytree(documents / part, folder / part)
+    shutil.copy(documents / "runs" / "car_park.yaml", folder / "car_park.run.yaml")
+
+
+def _made_from(out: Path, *documents: str) -> bool:
+    """Whether ``out`` already holds what these documents give; notes them when it does not."""
+    stamp = out.with_name(out.name + ".inputs")
+    text = "\n".join(documents)
+    if (out / "summary.json").is_file() and stamp.is_file() and stamp.read_text("utf-8") == text:
+        return True
+    out.parent.mkdir(parents=True, exist_ok=True)
+    stamp.write_text(text, "utf-8")
+    return False
+
+
+def _render_example(name: str, run: Example, work: Path) -> tuple[Path, str]:
+    folder = work / run.scene
+    _car_park(folder)
+    document = (folder / "car_park.run.yaml").read_text("utf-8")
+    document = document.replace(EXAMPLE_TIME, run.time_utc)
+    if run.spectrometer:
+        sensor = yaml.safe_load((folder / "sensors" / "uav_multispectral.yaml").read_text("utf-8"))
+        sensor["bands"] = {
+            "type": "regular",
+            "start_nm": 450,
+            "stop_nm": 900,
+            "step_nm": 10,
+            "fwhm_nm": 10,
+        }
+        (folder / "sensors" / "spectrometer.yaml").write_text(yaml.safe_dump(sensor), "utf-8")
+        document = document.replace("uav_multispectral.yaml", "spectrometer.yaml")
+    if run.samples:
+        document += f"samples_per_pixel: {run.samples}\n"
+    (folder / f"{name}.run.yaml").write_text(document, "utf-8")
+    out = work / "out" / name
+    sensor = (folder / "sensors").glob("*.yaml")
+    if not _made_from(
+        out, document, str(run.preview), *(f.read_text("utf-8") for f in sorted(sensor))
+    ):
+        preview = ["--preview"] if run.preview else []
+        _orss("run", f"{name}.run.yaml", *preview, "-o", str(out), "--overwrite", cwd=folder)
+    return out, "the Studio's car park example (docs/guides/getting-started.md)"
+
+
+def scene_file(run: Run | Example, work: Path) -> Path:
+    if isinstance(run, Example):
+        return work / run.scene / "scenes" / "car_park.yaml"
+    return work / run.scene / "scene.yaml"
+
+
 def render(name: str, work: Path) -> tuple[Path, str]:
     """Simulate the run ``name`` once; returns its product folder and the scene's command."""
     run = RUNS[name]
+    if isinstance(run, Example):
+        return _render_example(name, run, work)
     folder = work / run.scene
     how = build_scene(run.scene, folder)
     (folder / "sensor.yaml").write_text(_sensor_document(run.sensor), "utf-8")
     (folder / "run.yaml").write_text(_run_document(run), "utf-8")
     out = work / "out" / name
-    if not (out / "summary.json").is_file():
+    scene = (folder / "scene.yaml").read_text("utf-8")
+    if not _made_from(out, _sensor_document(run.sensor), _run_document(run), scene):
         _orss("run", "run.yaml", "-o", str(out), "--overwrite", cwd=folder)
     return out, how
 
@@ -237,12 +439,12 @@ def render(name: str, work: Path) -> tuple[Path, str]:
 
 
 def _pixels(out: Path, style: str) -> Any:
-    import numpy as np  # noqa: PLC0415
-    from PIL import Image  # noqa: PLC0415
+    import numpy as np
+    from PIL import Image
 
-    from orss.io import read_zarr  # noqa: PLC0415
-    from orss.services.products import _colors  # noqa: PLC0415
-    from orss.services.run.colour import to_pixels, white_level  # noqa: PLC0415
+    from orss.io import read_zarr
+    from orss.services.products import _colors
+    from orss.services.run.colour import to_pixels, white_level
 
     if style == "true_colour":
         with Image.open(out / "quicklook.png") as picture:
@@ -258,9 +460,11 @@ def _pixels(out: Path, style: str) -> Any:
 
 
 def save(pixels: Any, picture: Picture, target: Path) -> None:
-    from PIL import Image  # noqa: PLC0415
+    from PIL import Image
 
     image = Image.fromarray(pixels)
+    if picture.crop:
+        image = image.crop(picture.crop)
     if picture.width and picture.width != image.width:
         height = round(image.height * picture.width / image.width)
         image = image.resize((picture.width, height), Image.Resampling.NEAREST)
@@ -270,15 +474,25 @@ def save(pixels: Any, picture: Picture, target: Path) -> None:
         image.save(target, "WEBP", quality=picture.quality, method=WEBP_METHOD)
 
 
-def shown_models(out: Path, scene: Path) -> list[str]:
+def _seen(out: Path, crop: tuple[int, int, int, int] | None) -> Any:
+    """The instance ids with a pixel in the picture."""
+    import numpy as np
+
+    from orss.io import read_zarr
+
+    mask = np.asarray(read_zarr(out / "product.zarr")["instance_mask"][:])
+    if crop:
+        mask = mask[crop[1] : crop[3], crop[0] : crop[2]]
+    return np.unique(mask)
+
+
+def shown_models(
+    out: Path, scene: Path, crop: tuple[int, int, int, int] | None = None
+) -> list[str]:
     """Ids of the models with a pixel in the picture, from the instance labels."""
-    import numpy as np  # noqa: PLC0415
-
-    from orss.io import read_zarr  # noqa: PLC0415
-
     summary = json.loads((out / "summary.json").read_text("utf-8"))
     names = summary["labels"]["instance_mask"]
-    seen = np.unique(np.asarray(read_zarr(out / "product.zarr")["instance_mask"][:]))
+    seen = _seen(out, crop)
     objects = yaml.safe_load(scene.read_text("utf-8"))["objects"]
     found = set()
     for value in seen:
@@ -290,14 +504,202 @@ def shown_models(out: Path, scene: Path) -> list[str]:
     return sorted(found)
 
 
+#: what these pictures show as models, never as boxes or balls
+MODELLED = ("vehicle", "truck", "tree", "shrub", "container", "ship", "crane", "tank")
+
+
+def stand_ins(out: Path, scene: Path, crop: tuple[int, int, int, int] | None = None) -> int:
+    """How many objects in the picture have such a class and a plain shape."""
+    summary = json.loads((out / "summary.json").read_text("utf-8"))
+    names = summary["labels"]["instance_mask"]
+    seen = _seen(out, crop)
+    objects = yaml.safe_load(scene.read_text("utf-8"))["objects"]
+    found = 0
+    for value in seen:
+        item = objects.get(names.get(str(int(value)), ""), {})
+        plain = item.get("geometry", {}).get("type") in ("box", "sphere", "cylinder")
+        found += plain and item.get("semantic_class") in MODELLED
+    return found
+
+
 def credits_of(models: list[str]) -> list[str]:
-    from orss.services.models import shipped_index  # noqa: PLC0415
+    from orss.services.models import shipped_index
 
     index = {m.id: m for m in shipped_index().models}
     return [
         f"{index[i].name}: {index[i].author}, {index[i].licence}, {index[i].source_url}"
         for i in models
     ]
+
+
+# ------------------------------------------------------------------------------- the charts
+
+#: row, column in the spectrometer's preview of the car park (docs/guides/getting-started.md)
+CAR_PARK_PIXELS: dict[str, tuple[int, int]] = {}
+
+
+def _svg(title: str, wavelength_nm: list[float], series: list[tuple[str, str, list[float]]]) -> str:
+    """A line chart of spectra, drawn without any library so that the bytes are stable."""
+    x0, x1 = wavelength_nm[0], wavelength_nm[-1]
+    top = 0.1 * (int(max(max(v) for _, _, v in series) / 0.1) + 1)
+
+    def x(nm: float) -> float:
+        return 52 + 468 * (nm - x0) / (x1 - x0)
+
+    def y(value: float) -> float:
+        return 296 - 280 * value / top
+
+    lines = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 340" width="640" height="340" '
+        'font-family="sans-serif" font-size="12" fill="#222">',
+        f'<title>{title}</title><rect width="640" height="340" fill="#fff"/>',
+    ]
+    for step in range(round(top * 10) + 1):
+        lines.append(
+            f'<path d="M52 {y(step / 10):.1f}H520" stroke="#ddd"/>'
+            f'<text x="46" y="{y(step / 10) + 4:.1f}" text-anchor="end">{step / 10:.1f}</text>'
+        )
+    for nm in range(int(-(-x0 // 100) * 100), int(x1) + 1, 100):
+        lines.append(f'<text x="{x(nm):.1f}" y="312" text-anchor="middle">{nm}</text>')
+    lines.append('<text x="286" y="332" text-anchor="middle">Wavelength (nm)</text>')
+    lines.append(
+        '<text transform="translate(14 156) rotate(-90)" text-anchor="middle">'
+        "Apparent reflectance at the sensor</text>"
+    )
+    for _, colour, values in series:
+        points = " ".join(
+            f"{x(nm):.1f},{y(v):.1f}" for nm, v in zip(wavelength_nm, values, strict=True)
+        )
+        lines.append(
+            f'<polyline points="{points}" fill="none" stroke="{colour}" stroke-width="2"/>'
+        )
+    # names at the right end of their line, pushed apart where they would overlap
+    ends = sorted((y(values[-1]), name, colour) for name, colour, values in series)
+    last = -100.0
+    for at, name, colour in ends:
+        last = max(at, last + 14)
+        lines.append(
+            f'<text x="528" y="{last + 4:.1f}" fill="{colour}" font-weight="bold">{name}</text>'
+        )
+    return "\n".join([*lines, "</svg>", ""])
+
+
+def _car_park_chart(work: Path) -> str:
+    from orss.io import read_zarr
+
+    out, _ = render("car-park-spectrometer", work)
+    layer = read_zarr(out / "product.zarr")["toa_reflectance"]
+    colours = {"grass": "#1b7f3b", "concrete": "#b8620a", "asphalt": "#444444",
+               "blue car": "#2456c9"}  # fmt: skip
+    series = [
+        (name, colours[name], [float(v) for v in layer[row, column]])
+        for name, (row, column) in CAR_PARK_PIXELS.items()
+    ]
+    wavelengths = [float(v) for v in layer.bands.centre_nm]
+    return _svg("Spectra of four pixels of a simulated car park", wavelengths, series)
+
+
+def _terminal_chart(work: Path) -> str:
+    """Mean spectra of the painted containers, the quay and the water, seen as WorldView Legion."""
+    import numpy as np
+
+    from orss.io import read_zarr
+
+    out, _ = render("terminal-legion", work)
+    cube = read_zarr(out / "product.zarr")
+    names = json.loads((out / "summary.json").read_text("utf-8"))["labels"]["class_mask"]
+    classes = np.asarray(cube["class_mask"][:])
+    layer = cube["toa_reflectance"]
+    centres = np.asarray(layer.bands.centre_nm)
+    wavelength_nm, order = [], []
+    for index in np.argsort(centres):
+        if layer.bands.ids[index] != "pan":
+            order.append(int(index))
+            wavelength_nm.append(float(centres[index]))
+    values = np.asarray(layer[:], dtype=np.float64)[:, :, order]
+
+    def of(name: str) -> Any:
+        return classes == next(int(k) for k, v in names.items() if v == name)
+
+    def band(nm: float) -> Any:
+        return values[:, :, int(np.argmin(np.abs(np.asarray(wavelength_nm) - nm)))]
+
+    containers = of("container")
+    red, green, blue = band(660), band(560), band(480)
+    groups = [
+        ("red containers", "#c0392b", containers & (red > 2.0 * green)),
+        ("blue containers", "#2456c9", containers & (blue > 1.6 * red)),
+        ("green containers", "#1b7f3b", containers & (green > 1.3 * red) & (green > 1.1 * blue)),
+        ("quay", "#8a6d3b", of("ground")),
+        ("water", "#444444", of("water")),
+    ]
+    series = [
+        (name, colour, [float(v) for v in values[mask].mean(axis=0)])
+        for name, colour, mask in groups
+        if mask.any()
+    ]
+    return _svg("Mean spectra in a simulated container terminal", wavelength_nm, series)
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def studio_picture(work: Path, target: Path) -> dict[str, Any]:
+    """The Studio after the car park example was simulated (``scripts/studio_picture.mjs``).
+
+    Needs the built Studio (``mise run studio-build``), Node and Google Chrome."""
+    from PIL import Image
+
+    node = shutil.which("node")
+    if not node:
+        sys.exit("node is not on the PATH")
+    port = _free_port()
+    workspace = work / "studio-workspace"
+    shutil.rmtree(workspace, ignore_errors=True)
+    server = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-m", "orss", "serve", "--workspace", str(workspace), "--port", str(port)],
+        cwd=work,
+    )
+    shot = work / "studio.png"
+    try:
+        for _ in range(600):
+            with contextlib.suppress(OSError), socket.create_connection(("127.0.0.1", port), 1):
+                break
+            time.sleep(0.5)
+        script = str(ROOT / "scripts" / "studio_picture.mjs")
+        subprocess.run([node, script, f"http://127.0.0.1:{port}/", str(shot)], cwd=ROOT, check=True)  # noqa: S603
+    finally:
+        server.terminate()
+        server.wait(60)
+    with Image.open(shot) as image:
+        small = image.convert("RGB").resize((1200, 750), Image.Resampling.LANCZOS)
+        small.save(target, "WEBP", quality=88, method=WEBP_METHOD)
+    scene = next(workspace.glob("*/documents/scenes/car_park.yaml"))
+    objects = yaml.safe_load(scene.read_text("utf-8"))["objects"].values()
+    models = sorted(
+        {
+            Path(o["geometry"]["path"]).parts[2].split(".")[0]
+            for o in objects
+            if o.get("geometry", {}).get("type") == "mesh"
+        }
+    )
+    return {
+        "shows": "the Web Studio with the simulated car park and three pixels read",
+        "size": [1200, 750],
+        "scene": "the Studio's car park example, in the running app",
+        "display": "screenshot, dark theme, 1440 x 900 reduced to 1200 x 750",
+        "stand_ins": 0,
+        "models": models,
+        "credits": credits_of(models),
+        "data": [],
+        "render_again": GRASS,
+    }
+
+
+CHART_MAKERS = {"car-park-spectra.svg": _car_park_chart, "terminal-spectra.svg": _terminal_chart}
 
 
 # ------------------------------------------------------------------------------- the record
@@ -333,30 +735,75 @@ def credits_page(record: dict[str, Any]) -> str:
 
 
 #: scene name -> the credit lines of the data it is made from
-DATA_CREDITS: dict[str, list[str]] = {}
+DATA_CREDITS: dict[str, list[str]] = {
+    "foothills": [
+        "Elevation: US Geological Survey, 3D Elevation Program, tile n40w106 (public domain)."
+    ],
+}
+
+
+def _chips(picture: Picture, run: Dataset, work: Path, target: Path) -> dict[str, Any]:
+    from PIL import Image
+
+    out = work / "dataset"
+    if not (out / "contact_sheet.png").is_file():
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "dataset.yaml").write_text(run.document, "utf-8")
+        _orss("dataset", "build", "dataset.yaml", "--out", str(out), cwd=work)
+    with Image.open(out / "contact_sheet.png") as sheet:
+        image = sheet.convert("RGB")
+        image.save(target, "WEBP", quality=picture.quality, method=WEBP_METHOD)
+        size = list(image.size)
+    used: set[str] = set()
+    for found in out.glob("**/attributions.json"):
+        used |= {str(a["id"]) for a in json.loads(found.read_text("utf-8"))["assets"]}
+    models = sorted(used)
+    entry: dict[str, Any] = {
+        "shows": picture.shows,
+        "size": size,
+        "scene": "orss dataset build dataset.yaml --out dataset (contact_sheet.png)",
+        "document": run.document,
+        "display": "the chips' own rgb.png: white at reflectance 0.45, gamma 2.2",
+        "models": models,
+        "credits": credits_of(models),
+        "data": [],
+    }
+    if picture.render_again:
+        entry["render_again"] = picture.render_again
+    return entry
 
 
 def make(picture: Picture, work: Path, target: Path) -> dict[str, Any]:
-    out, how = render(picture.run, work)
     run = RUNS[picture.run]
+    if isinstance(run, Dataset):
+        return _chips(picture, run, work, target)
+    out, how = render(picture.run, work)
     save(_pixels(out, picture.style), picture, target)
-    models = shown_models(out, work / run.scene / "scene.yaml")
-    from PIL import Image  # noqa: PLC0415
+    models = shown_models(out, scene_file(run, work), picture.crop)
+    from PIL import Image
 
     with Image.open(target) as image:
         size = list(image.size)
-    return {
-        "shows": picture.shows,
-        "size": size,
-        "scene": how,
-        "sensor": yaml.safe_load(_sensor_document(run.sensor)).get("camera")
-        | ({"preset": run.sensor.name} if isinstance(run.sensor, Preset) else {}),
-        "sun_zenith_azimuth_deg": list(run.sun),
-        "view_zenith_azimuth_deg": list(run.view),
-        "centre_m": list(run.centre_m),
-        "samples": run.samples,
-        "seed": run.seed,
+    entry: dict[str, Any] = {"shows": picture.shows, "size": size, "scene": how}
+    if isinstance(run, Example):
+        entry |= {"time_utc": run.time_utc, "samples": run.samples or 64}
+    else:
+        entry |= {
+            "sensor": {"preset": run.sensor.name, "swath_m": run.sensor.swath_m}
+            if isinstance(run.sensor, Preset)
+            else asdict(run.sensor),
+            "sun_zenith_azimuth_deg": list(run.sun),
+            "view_zenith_azimuth_deg": list(run.view),
+            "centre_m": list(run.centre_m),
+            "samples": run.samples,
+            "seed": run.seed,
+        }
+    if picture.render_again:
+        entry["render_again"] = picture.render_again
+    return entry | {
         "display": picture.style,
+        "stand_ins": stand_ins(out, scene_file(run, work), picture.crop),
+        "crop": list(picture.crop) if picture.crop else None,
         "models": models,
         "credits": credits_of(models),
         "data": DATA_CREDITS.get(run.scene, []),
@@ -372,16 +819,34 @@ def main() -> int:
     if os.environ.get("ORSS_ASSET_LIBRARY"):
         parser.error("unset ORSS_ASSET_LIBRARY: these pictures show published models only")
     known = {p.name: p for p in PICTURES}
-    if unknown := [n for n in args.names if n not in known]:
-        parser.error(f"unknown pictures {unknown}; known: {sorted(known)}")
+    charts = {name.removesuffix(".svg"): name for name in CHARTS}
+    shots = {name.removesuffix(".webp"): name for name in SCREENSHOTS}
+    if unknown := [n for n in args.names if n not in {*known, *charts, *shots}]:
+        parser.error(f"unknown pictures {unknown}; known: {sorted([*known, *charts, *shots])}")
     work = args.work.resolve() if args.work else Path(tempfile.mkdtemp(prefix="orss-pictures-"))
     record = json.loads(RECORD.read_text("utf-8")) if RECORD.is_file() else {}
     differing = []
-    for name in args.names or list(known):
+    for name in args.names or [*known, *charts, *shots]:
+        if name in shots:
+            file = shots[name]
+            record[file] = studio_picture(work, IMAGES / file)
+            write_record(record)
+            continue
+        if name in charts:
+            file = charts[name]
+            target = (work if args.check else IMAGES) / file
+            target.write_text(CHART_MAKERS[file](work), "utf-8")
+            if args.check and target.read_bytes() != (IMAGES / file).read_bytes():
+                differing.append(file)
+            elif not args.check:
+                record[file] = {"shows": "spectra", "scene": "a chart of the runs above",
+                                "models": [], "credits": [], "data": []}  # fmt: skip
+                write_record(record)
+            continue
         picture = known[name]
         target = (work if args.check else IMAGES) / picture.file
         entry = make(picture, work, target)
-        print(f"{picture.file}: {target.stat().st_size} bytes", flush=True)
+        print(f"{picture.file}: {target.stat().st_size} bytes", flush=True)  # noqa: T201
         if args.check:
             if target.read_bytes() != (IMAGES / picture.file).read_bytes():
                 differing.append(picture.file)
@@ -391,7 +856,7 @@ def main() -> int:
     if not args.work:
         shutil.rmtree(work, ignore_errors=True)
     if differing:
-        print(f"differ from docs/images: {differing}")
+        print(f"differ from docs/images: {differing}")  # noqa: T201
     return 1 if differing else 0
 
 

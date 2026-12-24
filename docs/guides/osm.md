@@ -93,9 +93,11 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
-For the made-up hamlet it looks like this:
+A larger village, made up and written in the same format, looks like this:
 
-![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+![A village seen at a slant: brick houses with pitched roofs along curving streets, a church, parked cars, many trees and a pond](../images/village.webp)
+
+*A made-up village (not a real place), simulated: 17 cm pixels ([credits](../images/CREDITS.md)).*
 
 ## Credit OpenStreetMap
 

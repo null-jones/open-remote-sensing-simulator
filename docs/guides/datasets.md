@@ -12,6 +12,10 @@ seed: 2027
 count: 100
 ```
 
+![Ten square chips of car parks seen from above, each car tinted and boxed with its visible fraction](../images/dataset-chips.webp)
+
+*Ten chips of a dataset with their vehicle boxes, simulated: the build's `contact_sheet.png` ([credits](../images/CREDITS.md)).*
+
 Everything else has a default; `orss.factory.spec.DatasetSpec` describes each field. An unknown
 or wrong field is refused with its path and what would be valid.
 

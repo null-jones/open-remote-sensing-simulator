@@ -1,0 +1,39 @@
+# Credits of the pictures
+
+Every picture here is simulated by ORSS: none is a photograph or a measurement. Written by `scripts/pictures.py`.
+
+## Data
+
+
+## 3D models
+
+- Cab-over light truck with box body and roof air deflector: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lct-3000-07-low-poly-model-3be03b6a43aa41898c9ca806b8787052
+- Cab-over light truck with box body, 1990s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa
+- Chain-link fence panel, 2 m, with posts: James Ray Cock, Amal Kumar, CC0-1.0, https://polyhaven.com/a/modular_chainlink_fence
+- City car, five-door: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Compact five-door hatchback: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Compact five-door sport utility vehicle: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d
+- Compact four-door saloon car: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6
+- Container ship, Panamax beam, without deck cargo: RM02, CC-BY-4.0, https://sketchfab.com/3d-models/container-ship-aaa41cca946b4a08bc08cf692b7757be
+- Counterbalance fork-lift truck: Arsen Ismailov, CC-BY-4.0, https://sketchfab.com/3d-models/forklift-bdb03db7036e436286f4e2fd34c02a89
+- Extended-cab pickup: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Five-door estate car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Five-door supermini hatchback: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd
+- Flatbed recovery truck: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465
+- Four-door saloon car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- ISO 20-foot shipping container: sc8di, CC-BY-4.0, https://sketchfab.com/3d-models/cargo-container-short-1a9e20846e9a49c191ac821e1949992a
+- ISO 40-foot shipping container: sc8di, CC-BY-4.0, https://sketchfab.com/3d-models/cargo-container-long-e17bf317c0a449af9f0dbdb803e07488
+- Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
+- Mobile harbour crane with container spreader: MisterH, CC-BY-4.0, https://sketchfab.com/3d-models/harbor-crane-d4d582ebd707426f93f1f5a9cdd0ce03
+- Street lamp column with two lanterns: Sebastian ramirez muñoz, CC-BY-4.0, https://sketchfab.com/3d-models/medellin-street-lamp-6cfedb57645b42b4a11d6c06411014b6
+- Utility truck with service body, 1990s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/lightbody-90-md-utility-low-poly-model-d3aca50a8f2b4917bb9f4ce2bf1ccfe5
+
+## Which picture shows which
+
+- `terminal-aerial.webp`: forklift_counterbalance, harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax, street_lamp_two_arm, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed, truck_utility_service_body
+- `terminal-classes.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
+- `terminal-hero.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
+- `terminal-legion.webp`: forklift_counterbalance, harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax, street_lamp_two_arm, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed, truck_utility_service_body
+- `terminal-nir.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed
+- `terminal-sentinel2.webp`: harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax

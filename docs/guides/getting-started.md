@@ -63,7 +63,9 @@ The terminal prints `Web Studio: http://127.0.0.1:8000/`. Ctrl+C stops the serve
 3. Press **Simulate**, top right. A progress bar shows the stages. This took about one minute.
 4. Press **Open image**. You see the simulated car park from above:
 
-   ![The simulated car park example: cars on asphalt with painted bays, a long building, grass around](../images/first-run-car-park.png)
+   ![The car park example in low evening sun: parked cars of many shapes throw long shadows on worn asphalt](../images/car-park-evening.webp)
+
+   *The car park example as step 5 lights it, simulated, full size, cropped ([credits](../images/CREDITS.md)).*
 
 5. Click a pixel of the grass. A chart of its radiance in five bands appears below the image: low at 475 nm and 670 nm, much higher at 720 nm and 840 nm, as vegetation is.
 
@@ -106,7 +108,7 @@ for wavelength_nm, value in zip(layer.bands.centre_nm, layer[198, 33]):
 840 nm  0.1105 W m-2 sr-1 nm-1
 ```
 
-`--preview` is small and noisy. Without it the run gives 1280 x 960 pixels and takes much longer. What else is written is in [running.md](running.md#what-is-written).
+`--preview` is small and noisy. Without it the run gives 1280 x 960 pixels, as in the pictures on this page, and takes much longer. What else is written is in [running.md](running.md#what-is-written).
 
 ## 5. Change the sun
 
@@ -124,9 +126,11 @@ In `evening.run.yaml`, change the time under `acquisition` from `"2024-06-21T10:
 mise exec -- uv run orss run ~/orss-first-run/evening.run.yaml --preview -o ~/orss-first-run/evening
 ```
 
-The summary says the sun is at zenith 62, azimuth 274 degrees: low in the west. Shadows are longer and point east, and the picture is darker:
+The summary says the sun is at zenith 62, azimuth 274 degrees: low in the west. Shadows are longer and point east, and the picture is darker (it is the one shown at step 3):
 
-![The same car park in evening light, with long shadows to the right](../images/first-run-evening.png)
+![The same car park with the morning sun: short shadows beside the cars](../images/car-park-day.webp)
+
+*For comparison, the morning run of step 3, simulated, full size, cropped.*
 
 A sun more than 70 degrees from overhead is refused.
 

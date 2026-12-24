@@ -89,9 +89,11 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
-For the made-up hill it looks like this, with a low sun from the west-south-west:
+On real hills (USGS 3DEP, west of Boulder, Colorado) with pine woods and houses placed on them, a low sun looks like this:
 
-![A simulated view from above of a grassy hill, its far side in shadow, and a small white building with its shadow](../images/terrain-hill.png)
+![Pine woods climbing steep slopes with a long shadowed gully, and houses with cars at the foot of the hills](../images/foothills.webp)
+
+*Real relief, made-up woods and houses, simulated: 30 cm pixels at the centre ([credits](../images/CREDITS.md)).*
 
 ## Credit the elevation data
 
