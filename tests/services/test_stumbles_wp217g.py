@@ -21,10 +21,13 @@ from tests.services.test_stumbles_wp217f import hand_written, orss
 
 from orss import rust_core
 from orss.scene.recipes.assets import AssetLibrary
+from orss.scene.spec.models import SceneSpec
 from orss.services import find_data, recipes
 from orss.services.find_data import data_in_brief, rust_component
-from orss.services.material_classes import class_catalog
+from orss.services.material_classes import class_catalog, with_configured_pack
 from orss.services.run import plan as run_plan
+from orss.services.specs.documents import check_data
+from orss.specs.codes import IssueCode
 
 EXAMPLE = str(Path(__file__).parents[2] / "examples" / "vehicles_uav.run.yaml")
 
@@ -133,3 +136,26 @@ def test_wp217g_a_check_speaks_of_a_scene_and_of_no_cost(
     valid = orss("check", EXAMPLE)
     assert "cost estimate" not in valid
     assert "camera rays" not in valid
+
+
+def test_wp217g_a_new_example_has_no_warnings_about_data_still_to_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A new car park example opened with seven warnings that there is no material pack."""
+    scene = recipes.recipe_document("car_park", {}, None).document
+    scene["materials"]["extra"] = {
+        "reflectance": {"type": "library", "spectrum_ids": ["lib:not-a-starter-one"]}
+    }
+    spec = SceneSpec.model_validate(scene)
+    issues = check_data(scene, "scene", catalog=class_catalog()).issues
+    assert len([i for i in issues if i.code is IssueCode.UNVERIFIED_REFERENCE]) > 1
+    monkeypatch.setattr(run_plan, "pack_to_hand", lambda: None)
+
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", "a-pack-of-my-own")
+    assert with_configured_pack(issues, spec) == list(issues)
+
+    monkeypatch.delenv("ORSS_MATERIAL_PACK")
+    (left,) = [
+        i for i in with_configured_pack(issues, spec) if i.code is IssueCode.UNVERIFIED_REFERENCE
+    ]
+    assert "lib:not-a-starter-one" in left.message

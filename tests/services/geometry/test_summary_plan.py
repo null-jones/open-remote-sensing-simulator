@@ -51,7 +51,11 @@ def test_summary_of_the_uav_run_by_hand() -> None:
     assert summary.cost_estimate is None
 
 
-def test_summary_off_nadir_with_a_timed_sun_and_many_bands() -> None:
+def test_summary_off_nadir_with_a_timed_sun_and_many_bands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a pack of one's own that is not there: the scene's spectrum ids stay unchecked
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", "a-pack-of-my-own")
     result = check_run_file(EXAMPLES / "field_spectrometer.run.yaml")
     summary = result.summary
     assert summary.camera.position_m[0] == pytest.approx(

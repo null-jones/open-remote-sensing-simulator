@@ -13,6 +13,7 @@ No version has been released yet. This is what ORSS does so far.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
+- A new user meets fewer stumbling blocks: one button for what a scene lacks, one short line about data from `run` and `check` (`--verbose` adds the folders), and a new example opens without warnings about data still to be fetched.
 
 Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 

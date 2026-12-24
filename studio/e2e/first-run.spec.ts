@@ -263,7 +263,9 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await expect(page.locator('.look-pins tr')).toHaveCount(3);
     for (const text of ['Car park', 'Drone camera', 'UTC', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
-    for (const name of ['Asphalt', 'White', 'grass'])
+    // Grass and a car: which of the other surfaces gets the third pin follows the scene, and with
+    // the open ground (WP-1.13p-2) it is a second car rather than the asphalt.
+    for (const name of ['White', 'grass'])
       await expect(page.locator('.look-pins')).toContainText(name);
     // The car's paint was typed in, the grass measured. By name: which pin is which comes from
     // the scene, and changes with it.
