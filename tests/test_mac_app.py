@@ -251,6 +251,7 @@ def test_4_the_dialog_gets_the_sentence_as_an_argument(monkeypatch: pytest.Monke
     (words,) = calls
     assert words[0] == "/usr/bin/osascript"
     assert words[-1] == sentence  # never part of the program text
+    assert words[-2] != "-e"
     assert not any(sentence in word for word in words[:-1])
 
 
@@ -911,6 +912,7 @@ def test_m2_the_dialog_has_two_buttons_and_only_quit_replaces(
     assert [launch.choose("a $(b)", {}) for _ in answers] == [True, False, False]
     assert calls[0][0] == "/usr/bin/osascript"
     assert calls[0][-1] == "a $(b)"
+    assert calls[0][-2] != "-e"  # an argument of the program, not a line of it
     program = " ".join(calls[0][:-1])
     assert 'buttons {"Cancel", "Quit the old one"} default button "Cancel"' in program
 
