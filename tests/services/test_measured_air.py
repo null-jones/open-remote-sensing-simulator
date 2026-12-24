@@ -158,7 +158,7 @@ def test_wp14n_surface_pressure_is_the_profile_s_at_the_ground(name: str) -> Non
 def test_wp14n_us_standard_pressure_is_unchanged() -> None:
     assert _pressure() == 1013.25
     assert _pressure(surface_elevation_m=0.0) == 1013.25
-    # U.S. Standard Atmosphere 1976, Table I: 794.95 hPa at 2000 m (geometric)
+    # U.S. Standard Atmosphere 1976: 795.01 hPa at 2000 m geometric height
     assert _pressure(surface_elevation_m=2000.0) == pytest.approx(795.01, rel=1e-4, abs=0)
 
 
