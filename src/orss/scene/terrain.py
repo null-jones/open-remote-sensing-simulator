@@ -37,6 +37,7 @@ __all__ = [
     "load_terrain",
     "post_spacing_m",
     "refuse_terrain",
+    "resolution_statement",
     "smooth_subdivision",
 ]
 
@@ -177,6 +178,24 @@ def load_terrain(
 def post_spacing_m(surface: TerrainSurface) -> float:
     """The larger spacing of the elevation posts behind a surface, metres."""
     return max(mesh_spacing_m(surface)) * surface.subdivision
+
+
+def resolution_statement(surface: TerrainSurface, path: str, pixel_m: float) -> str:
+    """Which elevation was used and how far apart its posts are against ``pixel_m``, the
+    pixel on the ground, in one sentence."""
+    posts = post_spacing_m(surface)
+    datum = surface.vertical_datum or "unknown datum"
+    thinned = surface.thinning.step
+    of = f"{path}, {datum}" + (f", thinned to every {thinned}th post" if thinned > 1 else "")
+    head = f"{posts:.3g} m elevation under {pixel_m:.3g} m pixels ({of}): "
+    finer = f"; banks or ditches narrower than {2 * posts:.3g} m are not in the ground"
+    if surface.subdivision > 1:
+        return head + "slopes are smooth between the posts" + finer
+    if posts > 4 * pixel_m:
+        return head + "slopes and shadows are uniform over each facet" + finer
+    if posts > pixel_m:
+        return head + "a slope changes every few pixels at most"
+    return head + "the ground is as fine as the picture"
 
 
 def smooth_subdivision(surface: TerrainSurface, pixel_m: float, max_triangles: int) -> int:
