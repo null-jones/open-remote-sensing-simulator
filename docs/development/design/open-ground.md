@@ -248,7 +248,10 @@ as before), and a used lawn a worn area. The semivariance is measured on 1 m pix
 the ground, as a picture does, not on points 0.5 m apart, which count the finest texture whole.
 A lawn's time per point may be up to half of the lawn before 1.13p-2. The Rust tracing loop
 still leaves any scene with a ramp to Python, and layer shares are asked of Python in any case,
-so both give the same picture.
+so both give the same picture. A later round moved the fine texture of rough grass into the
+ramp's `brightness` (one factor for all stops), so that red and near infrared correlate at 0.2 to
+0.8 m as in the photographs; the red spread between 4 m pixels is then 1.3 to 1.5 times the near
+infrared one (the photographs show 1.3 to 1.7), below the 2 asked before.
 
 **1.13p-3 Cover follows terrain.** Depends on p-1. Wetness, slope and height grids, `follow`, the terrain mask; the elevation
 model reaches the surface compiler.

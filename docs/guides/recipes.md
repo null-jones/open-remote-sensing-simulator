@@ -248,10 +248,11 @@ The lawn's turf and the grass of a car park are **open ground**
   differ in width and stop in places.
 * A lawn that is used has one broad worn area, its edge ragged and fading: dead grass, and bare
   earth in its middle. A new lawn has none.
-* Rough grass (meadow, verge) has structure over the ramp: broad drifts of dry and lush ground
-  and patches of another mix of species with no edges, streaks and swathes whose direction
-  drifts, tussocks of 0.3 to 1 m with a shaded side away from a southern sun (flat: tone, not
-  height) and a speckle of pale stems.
+* Rough grass (meadow, verge) is mostly light and shade of one hue from 0.15 to 0.8 m, so that
+  red and near infrared rise and fall together. Over it lie soft broad bands of straw, soft on
+  one side, patches of another mix of species with their own density, streaks and swathes, soft
+  tussocks with a shaded side away from a southern sun (flat: tone, not height) and a few pale
+  stems.
 
 ## The ground round a car park, mowing and spectra
 

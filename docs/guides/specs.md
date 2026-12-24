@@ -544,6 +544,8 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 
 `factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
 
+A ramp's own `brightness` is one light and shade over all its stops, so that the hue stays (give it on the ramp or on the stops, not both).
+
 A **ramp** orders 2 to 8 `stops` (`material` or `class`, `share`, optionally `brightness` and `semantic_class`), so that soil lies inside dry grass and dry inside thin:
 
 ```yaml
