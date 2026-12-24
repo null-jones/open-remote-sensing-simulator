@@ -21,6 +21,13 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere with 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change. `us_standard_1976`, runs without a gas table and the surface pressure are unchanged.
 
+### Small things that stopped a new user
+
+- A scene whose 3D models are fetched but not copied beside it is said to be that (it was "0.0 MB to download"), with the command that copies them. Only scenes a recipe or `scene new osm` wrote are told to be written again without a network.
+- In the Studio a button that fetches is named for what it fetches: **Get data**, **Get data and models**, **Get spectra**. **Car park example** is first.
+- `orss studio` says at most one line about data at start; `orss data list` and `orss doctor` have the details.
+- `car_park_demo` (cars as boxes, for the release smoke test) is no longer listed as an example.
+
 ### Added
 
 - A run of a scene with an `origin` knows where it is on the map: the product and `summary.json` hold the coordinate system and pixel transform, `quicklook.tif` is a GeoTIFF of the picture, `orss geotiff OUTPUT LAYER` writes any layer as one, ENVI bundles carry `map info`, and the summary prints the place. A tilted view or strong terrain gives corners and the reason instead ([open it in QGIS](docs/guides/products.md#open-the-image-in-qgis)).
