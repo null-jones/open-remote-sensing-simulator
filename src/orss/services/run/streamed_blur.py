@@ -144,7 +144,7 @@ class BlurredRows:
                 part = slice(start, start + step)
                 spectrum = run_pipeline._to_grid(truth["surface_reflectance"][part], plan)
                 seen[part] = run_pipeline._band_mean(spectrum, plan)
-            run_pipeline._require_finite("surface_reflectance", seen, window.row)
+            run_pipeline._require_finite(plan, "surface_reflectance", seen, window.row)
             values["surface_reflectance"] = seen
         for name, array in values.items():
             if name in self.names:
@@ -190,7 +190,9 @@ class BlurredRows:
                 row.photons[part, columns] = band_photon_radiance(
                     radiance, plan.grid, plan.band_set
                 )
-            run_pipeline._require_finite("radiance", row.sharp[part, columns], block.row_offset)
+            run_pipeline._require_finite(
+                plan, "radiance", row.sharp[part, columns], block.row_offset
+            )
         if row.noise is not None:
             assert tile.noise is not None  # noqa: S101 - every tile of a run has it
             put_noise(row.noise, tile.noise, (slice(None), columns))

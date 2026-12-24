@@ -633,6 +633,51 @@
       "title": "BlendPart",
       "type": "object"
     },
+    "BottomZoneSpec": {
+      "additionalProperties": false,
+      "description": "A level step of the bottom, shallower than the rest.",
+      "properties": {
+        "depth_m": {
+          "description": "Depth of this part below the water level, m, above 0 and not more than bottom.depth. A place with no water is ground: leave it out of the outline.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000.0,
+          "title": "Depth (m)",
+          "type": "number"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Material of the bottom here (an id of materials, plain or layered); default: that of bottom.material.",
+          "title": "Material"
+        },
+        "areas": {
+          "description": "Where this step is, seen from above (metres east and north). Zones may touch but not overlap. There are no upright faces between steps.",
+          "items": {
+            "$ref": "#/$defs/AreaShape"
+          },
+          "maxItems": 5000,
+          "minItems": 1,
+          "title": "Areas",
+          "type": "array"
+        }
+      },
+      "required": [
+        "depth_m",
+        "areas"
+      ],
+      "title": "BottomZoneSpec",
+      "type": "object"
+    },
     "Box": {
       "additionalProperties": false,
       "description": "A rectangular box centred on the object origin, edges along the local axes.",
@@ -792,6 +837,31 @@
         "scale_m"
       ],
       "title": "Cluster",
+      "type": "object"
+    },
+    "ConstantDepth": {
+      "additionalProperties": false,
+      "description": "One depth over the whole water body (where no zone is shallower).",
+      "properties": {
+        "type": {
+          "const": "constant",
+          "default": "constant",
+          "description": "Selects this depth.",
+          "title": "Type",
+          "type": "string"
+        },
+        "depth_m": {
+          "description": "Depth of the bottom below the water level, m, above 0. A place with no water is ground: leave it out of the water's outline.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000.0,
+          "title": "Depth (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "depth_m"
+      ],
+      "title": "ConstantDepth",
       "type": "object"
     },
     "ConstantSpectrum": {
@@ -5781,6 +5851,122 @@
       "title": "WarpSpec",
       "type": "object"
     },
+    "WaterBody": {
+      "additionalProperties": false,
+      "description": "A level body of clear water (ADR-0009). Absorption is the only thing it does to light so\nfar: no scattering, waves, or walls.",
+      "properties": {
+        "preset": {
+          "const": "pure_water",
+          "default": "pure_water",
+          "description": "Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. So far only its absorption is simulated, not its own scattering, so results with it will change when scattering comes (WP-8.4). Below 700 nm its absorption is still illustrative, not measured.",
+          "title": "Preset",
+          "type": "string"
+        },
+        "outline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaterOutline"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where the water is; without it, everywhere (the ground plane is then all water surface).",
+          "title": "Outline"
+        },
+        "level_m": {
+          "default": 0.0,
+          "description": "Height of the water surface, m. With an outline it must be 0, the ground beside the water.",
+          "maximum": 10000,
+          "minimum": -10000,
+          "title": "Level (m)",
+          "type": "number"
+        },
+        "bottom": {
+          "$ref": "#/$defs/WaterBottom",
+          "description": "Depth and material of the bottom.",
+          "title": "Bottom"
+        }
+      },
+      "required": [
+        "bottom"
+      ],
+      "title": "WaterBody",
+      "type": "object"
+    },
+    "WaterBottom": {
+      "additionalProperties": false,
+      "description": "The bottom: one depth for the whole body, and level zones that are shallower.",
+      "properties": {
+        "depth": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000.0,
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/ConstantDepth"
+            }
+          ],
+          "description": "The deepest part, which is everywhere no zone is: metres, or {type: constant, depth_m: ...}.",
+          "title": "Depth"
+        },
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Material of the bottom (an id of materials, plain or layered, matt); default: the ground's.",
+          "title": "Material"
+        },
+        "zones": {
+          "default": [],
+          "description": "Level steps, each shallower than depth.",
+          "items": {
+            "$ref": "#/$defs/BottomZoneSpec"
+          },
+          "maxItems": 64,
+          "title": "Zones",
+          "type": "array"
+        }
+      },
+      "required": [
+        "depth"
+      ],
+      "title": "WaterBottom",
+      "type": "object"
+    },
+    "WaterOutline": {
+      "additionalProperties": false,
+      "description": "Where the water is, seen from above; without it, everywhere.",
+      "properties": {
+        "areas": {
+          "description": "Outlines of the water (metres east and north), which may overlap. Holes are islands.",
+          "items": {
+            "$ref": "#/$defs/AreaShape"
+          },
+          "maxItems": 5000,
+          "minItems": 1,
+          "title": "Areas",
+          "type": "array"
+        }
+      },
+      "required": [
+        "areas"
+      ],
+      "title": "WaterOutline",
+      "type": "object"
+    },
     "WeightedMaterial": {
       "additionalProperties": false,
       "description": "One of the materials a scattered object may have.",
@@ -6026,6 +6212,19 @@
       "default": null,
       "description": "Named sets of slot maps ('detail' of an object may name one), one for each model; or 'none' to draw the whole scene without maps.",
       "title": "Details"
+    },
+    "water": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WaterBody"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "A level body of clear water over a bottom (ADR-0009). Without it there is no water.",
+      "title": "Water"
     },
     "materials": {
       "additionalProperties": {

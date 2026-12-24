@@ -111,6 +111,8 @@ class IssueCode(StrEnum):
     """A field that is required because of another field's value."""
     MISSING_SPECTRA = "missing_spectra"
     """The run takes measured material spectra and there are none here."""
+    MISSING_MODELS = "missing_models"
+    """The scene names published 3D models that have not been fetched."""
     PHYSICALLY_IMPOSSIBLE = "physically_impossible"
     """A combination of values no real instrument can have."""
     HIGH_ZENITH = "high_zenith"
@@ -159,6 +161,8 @@ class IssueCode(StrEnum):
     """The run needs more disk than is free where its output goes (warning)."""
     UNSUPPORTED_BY_BACKEND = "unsupported_by_backend"
     """The chosen backend cannot produce a meaningful result for this value."""
+    NOT_YET_SUPPORTED = "not_yet_supported"
+    """A feature that ORSS does not have yet; it is refused rather than ignored."""
 
     # ------------------------------------------------------------ reporting
     TOO_MANY_ISSUES = "too_many_issues"

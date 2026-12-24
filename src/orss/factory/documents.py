@@ -1,19 +1,30 @@
 """The four documents of a drawn scene: ordinary scene, sensor, atmosphere and run documents."""
 
 import importlib
-from dataclasses import dataclass
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from typing import Any
+
+import numpy as np
 
 from orss.errors import AssetLibraryError
 from orss.factory.draws import SceneDraw
 from orss.factory.spec import DatasetSpec
-from orss.scene.recipes import CarParkParams, car_park, lawn
+from orss.render.camera import Camera
+from orss.scene.recipes import CarParkParams, car_park, container_terminal, lawn
+from orss.scene.recipes._place import road_label
 from orss.scene.recipes.assets import AssetLibrary
+from orss.scene.recipes.terminal_plan import terminal_plan
 
-__all__ = ["SceneDocuments", "check_held_out", "library_for", "scene_documents"]
+__all__ = ["Bounds", "SceneDocuments", "check_held_out", "library_for", "scene_documents"]
+
+Bounds = tuple[float, float, float, float]
+"""West, south, east and north in metres."""
 
 # the package's ``car_park`` is the function; the module has the layout and the models
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
+_TERMINAL = importlib.import_module("orss.scene.recipes.terminal")
 
 OUTPUTS = (
     "radiance",
@@ -38,6 +49,9 @@ class SceneDocuments:
     sensor: dict[str, Any]
     atmosphere: dict[str, Any]
     run: dict[str, Any]
+    extent: tuple[Bounds, ...] | None = None
+    """The ground the scene describes (:func:`~orss.scene.recipes.terminal.scene_bounds`);
+    ground seen outside is no part of it and carries no label. ``None``: all of it."""
 
 
 def check_held_out(spec: DatasetSpec, library: AssetLibrary) -> None:
@@ -50,6 +64,11 @@ def check_held_out(spec: DatasetSpec, library: AssetLibrary) -> None:
     held = set(spec.held_out_assets)
     present = {
         kind: [i for i in ids if i in library.assets]
+        + sorted(
+            i
+            for i, a in library.assets.items()
+            if a.plays == "vehicles" and a.kind == kind and i not in ids
+        )
         for kind, ids in _CAR_PARK.VEHICLE_KINDS.items()
     }
     known = sorted(i for ids in present.values() for i in ids)
@@ -71,18 +90,21 @@ def library_for(spec: DatasetSpec, split: str, library: AssetLibrary) -> AssetLi
     ``test_assets`` and absent from every other split. Other assets are shared."""
     held = set(spec.held_out_assets)
     wanted = split == "test_assets"
-    return AssetLibrary(
-        {
+    return replace(
+        library,
+        assets={
             name: asset
             for name, asset in library.assets.items()
-            if asset.category != "vehicles" or (name in held) == wanted
-        }
+            if asset.draws_as != "vehicles" or (name in held) == wanted
+        },
     )
 
 
 def _extent_m(draw: SceneDraw) -> tuple[float, float]:
     """Width and depth of what the image should stay on."""
     p = draw.parameters
+    if draw.recipe == "terminal":
+        return _TERMINAL.WIDTH_M, _TERMINAL.FENCE_NORTH_M - _TERMINAL.WATER_SOUTH_M
     if draw.recipe == "lawn":
         return float(p["width_m"]), float(p["depth_m"])  # type: ignore[arg-type]
     plan = _CAR_PARK.layout(
@@ -91,10 +113,76 @@ def _extent_m(draw: SceneDraw) -> tuple[float, float]:
     return plan.width_m, plan.depth_m
 
 
-def _scene(spec: DatasetSpec, draw: SceneDraw, library: AssetLibrary | None) -> dict[str, Any]:
-    recipe = lawn if draw.recipe == "lawn" else car_park
+def _label_by_asset(document: dict[str, Any]) -> None:
+    """A road vehicle's class by its model, whatever recipe placed it: the same truck is a
+    ``truck`` in a car park and in a terminal."""
+    for entry in document["objects"].values():
+        path = entry["geometry"].get("path")
+        if path and entry["semantic_class"] in ("vehicle", "truck"):
+            entry["semantic_class"] = road_label(path.split("/")[-2].rsplit(".", 1)[0])
+
+
+def _footprint(
+    spec: DatasetSpec, draw: SceneDraw, centre: tuple[float, float]
+) -> list[tuple[float, float]]:
+    """Where the corners of the picture meet the ground."""
+    size = spec.sensor.chip_px
+    camera = Camera(
+        size,
+        size,
+        draw.view.gsd_m,
+        spec.sensor.altitude_m,
+        draw.view.off_nadir_deg,
+        draw.view.view_azimuth_deg,
+        heading_deg=draw.view.image_top_azimuth_deg,
+        target_m=(*centre, 0.0),
+    )
+    corners = np.array([[0.0, 0.0], [size, 0.0], [size, size], [0.0, size]])
+    origin, direction = camera.rays(corners[:, 0], corners[:, 1])
+    ground = origin - direction * (origin[:, 2] / direction[:, 2])[:, None]
+    return [(float(x), float(y)) for x, y, _ in ground]
+
+
+def _sea_m(params: Mapping[str, Any], corners: list[tuple[float, float]]) -> float:
+    """How much further the water must reach for the picture to see water, not plain ground,
+    beyond the usual sea. Rounded up to 10 m, so that it does not depend on the last bit."""
+    far = float(params["surroundings_m"])
+    south = -152.0 - far
+    wide = _TERMINAL.WIDTH_M / 2 + 8.0 + far
+    lowest = min(y for _, y in corners)
+    need = max(south - lowest, 0.0)
+    if lowest < _TERMINAL.QUAY_EDGE_M:
+        need = max(need, max(abs(x) for x, _ in corners) - wide)
+    return 0.0 if need <= 0 else 10.0 * math.ceil(need / 10.0) + 10.0
+
+
+def _centre(
+    spec: DatasetSpec, draw: SceneDraw, library: AssetLibrary | None
+) -> tuple[float, float]:
+    """Where the picture's centre ray meets the ground."""
+    east, north = draw.view.offset_share
+    if draw.view.at_quay:
+        params = _TERMINAL.ContainerTerminalParams.model_validate(dict(draw.parameters))
+        plan = terminal_plan(params.seed, params.site, None if library is None else library.assets)
+        image = draw.view.gsd_m * spec.sensor.chip_px
+        return (
+            round(plan.ship_x_m + east * image, 3),
+            round(_TERMINAL.QUAY_EDGE_M + north * image, 3),
+        )
+    width, depth = _extent_m(draw)
+    return (round(east * width, 3), round(north * depth, 3))
+
+
+def _scene(
+    spec: DatasetSpec,
+    draw: SceneDraw,
+    library: AssetLibrary | None,
+    parameters: Mapping[str, Any],
+) -> dict[str, Any]:
+    recipe = {"lawn": lawn, "terminal": container_terminal, "car_park": car_park}[draw.recipe]
     chosen = None if library is None else library_for(spec, draw.split, library)
-    document = dict(recipe(chosen, **draw.parameters, pixel_m=draw.view.gsd_m))
+    document = dict(recipe(chosen, **parameters, pixel_m=draw.view.gsd_m))
+    _label_by_asset(document)
     document["origin"] = {
         "latitude_deg": draw.sun.latitude_deg,
         "longitude_deg": 0.0,
@@ -144,11 +232,18 @@ def scene_documents(
     """
     if library is not None:
         check_held_out(spec, library)
-    width, depth = _extent_m(draw)
-    east, north = draw.view.offset_share
+    centre = _centre(spec, draw, library)
+    parameters: dict[str, Any] = dict(draw.parameters)
+    extent = None
+    if draw.recipe == "terminal":
+        if more := _sea_m(parameters, _footprint(spec, draw, centre)):
+            parameters["sea_m"] = more
+        model = _TERMINAL.ContainerTerminalParams.model_validate(parameters)
+        extent = tuple(_TERMINAL.scene_bounds(model))
     air = draw.air
     return SceneDocuments(
-        scene=_scene(spec, draw, library),
+        extent=extent,
+        scene=_scene(spec, draw, library, parameters),
         sensor=_sensor(spec, draw),
         atmosphere={
             "kind": "atmosphere",
@@ -175,7 +270,7 @@ def scene_documents(
                 "view_zenith_deg": draw.view.off_nadir_deg,
                 "view_azimuth_deg": draw.view.view_azimuth_deg,
                 "image_top_azimuth_deg": draw.view.image_top_azimuth_deg,
-                "scene_centre_offset_m": [round(east * width, 3), round(north * depth, 3)],
+                "scene_centre_offset_m": list(centre),
             },
             "outputs": list(OUTPUTS),
         },

@@ -21,6 +21,7 @@ from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
 from orss.render.detail import MAX_SCENE_TEXELS
 from orss.render.renderer import RenderSettings, memory_budget, tile_bytes
+from orss.render.water_document import bottom_materials
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
@@ -296,7 +297,7 @@ def memory_budget_bytes() -> int:
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     """Time to evaluate layered surfaces at ``hits``, as if every one met the dearest surface."""
     scene = bundle.expanded_scene
-    drawn = {scene.ground.material}
+    drawn = {scene.ground.material, *bottom_materials(scene)}
     for item in scene.objects.values():
         drawn.update((item.slots or {}).values())
         if item.material is not None:
@@ -356,13 +357,10 @@ def estimate_run(
     preview: bool = False,
     settings: PreviewSettings | None = None,
     scene_dir: Path | None = None,
-    tile_side: int | None = None,
 ) -> RunEstimate:
-    """The needs of a loaded run. ``tile_side`` is that of the renderer's tiles, where it has
-       split them for this scene; a streamed run holds more unfinished chunks with shorter ones.
-    With ``scene_dir``, where the scene's mesh paths start, the
-       memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
-       a run gives it, so that such a scene is refused before the meshes are loaded."""
+    """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
+    memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
+    a run gives it, so that such a scene is refused before the meshes are loaded."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
@@ -394,6 +392,8 @@ def estimate_run(
         "abundance": 4 * materials,
         "shadow_fraction": 4,
         "height": 4,
+        "water_depth": 4,
+        "water_depth_below": 4,
         **dict.fromkeys(VIEW_LAYERS, 4),
     }
     if isinstance(bundle.expanded_scene.ground, TerrainGround) and "height" in outputs:
@@ -457,7 +457,7 @@ def estimate_run(
         ] * noisy
         height = None
         if blur.is_identity:  # the blocks in work: a tile's rows and a column group
-            height = min(camera.rows, tile_side or tile_px(samples))
+            height = min(camera.rows, tile_px(samples))
             work = 2 * height * min(camera.columns, COLUMN_GROUP_WIDTH) * scratch
         else:  # rows of tiles and the margin, at the full width, held and gathered
             held = 2 * 128 + 2 * blur.margin(camera.rows, camera.columns)
@@ -467,8 +467,7 @@ def estimate_run(
         beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
         beside += first_pass_bytes
     # the tiles in flight, as when the run is planned: the budget of this machine, and one tile
-    # at least. The tile is taken without its path histories, which only the compiled scene
-    # tells; a run is planned with them and refused then if it does not fit
+    # at least
     one = tile_bytes(
         RenderSettings(
             samples_per_pixel=samples,

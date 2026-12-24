@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
-import { api, unwrap } from '../api/client';
+import { api, ApiFailure, unwrap } from '../api/client';
 
 const fetchReport = (slug: string, name: string) =>
   unwrap(
@@ -16,3 +16,10 @@ export const useRunReport = (slug: string, name: string, stamp: string, enabled 
     placeholderData: keepPreviousData,
     queryFn: () => fetchReport(slug, name),
   });
+
+/** Whether a run was refused only because 3D models of its scene are not here: the notice that
+ * offers them says that. */
+export const onlyModels = (error: unknown) =>
+  error instanceof ApiFailure &&
+  error.info.issues.length > 0 &&
+  error.info.issues.every((i) => i.code === 'missing_models');

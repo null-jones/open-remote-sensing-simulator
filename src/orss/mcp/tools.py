@@ -9,7 +9,7 @@ import io
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
 import anyio
@@ -36,6 +36,8 @@ from orss.services.geometry import (
     with_disk_warning,
 )
 from orss.services.jobs import JobRunner, JobStatus
+from orss.services.model_jobs import ModelFetchParameters, ModelId, start_model_fetch
+from orss.services.models import SceneModels, missing_in_scene, needed_models
 from orss.services.projects import (
     IssueInfo,
     SaveResult,
@@ -54,7 +56,7 @@ from orss.services.projects import (
 )
 from orss.services.recipes import (
     asset_library,
-    library_directories,
+    path_free,
     recipe_document,
     save_recipe,
 )
@@ -155,7 +157,7 @@ class WriteDocument(_Args):
 
 
 class NewScene(_Args):
-    recipe: Literal["car_park", "lawn", "container_terminal"]
+    recipe: Literal["car_park", "lawn", "container_terminal", "pool"]
     parameters: dict[str, Any] = Field(
         default_factory=dict,
         description="All optional. Both: condition (0 new to 1 neglected), seed, spectra. "
@@ -163,7 +165,9 @@ class NewScene(_Args):
         "the detail of real models). car_park: bays, rows, occupancy, standard (uk or us) and "
         "single effects such as paint_left, crack_m_per_m2, oil_bay_share. lawn: width_m, "
         "depth_m, trees, dry_grass, bare_soil, desire_width_m. container_terminal: fill, "
-        "max_tiers, traffic, surroundings_m. A wrong name is answered with the list.",
+        "max_tiers, traffic, surroundings_m. pool "
+        "(water over sand; no condition or spectra): deep_m, deck_m, seed. A wrong name is "
+        "answered with the list.",
     )
     project: str | None = Field(
         default=None,
@@ -569,6 +573,13 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
         names, total = [d.name for d in runs.documents], runs.total
     seen: dict[str, str] = {}
     checks = [_check_run(root, name, seen) for name in names]
+    lacking: dict[str, Any] = {}
+    for check in checks:
+        # "scenes/<name>.yaml r<n>", or nothing for a scene that is not a saved document
+        used = PurePosixPath(str(check.get("uses", {}).get("scene", "")).partition(" ")[0])
+        if used.parent.name == "scenes" and used.stem not in lacking:
+            lacking[used.stem] = _scene_missing(root, used.stem).get("missing_models")
+    lacking = {k: v for k, v in lacking.items() if v}
     problems = _file_problems(root)
     if not checks and not problems:
         return results.failure(
@@ -580,6 +591,7 @@ def _check_documents(context: Context, args: CheckDocuments) -> types.CallToolRe
             "runs": checks,
             "runs_not_checked": total - len(checks) or None,
             "problems": problems,
+            "missing_models": lacking or None,
             "scope": CHECK_SCOPE,
             "note": results.STORED_TEXT_NOTE,
         }
@@ -791,7 +803,7 @@ def _plan_dataset(context: Context, args: PlanDataset) -> types.CallToolResult:
     try:
         plan = plan_project_dataset(str(root), args.dataset)
     except AssetLibraryError as exc:
-        raise _without_paths(exc) from None
+        raise path_free(exc) from None
     data = plan.model_dump(mode="json")
     if plan.warnings:
         data["hint"] = (
@@ -927,13 +939,84 @@ def _restore(context: Context, args: Restore) -> types.CallToolResult:
     return results.result(_saved(root, saved))
 
 
-def _without_paths(exc: AssetLibraryError) -> AssetLibraryError:
-    """The same error without where the server keeps its asset library."""
-    text = str(exc)
-    for directory in library_directories():
-        for form in (str(Path(directory).resolve()), directory):
-            text = text.replace(form, "<asset library>")
-    return AssetLibraryError(text)
+class FetchModels(_Args):
+    project: str | None = Field(default=None, max_length=64, description="With scene.")
+    scene: str | None = Field(
+        default=None, max_length=64, description="A saved scene: what it needs is fetched."
+    )
+    models: list[ModelId] = Field(
+        default_factory=list, max_length=200, description="Or ids of published models."
+    )
+    fine: StrictBool = Field(default=False, description="With models: their finer level too.")
+    dry_run: StrictBool = Field(
+        default=False, description="Only say which are missing and how large; fetch nothing."
+    )
+
+
+def _missing(found: SceneModels) -> dict[str, Any]:
+    return {
+        "count": len(found.models),
+        "download_mb": round(found.total_bytes / 1e6, 1),
+        "models": [
+            {
+                "id": m.id,
+                "name": m.name,
+                "download_mb": round(m.download_bytes / 1e6, 1),
+                "licence": m.licence,
+                "fine": m.fine,
+            }
+            for m in found.models
+        ],
+        **({"unknown_mesh_paths": list(found.unknown_paths)} if found.unknown_paths else {}),
+    }
+
+
+_FETCH_HINT = (
+    "These published 3D models are not here yet, so a run of the scene fails. Tell the user the "
+    "size, then call fetch_models."
+)
+
+
+_UNKNOWN_HINT = (
+    "These mesh files are not here and no model ORSS knows has them: write the scene again, or "
+    "tell the user to configure the asset library it was made with."
+)
+
+
+def _scene_missing(root: Path, scene: str) -> dict[str, Any]:
+    """``{"missing_models": ...}`` for a saved scene that lacks some, else nothing."""
+    try:
+        found = missing_in_scene(root, scene)
+    except AssetLibraryError as exc:
+        raise path_free(exc) from None
+    if not found.models and not found.unknown_paths:
+        return {}
+    hint = _FETCH_HINT if found.models else _UNKNOWN_HINT
+    return {"missing_models": {**_missing(found), "next": hint}}
+
+
+def _fetch_models(context: Context, args: FetchModels) -> types.CallToolResult:
+    if (args.scene is None) == (not args.models) or (args.scene and args.project is None):
+        return results.failure("invalid_arguments", "give project and scene, or models")
+    root = None if args.project is None else context.workspace.path(args.project)
+    parameters = ModelFetchParameters(
+        scene=args.scene, models=[] if args.scene else args.models, fine=args.fine
+    )
+    try:
+        if args.scene is not None:
+            assert root is not None  # noqa: S101 - checked above
+            found = missing_in_scene(root, args.scene)
+        else:
+            found = needed_models(dict.fromkeys(args.models, args.fine))
+    except AssetLibraryError as exc:
+        raise path_free(exc) from None
+    if args.dry_run:
+        return results.result({"missing_models": _missing(found)})
+    status = start_model_fetch(context.runner, parameters, project=args.project, root=root)
+    data = _job(status)
+    data["missing_models"] = _missing(found)
+    data["next_step"] = f"watch_job(job_id={status.job_id!r}); cancel_job stops it"
+    return results.result(data)
 
 
 def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
@@ -967,8 +1050,11 @@ def _new_scene(context: Context, args: NewScene) -> types.CallToolResult:
         is_new = args.dry_run and not _exists(root, "scene", args.name)
         text = recipe_document(args.recipe, args.parameters, library).text if args.dry_run else None
     except AssetLibraryError as exc:
-        raise _without_paths(exc) from None
-    return results.result(_saved(root, saved, text, is_new))
+        raise path_free(exc) from None
+    data = _saved(root, saved, text, is_new)
+    if saved.valid and not args.dry_run:
+        data.update(_scene_missing(root, args.name))
+    return results.result(data)
 
 
 @dataclass(frozen=True)
@@ -987,6 +1073,8 @@ class ToolSpec:
     """Offered only when this operation is registered."""
     waiter: Callable[[Context, Any], Awaitable[None]] | None = None
     """Awaited (holding no thread) before the handler."""
+    open_world: bool = False
+    """It reaches the network."""
 
     def definition(self) -> types.Tool:
         schema = self.arguments.model_json_schema()
@@ -1001,7 +1089,7 @@ class ToolSpec:
             annotations=types.ToolAnnotations(
                 read_only_hint=self.read_only,
                 destructive_hint=self.destructive,
-                open_world_hint=False,
+                open_world_hint=self.open_world,
             ),
         )
 
@@ -1030,12 +1118,23 @@ TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "new_scene",
-        "Write a realistic car park or lawn scene (markings, cars, wear, dirt, worn grass) from a "
-        "few numbers, as an ordinary scene you can then edit. Start here instead of writing "
-        "these by hand.",
+        "Write a realistic car park or lawn scene (markings, cars, wear, dirt, worn grass) or a "
+        "pool over sand from a few numbers, as an ordinary scene you can then edit. Start here "
+        "instead of writing these by hand.",
         NewScene,
         _new_scene,
         read_only=False,
+    ),
+    ToolSpec(
+        "fetch_models",
+        "3D models a scene names are downloaded on demand. With dry_run it only says which are "
+        "missing and how many megabytes; without, it starts a job that downloads them (follow "
+        "with watch_job, stop with cancel_job). Tell the user the size first.",
+        FetchModels,
+        _fetch_models,
+        read_only=False,
+        operation="models.fetch",
+        open_world=True,
     ),
     ToolSpec(
         "sun_path",

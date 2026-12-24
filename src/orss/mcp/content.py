@@ -108,6 +108,14 @@ below 1) and has grainy edges (grain_m on noise, edge_m on patches and spots); p
 semantic_class on a layer (road_marking on paint) gives that share of a pixel its own class.
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
+## Water
+A scene may hold one level body of clear water: water: {outline: {areas: [...]}, bottom:
+{depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It only absorbs and mirrors
+light: no scattering, waves, turbidity, algae or sloping bottoms (asking is refused). Pool walls
+are not drawn: a slanted view sees bottom under the far bank, without direct sun. Not with
+terrain; bottoms are matt; nothing may lie wholly under water. Truth outputs: water_depth,
+water_depth_below. new_scene recipe="pool" writes an example.
+
 ## How results work
 - A write that does not validate is NOT saved: valid=false with issues (document, path as a
   JSON Pointer, message saying what is valid). Fix those paths and try again.
@@ -140,6 +148,11 @@ start_run(project, run) simulates a run: at-sensor spectral cube, true-colour pi
 labels. It returns a job_id and an estimate at once; watch_job shows progress and, when done,
 the picture and the warnings. Use preview=true first. Tell the user the warnings: results are
 not yet validated against field measurements.
+
+## 3D models
+Scenes may use published 3D models that are downloaded on demand. new_scene, check_documents
+and plan_dataset report missing_models with their size. Tell the user the size, then call
+fetch_models and follow the job with watch_job.
 
 ## Datasets (training images)
 write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the

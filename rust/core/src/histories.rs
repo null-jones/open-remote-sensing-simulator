@@ -57,6 +57,8 @@ pub struct Histories {
     pixels: Vec<Pixel>,
     n_pairs: usize,
     n_records: u64,
+    /// The most symbols of one history.
+    width: usize,
 }
 
 #[derive(Default)]
@@ -101,6 +103,7 @@ impl Histories {
             self.keys.push(key);
             self.spans.push((self.symbols.len(), symbols.len() as u32));
             self.symbols.extend_from_slice(symbols);
+            self.width = self.width.max(symbols.len());
         }
         (row, row == next)
     }
@@ -131,6 +134,12 @@ impl Histories {
             *sum += f64::from(value);
         }
         self.n_records += 1;
+    }
+
+    /// Size of the merged table by its counts, as `Histories.table_bytes` in Python: the same
+    /// on every machine.
+    pub fn table_size(&self) -> usize {
+        self.n_pairs * (24 + 8 * self.n_channels) + self.keys.len() * (12 + 2 * self.width)
     }
 
     /// Bytes held: what is reserved, not only what is used.

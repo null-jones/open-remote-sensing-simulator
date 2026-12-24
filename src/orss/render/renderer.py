@@ -15,6 +15,8 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import logging
 import math
 import os
@@ -33,9 +35,9 @@ from orss.errors import RenderError
 from orss.geo import TerrainSurface
 from orss.render import embree_c, glint, rust_loop
 from orss.render.camera import Camera, direction_vector
-from orss.render.histories import Histories
+from orss.render.geometry import Geometry
+from orss.render.histories import Histories, HistoryLimitError
 from orss.render.intersect import make_intersector, plan_storage
-from orss.render.load import PILOT_ABOVE_PIXELS, HistoryLoad, Patch, history_load, patches
 from orss.render.materials import SPECULAR, Specular
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
@@ -51,6 +53,9 @@ from orss.render.tracer import (
     trace_block,
 )
 from orss.render.transfer import TransferBlock
+from orss.render.water import water_shape_sha256
+from orss.render.water_column import DEEPEST_NODE_M, pure_water
+from orss.render.water_trace import WaterTrace, scene_water_bytes
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
 
@@ -162,6 +167,8 @@ EDGE_SHARE_REPORTED = 0.01
 TARGET_TOLERANCE_M = 0.01
 #: points along each side of the image whose rays must meet the terrain
 _FRAME_POINTS = 257
+#: stands in a traced block for histories that are kept elsewhere or gone
+_NO_HISTORIES = Histories(0, 1)
 #: interpreter, libraries and the assembly's working memory, bytes (measured, as the two below)
 _PROCESS_BYTES = 800 * 2**20
 #: tracing state of one tile per pixel of it, bytes
@@ -173,6 +180,8 @@ _NET_BUILD_BYTES = 70
 #: per value of a tile's transfer (pixel, channel, wavelength), bytes: 4 as shaded, 8 in the
 #: block, and what the allocator keeps of the temporaries
 _VALUE_BYTES = 20
+#: what is kept per camera sample to find each pixel's most frequent instance, bytes
+_SEEN_BYTES = 24
 #: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
 #: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
 _SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
@@ -190,6 +199,15 @@ _TERRAIN_TRIANGLE_BYTES = 200
 #: Measured on 1.5 million triangles of library trees: 330 as read, 280 in the scene arrays,
 #: 80 in Embree.
 _SHARED_TRIANGLE_BYTES, _PLACEMENT_BYTES = 700, 2_000
+#: parts of objects less than this below the water are not said to be under it: a sphere or a
+#: cylinder resting at the water's level reaches a few millimetres below it as triangles, m
+_SUBMERGED_M = 0.01
+#: a tile whose path histories take more than this, by the tracers' counts, is traced as four
+#: quarters. A constant, never the machine's memory, so that the tiles and with them the bytes
+#: of a run are the same everywhere
+HISTORY_LIMIT_BYTES = 256 * 2**20
+#: what the histories take while merged and shaded, as a multiple of the merged table itself
+_HISTORY_COPIES = 5
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -286,9 +304,9 @@ def tile_bytes(
     n_wavelengths: int,
     spectra_per_hit: int = 0,
     specular: bool = False,
-    histories: HistoryLoad | None = None,
 ) -> int:
-    """Peak memory of one tile being traced and turned into its block, bytes.
+    """Most memory one tile takes while traced and turned into its block, bytes: what follows
+    from the settings, and :data:`HISTORY_LIMIT_BYTES` for its path histories.
 
     The block is ``pixels * (1 + bases) * wavelengths`` values; the bytes per value and per
     pixel were measured on macOS with 9 channels and 405 wavelengths. ``spectra_per_hit`` is
@@ -300,23 +318,18 @@ def tile_bytes(
     # two bytes a point for the order of each net: three, one more for glass or metal and one
     # for layered ground
     sampler = 2 * (3 + specular + bool(spectra_per_hit)) * points
-    values = _VALUE_BYTES * (1 + n_sky_bases) * n_wavelengths
-    split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * (1 + n_sky_bases))
+    channels = 1 + n_sky_bases
+    values = _VALUE_BYTES * channels * n_wavelengths
+    split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * channels)
     # as if every camera hit of a batch were in shadow and so followed ``shadow_splits`` ways
     paths = min(settings.samples_per_pixel, settings.samples_per_batch) * settings.shadow_splits
     trace = max(_TRACE_BYTES_PER_PIXEL, _TRACE_BYTES_PER_PATH * paths)
     trace += _NET_BUILD_BYTES * points  # one net is built at a time
-    if histories is None:
-        return pixels * (trace + sampler + split + values)
-    measured = histories.bytes(
-        pixels,
-        1 + n_sky_bases,
-        paths,
-        -(-settings.samples_per_pixel // settings.samples_per_batch),
-        settings.buffer_limit,
-    )
-    noise = 2 * 8 * NOISE_GROUPS * (1 + n_sky_bases) * len(settings.noise_wavelength_nm)
-    return int(measured + pixels * (_NET_BUILD_BYTES * points + sampler + values + noise))
+    # the noise estimate's sums and the estimates made of them
+    noise = 2 * 8 * NOISE_GROUPS * channels * len(settings.noise_wavelength_nm)
+    seen = _SEEN_BYTES * settings.samples_per_pixel
+    each = pixels * (trace + sampler + split + values + noise + seen)
+    return each + HISTORY_LIMIT_BYTES
 
 
 @dataclass(frozen=True)
@@ -326,8 +339,6 @@ class RenderEstimate:
     peak_bytes: int
     seconds: float
     tiles_in_flight: int
-    tile_px: int
-    """Side of the tiles the renderer will trace, px."""
 
 
 def _split_spectra(scene: RenderScene) -> int:
@@ -335,45 +346,16 @@ def _split_spectra(scene: RenderScene) -> int:
     return 0 if layered is None else spectra_per_hit(scene.materials, layered)
 
 
-#: a tile estimated to take more than this is traced as smaller ones. A constant, not a share of
-#: the machine's memory, so that a run's tiles, and with them its bytes, are the same everywhere
-TILE_LIMIT_BYTES = 2 * 2**30
-#: a tile is not split below this, pixels a side
-_SMALLEST_TILE_PX = 16
-
-
-def fitting_tile_size(
-    settings: RenderSettings, tile: Callable[[int], int], histories: HistoryLoad | None
-) -> int:
-    """``settings.tile_size``, halved until a tile (``tile(side)`` bytes) is within
-    :data:`TILE_LIMIT_BYTES`; unchanged where no pilot was needed."""
-    side = settings.tile_size
-    if histories is None:
-        return side
-    while side > _SMALLEST_TILE_PX and tile(side) > TILE_LIMIT_BYTES:
-        side = max(side // 2, _SMALLEST_TILE_PX)
-    return side
-
-
-def pilot_load(
+def _water_bytes(
     scene: RenderScene,
-    camera: Camera,
-    sun_zenith_deg: float,
-    sun_azimuth_deg: float,
     settings: RenderSettings,
+    camera: Camera,
     n_sky_bases: int,
-) -> HistoryLoad | None:
-    """:meth:`Renderer.history_load` of a scene before a renderer is made for it, for
-    :func:`estimate_render`. ``None`` too where no renderer can be made: preparing the render
-    says why."""
-    if settings.sky_sampling is None:  # as the renderer will, with its bases
-        settings = replace(settings, sky_sampling=n_sky_bases > 1)
-    try:
-        return Renderer(
-            scene, camera, sun_zenith_deg, sun_azimuth_deg, settings=settings
-        ).history_load()
-    except RenderError:
-        return None
+    n_wavelengths: int,
+) -> int:
+    """What the scene's water adds to :func:`tile_bytes`, bytes."""
+    pixels = min(settings.tile_size, camera.rows) * min(settings.tile_size, camera.cols)
+    return scene_water_bytes(scene, pixels, n_sky_bases, n_wavelengths)
 
 
 def estimate_render(
@@ -383,30 +365,23 @@ def estimate_render(
     n_sky_bases: int,
     n_wavelengths: int,
     terrain: TerrainSurface | None = None,
-    histories: HistoryLoad | None = None,
 ) -> RenderEstimate:
     """Peak memory and rough time, before anything is traced.
 
     ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
-    does not cover what the caller keeps of the finished blocks. ``histories`` is a renderer's
-    :meth:`~Renderer.history_load`; with it the tiles are those the renderer will trace.
+    does not cover what the caller keeps of the finished blocks.
     """
-
-    def tile(side: int) -> int:
-        return tile_bytes(
-            replace(settings, tile_size=side),
-            camera.rows,
-            camera.cols,
-            n_sky_bases,
-            n_wavelengths,
-            _split_spectra(scene),
-            scene.materials.has_specular,
-            histories,
-        )
-
-    side = fitting_tile_size(settings, tile, histories)
-    each = tile(side)
-    tiles = -(-camera.rows // side) * -(-camera.cols // side)
+    each = tile_bytes(
+        settings,
+        camera.rows,
+        camera.cols,
+        n_sky_bases,
+        n_wavelengths,
+        _split_spectra(scene),
+        scene.materials.has_specular,
+    )
+    each += _water_bytes(scene, settings, camera, n_sky_bases, n_wavelengths)
+    tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
     plan = plan_storage(
@@ -430,7 +405,12 @@ def estimate_render(
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)
-    if rust_loop.would_trace(scene.materials, terrain is not None, settings.samples_per_pixel):
+    if rust_loop.would_trace(
+        scene.materials,
+        terrain is not None,
+        settings.samples_per_pixel,
+        scene.water is not None,
+    ):
         peak += rust_loop.scene_copy_bytes_of(
             sum(len(m.faces) for m in scene.meshes),
             len(scene.meshes),
@@ -441,7 +421,7 @@ def estimate_render(
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, workers, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
-    return RenderEstimate(int(peak), float(seconds), int(in_flight), side)
+    return RenderEstimate(int(peak), float(seconds), int(in_flight))
 
 
 _TIE_SHARE = 1e-6
@@ -470,7 +450,8 @@ class TruthBlock:
     ``material_id`` and ``class_id`` are the most abundant (a tie of classes goes to the class
     of the pixel's ``instance_id``); ``instance_id`` the most frequent (0 ground); all -1 where
     nothing was seen. ``shadow_fraction`` is the share of the visible
-    surface that the sun does not light, ``height_m`` the mean height above the ground plane,
+    surface that the sun does not light (over water, of the water's surface, not the
+    bottom), ``height_m`` the mean height above the ground plane,
     or above the terrain under each point, averaged over what has terrain under it (NaN where
     nothing was seen, or only objects past its edge). With terrain,
     ``ground_elevation_m`` is the mean elevation of that terrain in its vertical datum.
@@ -538,7 +519,9 @@ class Tile:
     renderer: Renderer
     row_offset: int
     col_offset: int
-    histories: Histories
+    #: (block of the image, its histories): one unless the tile was split, none if it was
+    #: shaded as traced
+    parts: tuple[tuple[tuple[int, int, int, int], Histories], ...]
     missed: NDArray[np.bool_]  # (rows, cols)
     truth: TruthBlock
     truncated_fraction: float
@@ -547,6 +530,17 @@ class Tile:
     noise: NoiseSamples | None = None
     #: with ``settings.surface_reflectance``: (pixel, symbol, share), see the tracer
     surface_shares: SurfaceShares | None = None
+    #: with water, which pixels see any of it, ``(rows, cols)``
+    on_water: NDArray[np.bool_] | None = None
+    #: (wavelengths, ``(channels, pixels, wavelengths)``) of a tile shaded as it was traced
+    shaded: tuple[NDArray[np.float64], NDArray[np.float32]] | None = None
+
+    @property
+    def histories(self) -> Histories:
+        """The histories of a tile traced whole."""
+        if len(self.parts) != 1:
+            raise RenderError("the tile was split, or shaded as traced: see Tile.parts")
+        return self.parts[0][1]
 
     def surface_reflectance(
         self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None
@@ -560,8 +554,8 @@ class Tile:
         radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
         part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
         this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
-        NaN where no sample hit anything. ``wavelength_nm`` in nm; ``spectra`` as in
-        :meth:`transfer`.
+        NaN where no sample hit anything, and where any sample met water, which has no such
+        albedo. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
         """
         if self.surface_shares is None:
             raise RenderError("render with settings.surface_reflectance to have it")
@@ -581,6 +575,8 @@ class Tile:
             out[pixel[at]] += share[at, None] * table[number]
         # not by height, which is NaN too for a pixel that sees only objects past the terrain
         out[self.truth.instance_id.ravel() < 0] = np.nan
+        if self.on_water is not None:
+            out[self.on_water.ravel()] = np.nan
         return out.reshape(rows, cols, wavelength.size).astype(np.float32)
 
     def transfer(self, wavelength_nm: ArrayLike, spectra: ArrayLike | None = None) -> TransferBlock:
@@ -591,26 +587,102 @@ class Tile:
         that saw nothing are NaN, as are those whose paths met a spectrum where it is missing.
         """
         wavelength = SpectralGrid(wavelength_nm).wavelength_nm
-        if spectra is None:
-            table = self.renderer.scene.materials.spectra(wavelength)
-            self.renderer._check_missing(wavelength, table)
-        else:
-            table = np.asarray(spectra, np.float64)
-            if table.ndim != 2 or table.shape[1] != wavelength.size:
-                raise RenderError("spectra must be (symbols, wavelengths)")
-            self.renderer.scene.materials.check_spectra(table)
         rows, cols = self.missed.shape
         # float32 as shaded: the block makes the one float64 copy
-        cube: NDArray[Any] = self.histories.expand(table)
-        cube = cube.reshape(self.histories.n_channels, rows, cols, wavelength.size)
-        cube[:, self.missed] = np.nan
+        cube: NDArray[Any]
+        if self.shaded is not None:  # nothing left to shade
+            if spectra is not None or not np.array_equal(wavelength, self.shaded[0]):
+                raise RenderError(
+                    "the tile was shaded as it was traced; for other spectra or wavelengths "
+                    "trace it without wavelength_nm"
+                )
+            cube = self.shaded[1].copy()
+        else:
+            table = self.renderer._table(wavelength, spectra)
+            block = (self.row_offset, self.col_offset, rows, cols)
+            if len(self.parts) == 1:
+                cube = self.renderer._shade(self.parts[0][1], table)
+            else:
+                channels = self.parts[0][1].n_channels
+                cube = np.zeros((channels, rows * cols, wavelength.size), np.float32)
+                for part, histories in self.parts:
+                    cube[:, _places(part, block)] = self.renderer._shade(histories, table)
+        seen: NDArray[Any] = cube.reshape(len(cube), rows, cols, wavelength.size)
+        seen[:, self.missed] = np.nan
         return TransferBlock(
             wavelength_nm=wavelength,
-            k_dir=cube[0],
-            k_sky=cube[1:],
+            k_dir=seen[0],
+            k_sky=seen[1:],
             row_offset=self.row_offset,
             col_offset=self.col_offset,
         )
+
+
+def _places(part: tuple[int, int, int, int], block: tuple[int, int, int, int]) -> NDArray[np.int64]:
+    """The numbers in ``block`` of the pixels of ``part``, row by row."""
+    rows = np.arange(part[2]) + part[0] - block[0]
+    cols = np.arange(part[3]) + part[1] - block[1]
+    return (rows[:, None] * block[3] + cols).ravel()
+
+
+def _joined(
+    block: tuple[int, int, int, int],
+    found: list[tuple[tuple[int, int, int, int], TraceResult]],
+) -> TraceResult:
+    """The result of ``block`` from those of its parts; the histories are not joined."""
+    if len(found) == 1:
+        return found[0][1]
+    first = found[0][1]
+    pixels = block[2] * block[3]
+    places = [_places(part, block) for part, _ in found]
+
+    def join(name: str, axis: int = 0) -> Any:
+        values = [getattr(result, name) for _, result in found]
+        if values[0] is None:
+            return None
+        shape = list(values[0].shape)
+        shape[axis] = pixels
+        out = np.empty(shape, values[0].dtype)
+        for at, value in zip(places, values, strict=True):
+            out[(slice(None),) * axis + (at,)] = value
+        return out
+
+    shares = None
+    if first.surface_shares is not None:
+        columns: list[list[np.ndarray]] = [[], [], []]
+        for at, (_, result) in zip(places, found, strict=True):
+            assert result.surface_shares is not None  # noqa: S101
+            pixel, symbol, share = result.surface_shares
+            for column, value in zip(columns, (at[pixel], symbol, share), strict=True):
+                column.append(value)
+        pixel, symbol, share = (np.concatenate(column) for column in columns)
+        order = np.lexsort((symbol, pixel))
+        shares = pixel[order], symbol[order], share[order]
+
+    def mean(name: str) -> float:
+        total = sum(getattr(r, name) * len(at) for at, (_, r) in zip(places, found, strict=True))
+        return float(total / pixels)
+
+    edge = None
+    if first.edge_rays is not None:
+        edge = np.sum([r.edge_rays for _, r in found if r.edge_rays is not None], axis=0)
+    return TraceResult(
+        first.histories,
+        join("missed"),
+        join("material_abundance"),
+        join("class_abundance"),
+        join("instance_class"),
+        join("instance_id"),
+        join("shadow_fraction"),
+        join("height_m"),
+        mean("truncated_fraction"),
+        mean("vertices_per_path"),
+        noise=join("noise", 2),
+        ground_elevation_m=join("ground_elevation_m"),
+        edge_rays=edge,
+        surface_shares=shares,
+        on_water=join("on_water"),
+    )
 
 
 def _noise(
@@ -673,10 +745,6 @@ class Renderer:
         self.required_nm = required_nm
         self.shadows_covered = shadows_covered
         self.start_counts(scene.issues)
-        #: False where the tiles are known to fit without looking (:meth:`history_load`)
-        self.piloted = True
-        #: the side of the tiles last listed by :meth:`blocks`, px
-        self._tiled: int | None = None
         self.terrain = terrain
         self.sun_zenith_deg, self.sun_azimuth_deg = sun_zenith_deg, sun_azimuth_deg
         self.sun = direction_vector(sun_zenith_deg, sun_azimuth_deg)
@@ -703,12 +771,15 @@ class Renderer:
         if note:
             self._notes.append(note)
         top = float(geometry.bounds()[1][2])
+        self._water, level = self._build_water(geometry, origin)
         ground = None
         if terrain is not None:
             _check_camera(camera, terrain)
             ground = TerrainMesh(terrain, origin, self.settings.backend)
             _check_frame(camera, ground)
             top = max(top, ground.top_m) if scene.instances else ground.top_m
+        if self._water is not None:
+            top = max(top, level) if scene.instances else level
         self._trace_scene = TraceScene(
             geometry,
             self.intersector,
@@ -722,8 +793,63 @@ class Renderer:
             top,
             terrain=ground,
             layered=scene.layered,
+            water=self._water,
+            ground_z=level,
         )
         self._choose_loop()
+
+    def _build_water(
+        self, geometry: Geometry, origin: FloatArray
+    ) -> tuple[WaterTrace | None, float]:
+        """What the tracer needs of the scene's water, and the height of the ground plane."""
+        scene, water = self.scene, self.scene.water
+        if water is None:
+            return None, 0.0
+        if self.terrain is not None:
+            raise RenderError("water on terrain is not supported yet (ADR-0009, WP-8.9)")
+        height = float(self.camera.position_m[2])
+        if water.level_m >= height:
+            raise RenderError(
+                f"the camera, {height:g} m up, is not above the water, whose level is "
+                f"{water.level_m:g} m: lower level_m or raise the sensor",
+                pointer="/water/level_m",
+            )
+        trace = WaterTrace.build(
+            water,
+            self.sun,
+            self.sun_zenith_deg,
+            self.sky_bases,
+            scene.materials,
+            scene.layered,
+            origin,
+            scene.labels.materials,
+            scene.labels.classes,
+        )
+        if geometry.instance_id.size and geometry.bounds()[0][2] < water.level_m - _SUBMERGED_M:
+            self._notes.append(
+                "parts of objects below the water are not seen through it; they only cast "
+                "shadows on the bottom"
+            )
+        self._notes.append(
+            "water: flat and clear, absorption only (no scattering, waves or walls yet)"
+        )
+        if water.optics is pure_water():
+            self._notes.append("water: its absorption below 700 nm is illustrative, not measured")
+        self._notes.append(
+            "water: the sky on the bottom is that of endless water; walls, hulls and other "
+            "objects do not hide it"
+        )
+        self._notes.append(
+            "water: sunlight mirrored by the surface onto walls and hulls is left out"
+        )
+        self._notes.append(
+            "water: polarisation is ignored; the reflected sky can be wrong by tens of per cent"
+        )
+        if max(zone.depth_m for zone in water.bottom) > DEEPEST_NODE_M:
+            self._notes.append(
+                f"water: a bottom deeper than {DEEPEST_NODE_M:.0f} m is not seen; no bottom there"
+            )
+        return trace, water.level_m
 
     def _choose_loop(self) -> None:
         """Which loop traces the tiles, decided once: the core's (ADR-0006) if it is in use and
@@ -782,8 +908,8 @@ class Renderer:
         #: per tile: rays that left the terrain at its sides, and pixels that see past it
         self._edge: dict[tuple[int, int], np.ndarray] = {}
         self._missed: dict[tuple[int, int], int] = {}
-        #: tiles the core's loop would hold too much for, which the Python tracer traced
-        self._over_budget: dict[tuple[int, int], bool] = {}
+        #: single pixels whose histories passed the limit and were traced all the same
+        self._over_limit: set[tuple[int, int]] = set()
 
     @property
     def issues(self) -> list[str]:
@@ -792,6 +918,11 @@ class Renderer:
         pixels = sum(n for _, n in traced)
         share = sum(f * n for f, n in traced) / pixels if pixels else 0.0
         notes = list(self._notes)
+        if self._over_limit:
+            notes.append(
+                f"the light paths of {len(self._over_limit)} pixels alone took more than the "
+                "memory set aside for a tile; they were traced all the same"
+            )
         if share > TRUNCATED_SHARE_REPORTED:
             notes.append(
                 f"{share:.1%} of light paths were cut at max_depth={self.settings.max_depth}, "
@@ -843,81 +974,9 @@ class Renderer:
         """(rows, cols)."""
         return self.camera.rows, self.camera.cols
 
-    def history_load(self) -> HistoryLoad | None:
-        """What the scene's path histories take, from a pilot of up to 256 pixels
-        (:mod:`orss.render.load`); ``None`` for tiles too small to need it, and where
-        :attr:`piloted` is off.
-
-        The pilot is kept with the scene, by the view, the sun and the settings it traces with,
-        so planning a run and rendering it pilot once. It draws from a seed of its own and
-        samples an isotropic sky with the run's sun radius left out: what hardly changes the
-        number of histories is not taken from the run, so that planning, which has no sky
-        bases yet, and a process that computes it again get the same figures."""
-        rows, cols, size = self.camera.rows, self.camera.cols, self.settings.tile_size
-        if not self.piloted or min(size, rows) * min(size, cols) <= PILOT_ABOVE_PIXELS:
-            return None
-        settings = replace(
-            self._trace_settings(),
-            noise_sub_nets=False,
-            surface_shares=False,
-            sun_radius_deg=glint.sun_angular_radius_deg(),
-        )
-        wanted = (self.camera, self.sun_zenith_deg, self.sun_azimuth_deg, settings)
-        load = self.scene.pilots.get(wanted)
-        if load is None:
-            key = int(np.random.SeedSequence(0).generate_state(1, np.uint64)[0])
-            found = []
-            for block in patches(rows, cols, settings.samples_per_pixel):
-                result = trace_block(
-                    self._trace_scene,
-                    self.camera,
-                    self.sun,
-                    self.sky_bases[:1],  # the isotropic one
-                    settings,
-                    key,
-                    block,
-                    None,
-                    self.check,
-                )
-                h = result.histories
-                width = h.symbols.shape[1]
-                found.append(
-                    Patch(block[2] * block[3], h.n_records, h.n_pairs, h.key.copy(), width)
-                )
-            load = self.scene.pilots[wanted] = history_load(found)
-        return load
-
-    def tile_memory(self, block: tuple[int, int, int, int], n_wavelengths: int = 0) -> int:
-        """Estimated peak bytes of tracing ``block`` and shading it at ``n_wavelengths``."""
-        return self._tile_bytes(max(block[2], block[3]), block[2], block[3], n_wavelengths)
-
-    def _tile_bytes(self, side: int, rows: int, cols: int, n_wavelengths: int) -> int:
-        return tile_bytes(
-            replace(self.settings, tile_size=side),
-            rows,
-            cols,
-            len(self.sky_bases),
-            n_wavelengths,
-            _split_spectra(self.scene),
-            self.scene.materials.has_specular,
-            self.history_load(),
-        )
-
-    def tile_size(self, n_wavelengths: int = 0) -> int:
-        """``settings.tile_size``, or a half, quarter... of it (16 px at least) where a tile of
-        that size is estimated above :data:`TILE_LIMIT_BYTES`. It depends on the scene, the
-        settings and ``n_wavelengths``, never on the machine. The image is the same either way,
-        the transfer to the last bit or so of float32."""
-
-        def tile(side: int) -> int:
-            return self._tile_bytes(side, self.camera.rows, self.camera.cols, n_wavelengths)
-
-        return fitting_tile_size(self.settings, tile, self.history_load())
-
-    def blocks(self, n_wavelengths: int = 0) -> list[tuple[int, int, int, int]]:
+    def blocks(self) -> list[tuple[int, int, int, int]]:
         """(row, col, rows, cols) of the tiles, row by row."""
-        size = self.tile_size(n_wavelengths)
-        self._tiled = size
+        size = self.settings.tile_size
         return [
             (r, c, min(size, self.camera.rows - r), min(size, self.camera.cols - c))
             for r in range(0, self.camera.rows, size)
@@ -928,53 +987,124 @@ class Renderer:
         """One key for the whole image: every number is drawn for its pixel and sample."""
         return int(np.random.SeedSequence(self.settings.seed).generate_state(1, np.uint64)[0])
 
-    def _trace(
-        self, block: tuple[int, int, int, int], noise_spectra: np.ndarray | None
+    def _traced(
+        self,
+        block: tuple[int, int, int, int],
+        noise_spectra: np.ndarray | None,
+        limit: int | None,
     ) -> TraceResult:
-        """The block traced by the Python tracer."""
-        key = self._key()
-        return trace_block(
+        """The block traced by the loop in use; :class:`HistoryLimitError` where its histories'
+        table passes ``limit`` bytes."""
+        settings, key = self._trace_settings(), self._key()
+        if self._core is None or self._compiled is None:
+            return trace_block(
+                self._trace_scene,
+                self.camera,
+                self.sun,
+                self.sky_bases,
+                settings,
+                key,
+                block,
+                noise_spectra,
+                self.check,
+                limit,
+            )
+        return rust_loop.trace_block(
+            self._core,
+            self._compiled,
             self._trace_scene,
             self.camera,
             self.sun,
-            self.sky_bases,
-            self._trace_settings(),
+            len(self.sky_bases),
+            settings,
             key,
             block,
             noise_spectra,
             self.check,
+            history_limit_bytes=limit,
         )
 
-    def trace_tile(self, block: tuple[int, int, int, int]) -> Tile:
-        """Trace one block."""
+    def _leaves(
+        self, block: tuple[int, int, int, int], noise_spectra: np.ndarray | None
+    ) -> Iterator[tuple[tuple[int, int, int, int], TraceResult]]:
+        """The block traced, or, where its histories pass the limit, its quarters under the
+        same rule. Which it is depends on the scene, the view, the seed and the settings."""
+        row, col, rows, cols = block
+        result = None
+        try:
+            result = self._traced(block, noise_spectra, HISTORY_LIMIT_BYTES // _HISTORY_COPIES)
+        except HistoryLimitError:
+            _LOG.debug("orss: splitting the block %s", block)
+        # outside the handler: the stopped block's memory is free before the next is traced
+        if result is None and rows == cols == 1:
+            self._over_limit.add((row, col))
+            result = self._traced(block, noise_spectra, None)
+        if result is not None:
+            yield block, result
+            return
+        down, right = (rows + 1) // 2, (cols + 1) // 2
+        for r, height in ((row, down), (row + down, rows - down)):
+            for c, width in ((col, right), (col + right, cols - right)):
+                if height and width:
+                    yield from self._leaves((r, c, height, width), noise_spectra)
+
+    def _table(self, wavelength_nm: np.ndarray, spectra: ArrayLike | None) -> np.ndarray:
+        """The spectra that histories' symbols name, ``(symbols, n)``, checked."""
+        if spectra is None:
+            table = self.scene.materials.spectra(wavelength_nm)
+            self._check_missing(wavelength_nm, table)
+        else:
+            table = np.asarray(spectra, np.float64)
+            if table.ndim != 2 or table.shape[1] != wavelength_nm.size:
+                raise RenderError("spectra must be (symbols, wavelengths)")
+            self.scene.materials.check_spectra(table)
+        self._check_water(wavelength_nm)
+        if self._water is not None:
+            table = np.concatenate([table, self._water.rows(wavelength_nm, table)])
+        return table
+
+    def _shade(self, histories: Histories, table: np.ndarray) -> NDArray[np.float32]:
+        cube = histories.expand(table)
+        if self._water is not None:
+            # Depth weights are signed, so a signal that is all but gone (strong absorption)
+            # can come out a little below 0.
+            np.maximum(cube, 0.0, out=cube)
+        return cube
+
+    def trace_tile(
+        self, block: tuple[int, int, int, int], wavelength_nm: ArrayLike | None = None
+    ) -> Tile:
+        """Trace one block, as smaller ones joined if its histories pass the limit.
+
+        With ``wavelength_nm`` each part is shaded as it is traced and its histories are
+        dropped, so the tile never takes more than :func:`tile_bytes`; its transfer is then
+        at those wavelengths only. Without, the tile keeps the histories of every part.
+        """
         row, col, rows, cols = block
         wavelengths = np.array(self.settings.noise_wavelength_nm, np.float64)
         noise_spectra = None
         if wavelengths.size:
             noise_spectra = self.scene.materials.spectra(wavelengths)
-        result = None
-        if self._core is not None and self._compiled is not None:
-            try:
-                result = rust_loop.trace_block(
-                    self._core,
-                    self._compiled,
-                    self._trace_scene,
-                    self.camera,
-                    self.sun,
-                    len(self.sky_bases),
-                    self._trace_settings(),
-                    self._key(),
-                    block,
-                    noise_spectra,
-                    self.check,
-                    self._loop_budget(),
+            if self._water is not None:
+                noise_spectra = np.concatenate(
+                    [noise_spectra, self._water.rows(wavelengths, noise_spectra)]
                 )
-            except rust_loop.OverBudgetError as error:
-                # the core's tile is gone with its memory before the Python tracer starts
-                _LOG.warning("orss: traced with the Python tracer instead: %s", error)
-                self._over_budget[(row, col)] = True
-        if result is None:
-            result = self._trace(block, noise_spectra)
+        grid, table, cube = None, None, None
+        if wavelength_nm is not None:
+            grid = SpectralGrid(wavelength_nm).wavelength_nm
+            table = self._table(grid, None)
+            cube = np.zeros((1 + len(self.sky_bases), rows * cols, grid.size), np.float32)
+        found, parts = [], []
+        for part, traced in self._leaves(block, noise_spectra):
+            if table is None:
+                parts.append((part, traced.histories))
+            else:
+                assert cube is not None  # noqa: S101
+                cube[:, _places(part, block)] = self._shade(traced.histories, table)
+            # the histories are kept only in ``parts``: shaded ones are gone here
+            found.append((part, replace(traced, histories=_NO_HISTORIES)))
+            del traced
+        result = _joined(block, found)
         self._truncated[(row, col)] = (result.truncated_fraction, rows * cols)
         if result.edge_rays is not None:
             self._edge[(row, col)] = result.edge_rays
@@ -1006,7 +1136,7 @@ class Renderer:
             self,
             row,
             col,
-            result.histories,
+            tuple(parts),
             result.missed.reshape(shape),
             truth,
             result.truncated_fraction,
@@ -1015,6 +1145,8 @@ class Renderer:
             if result.noise is None
             else _noise(wavelengths, result.noise, result.missed, shape),
             result.surface_shares,
+            None if result.on_water is None else result.on_water.reshape(shape),
+            None if cube is None or grid is None else (grid, cube),
         )
 
     def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
@@ -1022,39 +1154,52 @@ class Renderer:
 
         No more than ``settings.workers`` (default: the cores, up to 8), one for an
         intersector that is not thread safe, and no more than fit ``memory_budget_bytes``
-        with blocks of ``n_wavelengths``. The image does not depend on it.
+        with blocks of ``n_wavelengths`` (:func:`tile_bytes`). The image does not depend on it.
         """
         workers = self.settings.workers or min(os.cpu_count() or 1, 8)
         ground = self._trace_scene.terrain
         safe = ground is None or ground.intersector.thread_safe
         if not (self.intersector.thread_safe and safe):
             return 1
-        side = self.tile_size(n_wavelengths)
-        each = self._tile_bytes(side, self.camera.rows, self.camera.cols, n_wavelengths)
+        size = self.settings.tile_size
+        rows, cols = min(size, self.camera.rows), min(size, self.camera.cols)
+        each = self.tile_memory((0, 0, rows, cols), n_wavelengths)
         return max(1, min(workers, memory_budget(self.settings) // each))
 
-    def _loop_budget(self) -> int:
-        """Bytes one tile of the core's loop may hold by its own count before it is left to the
-        Python tracer: the limit tiles are split above, a constant, so that the same tiles are
-        left to Python on every machine and at any number of threads. A tile estimated within it
-        counts far less in the core."""
-        return TILE_LIMIT_BYTES
+    def tile_memory(self, block: tuple[int, int, int, int], n_wavelengths: int = 0) -> int:
+        """Most bytes that tracing ``block`` and shading it at ``n_wavelengths`` takes."""
+        _, _, rows, cols = block
+        settings = replace(self.settings, tile_size=max(rows, cols))
+        bases = len(self.sky_bases)
+        each = tile_bytes(
+            settings,
+            rows,
+            cols,
+            bases,
+            n_wavelengths,
+            _split_spectra(self.scene),
+            self.scene.materials.has_specular,
+        )
+        camera = replace(self.camera, rows=rows, cols=cols)
+        return each + _water_bytes(self.scene, settings, camera, bases, n_wavelengths)
 
-    def tiles(self) -> Iterator[Tile]:
-        """Trace the image tile by tile, in row order, holding few tiles at a time."""
+    def tiles(self, wavelength_nm: ArrayLike | None = None) -> Iterator[Tile]:
+        """Trace the image tile by tile, in row order, holding few tiles at a time; see
+        :meth:`trace_tile` for ``wavelength_nm``."""
         blocks = self.blocks()
         workers = self.tiles_in_flight()
+        trace = functools.partial(self.trace_tile, wavelength_nm=wavelength_nm)
         if workers == 1:
             for block in blocks:
-                yield self.trace_tile(block)
+                yield trace(block)
             return
         with ThreadPoolExecutor(workers) as pool:
             for start in range(0, len(blocks), workers):
-                yield from pool.map(self.trace_tile, blocks[start : start + workers])
+                yield from pool.map(trace, blocks[start : start + workers])
 
     def transfer_blocks(self, wavelength_nm: ArrayLike) -> Iterator[TransferBlock]:
         """Transfer of every tile at ``wavelength_nm``."""
-        for tile in self.tiles():
+        for tile in self.tiles(wavelength_nm):
             yield tile.transfer(wavelength_nm)
 
     def _check_missing(self, wavelength_nm: np.ndarray, table: np.ndarray) -> None:
@@ -1077,6 +1222,27 @@ class Renderer:
             if note not in self._notes:
                 self._notes.append(note)
 
+    def _check_water(self, wavelength_nm: np.ndarray) -> None:
+        """As :meth:`_check_missing`, for the water's optical constants."""
+        water = self.scene.water
+        if water is None:
+            return
+        missing = wavelength_nm[np.isnan(water.optics.evaluate(wavelength_nm)[0])]
+        if not missing.size:
+            return
+        low, high = self.required_nm or (wavelength_nm[0], wavelength_nm[-1])
+        grid = water.optics.wavelength_nm
+        span = f"the water has optical constants from {grid[0]:g} to {grid[-1]:g} nm"
+        inside = missing[(missing >= low) & (missing <= high)]
+        if inside.size:
+            raise RenderError(
+                f"water: no optical constants from {inside[0]:g} to {inside[-1]:g} nm, which "
+                f"the run needs; {span}"
+            )
+        note = f"{span}; the transfer is NaN outside (not needed by the sensor's bands)"
+        if note not in self._notes:
+            self._notes.append(note)
+
     def provenance(self) -> dict[str, Any]:
         """What the image depends on besides the documents: JSON serialisable."""
         terrain = {}
@@ -1098,7 +1264,7 @@ class Renderer:
             **terrain,
             "renderer": "orss-path-histories",
             "settings": asdict(self.settings),
-            "tile_size_px": self._tiled or self.tile_size(),
+            "history_limit_bytes": HISTORY_LIMIT_BYTES,
             "intersector": self.intersector.name,
             "tracer": self._tracer_provenance(),
             "image_shape": list(self.image_shape),
@@ -1110,16 +1276,33 @@ class Renderer:
             "files": dict(self.files),
             "issues": self.issues,
             **self._glint_provenance(),
+            **self._water_provenance(),
+        }
+
+    def _water_provenance(self) -> dict[str, Any]:
+        water = self.scene.water
+        if water is None:
+            return {}
+        optics = water.optics
+        numbers = (optics.wavelength_nm, optics.absorption_per_m, optics.n, optics.k)
+        materials, names = self.scene.materials, self.labels.spectra
+        return {
+            "water": {
+                "level_m": water.level_m,
+                "outline": water.outline is not None,
+                "depths_m": [zone.depth_m for zone in water.bottom],
+                "shapes_sha256": water_shape_sha256(water),
+                "bottom": [
+                    {"material": zone.material, "spectrum": names[materials.first[zone.material]]}
+                    for zone in water.bottom
+                ],
+                "sun_angular_radius_deg": self.sun_angular_radius_deg,
+                "optics_sha256": hashlib.sha256(np.concatenate(numbers).tobytes()).hexdigest(),
+            }
         }
 
     def _tracer_provenance(self) -> dict[str, Any]:
-        record: dict[str, Any] = {
-            "loop": self.tracer_name,
-            "not_in_the_rust_loop": list(self.unsupported),
-        }
-        if self._over_budget:
-            record["tiles_left_to_python_for_memory"] = len(self._over_budget)
-        return record
+        return {"loop": self.tracer_name, "not_in_the_rust_loop": list(self.unsupported)}
 
     def _glint_provenance(self) -> dict[str, Any]:
         table = self.scene.materials

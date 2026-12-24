@@ -21,16 +21,11 @@ from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
 from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import Curve
-from orss.render.renderer import (
-    NoiseSamples,
-    RenderEstimate,
-    RenderSettings,
-    estimate_render,
-    pilot_load,
-)
+from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
+from orss.render.water_truth import water_depths
 from orss.scene.spec import SceneSpec
 from orss.services.geometry.camera import Camera
 
@@ -73,7 +68,8 @@ class RenderTile:
     """Transfer and truth of one window; truth arrays are ``(rows, columns[, k])``.
 
     Truth keys: ``instance_id``, ``class_index``, ``material_index`` (int, -1 for nothing seen),
-    ``abundance`` (per material name), ``shadow_fraction``, ``height_m`` (above the ground,
+    ``abundance`` (per material name), ``shadow_fraction`` (over water, of the water's surface,
+    not the bottom), ``height_m`` (above the ground,
     NaN where nothing is seen), on terrain ``ground_elevation_m``, and, if asked for,
     ``surface_reflectance`` on the transfer grid.
     """
@@ -108,6 +104,8 @@ class RenderRequest:
     shadow_splits: int = 4
     #: the noise groups are independent renders (run document ``noise_independent``)
     noise_independent: bool = False
+    #: the depth of the water under each pixel is wanted (scenes with water)
+    water_depth: bool = False
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -168,7 +166,7 @@ class RenderBackend(Protocol):
         """Ready to trace."""
         ...
 
-    def trace_estimate(
+    def memory_bytes(
         self,
         scene: RenderScene,
         camera: Camera,
@@ -177,12 +175,8 @@ class RenderBackend(Protocol):
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
-        solar_zenith_deg: float = 30.0,
-        solar_azimuth_deg: float = 180.0,
-    ) -> RenderEstimate:
-        """Peak bytes of tracing, without what the caller keeps of finished tiles, and the side
-        of the tiles. Traces a few pixels of the scene, at the sun given, to see what its paths
-        make; :meth:`prepare` on the same scene does not do so again."""
+    ) -> int:
+        """Peak bytes of tracing, without what the caller keeps of finished tiles."""
         ...
 
 
@@ -215,7 +209,7 @@ class PathHistoryBackend:
             terrain=terrain,
         )
 
-    def trace_estimate(
+    def memory_bytes(
         self,
         scene: RenderScene,
         camera: Camera,
@@ -224,17 +218,14 @@ class PathHistoryBackend:
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
-        solar_zenith_deg: float = 30.0,
-        solar_azimuth_deg: float = 180.0,
-    ) -> RenderEstimate:
-        settings = _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits)
-        seen = render_camera(camera)
-        histories = pilot_load(
-            scene, seen, solar_zenith_deg, solar_azimuth_deg, settings, n_sky_bases
-        )
+    ) -> int:
         return estimate_render(
-            scene, seen, settings, n_sky_bases, n_wavelengths, histories=histories
-        )
+            scene,
+            render_camera(camera),
+            _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits),
+            n_sky_bases,
+            n_wavelengths,
+        ).peak_bytes
 
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
         return _PathHistories(scene, request)
@@ -313,6 +304,7 @@ class _PathHistories:
             wavelength_nm=wavelength_nm,
             surface_reflectance=False,
             noise_wavelength_nm=(),
+            water_depth=False,
         )
         other.camera = render_camera(camera)
         other.renderer = copy.copy(self.renderer)
@@ -321,18 +313,11 @@ class _PathHistories:
             _settings(samples_per_pixel, seed, (), shadow_splits=self.request.shadow_splits),
             tile_size=_VARIANT_TILE_PX,
         )
-        # a tile of the variant with no more paths than one of the run's fits, as that one
-        # does, without a pilot of its own
-        side = self.renderer.tile_size(self.request.wavelength_nm.size)
-        other.renderer.piloted = (
-            _VARIANT_TILE_PX**2 * samples_per_pixel > side**2 * self.request.samples_per_pixel
-        )
         other.renderer.start_counts()  # a preview's tiles count for nothing in the run's
         return other
 
     def windows(self) -> list[Window]:
-        blocks = self.renderer.blocks(self.request.wavelength_nm.size)
-        return [Window(*block) for block in blocks]
+        return [Window(*block) for block in self.renderer.blocks()]
 
     def provenance(self) -> dict[str, Any]:
         record = self.renderer.provenance()
@@ -340,7 +325,8 @@ class _PathHistories:
         return record
 
     def render(self, window: Window) -> RenderTile:
-        tile = self.renderer.trace_tile((window.row, window.column, window.rows, window.columns))
+        block = (window.row, window.column, window.rows, window.columns)
+        tile = self.renderer.trace_tile(block, self.request.wavelength_nm)
         t = tile.truth
         truth: dict[str, NDArray[np.generic]] = {
             "instance_id": t.instance_id,
@@ -354,6 +340,12 @@ class _PathHistories:
             truth["ground_elevation_m"] = t.ground_elevation_m
         if self.request.surface_reflectance:
             truth["surface_reflectance"] = tile.surface_reflectance(self.request.wavelength_nm)
+        if self.request.water_depth and tile.on_water is not None:
+            depth, below = water_depths(
+                self.renderer, (window.row, window.column, window.rows, window.columns)
+            )
+            truth["water_depth_m"] = np.where(tile.on_water, depth, np.nan).astype(np.float32)
+            truth["water_depth_below_m"] = np.where(tile.on_water, below, np.nan).astype(np.float32)
         return RenderTile(tile.transfer(self.request.wavelength_nm), truth, tile.noise)
 
 

@@ -16,7 +16,9 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import sparse
 
-__all__ = ["Histories", "symbol_keys"]
+from orss.errors import RenderError
+
+__all__ = ["Histories", "HistoryLimitError", "symbol_keys"]
 
 SYMBOL = np.uint16
 _KEY_SEED = 0x0E55
@@ -49,14 +51,26 @@ def _group(values: NDArray[np.uint64]) -> tuple[NDArray[np.int64], NDArray[np.in
     return order[new], group
 
 
+class HistoryLimitError(RenderError):
+    """The histories of a block passed their limit: the renderer traces it as smaller ones."""
+
+
 class Histories:
     """The histories of a block of ``n_pixels`` pixels.
 
     :meth:`add` buffers records and :meth:`compact` merges them, so memory is bounded by the
-    distinct (pixel, multiset) pairs plus one buffer, not by symbols**depth.
+    distinct (pixel, multiset) pairs plus one buffer, not by symbols**depth. A merge that leaves
+    :attr:`table_bytes` above ``limit_bytes`` raises :class:`HistoryLimitError`.
     """
 
-    def __init__(self, n_pixels: int, n_channels: int, buffer_limit: int = 2_000_000) -> None:
+    def __init__(
+        self,
+        n_pixels: int,
+        n_channels: int,
+        buffer_limit: int = 2_000_000,
+        limit_bytes: int | None = None,
+    ) -> None:
+        self.limit_bytes = limit_bytes
         self.n_pixels = n_pixels
         self.n_channels = n_channels
         self.buffer_limit = buffer_limit
@@ -156,6 +170,10 @@ class Histories:
         self.weight = merged
         self._buffer, self._buffered = [], 0
         self.peak_bytes = max(self.peak_bytes, working + self.nbytes)
+        if self.limit_bytes is not None and self.table_bytes > self.limit_bytes:
+            raise HistoryLimitError(
+                f"the path histories of {self.n_pixels} pixels passed {self.limit_bytes} bytes"
+            )
 
     def _add_histories(
         self,
@@ -204,6 +222,13 @@ class Histories:
             self._pair_hash,
         )
         return sum(a.nbytes for a in arrays)
+
+    @property
+    def table_bytes(self) -> int:
+        """Size of the merged table by its counts, the same on every machine: 24 B a (pixel,
+        multiset) pair and 8 B a channel of it, 12 B a multiset and 2 B a symbol of its width."""
+        pair, one = 24 + 8 * self.n_channels, 12 + 2 * self.symbols.shape[1]
+        return self.n_pairs * pair + self.n_histories * one
 
     @property
     def n_histories(self) -> int:

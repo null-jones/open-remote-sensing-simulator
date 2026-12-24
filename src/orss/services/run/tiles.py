@@ -26,6 +26,7 @@ from orss.services.run.renderer import RenderTile, Window
 from orss.services.run.views import FrameViews
 
 __all__ = [
+    "TRUTH_DESCRIPTIONS",
     "TRUTH_LAYERS",
     "put_noise",
     "put_transfer",
@@ -45,6 +46,14 @@ TRUTH_LAYERS = {
     "shadow_fraction": ("shadow_fraction", np.float32, LayerKind.TRUTH, "1", None),
     "height": ("height_m", np.float32, LayerKind.TRUTH, "m", None),
     "ground_elevation": ("ground_elevation_m", np.float32, LayerKind.TRUTH, "m", None),
+    "water_depth": ("water_depth_m", np.float32, LayerKind.TRUTH, "m", np.nan),
+    "water_depth_below": ("water_depth_below_m", np.float32, LayerKind.TRUTH, "m", np.nan),
+}
+TRUTH_DESCRIPTIONS = {
+    "water_depth": "Truth: depth of the water where the refracted view meets the bottom, below "
+    "the water level (what the pixel shows); NaN off water",
+    "water_depth_below": "Truth: depth of the water straight below where the view meets the "
+    "surface (at the pixel's place on a map); NaN off water",
 }
 
 #: A place in an array of pixels: its rows and its columns.

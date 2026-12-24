@@ -7,6 +7,7 @@ tested against it (tests/render/test_rust_loop.py).
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import ModuleType
@@ -21,7 +22,7 @@ from orss.atmosphere.sky import SKY_AZIMUTH_BINS, SKY_ZENITH_EDGES_DEG, Tabulate
 from orss.errors import RenderError
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
-from orss.render.histories import SYMBOL, Histories, symbol_keys
+from orss.render.histories import SYMBOL, Histories, HistoryLimitError, symbol_keys
 from orss.render.intersect import Hits
 from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import GLOSS, LAMBERT, LEAF, SPECULAR, MaterialTable, Texture
@@ -32,7 +33,6 @@ __all__ = [
     "LOOP_CHOICES",
     "UNSUPPORTED_FEATURES",
     "LayerHits",
-    "OverBudgetError",
     "answer_layers",
     "camera_row",
     "compile_scene",
@@ -67,6 +67,7 @@ UNSUPPORTED_FEATURES = (
     "a sky basis other than the isotropic and tabulated ones",
     "more than 65,536 samples per pixel",
     "a kind of surface unknown to the loop",
+    "water",
 )
 
 
@@ -75,13 +76,21 @@ def unsupported_features(
 ) -> list[str]:
     """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
     needed = _needed(
-        scene.materials, scene.terrain is not None, supported_sky(sky), settings.samples_per_pixel
+        scene.materials,
+        scene.terrain is not None,
+        supported_sky(sky),
+        settings.samples_per_pixel,
+        scene.water is not None,
     )
     return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
 
 
 def _needed(
-    table: MaterialTable, has_terrain: bool, sky_supported: bool, samples_per_pixel: int
+    table: MaterialTable,
+    has_terrain: bool,
+    sky_supported: bool,
+    samples_per_pixel: int,
+    has_water: bool,
 ) -> tuple[bool, ...]:
     """Which of :data:`UNSUPPORTED_FEATURES`, in their order."""
     return (
@@ -92,6 +101,7 @@ def _needed(
         samples_per_pixel > 1 << 16,
         # what is not named here or above is left to the Python tracer
         bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
+        has_water,
     )
 
 
@@ -218,13 +228,15 @@ def texture_rows(textures: Sequence[Texture]) -> tuple[list[np.ndarray], list[tu
     return images, rows
 
 
-def would_trace(table: MaterialTable, has_terrain: bool, samples_per_pixel: int) -> bool:
+def would_trace(
+    table: MaterialTable, has_terrain: bool, samples_per_pixel: int, has_water: bool
+) -> bool:
     """Whether a render of such a scene, under a sky of isotropic and tabulated bases, is traced
     by the core's loop: for the memory estimate, before there is a renderer."""
     return (
         rust_core.module() is not None
         and rust_core.choice() in LOOP_CHOICES
-        and not any(_needed(table, has_terrain, True, samples_per_pixel))
+        and not any(_needed(table, has_terrain, True, samples_per_pixel, has_water))
     )
 
 
@@ -353,12 +365,6 @@ def compile_scene(
         )
 
 
-class OverBudgetError(RenderError):
-    """The tile would hold more than its byte budget in the core, or there is no memory for the
-    layered surfaces' answer. The Python tracer, which has no such budget, can still trace it
-    (the renderer lets it)."""
-
-
 def trace_block(
     core: ModuleType,
     compiled: Any,
@@ -372,9 +378,13 @@ def trace_block(
     noise_spectra: np.ndarray | None = None,
     check: Callable[[], None] | None = None,
     budget_bytes: int = DEFAULT_BUDGET_BYTES,
+    history_limit_bytes: int | None = None,
 ) -> TraceResult:
     """:func:`orss.render.tracer.trace_block` with the loop in the core, for a scene that
     :func:`unsupported_features` finds nothing in; ``compiled`` is :func:`compile_scene`'s.
+
+    :class:`~orss.render.histories.HistoryLimitError` where the tile passes
+    ``history_limit_bytes`` of histories or ``budget_bytes`` of all it holds.
 
     The rays are answered here by the scene's intersector; ``check`` is called before every
     bounce. The same result, within the last bits of the arithmetic.
@@ -399,6 +409,7 @@ def trace_block(
         settings.shadow_splits,
         np.asarray(sun, np.float64).tolist(),
         budget_bytes,
+        sys.maxsize if history_limit_bytes is None else history_limit_bytes,
     )
     intersector = scene.intersector
     with rust_core.translated_errors(core):
@@ -421,7 +432,7 @@ def trace_block(
                     try:
                         _layers(tile, scene, count)
                     except MemoryError as error:
-                        raise OverBudgetError(
+                        raise RenderError(
                             f"no memory for the layered surfaces of a tile of {rows} by {cols} "
                             "pixels in the Rust loop: use smaller tiles or fewer samples per pixel"
                         ) from error
@@ -438,9 +449,9 @@ def trace_block(
                     tile.occluded(np.ascontiguousarray(blocked, np.uint8))
             return _result(tile, tile.finish(), n_pix, n_channels, scene, settings, n_wavelengths)
         except core.BudgetError as error:
-            raise OverBudgetError(
-                f"a tile of {rows} by {cols} pixels needs more than {budget_bytes / 2**20:.0f} MiB "
-                "in the Rust loop: use smaller tiles or fewer samples per pixel"
+            raise HistoryLimitError(
+                f"a tile of {rows} by {cols} pixels passed its limit of memory in the Rust loop: "
+                "use smaller tiles or fewer samples per pixel"
             ) from error
 
 

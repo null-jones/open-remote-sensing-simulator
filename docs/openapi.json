@@ -1239,6 +1239,52 @@
         "title": "FetchData",
         "type": "object"
       },
+      "FetchModels": {
+        "additionalProperties": false,
+        "description": "Either ``project`` and ``scene``, or ``models``.",
+        "properties": {
+          "fine": {
+            "default": false,
+            "title": "Fine",
+            "type": "boolean"
+          },
+          "models": {
+            "items": {
+              "pattern": "^[a-z0-9_]{1,64}$",
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Models",
+            "type": "array"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project"
+          },
+          "scene": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scene"
+          }
+        },
+        "title": "FetchModels",
+        "type": "object"
+      },
       "FieldError": {
         "additionalProperties": false,
         "description": "One field at fault: ``path`` (for example ``parameters.steps``) and what is wrong.",
@@ -1897,7 +1943,7 @@
       },
       "JobErrorInfo": {
         "additionalProperties": false,
-        "description": "A failure, in the form interfaces return.\n\nThis is the form of an error *stored in a job* (``JobStatus.error``). An adapter turns an\nexception it catches into its response with ``orss.services.errors_info.error_info``, not\nwith this model.\n\n``code`` is stable (``unknown_operation``, ``invalid_parameters``, ``operation_failed``,\n``worker_crashed``, ...). ``message`` says what was wrong and what would be valid;\n``field_errors`` names the field paths; ``valid`` lists accepted names; ``details`` is the\nstructured data of a :class:`~orss.errors.JobError` raised in the job (``path`` for\n``unsafe_job_output``), as bounded JSON. For a failed job, ``exception_type`` and ``detail``\n(a bounded traceback or the end of the worker's output) and, for a crashed worker,\n``exit_code`` and ``signal`` say how it ended.",
+        "description": "A failure, in the form interfaces return.\n\nThis is the form of an error *stored in a job* (``JobStatus.error``). An adapter turns an\nexception it catches into its response with ``orss.services.errors_info.error_info``, not\nwith this model.\n\n``code`` is stable (``unknown_operation``, ``invalid_parameters``, ``operation_failed``,\n``worker_crashed``, ...). ``message`` says what was wrong and what would be valid;\n``field_errors`` names the field paths; ``valid`` lists accepted names; ``details`` is the\nstructured data of a :class:`~orss.errors.JobError` raised in the job (``path`` for\n``unsafe_job_output``) and, for a failed fetch of data or models, ``reason``\n(:data:`~orss.errors.DataFailReason`), as bounded JSON. For a failed job, ``exception_type``\nand ``detail`` (a bounded traceback or the end of the worker's output) and, for a crashed\nworker, ``exit_code`` and ``signal`` say how it ended.",
         "properties": {
           "code": {
             "title": "Code",
@@ -3040,6 +3086,131 @@
         "title": "MaterialLibraryState",
         "type": "object"
       },
+      "MissingModel": {
+        "additionalProperties": false,
+        "description": "A published model the dataset's scenes name that has not been fetched.",
+        "properties": {
+          "download_bytes": {
+            "title": "Download Bytes",
+            "type": "integer"
+          },
+          "fine": {
+            "description": "Its finer level is needed too.",
+            "title": "Fine",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "fine",
+          "download_bytes"
+        ],
+        "title": "MissingModel",
+        "type": "object"
+      },
+      "ModelNeeded": {
+        "description": "A published model a scene names and lacks.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "download_bytes": {
+            "description": "0 if it is on this computer already.",
+            "title": "Download Bytes",
+            "type": "integer"
+          },
+          "fine": {
+            "description": "The finer level (L1) is needed too.",
+            "title": "Fine",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "fine",
+          "download_bytes",
+          "author",
+          "licence",
+          "source_url"
+        ],
+        "title": "ModelNeeded",
+        "type": "object"
+      },
+      "ModelsNeeded": {
+        "properties": {
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The fetch of models that is queued or running."
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelNeeded"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "total_bytes": {
+            "description": "What fetching them downloads.",
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "unknown_paths": {
+            "default": [],
+            "description": "Mesh files that are not there and that no fetch can bring.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Unknown Paths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "models",
+          "total_bytes",
+          "job"
+        ],
+        "title": "ModelsNeeded",
+        "type": "object"
+      },
       "NoiseEstimate": {
         "additionalProperties": false,
         "properties": {
@@ -3917,6 +4088,15 @@
             "title": "Held Out Assets",
             "type": "array"
           },
+          "missing_models": {
+            "default": [],
+            "description": "Published models to fetch before the build, which refuses without them.",
+            "items": {
+              "$ref": "#/components/schemas/MissingModel"
+            },
+            "title": "Missing Models",
+            "type": "array"
+          },
           "needs_confirm_long": {
             "title": "Needs Confirm Long",
             "type": "boolean"
@@ -3939,6 +4119,12 @@
             },
             "title": "Recipes",
             "type": "object"
+          },
+          "scenes_looked_at": {
+            "default": 0,
+            "description": "Scenes read to find missing models; below chips, later ones may need more.",
+            "title": "Scenes Looked At",
+            "type": "integer"
           },
           "splits": {
             "additionalProperties": {
@@ -6996,6 +7182,121 @@
         "summary": "Material Library",
         "tags": [
           "view3d"
+        ]
+      }
+    },
+    "/api/v1/models/fetch": {
+      "post": {
+        "operationId": "fetchModels",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FetchModels"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Fetch",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/api/v1/models/needed": {
+      "get": {
+        "description": "The published models the scene names and lacks, and what fetching them downloads.",
+        "operationId": "listNeededModels",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Project",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scene",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Scene",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelsNeeded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Needed",
+        "tags": [
+          "models"
         ]
       }
     },

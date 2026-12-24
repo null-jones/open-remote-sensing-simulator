@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, 2026-12-23, revised the same day after a scientific review. Design only: no code yet |
+| Status | Proposed, 2026-12-23, revised the same day after a scientific review. Partly built: flat clear water that only absorbs, over level zones, in the tracer (WP-8.2) and in scene documents (WP-8.3a, [what it does](../../guides/water.md)); the rest is design |
 | Affects | tracer, path histories, materials, scene documents, terrain, run service, truth layers, Studio, Rust core |
 | Read against | `c4c0a31f` |
 | Marks | **Measured**: a throwaway experiment for this record or its review. **Illustrative**: a plausible value without a source we have read. **Summary**: seen only in an abstract, a search summary or by the reviewer |
@@ -57,12 +57,12 @@ A plane-parallel solver gives the upward radiance **just below the surface**, `L
 - **Why below the surface.** Seen through a tilted facet, light can arrive from beyond 48.3° in the water, where a level surface lets nothing out. A table of leaving radiance has no value there. **Measured**: 0.6, 5 and 11 % of the transmitted light at 60° view and wind 5, 10 and 15 m s⁻¹.
 - **Direction** is stored as `n·sin θ` in two components, along and across the sun's plane. This has no seam at nadir and, above water, equals the sine of the view angle. Node spacing is about 0.1, to be fixed in WP-8.1b.
 - **The transmission needs no symbol of its own.** `(1 − F(θ, λ))/n²` is its nadir spectrum, kept in the table, times a weight taken at `n` = 1.34. **Measured** error for `n` from 1.324 to 1.350: 0.15 % at 60°, 0.5 % at 75°. A second symbol with two angle nodes would double the records.
-- **Bounces.** `1/(1 − sρ)` is expanded around the mean bottom reflectance to first order, so there are two terms, `ρ` and `ρ²`. It is exact for a uniform bottom. Error 0.2 % for `s` = 0.3 and `ρ` 0.15 from the mean; 2.4 % at worst (`s` = 0.47, `ρ` = 0.5 against a mean of 0.2).
+- **Bounces.** `ρ/(1 − sρ)` is a row of its own for each depth node and bottom spectrum, so a history holds the symbol of `B` and that one. (The design first expanded it about the mean bottom; the review found that the mean depended on the camera's frame.)
 - **`B` has two parts, by the direction in which light reaches the bottom:** `B_z` for a level bottom and `B_x` for one tilted towards the sun; see 1.4.
 
-**Depth nodes:** 30 from 0.05 to 40 m, a factor 2^(1/3) apart, plus zero depth. Interpolation is cubic in the logarithm of depth over 4 nodes. Its weights do not depend on wavelength; some are negative, which histories already accept. Below 0.05 m it is linear to the dry bottom.
+**Depth nodes:** 59 from 0.49 mm to 325 m, a factor 2^(1/3) apart, plus zero depth. Interpolation is cubic in the logarithm of depth over 4 nodes. Its weights do not depend on wavelength; some are negative, which histories already accept. Below the first node it is linear to the dry bottom. A deeper bottom is not there, and the run says so.
 
-**Measured**: 90 % of the errors are below 0.11 %, the worst is 0.00004 in reflectance. Linear interpolation gives 2.0 % and 0.0010; 21 nodes give 0.45 % and 0.00018; 40 nodes 0.03 % and 0.00004.
+**Measured** with the first design's nodes (0.05 to 40 m): 90 % of the errors are below 0.11 %, the worst is 0.00004 in reflectance. Linear interpolation gives 2.0 % and 0.0010; 21 nodes give 0.45 % and 0.00018; 40 nodes 0.03 % and 0.00004. The errors with the present nodes are in [water.md](../../science/physics/water.md).
 
 **Sources:** the sun at the scene's zenith angle, and uniform sky. The part of the sky that is brighter around the sun uses the sun's table. Each part enters with the irradiance it sends into the water, a weight without wavelength. **Measured** with a clear-sky model, sun at 60°, two waters, 450 and 650 nm, 0° and 40° view, error of the sky's part: one uniform table −19 to +12 %; three bands of elevation −15 to +13 %; six bands −14 to +15 %; **the glow as sunlight and the rest uniform −2 to +2 %**. Bands of elevation do not help because the error lies in azimuth. The rule that separates the glow in our tabulated skies is fixed in WP-8.1b.
 
@@ -121,7 +121,7 @@ Not covered: polarisation (sky glint near 53° can be wrong by tens of per cent,
 | Water within one depth of a shore, wall or hull | always, with the share of pixels | – | 1.4 |
 | Pixel smaller than the spread of refraction | above half a pixel | – | one index for the direction |
 | Chlorophyll above 25 mg m⁻³; minerals above 100 g m⁻³ | yes | minerals above 1000 | outside the fits |
-| Depth above 40 m | yes | – | treated as endless |
+| Depth above 325 m | yes | – | treated as endless |
 | Depth, level or datum missing or contradictory | – | yes | never guessed |
 | A band at 640–700 nm with chlorophyll present | yes | – | no fluorescence |
 

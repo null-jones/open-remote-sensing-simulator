@@ -68,6 +68,8 @@ def _failure(exc: BaseException) -> JobErrorInfo:
         else "operation_failed",
         message=f"{type(exc).__name__}: {exc}",
         field_errors=issues,
+        # why a fetch failed, in the words of data.fetch
+        details={"reason": exc.reason} if isinstance(exc, DataError) else {},
         exception_type=type(exc).__name__,
         detail="".join(traceback.format_exception(exc))[-_TRACEBACK_CHARS:],
     )

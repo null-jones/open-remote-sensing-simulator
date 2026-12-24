@@ -1,6 +1,6 @@
-# Recipes: a car park or a lawn from a few numbers
+# Recipes: a car park, a lawn or a pool from a few numbers
 
-`orss.scene.recipes.car_park` and `lawn` write an ordinary scene document: the same thing a
+`orss.scene.recipes.car_park`, `lawn` and `pool` ([water over sand](water.md)) write an ordinary scene document: the same thing a
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
@@ -10,6 +10,7 @@ simple shapes: cars are boxes and trees are spheres.
 ```bash
 orss scene new car-park --bays 60 --condition 0.6 --seed 3 --out car_park.yaml
 orss scene new lawn --width-m 30 --depth-m 22 --set bare_soil=0.15 --project demo --name turf
+orss scene new pool --out pool.yaml
 ```
 
 The MCP tool `new_scene` does the same ([mcp.md](mcp.md)). From Python:
@@ -60,7 +61,8 @@ densest at the trunk and gone before the edge of the crown.
 
 ## Real vehicles and plants
 
-The asset library's repository (Open Remote Sensing Assets) is not public yet. Without it the
+The asset library's repository (Open Remote Sensing Assets) is not public yet; its models are
+published as a release of this one (below). Without a library the
 recipes work and place simple shapes: boxes for cars and spheres for trees.
 
 With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
@@ -71,6 +73,31 @@ export ORSS_ASSET_LIBRARY=/path/to/open-remote-sensing-assets/assets   # or --as
 orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 ```
 
+* Several libraries can be used at once, for example private ones of your own:
+  `ORSS_ASSET_LIBRARY` takes several folders joined by `:` (`;` on Windows), and `--assets` may
+  be repeated. Two folders that give one id to **different** models are refused, with both
+  places named; the same model twice (same manifest and `ATTRIBUTION.md`) is one model.
+  Against a published model of the same id, yours wins.
+* A library of yours may hold further category folders, and a `library.yaml` at its top says
+  what the recipes may use each for. Without the file those folders are not read.
+
+  ```yaml
+  schema_version: 1
+  categories:
+    army_vehicles: {role: parked_vehicle, kind: truck}
+    shelters: {role: building}                  # beside a car park; kind: house for streets
+    bushes: {role: plant, kind: shrub}          # tree, conifer or shrub
+    floodlights: {role: street_object, kind: street_lamp}   # street_lamp or bench
+  ```
+
+  A parked vehicle's `kind` is one of hatchback, saloon, estate, suv, mpv, van, pickup, coupe
+  and truck: it is parked as often as that kind is (a truck rarely), it must fit a bay, and a
+  dataset can hold it out. Adding a mark changes what a seed draws from that library.
+* Published models that are not on this computer are fetched by the web app's `POST
+  /models/fetch`, by the MCP tool `fetch_models`, or on the command line:
+  `orss data get models --scene site/car_park.yaml`, or `orss data get models ID...`.
+  `orss dataset plan` names the ones a dataset needs, and `dataset build` refuses to start
+  without them.
 * A scene names a mesh by a path beside itself, so the files used are copied to
   `assets/<category>/<id>.<tag>/` next to the document (`documents/scenes/assets/` in a
   project), once each, checked against the manifest's SHA-256, with each asset's `asset.yaml`
@@ -123,6 +150,55 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
   with their maps.
 * A car park gets a library building beside it that fits (chosen by the seed), or the one named
   by `building=<id>`; `building=box` keeps the plain box.
+
+## Published models
+
+ORSS carries the index of the 118 third-party models of the release `models-v1` (their
+manifests, credits, sizes and SHA-256 sums, and no model's geometry but the roof triangles of
+buildings). With
+`ORSS_PUBLISHED_MODELS=on` (or `true`, `yes`; `off`, `false`, `no`; anything else is refused)
+the recipes choose from it, together with your own libraries, whether
+a model has been fetched or not: **the same seed gives the same scene before and after**, and a
+complete local library gives the same scene and the same hashes as before. It is off by default
+until the Studio can fetch from it.
+
+A scene drawn with published models that are not here yet can be saved, checked and changed, but
+not simulated: the run is refused when it is submitted, with the ids and the size
+(`missing_models`). That holds for the car park example too. A model counts as there only when
+its meshes, its manifest, its credit and its maps are all beside the scene. A dataset build is
+refused before it writes anything, and stops, rather than leaving chips out, if a model goes
+missing while it runs. A fetch reads every file already on the computer and replaces a damaged
+one. `orss data get models --scene FILE` does the same as the API, after asking.
+
+* Saving a scene into a project copies the models that are on your computer and says how many
+  still have to be fetched. `GET /api/v1/models/needed?project=P&scene=S` lists them with their
+  size and licence (and, as `unknown_paths`, mesh files that no fetch can bring); `POST /api/v1/models/fetch` with `{"project": "P", "scene": "S"}` (or
+  `{"models": [...]}`) fetches them as a job and copies them beside the scene. Only published
+  models are listed, never yours.
+* The finer level of a model (L1) is fetched where the scene names it: at a `pixel_m` of 0.15 or
+  finer, and for plants at any pixel size.
+* Fetched models lie in the data folder, `models/models-v1/<category>/<id>/`, laid out as a
+  library. An archive is used only if it has the stated size and SHA-256 and holds exactly the
+  listed files; a model appears whole or not at all.
+* Where a building's roof has no map, or with `maps: false`, the recipe draws the roof from its
+  mesh. The index carries the little it needs of that; two buildings are too large for it
+  (`apartment_block_panel_9`, `office_wedge_block`, used only when named), and like maps scaled
+  by `map_max_side` they ask you to fetch the model first.
+
+The four calibration targets of our own are in the asset repository only; no recipe uses them,
+and a local library that holds them works as before.
+
+Against a model of the same id in a library of yours, yours is drawn; a scene written without
+that library still gets the published one. Answers of the HTTP API and the MCP server name no
+folder of your computer.
+
+The release is made by `scripts/build_models_release.py LIBRARY --out FOLDER --index-out
+src/orss/scene/recipes/models_index.json.gz`, which publishes only the categories it
+lists (a new one is added in the script) and refuses a model marked with `publish: false` or a
+`DO_NOT_PUBLISH` file, one without author, links, licence (CC0 or CC BY 4.0, with that licence's
+link) or credit, with a file its manifest's SHA-256 does not match, or with private data in a
+text, a glTF or an image. The same input gives the same
+bytes. A published release never changes: a correction is `models-v2`.
 
 ## Pictures without the renderer
 
@@ -349,6 +425,13 @@ gate with a queue, a warehouse, offices, staff parking and a fence. About 2,200 
 ```bash
 orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
 ```
+
+By default the plan is fixed (`layout=standard`). `--set layout=varied` draws it from the seed:
+block columns and lengths, aisles, the ship (container, general cargo or tanker, where the library
+has it), its place and heading, the cranes and the side of the warehouse and car park. `site`
+(0 to 71) fixes the grid of blocks alone, so that a dataset can give each split its own. `sea_m`
+(0 to 20000) extends the water south and sideways beyond the usual sea. With a library, only the
+vehicle models it has are placed.
 
 `--fill` is the share of bays in use, `--max-tiers` the highest stack and `--traffic` the number
 of vehicles. With a library that has the models, containers, cranes, vehicles and

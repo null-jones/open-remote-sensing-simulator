@@ -8,15 +8,15 @@ import { GetData, Sources } from './GetData';
 import './data.css';
 
 export function DataList() {
-  const { items, job } = useData();
+  const { items, busy } = useData();
   // The button that started a fetch is gone with it: the focus stays where it was.
   const get = useRef<HTMLDivElement>(null);
   const pressed = useRef(false);
   useEffect(() => {
-    if (!job || !pressed.current) return;
+    if (!busy || !pressed.current) return;
     pressed.current = false;
     get.current?.focus();
-  }, [job]);
+  }, [busy]);
   // A set that is only there for building another is listed once it is here.
   const shown = items.filter((i) => !i.optional && (present(i) || !!i.provides));
   const extras = items.filter((i) => i.optional);

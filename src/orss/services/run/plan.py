@@ -177,8 +177,10 @@ class RunPlan:
     @property
     def diffuse_limit(self) -> float | None:
         """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
-        glass or metal, so that other scenes keep the same bytes (ADR-0004)."""
-        return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
+        glass, metal or water, which mirror the sun, so that other scenes keep the same bytes
+        (ADR-0004, ADR-0009)."""
+        mirrors = self.scene.materials.has_specular or self.scene.water is not None
+        return DIFFUSE_LIMIT_SR if mirrors else None
 
 
 def _without_seating(scene: dict[str, Any]) -> None:
@@ -711,6 +713,10 @@ def plan_run(
         raise SpecValidationError(thermal)
     scene = bundle.expanded_scene
     scene_dir = run.scene.path.rpartition("/")[0]
+    from orss.services.models import missing_model_issues
+
+    if missing := missing_model_issues(bundle.scene, base / scene_dir):
+        raise SpecValidationError(list(missing))
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()
     warnings: list[Issue] = list(bundle.warnings)
@@ -779,24 +785,20 @@ def plan_run(
         [a for p in packs if p is not None for a in p.metadata.get("attributions", ())],
         resolver.spectra,
     )
+    estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
-    traced = backend.trace_estimate(
+    traced = backend.memory_bytes(
         compiled,
         traced_image,
         samples,
-        # as the atmosphere's tables will have, so that the renderer finds this pilot
-        1 if bundle.atmosphere.model.type == "none" else SKY_BASES,
+        SKY_BASES,
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,
-        solar_zenith_deg=atmosphere.geometry.solar_zenith_deg,
-        solar_azimuth_deg=atmosphere.geometry.solar_azimuth_deg,
     )
-    # a split tile makes the blocks of a streamed run shorter
-    estimate = estimate_run(bundle, preview=preview, settings=settings, tile_side=traced.tile_px)
     estimate = replace(
         estimate,
-        memory_bytes=traced.peak_bytes + estimate.beside_bytes,
+        memory_bytes=traced + estimate.beside_bytes,
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

@@ -30,7 +30,7 @@ per point is much larger for tiny ones.
 import hashlib
 import json
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Self
 
@@ -217,14 +217,14 @@ class CompiledSurface:
         """Each layer's own coverage, ``(layers, n)``, before higher ones hide it."""
         points = np.asarray(points_m, dtype=np.float64)
         out = np.empty((len(self._fields), len(points)))
-        for number, field in enumerate(self._fields):
-            if number and _is_seam_of(field, self._fields[number - 1]):
+        for number, one in enumerate(self._fields):
+            if number and _is_seam_of(one, self._fields[number - 1]):
                 # A seam lies inside its patches: nowhere else needs looking.
                 inside = out[number - 1] > 0.0
                 out[number] = 0.0
-                out[number, inside] = field.evaluate(points[inside])
+                out[number, inside] = one.evaluate(points[inside])
             else:
-                out[number] = field.evaluate(points)
+                out[number] = one.evaluate(points)
         return out
 
     def _showing(self, points: FloatArray) -> FloatArray:
@@ -280,6 +280,8 @@ class CompiledScene:
     The objects of a group share an ``instance_id``, so it may appear with several surfaces."""
     object_assignments: tuple[tuple[str, str | None, int], ...] = ()
     """The same by object id (the ground is not an object)."""
+    bottom: Mapping[str, int] = field(default_factory=dict)
+    """Index into surfaces of each material that the water's bottom states."""
 
     @cached_property
     def _by_object(self) -> dict[tuple[str, str | None], int]:
@@ -718,8 +720,18 @@ def used_spectra(
     """What an expanded scene draws: the ids of the plain materials in use (those of layered
     surfaces and dirt included, sorted), and ``(label, spectrum, path)`` for each class named
     inside a layered surface or as dirt."""
-    plain, inline = _walk(scene, {scene.ground.material}, scene.objects)
+    drawn = {scene.ground.material, *_bottom(scene)}
+    plain, inline = _walk(scene, drawn, scene.objects)
     return tuple(sorted(plain)), tuple((label, *found) for label, found in sorted(inline.items()))
+
+
+def _bottom(scene: SceneSpec) -> tuple[str, ...]:
+    """The materials of the water's bottom that are stated (else it is the ground's)."""
+    if scene.water is None:
+        return ()
+    bottom = scene.water.bottom
+    named = [bottom.material, *(z.material for z in bottom.zones)]
+    return tuple(n for n in named if n is not None)
 
 
 def class_spectra(scene: SceneSpec) -> dict[str, frozenset[str]]:
@@ -728,7 +740,9 @@ def class_spectra(scene: SceneSpec) -> dict[str, frozenset[str]]:
     classes = {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
     found = {}
     for label in sorted(classes):
-        ground = {scene.ground.material} if label == scene.ground.semantic_class else set()
+        ground = set()
+        if label == scene.ground.semantic_class:
+            ground = {scene.ground.material, *_bottom(scene)}
         objects = {k: o for k, o in scene.objects.items() if o.semantic_class == label}
         plain, inline = _walk(scene, ground, objects)
         found[label] = frozenset(plain) | frozenset(inline)
@@ -829,6 +843,8 @@ def compile_scene(
         for slot, material in sorted((obj.slots or {}).items()):
             by_object.append((name, slot, surface(material, obj)))
     assignments += [(scene.objects[n].instance_id, slot, number) for n, slot, number in by_object]
+    # after the others, so that they keep their places
+    bottom = {name: surface(name, None) for name in _bottom(scene)}
     return CompiledScene(
-        tuple(table.materials), tuple(surfaces), tuple(assignments), tuple(by_object)
+        tuple(table.materials), tuple(surfaces), tuple(assignments), tuple(by_object), bottom
     )

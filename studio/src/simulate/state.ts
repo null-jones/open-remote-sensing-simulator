@@ -133,6 +133,8 @@ export function failureText(error: Job['error'], inputs: Job['inputs'] = []): Fa
   // A document that could not be used: its first problem, and where it is (`scene:/materials`).
   const issue = error.field_errors?.find((f) => f.code);
   if (issue) {
+    if (issue.code === 'missing_models')
+      return { what: 'Some 3D models are not here.', todo: 'Then try again from Set up.' };
     const what = sentenceOf(issue.message);
     const kind = issue.path.split(':')[0];
     const pin = MISSING.has(issue.code!) ? inputs.find((i) => i.kind === kind) : undefined;

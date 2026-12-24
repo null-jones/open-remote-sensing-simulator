@@ -104,6 +104,8 @@ pub struct Settings {
     pub sun: [f64; 3],
     /// Bytes the tile may hold.
     pub budget_bytes: usize,
+    /// Most bytes of the histories' table by its counts ([`Histories::table_size`]).
+    pub history_limit_bytes: usize,
 }
 
 /// Which pixels: (row, col, rows, cols) and the key of the run.
@@ -811,7 +813,9 @@ impl Tile {
     fn within_budget(&mut self) -> Result<(), Error> {
         let needed = self.held().saturating_add(self.to_finish());
         self.counted = self.counted.max(needed);
-        if needed > self.settings.budget_bytes {
+        if needed > self.settings.budget_bytes
+            || self.recorder.histories.table_size() > self.settings.history_limit_bytes
+        {
             return Err(Error::Budget);
         }
         Ok(())
