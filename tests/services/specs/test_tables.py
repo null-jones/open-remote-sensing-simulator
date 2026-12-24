@@ -341,17 +341,19 @@ def test_an_import_error_shows_a_hostile_file_name_escaped(tmp_path: Path) -> No
     assert caught.value.issues[0].message.isprintable()
 
 
-def test_twenty_thousand_objects_in_all(tmp_path: Path) -> None:
-    rows = "".join(
-        f"r{i},van,{i % 200 * 8},{i // 200 * 4},0\n" for i in range(MAX_SCENE_OBJECTS - 1)
-    )
+def test_the_listed_objects_and_the_rows_share_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    most = 20_000  # the limit of a scene is 250,000: the sharing is the same, and quicker
+    monkeypatch.setattr(tables_service, "MAX_SCENE_OBJECTS", most)
+    rows = "".join(f"r{i},van,{i % 200 * 8},{i // 200 * 4},0\n" for i in range(most - 1))
     header = PLACES.splitlines()[0] + "\n"
     expanded = expand_scene(
         model(scene(scatter={"fleet": write(tmp_path, header + rows)})), tmp_path
     )
-    assert len(expanded.objects) == MAX_SCENE_OBJECTS
+    assert len(expanded.objects) == most
     over = write(tmp_path, header + rows + "one,van,-9,-9,0\n", "over.csv")
-    assert f"more than {MAX_SCENE_OBJECTS - 1} rows" in refused(tmp_path, over)[0][1]
+    assert f"more than {most - 1} rows" in refused(tmp_path, over)[0][1]
 
 
 def test_rules_and_tables_together_stay_within_the_total(tmp_path: Path) -> None:
@@ -359,7 +361,7 @@ def test_rules_and_tables_together_stay_within_the_total(tmp_path: Path) -> None
     assert any(e.code == IssueCode.TOO_MANY for e in result.errors)
     rule = POSTS | {"count": MAX_SCENE_OBJECTS - 2}
     rule["region"] = {"type": "rectangle", "center_m": [0, 0], "size_m": [2000, 2000]}
-    with pytest.raises(SpecValidationError, match="at most 20000"):
+    with pytest.raises(SpecValidationError, match=f"at most {MAX_SCENE_OBJECTS}"):
         expand_scene(model(scene(scatter={"fleet": write(tmp_path), "posts": rule})), tmp_path)
 
 

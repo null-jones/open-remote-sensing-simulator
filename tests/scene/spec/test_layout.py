@@ -182,7 +182,7 @@ def rows_errors(data: dict[str, Any]) -> list[tuple[str, IssueCode]]:
             IssueCode.MISSING_DEPENDENCY,
             "both",
         ),
-        ({"spacing_along_m": 0.001}, {}, "cars", IssueCode.TOO_MANY, "places"),
+        ({"spacing_along_m": 0.0001}, {}, "cars", IssueCode.TOO_MANY, "places"),
         ({"spacing_between_m": 50}, {}, "cars", IssueCode.TOO_MANY, "places is empty or blocked"),
         ({"empty_fraction": 1}, {}, "empty_fraction", IssueCode.OUT_OF_RANGE, "less than 1"),
     ],
@@ -198,7 +198,8 @@ def test_rows_mistakes_are_explained(
 
 
 def test_rows_respect_the_instance_and_work_limits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """WP-2.0a rows: at most 20,000 instances (WP-2.11d), and bounded work."""
+    """WP-2.0a rows: a bounded number of instances, and bounded work."""
+    monkeypatch.setattr("orss.scene.scatter.MAX_SCENE_OBJECTS", 20_000)  # quicker to pass
     big = scene(region={"type": "rectangle", "size_m": [600, 1200]})
     assert rows_errors(big) == [("/scatter", IssueCode.TOO_MANY)]
     monkeypatch.setattr("orss.scene.scatter.MAX_CHECKS", 0)
