@@ -263,7 +263,6 @@
     "stand_ins": 0,
     "crop": null,
     "models": [
-      "bench_street",
       "boat_cabin_cruiser",
       "boat_fishing_small",
       "boat_inflatable",
@@ -276,7 +275,6 @@
       "shrub_willowleaf"
     ],
     "credits": [
-      "Street bench with backrest: Stuart Attenborrow, CC0-1.0, https://polyhaven.com/a/modular_street_seating",
       "Cabin motor boat with flybridge helm: gogiart, CC-BY-4.0, https://sketchfab.com/3d-models/ss-minnow-iii-a2aa3f9dc66446a4b2c275b9380fc41e",
       "Small inshore fishing boat with wheelhouse: Batuhan13, CC-BY-4.0, https://sketchfab.com/3d-models/fisher-boat-385b039e95754dca8d8c045ed0c515cf",
       "Inflatable dinghy with plank seats: grs, CC-BY-4.0, https://sketchfab.com/3d-models/inflatable-boat-aeec3347dce34d399d93c35013f4304a",
