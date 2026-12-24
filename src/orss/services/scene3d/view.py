@@ -1692,7 +1692,7 @@ def _rectangles(
                     float(y_edges[first]),
                     float(x_edges[run[1]]),
                     float(y_edges[row]),
-                )  # fmt: skip
+                )
             )
         for run in runs:
             open_runs.setdefault(run, row)
