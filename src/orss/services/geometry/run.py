@@ -266,10 +266,11 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
-    from orss.services.run.plan import spectra_issues
+    from orss.services.run.plan import refuse_atmosphere, spectra_issues
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    refuse_atmosphere(check.bundle, run_path.parent)
     # a scene that loads can still lack models: the run refuses that, so the check does too
     if models := missing_models_of(check):
         raise SpecValidationError(list(models))
