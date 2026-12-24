@@ -13,6 +13,7 @@ No version has been released yet. This is what ORSS does so far.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
+- Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 - A new user meets fewer stumbling blocks: one button for what a scene lacks, one short line about data from `run` and `check` (`--verbose` adds the folders), and a new example opens without warnings about data still to be fetched, and the first three spectra shown are of three kinds of thing where the scene has them.
 
