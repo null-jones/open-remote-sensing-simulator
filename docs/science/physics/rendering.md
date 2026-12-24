@@ -167,43 +167,29 @@ fewest used.
 ## Memory
 
 `settings.memory_budget_bytes` (default: a quarter of the machine's memory, at most 2 GiB) limits
-the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's tracing state and path
-histories depend on the scene far more than on anything known beforehand (from 24 (pixel,
-history) pairs a pixel on a worn car park to 760 among leaves at 256 samples), so a pilot traces
-up to 256 pixels in 16 patches spread over the image, with the run's samples, depth and splits:
-about 1.6 % of one tile of 128 px (0.7 to 13 s measured on a busy machine). It is made once, when the run is
-planned, and kept with the compiled scene for the renderer; a process that has only the run makes
-it again and finds the same, since it draws from a seed of its own. Tiles of 1024 pixels or fewer
-are not piloted. `orss.render.load` holds the model that turns the pilot into bytes. Against the measured
-peak of the tile at the centre of the image the estimate was 1.2 to 2.3 times it in 14 cases, few to
-400 spectra, leaves at 16 to 256 samples, a grove and a worn car park
-(`uv run python scripts/tile_memory.py`; macOS arm64, 2026-12-23, Python tracer). It was not
-fitted or checked on Linux. With the Rust loop (`ORSS_CORE=rust`), which holds less, the
-estimate was 1.1 to 2.3 times the peak in five of those cases.
+the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile's path histories depend on
+the scene far more than on anything known beforehand, so the tracer counts them as it goes: the
+bytes of its merged table, from the numbers of (pixel, history) pairs and histories, the same on
+every machine. Past `HISTORY_LIMIT_BYTES` over 6 (for the working copies of merging and shading)
+the block stops and is traced as four quarters, each under the same rule, down to one pixel; a
+pixel alone over the limit is traced whole and `renderer.issues` says so. The limit is a constant
+(in the provenance, `history_limit_bytes`), so which tiles are split depends on the scene, the
+view, the seed and the settings alone, never on the machine, the workers or the order of tiles.
+A tile's highest memory is then known before anything is traced: the limit and the fixed parts
+(`tile_bytes`, `scene_water_bytes`), and the tiles in flight follow from it.
 
-A tile estimated above 2 GiB (`TILE_LIMIT_BYTES`) is traced as tiles of a half, a quarter or an
-eighth of the side (16 px at least). The limit is a constant and the pilot is a matter of the
-scene, the view and the settings alone, so a run's tiles, and its bytes, do not depend on the machine: one with little memory
-traces fewer tiles at once, never smaller ones, and a run of which even one tile does not fit is
-refused. The size used is in the provenance (`tile_size_px`), and a run written as its tiles come
-is planned with it: shorter tiles leave more chunks of the store unfinished. Every random number belongs to its
-pixel and sample, so the paths are the same whatever the tiles: truth, noise estimate and surface
-reflectance to the bit, the transfer to the last bit of float32 (1.2e-7 relative measured), since
-a history's spectra are multiplied in the order of the first path that met them. A run that is now
-split therefore differs in the last bit from the same run in ORSS before this version. The Rust
-loop (`ORSS_CORE=rust`) may hold 2 GiB a tile by its own count before it leaves a tile to the
-Python tracer, so those tiles are the same on every machine too.
+Every random number belongs to its pixel and sample, so a split tile follows the same paths:
+truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
+(1.2e-7 relative seen) and the noise estimate within 2e-5, since a history's spectra are
+multiplied in the order of the first path that met them. The Python tracer and the Rust loop
+count the same table, but each decides on its own tables. `scripts/tile_memory.py` measures the
+peak of one tile against the planned figure (macOS arm64; not checked on Linux).
 
-The cost, in CPU time on small images at 64 samples (medians of seven alternating pairs on a busy
-machine): the pilot takes 1.3 to 2.4 s on a grove, a worn car park and a worn lawn, once a run. Splitting
-one tile into four changed the time by -4 % (grove) to +10 % (lawn).
-`estimate_render(..., histories=renderer.history_load())`
-gives the peak and the tiles in flight before tracing; `orss run` and `orss check` allow for the
-process, the tile budget and the run's own arrays, and with the Rust loop its copy of the scene
-(`rust_loop.scene_copy_bytes`). Before a run is planned the figure counts the tile budget of the
-machine, or one tile without its histories where that is more. The figure counts 550 bytes for each triangle of an
-ordinary mesh, instances expanded: 526 measured as the peak of building the geometry and Embree's
-scene for 1 002 528 triangles (macOS arm64, 2026-12-22).
+`estimate_render` gives the peak and the tiles in flight; `orss run` and `orss check` add the
+run's own arrays, and with the Rust loop its copy of the scene (`rust_loop.scene_copy_bytes`).
+The figure counts 550 bytes for each triangle of an ordinary mesh, instances expanded: 526
+measured as the peak of building the geometry and Embree's scene for 1 002 528 triangles (macOS
+arm64, 2026-12-22).
 
 ## Noise
 

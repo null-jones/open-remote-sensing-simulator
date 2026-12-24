@@ -335,3 +335,5 @@ The table with acceptance is in [WORK_PACKAGES.md](../WORK_PACKAGES.md#rust-rend
 ## Sources
 
 Read on 2026-12-22. Versions, sizes and licences: the [crates.io](https://crates.io/crates/pyo3) and [PyPI](https://pypi.org/project/maturin/) pages of each package. [PyO3 buffers](https://docs.rs/pyo3/0.30.1/pyo3/buffer/struct.PyBuffer.html); [wgpu features](https://docs.rs/wgpu/31.0.1/wgpu/struct.Features.html); [Embree instances](https://man.archlinux.org/man/RTC_GEOMETRY_TYPE_INSTANCE.3embree4.en); [obvhs](https://github.com/DGriffin91/obvhs); [Rust in mise](https://mise.jdx.dev/lang/rust.html).
+
+WP-1.16h (2026-12-23): the core reports a limit of memory passed and the renderer splits the tile, instead of handing it to the Python tracer. The limit is a constant and the count the same on every machine, so the promises above hold as they did.

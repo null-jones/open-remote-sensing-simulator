@@ -1009,9 +1009,9 @@ def _strip_cubes(
             _band_mean(_to_grid(surface_seen, plan), plan), dtype=np.float32
         )
     for name, cube in out.items():
-        # No layer of these declares a no-data value, so a NaN here is a fault (a spectrum
-        # that does not cover the run's wavelengths, say) and must not be written.
-        if not np.isfinite(cube).all():
+        # Off water no value may be missing: a NaN here is a fault (a spectrum that does not
+        # cover the run's wavelengths, say) and must not be written.
+        if not _finite(plan, name, cube):
             raise RenderError(
                 f"{name} came out with values that are not numbers in rows "
                 f"{block.row_offset + 1} to {block.row_offset + cube.shape[0]}; nothing was "

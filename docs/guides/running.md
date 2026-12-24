@@ -153,11 +153,10 @@ copy; a message that exceeds it says to use fewer different meshes, a coarser le
 size; the time figure does not look at meshes, so dense vegetation takes longer than it says.
 `summary.json` says `"intersector": "embree-instanced"` for such a run.
 
-A tile of a scene with many leaves can need gigabytes for its light paths. A few pixels of the
-scene are traced first to see what it needs, and a tile that would take more than 2 GiB is traced
-as smaller ones, on every machine alike; a machine with less memory traces fewer tiles at once,
-and refuses the run if one does not fit. A run that is split this way differs in the last bit
-from the same run in ORSS before this version.
+A tile of a scene with many leaves can need gigabytes for its light paths, so a tile whose paths
+pass a fixed limit is traced as smaller ones, on every machine alike. How many tiles are traced at
+once, and whether a run is refused, goes by the machine's total memory; what other programs use
+is not looked at. A run that is split this way differs in the last bit from the same run whole.
 
 The command first prints what to expect. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo

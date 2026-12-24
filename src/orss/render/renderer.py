@@ -7,10 +7,9 @@
         truth = tile.truth                        # labels from the same camera samples
 
 Every random number belongs to its pixel and sample, so results do not depend on the tiles, the
-order or number of workers (tiles move the last bit at most). A tile estimated above
-:data:`TILE_LIMIT_BYTES` is traced as smaller ones (:meth:`Renderer.blocks`). The settings and
-the tiles' size are recorded by :meth:`Renderer.provenance`.
-A tile keeps its histories, so new spectra need only shading.
+order or number of workers (tiles move the last bit at most). A block whose path histories pass
+:data:`HISTORY_LIMIT_BYTES` is traced as quarters (:meth:`Renderer.trace_tile`).
+A tile traced without wavelengths keeps its histories, so new spectra need only shading.
 """
 
 from __future__ import annotations
@@ -205,9 +204,11 @@ _SUBMERGED_M = 0.01
 #: a tile whose path histories take more than this, by the tracers' counts, is traced as four
 #: quarters. A constant, never the machine's memory, so that the tiles and with them the bytes
 #: of a run are the same everywhere
-HISTORY_LIMIT_BYTES = 256 * 2**20
+HISTORY_LIMIT_BYTES = 768 * 2**20
 #: what the histories take while merged and shaded, as a multiple of the merged table itself
-_HISTORY_COPIES = 5
+#: (5.5 to 5.8 was measured with the Python tracer). The table limit is then 128 MiB, above what
+#: tiles of 128 px at 64 samples of the example scenes were seen to need (97 MiB)
+_HISTORY_COPIES = 6
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
