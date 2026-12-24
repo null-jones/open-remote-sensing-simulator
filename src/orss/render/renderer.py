@@ -219,10 +219,11 @@ _SUBMERGED_M = 0.01
 #: traced as four quarters. A constant, never the machine's memory, so that the tiles and with
 #: them the bytes of a run are the same everywhere
 TABLE_LIMIT_BYTES = 288 * 2**20
-#: what merging and shading a table takes, as a multiple of the table itself. The Python tracer
-#: takes more where a pixel has many samples (6.8 measured at 1024), so it splits those sooner
-_HISTORY_COPIES, _PYTHON_COPIES = 3, 7
-_PYTHON_MANY_SAMPLES = 256
+#: what merging and shading a table takes, as a multiple of the table itself. From 256 samples a
+#: pixel it takes more (measured: up to 6.8 in the Python tracer, 3.6 in the Rust loop), so such
+#: tiles are split sooner
+_HISTORY_COPIES, _PYTHON_COPIES, _RUST_COPIES = 3, 7, 4
+_MANY_SAMPLES = 256
 #: the merged table of a camera sample, bytes, as the median tile of the example scenes takes it
 _LIKELY_SAMPLE_BYTES = 64
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
@@ -1222,14 +1223,15 @@ class Renderer:
 
     @property
     def _copies(self) -> int:
+        if self.settings.samples_per_pixel < _MANY_SAMPLES:
+            return _HISTORY_COPIES
         python = self._core is None or self._compiled is None
-        many = self.settings.samples_per_pixel > _PYTHON_MANY_SAMPLES
-        return _PYTHON_COPIES if python and many else _HISTORY_COPIES
+        return _PYTHON_COPIES if python else _RUST_COPIES
 
     @property
     def table_limit_bytes(self) -> int:
-        """The table past which the loop in use splits a block: :data:`TABLE_LIMIT_BYTES` for
-        the Rust loop, and for the Python tracer up to 256 samples a pixel; less above."""
+        """The table past which the loop in use splits a block: :data:`TABLE_LIMIT_BYTES`
+        below 256 samples a pixel, and less from there, where its working copies are larger."""
         return TABLE_LIMIT_BYTES * _HISTORY_COPIES // self._copies
 
     def _leaves(

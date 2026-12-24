@@ -321,14 +321,15 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     assert made.provenance()["table_limit_bytes"] == made.table_limit_bytes
 
 
-def test_c3_only_the_python_tracer_splits_sooner_and_only_at_many_samples(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(("loop", "copies"), [("python", 7), ("rust", 4)])
+def test_c3_tiles_split_sooner_only_at_many_samples(
+    loop: str, copies: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A tile of an example scene (tables up to 261 MiB at 64 samples) is whole in either loop."""
-    _loop("python", monkeypatch)
-    assert _renderer(_leaves(), samples_per_pixel=256).table_limit_bytes == 288 * 2**20
-    many = _renderer(_leaves(), samples_per_pixel=257)
-    assert many.table_limit_bytes == 288 * 2**20 * 3 // 7
+    _loop(loop, monkeypatch)
+    assert _renderer(_leaves(), samples_per_pixel=255).table_limit_bytes == 288 * 2**20
+    many = _renderer(_leaves(), samples_per_pixel=256)
+    assert many.table_limit_bytes == 288 * 2**20 * 3 // copies
 
 
 def test_c3_the_tiles_in_flight_do_not_count_their_histories_at_their_worst() -> None:
