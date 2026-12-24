@@ -63,7 +63,7 @@ from orss.render.view_geometry import (
     slant_range_m,
     sun_zenith_span_deg,
 )
-from orss.render.water_document import OPTICS_NOTE
+from orss.render.water_document import optics_note
 from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
 from orss.services.data_files import DataFile, gas_record, sun_record
@@ -143,9 +143,10 @@ from orss.services.run.tiles import (
 )
 from orss.services.run.views import FrameViews, frame_views
 from orss.services.run.water import (
-    WATER_BRIEF,
     black_bands_note,
     other_renderer_notes,
+    fluorescence_note,
+    water_brief,
     water_credit,
     water_record,
 )
@@ -657,7 +658,7 @@ def _describe(
         data=plan.bundle.scene.provenance,
         elevation=elevation,
         data_files=_data_files(plan, made),
-        water=None if plan.scene.water is None else water_credit(),
+        water=None if plan.scene.water is None else water_credit(plan.bundle.scene.water),
     )
     if credit:
         with _writing(output):
@@ -683,7 +684,11 @@ def _describe(
         preview=plan.preview,
     )
     if plan.bundle.scene.water is not None:
-        caveats = (*caveats, Caveat("water", OPTICS_NOTE, "caution"))
+        water = plan.bundle.scene.water
+        caveats = (*caveats, Caveat("water", optics_note(water), "caution"))
+        centres = [b.center_nm for b in plan.bundle.sensor.band_table()]
+        if dark_peak := fluorescence_note(water, centres):
+            caveats = (*caveats, Caveat("water_fluorescence", dark_peak))
     if swallowed := black_bands_note(plan.bundle):
         caveats = (*caveats, Caveat("water_black", swallowed))
     if heights := assumed_heights_note(plan.bundle.scene):
@@ -727,7 +732,8 @@ def _describe(
         surface_reflectance="surface_reflectance" in layer_names,
     )
     if plan.bundle.scene.water is not None:
-        brief = (*brief, WATER_BRIEF)
+        sun_deg = plan.atmosphere.geometry.solar_zenith_deg
+        brief = (*brief, water_brief(plan.bundle.scene.water, sun_deg))
     if swallowed:
         brief = (*brief, swallowed)
     if plan.blur_warnings:
@@ -1649,7 +1655,9 @@ def _provenance(
         **(
             {}
             if plan.bundle.scene.water is None
-            else {"water_body": water_record(plan.bundle.scene.water)}
+            else {"water_body": water_record(
+                    plan.bundle.scene.water, plan.atmosphere.geometry.solar_zenith_deg
+                )}
         ),
         **_scene_data(plan.bundle.scene),
         "assets": [credit.to_dict() for credit in plan.credits],

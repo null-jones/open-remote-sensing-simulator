@@ -79,6 +79,13 @@ class ViewWaterZone(_Model):
 
 
 class ViewWater(_Model):
+    preset: str = Field(description="Which water the scene document names.")
+    kd_490_per_m: float = Field(
+        description="Diffuse attenuation coefficient of the light going down, at 490 nm, 1/m."
+    )
+    secchi_m: float = Field(
+        description="Secchi depth, m (Lee et al., 2015; constants illustrative)."
+    )
     level_m: float
     outline: bool = Field(description="False: the water covers everything.")
     zones: tuple[ViewWaterZone, ...] = Field(
