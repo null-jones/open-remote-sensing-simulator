@@ -50,6 +50,7 @@ __all__ = [
     "opening_url",
     "quit_running",
     "running_jobs",
+    "running_jobs_of",
     "stop_jobs",
 ]
 
@@ -352,15 +353,41 @@ def stop_jobs(runner: JobRunner) -> None:
                 runner.cancel(job_id)
 
 
-def quit_running(record: Record, *, timeout_s: float = 30.0) -> bool:
-    """Ask a running Studio to quit and leave its jobs running. The token is sent, so only call
-    this for a record that has just proved itself (:func:`answers`, :meth:`Instance.claim`)."""
+def running_jobs_of(record: Record, *, timeout_s: float = 10.0) -> int | None:
+    """The jobs of a running Studio that have not ended, asked over its HTTP API, also of an
+    older version; ``None`` if it cannot be told. At most 1000 are counted. The token is sent
+    (see :func:`quit_running`)."""
+    query = "&".join(f"state={state}" for state in _UNFINISHED)
+    connection = http.client.HTTPConnection(HOST, record.port, timeout=timeout_s)
+    try:
+        connection.request(
+            "GET",
+            f"/api/v1/jobs?{query}&limit=1000",
+            headers={"Authorization": f"Bearer {record.token}"},
+        )
+        response = connection.getresponse()
+        if response.status != 200:
+            return None
+        jobs = json.loads(response.read())["jobs"]
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+        return None
+    finally:
+        connection.close()
+    return len(jobs) if isinstance(jobs, list) else None
+
+
+def quit_running(
+    record: Record, *, jobs: Literal["stop", "keep"] = "keep", timeout_s: float = 30.0
+) -> bool:
+    """Ask a running Studio to quit, its running jobs going on (``keep``) or stopped
+    (``stop``). The token is sent, so only call this for a record that has just proved itself
+    (:func:`answers`, :meth:`Instance.claim`)."""
     connection = http.client.HTTPConnection(HOST, record.port, timeout=timeout_s)
     try:
         connection.request(
             "POST",
             QUIT_PATH,
-            body=json.dumps({"jobs": "keep"}),
+            body=json.dumps({"jobs": jobs}),
             headers={
                 "Authorization": f"Bearer {record.token}",
                 "Content-Type": "application/json",

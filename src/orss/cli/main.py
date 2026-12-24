@@ -494,6 +494,14 @@ def build_app(
         test_operations: Annotated[
             bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
         ] = False,
+        replace_question: Annotated[
+            bool,
+            typer.Option(
+                "--replace-question",
+                hidden=True,
+                help="For the macOS application: ask it about another running version.",
+            ),
+        ] = False,
     ) -> None:
         """Serve the HTTP API and the Web Studio for one workspace."""
         if workspace is None:
@@ -581,6 +589,14 @@ def build_app(
         test_operations: Annotated[
             bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
         ] = False,
+        replace_question: Annotated[
+            bool,
+            typer.Option(
+                "--replace-question",
+                hidden=True,
+                help="For the macOS application: ask it about another running version.",
+            ),
+        ] = False,
     ) -> None:
         """Open the Web Studio, starting ORSS on this machine if it is not running."""
         if workspace is None:
@@ -597,6 +613,7 @@ def build_app(
                 workspace,
                 say=lambda line: typer.echo(line, err=True),
                 ask=_ask if _os.person_to_ask() else None,
+                confirm_replace=_ask_the_application if replace_question else None,
                 port=port,
                 browse=browser,
                 print_address=print_address,
@@ -1181,6 +1198,16 @@ def _new_scene(
 
 
 app = build_app()
+
+
+#: The same as ``QUESTION`` of packaging/macos/launch.py (a test holds the two together).
+_APPLICATION_QUESTION = "ORSS asks: "
+
+
+def _ask_the_application(sentence: str) -> bool:
+    """Ask the macOS application (packaging/macos/launch.py): one line out, the answer in."""
+    typer.echo(f"{_APPLICATION_QUESTION}{sentence}", err=True)
+    return sys.stdin.readline().strip() == "yes"
 
 
 def _ask(question: str) -> bool:
