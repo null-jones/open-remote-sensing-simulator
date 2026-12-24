@@ -1,6 +1,10 @@
 # A scene from OpenStreetMap
 
-You bring an OpenStreetMap extract of a place; you get a scene of its ground, roads, buildings, trees and car parks, and a spectral image of it.
+**At the end:** you have the roads and buildings of a real place as a scene, with the credit the map asks for.
+
+![A simulated view from above of a made-up hamlet: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+
+You bring an extract of OpenStreetMap, a file cut from the free world map. ORSS builds its ground, roads, buildings, trees and car parks.
 
 ## Do this first
 
@@ -93,10 +97,6 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
-For the made-up hamlet it looks like this:
-
-![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
-
 The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
 over a map of the same place.
 
@@ -132,6 +132,9 @@ A car, stem or hedge does not stand on a building, water, a road, a path or a pa
 
 **Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then all the assumed trees at once, the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
 
+<details markdown="1">
+<summary>Reading extracts</summary>
+
 ## Reading extracts
 
 `read_osm` accepts OSM XML, Overpass JSON (`out body`, `out geom` or `out center`) and PBF. Missing nodes and relation members are kept and counted by `extract.report()`; nothing is filled in. For complete areas in Overpass, query with `out geom;` or `(._;>;); out body;`.
@@ -139,3 +142,7 @@ A car, stem or hedge does not stand on a building, water, a road, a path or a pa
 The files are treated as untrusted: there are size and count limits (file size 256 MiB, 2 million elements; see `orss.osm.limits`). Escape tag text before you show it, and never use it in file names. Cut a large area down first, for example with `osmium extract`.
 
 OSM XML has been read from one real extract. PBF has not been read from a file that other software wrote, and Overpass JSON not from a real reply.
+
+</details>
+
+**Next:** [Terrain from an elevation file](terrain.md)

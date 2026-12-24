@@ -1,6 +1,10 @@
 # A scene on real terrain
 
-You bring an elevation file of a place; you get its spectral image, with hills that shade and slope as they do there.
+**At the end:** you have a scene whose ground follows an elevation file of a place.
+
+![A simulated view from above of a made-up grassy hill with a low sun from the west-south-west: its far side in shadow, and a small white building with its shadow](../images/terrain-hill.png)
+
+You bring the elevation file. The hills shade and slope in the picture as they do there.
 
 ## Do this first
 
@@ -93,10 +97,6 @@ Over relief that moves a pixel's ground by more than half a pixel it has corner 
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
-For the made-up hill it looks like this, with a low sun from the west-south-west:
-
-![A simulated view from above of a grassy hill, its far side in shadow, and a small white building with its shadow](../images/terrain-hill.png)
-
 ## Credit the elevation data
 
 A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the picture. The two names above write the notice each provider asks for; any other text is written as you give it. Read your provider's terms: `check` warns when `credit` is missing, not when it is wrong.
@@ -108,3 +108,5 @@ A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the pict
 - The 3D view does not draw terrain yet; `check`, `run` and the plan picture do.
 
 Fields, object seating and the accepted file formats: [terrain in a scene](specs.md#terrain) and [elevation files](../science/physics/geodesy.md#elevation-files-read_elevation).
+
+**Next:** [Describe your own sensor](own-sensor.md)
