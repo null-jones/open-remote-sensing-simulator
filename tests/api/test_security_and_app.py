@@ -134,6 +134,8 @@ def test_cli_serve_and_openapi(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         calls.append(kwargs)
 
     monkeypatch.setattr(api_server, "serve", fake_serve)
+    # no server is started, so another program's hold on the default port is nothing to this test
+    monkeypatch.setattr("orss.services.studio.port_in_use", lambda host, port: False)
     runner = CliRunner()
     workspace = str(tmp_path / "ws")
     # port 0, so that nothing that runs on this computer can be in the way

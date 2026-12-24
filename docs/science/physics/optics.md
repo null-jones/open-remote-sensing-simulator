@@ -36,7 +36,7 @@ Not modelled: polarisation of the incoming light, coatings, thin-film colours.
 | `chromium` | Chromium | Rakić et al. 1998 | 248–61 992 |
 | `iron` | Iron | Querry 1985 | 210–55 556 |
 | `stainless_steel` | Austenitic stainless steel | Karlsson and Ribbing 1982 | 200–2500 |
-| `water` | Liquid water; `k` far too high below 700 nm ([water.md](water.md)) | Segelstein 1981 | 34–10¹⁰ |
+| `water` | Liquid water; `k` far too high below 700 nm ([the water notes](water.md)) | Segelstein 1981 | 34–10¹⁰ |
 
 Limits. The metals are **clean and smooth**: their reflectance is that of a fresh surface. Stainless steel was read from a figure and ends at 2500 nm. Iron stands in for bare steel. Weathered metal and rusted steel are not metals optically and are not covered; measured library spectra serve them. Zinc is not included (ADR-0004 section 5). Outside a table's range `n` and `k` are NaN, never extrapolated: a run that needs such a wavelength is refused (green glass below 320 nm, stainless steel above 2500 nm).
 

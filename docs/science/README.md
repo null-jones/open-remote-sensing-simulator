@@ -64,7 +64,7 @@ Read: [layered surfaces in a scene](../guides/specs.md#layered-surfaces), [recip
 
 ## Water
 
-A scene can hold a level body of clear water over a bottom. ORSS computes the light that goes
+A scene can hold a level body of water over a bottom, pure or with sediment, algae and dissolved matter in it. ORSS computes the light that goes
 down, scatters, reaches the bottom and comes back, and the sun and sky mirrored by the flat
 surface. Its limits are large for some scenes.
 

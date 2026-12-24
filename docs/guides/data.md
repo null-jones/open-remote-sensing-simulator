@@ -59,7 +59,7 @@ You do not need one: ORSS brings its table. To build one anyway you need the `ga
 orss data get gas-table --build
 ```
 
-It fetches the ozone file and the line lists (about 140 MB), builds for about 30 minutes, checks the table and puts it in `hitran/` in the data folder, where it is used before the one ORSS brings. Interrupted, it goes on from where it was. The key is sent to hitran.org only. What a table is derived from is in [gas-table-build.md](../science/physics/gas-table-build.md).
+It fetches the ozone file and the line lists (about 140 MB), builds for about 30 minutes, checks the table and puts it in `hitran/` in the data folder, where it is used before the one ORSS brings. Interrupted, it goes on from where it was. The key is sent to hitran.org only. What a table is derived from is in [building the gas table](../science/physics/gas-table-build.md).
 
 </details>
 
@@ -74,6 +74,6 @@ ORSS finds what you fetched by itself, and says which sun and gas table it took.
 - **Checked:** https from the listed hosts only; size and SHA-256 are compared before a file is used.
 - **Terms differ** by data set and file, and `get` shows them; citations are in `orss data list --json`. In `ecosis.parquet` a third of the datasets state no licence and some are share-alike or non-commercial; the default material pack holds none of those.
 
-The data folder is in [running.md](running.md#an-installed-orss).
+The data folder is in [Running a simulation](running.md#an-installed-orss).
 
 **Next:** [Fix a problem](troubleshooting.md)

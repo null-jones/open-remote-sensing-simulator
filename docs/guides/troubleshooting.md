@@ -20,7 +20,7 @@ In the folder of ORSS, run `mise run studio-build`, then reload the page. Do thi
 
 ## "port 8000 on 127.0.0.1 is already in use"
 
-Another program, perhaps an older ORSS, uses the port. `orss studio` picks another one by itself. For `orss serve`, add `--port 8010`.
+An error at start. Another program, perhaps an older ORSS, uses the port. `orss studio` picks another one by itself. For `orss serve`, add `--port 8010`.
 
 ## A warning mark beside **Get data** or **Get spectra**
 

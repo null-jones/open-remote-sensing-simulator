@@ -143,7 +143,7 @@ A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the pict
 
 - Copernicus GLO-30 is a surface model: buildings and trees are already in it, so do not add them again (`check` warns).
 - The atmosphere is computed for one height, the mean ground in view.
-- The 3D view does not draw terrain yet; `check`, `run` and the plan picture do.
+- The 3D view draws the relief with what stands on it, from at most 500,000 ground triangles. A larger model is drawn from every Nth point of the grid; the view says how far the drawn ground can then be from the simulated one, and objects may float or sink by that much. A scene's view does not smooth the ground between elevation points; the view of a run with fine pixels does, as its simulation does.
 - Adding terrain again with `--into` keeps the ground's graded areas, `surface`, `max_triangles`, `fill_holes_m` and `credit` unless you give others. The old terrain file stays beside the scene: delete it when no scene or revision reads it.
 - `check` warns of objects that float above or sink into a slope by more than 0.5 m.
 - Water on terrain is not supported yet: a scene with both is refused.

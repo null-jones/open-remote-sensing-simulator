@@ -29,7 +29,9 @@ Use Full quality for any of them. For a field, Quick is often enough.
 
 For a painted line you need pixels of about 0.1 m or less: the drone camera of the examples.
 
-The times were measured with `orss run`, with and without `--preview`, once each, on an Apple M2 computer (8 cores) that was also doing other work. The optional Rust core, which makes runs about 1.2 times faster, was not installed. The scenes: a car park of 24 bays, the orchard example, a lawn, a container terminal and the pool example. A ready-made sensor covers 256 × 256 pixels here. Your computer and your scene will differ. A first run also loads data.
+## How long does it take?
+
+The table above says it for five things. The times were measured with `orss run`, with and without `--preview`, once each, on an Apple M2 computer (8 cores) that was also doing other work. The optional Rust core, which makes runs about 1.2 times faster, was not installed. The scenes: a car park of 24 bays, the orchard example, a lawn, a container terminal and the pool example. A ready-made sensor covers 256 × 256 pixels here. Your computer and your scene will differ. A first run also loads data.
 
 The bands matter too. Ask which colours you need: [spectral bands](../learn/spectral-bands.md). To use a sensor, write `sensor: {preset: sentinel2a_msi}` in the run file, or choose it in the Studio. [Sensor presets](sensors.md) says what each preset assumes.
 

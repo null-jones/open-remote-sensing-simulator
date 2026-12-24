@@ -15,7 +15,7 @@ import copy
 import dataclasses
 import math
 import numbers
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -64,6 +64,9 @@ _MOST_METRES = 50_000.0
 def _costly(issue: Issue) -> bool:
     """Whether the scene is too costly to evaluate, rather than too large."""
     return issue.code == IssueCode.TOO_MANY and issue.path.startswith("/materials/")
+
+
+type Step = Callable[[str], None]
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,9 @@ class BuiltScene:
     """``report`` in a few lines."""
     object_sources: Mapping[str, Source]
     layer_sources: Mapping[str, list[Source]]
+    given_up: tuple[str, ...] = ()
+    """What was left out or simplified so that the scene is within its limits, a line each;
+    empty for a scene built in full."""
 
 
 def element_id(source: Source) -> str:
@@ -200,7 +206,9 @@ def _build(
     parks: Sequence[CarPark],
     library: AssetLibrary | None,
     drawn: Footprints,
+    step: Step,
 ) -> BuiltScene:
+    step("ground and roads")
     report = copy.deepcopy(prepared)
     use = Materials()
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
@@ -216,10 +224,12 @@ def _build(
     recipe = RecipeMaterials(
         RecipeParams(seed=seed, condition=options.wear, pixel_m=options.pixel_m)
     )
+    step("parked cars")
     added = furnish(
         parks, seed, options.occupancy, options.wear, options.pixel_m, library, use, recipe,
         report, rect_m,
     )  # fmt: skip
+    step("trees, hedges and lamps")
     planted, dropped = plant(
         features, rect_m, seed, library, options.pixel_m, recipe, parks, gardens, added.objects,
         len(objects), detail.scatter, options.assume_planting, report, drawn, use,
@@ -294,7 +304,14 @@ def _build(
         "objects": objects,
         "materials": {**use.table, "ground_surface": ground},
     }
-    return BuiltScene(document, report.lines(), report.summary(), object_sources, layer_sources)
+    return BuiltScene(
+        document,
+        report.lines(),
+        report.summary(),
+        object_sources,
+        layer_sources,
+        given_up=planted.given_up,
+    )
 
 
 def _details(recipe: RecipeMaterials, objects: Mapping[str, Any]) -> dict[str, Any]:
@@ -333,11 +350,13 @@ def build_scene(
     library: AssetLibrary | None = None,
     terraces: Mapping[ElementKey, ElementKey] | None = None,
     rows: Mapping[ElementKey, ElementKey] | None = None,
+    step: Step | None = None,
 ) -> BuiltScene:
     """The scene of ``features`` over ``rect_m`` ``(min_x, min_y, max_x, max_y)``, metres.
 
     ``terraces`` is :func:`~orss.services.osm_scene.buildings.terraces_of` the whole extract,
-    so that a larger rectangle changes no height.
+    so that a larger rectangle changes no height. ``step`` is called with a few words before
+    each stage of the work; what it raises ends the build.
 
     Raises:
         InvalidGeoValueError: a seed or rectangle that is not one.
@@ -348,11 +367,14 @@ def build_scene(
     if not (all(map(math.isfinite, rect_m)) and rect_m[0] < rect_m[2] and rect_m[1] < rect_m[3]):
         raise InvalidGeoValueError("rect_m", "must be (min_x, min_y, max_x, max_y), not empty")
     options = options or BuilderOptions()
+    step = step or (lambda stage: None)
+    step("buildings")
     prepared = BuildReport()
     solids = prepare_buildings(features, seed, options, prepared, terraces, rows)
     drawn = drawn_footprints(features, options)
     for solid in solids:
         drawn.area("building", solid.outline, solid.holes)
+    step("car parks")
     parks = car_parks(features, drawn, prepared) if options.car_parks else []
     cars = round(options.occupancy * bays_in(parks, rect_m))
     if len(solids) + cars > MAX_OBJECTS:
@@ -368,14 +390,18 @@ def build_scene(
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
         built = _build(
-            features, solids, prepared, rect_m, seed, chosen, detail, parks, library, drawn
+            features, solids, prepared, rect_m, seed, chosen, detail, parks, library, drawn, step
         )
+        step("checking it against the limits of a scene")
         issues = check_data(built.document, "scene").issues
         errors = [i for i in issues if i.severity == "error"]
         if not errors:
             left_out = ("; ".join(given_up),) if given_up else ()
             return dataclasses.replace(
-                built, report=(*built.report, *given_up), summary=(*built.summary, *left_out)
+                built,
+                report=(*built.report, *given_up),
+                summary=(*built.summary, *built.given_up, *left_out),
+                given_up=(*built.given_up, *given_up),
             )
         other = next((i for i in errors if i.code not in _SIZE_CODES), None)
         if other is not None:
@@ -383,14 +409,14 @@ def build_scene(
                 f"the built scene has an error at {other.path}: {other.message[:300]}"
                 f"{_culprit(other, built)}"
             )
-        step = detail.less(_costly(errors[0]), options.wear > 0)
-        if step is None:
+        coarser = detail.less(_costly(errors[0]), options.wear > 0)
+        if coarser is None:
             raise SceneTooLargeError(
                 "the scene of this rectangle is beyond the limits even without detail: use a "
                 f"smaller bbox ({errors[0].path}: {errors[0].message[:300]})"
             )
-        detail = step[0]
-        given_up.append(f"{step[1]} to fit the limits")
+        detail = coarser[0]
+        given_up.append(f"{coarser[1]} to fit the limits")
 
 
 def _check_bbox(bbox: tuple[float, float, float, float]) -> None:
@@ -463,24 +489,30 @@ _CATEGORIES = (
 )  # fmt: skip
 
 
-def scene_from_extract(
+@dataclass(frozen=True)
+class Selection:
+    """The part of an extract that a box takes, in the metres of the box's centre."""
+
+    features: Features
+    rect_m: tuple[float, float, float, float]
+    notes: tuple[str, ...]
+    """What the box asks for that the extract does not give."""
+
+
+def select_features(
     extract: OsmExtract,
     bbox: tuple[float, float, float, float],
-    seed: int,
     options: BuilderOptions | None = None,
-    library: AssetLibrary | None = None,
-) -> BuiltScene:
-    """The scene of the part of ``extract`` in ``bbox`` ``(south, west, north, east)``, degrees.
-
-    The origin is the centre of the box; every feature that touches it is kept, whole.
+    *,
+    max_area_edges: int | None = None,
+) -> Selection:
+    """What :func:`scene_from_extract` builds from: every feature that touches ``bbox``, whole.
 
     Raises:
-        InvalidGeoValueError: a box or seed that is not one, or a box over 50 km.
+        InvalidGeoValueError: a box that is not one, or a box over 50 km.
         SceneEmptyError: nothing is mapped in the box (``allow_empty`` gives bare ground).
-        SceneTooLargeError, SceneBuildError: as :func:`build_scene`.
     """
     _check_bbox(bbox)
-    _check_seed(seed)
     options = options or BuilderOptions()
     south, west, north, east = bbox
     frame = LocalFrame((south + north) / 2, (west + east) / 2)
@@ -488,9 +520,13 @@ def scene_from_extract(
     rect = (float(x.min()), float(y.min()), float(x.max()), float(y.max()))
     if max(rect[2] - rect[0], rect[3] - rect[1]) > _MOST_METRES:
         raise InvalidGeoValueError("bbox", "a scene is at most 50 km across")
-    features = features_from_extract(extract, frame, select_m=rect)
+    features = features_from_extract(extract, frame, select_m=rect, max_area_edges=max_area_edges)
     wide = (rect[0] - _MARGIN_M, rect[1] - _MARGIN_M, rect[2] + _MARGIN_M, rect[3] + _MARGIN_M)
-    roads, water = _reaching(features_from_extract(extract, frame, select_m=wide), rect, options)
+    roads, water = _reaching(
+        features_from_extract(extract, frame, select_m=wide, max_area_edges=max_area_edges),
+        rect,
+        options,
+    )
     features = dataclasses.replace(features, roads=roads, water_lines=water)
     notes = []
     if not any(getattr(features, name) for name in _CATEGORIES):
@@ -513,9 +549,36 @@ def scene_from_extract(
             "the bbox reaches past the extract's data, "
             f"{data[0]:.5f} {data[1]:.5f} {data[2]:.5f} {data[3]:.5f} (south west north east)"
         )
+    return Selection(features, rect, tuple(notes))
+
+
+def scene_from_extract(
+    extract: OsmExtract,
+    bbox: tuple[float, float, float, float],
+    seed: int,
+    options: BuilderOptions | None = None,
+    library: AssetLibrary | None = None,
+    *,
+    step: Step | None = None,
+    max_area_edges: int | None = None,
+) -> BuiltScene:
+    """The scene of the part of ``extract`` in ``bbox`` ``(south, west, north, east)``, degrees.
+
+    The origin is the centre of the box; every feature that touches it is kept, whole.
+
+    Raises:
+        InvalidGeoValueError: a box or seed that is not one, or a box over 50 km.
+        SceneEmptyError: nothing is mapped in the box (``allow_empty`` gives bare ground).
+        SceneTooLargeError, SceneBuildError: as :func:`build_scene`.
+    """
+    _check_bbox(bbox)
+    _check_seed(seed)
+    options = options or BuilderOptions()
+    chosen = select_features(extract, bbox, options, max_area_edges=max_area_edges)
     built = build_scene(
-        features, rect, seed, options, library, terraces_of(extract), rows_of(extract)
-    )
+        chosen.features, chosen.rect_m, seed, options, library, terraces_of(extract),
+        rows_of(extract), step,
+    )  # fmt: skip
     return dataclasses.replace(
-        built, report=(*notes, *built.report), summary=(*notes, *built.summary)
+        built, report=(*chosen.notes, *built.report), summary=(*chosen.notes, *built.summary)
     )

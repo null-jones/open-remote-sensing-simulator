@@ -1,5 +1,6 @@
 """WP-2.3b: the 3D view over HTTP, against a real server."""
 
+import hashlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,6 +9,7 @@ from typing import Any
 
 import httpx
 import pytest
+from tests.geo.terrain_dems import LATITUDE, LONGITUDE, write_ramp
 
 EXAMPLES = Path(__file__).parents[2] / "examples"
 
@@ -164,3 +166,43 @@ def test_a_polygon_is_described_and_in_the_model(client: httpx.Client, project: 
     model = client.get(f"{url}/model.glb", params={"scene": "town"})
     assert model.status_code == 200
     assert len(model.content) == described.json()["glb_bytes"]
+
+
+def test_wp29c3_4_a_terrain_file_that_is_missing_changed_or_damaged_is_said_not_a_500(
+    client: httpx.Client, project: str, tmp_path: Path
+) -> None:
+    folder = tmp_path / "workspace" / project / "documents" / "scenes"
+    dem = write_ramp(folder)
+    sha = hashlib.sha256(dem.read_bytes()).hexdigest()
+    put(
+        client,
+        project,
+        "scene",
+        "hill",
+        "kind: scene\nschema_version: 0\n"
+        f"origin: {{latitude_deg: {LATITUDE}, longitude_deg: {LONGITUDE}}}\n"
+        "sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}\n"
+        "ground: {type: terrain, material: a, elevation: {path: dem.tif, "
+        f"sha256: '{sha}', vertical_datum: EGM2008, unit: m}}}}\n"
+        "materials: {a: {reflectance: 0.3}}\n",
+    )
+    url = f"/projects/{project}/view3d"
+    good = client.get(url, params={"scene": "hill"})
+    assert good.status_code == 200, good.text
+    assert good.json()["terrain"]["highest_m"] > good.json()["terrain"]["lowest_m"] + 5
+
+    original = dem.read_bytes()
+    for content, code in (
+        (original[:-1] + bytes([original[-1] ^ 1]), "elevation_hash"),
+        (original[:300], "elevation_hash"),
+        (None, "terrain"),
+    ):
+        if content is None:
+            dem.unlink()
+        else:
+            dem.write_bytes(content)
+        for target in (url, f"{url}/model.glb"):
+            response = client.get(target, params={"scene": "hill"})
+            assert (response.status_code, response.json()["code"]) == (422, code), response.text
+            assert response.json()["message"]
+    assert client.get("/info").status_code == 200
