@@ -468,8 +468,12 @@ def plan_relief(items: Instances, camera: Camera, terrain: TerrainSurface) -> Re
 def water_sentence(water: WaterBody) -> str:
     """The water of a scene in one sentence, for the notes of a check and of the 3D view."""
     where = "everywhere" if water.outline is None else "inside its outline"
-    steps = [water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)]
-    depths = [f"{d:g}" for d in sorted(set(steps))]
+    steps = [z.depth_m for z in water.bottom.zones]
+    low, high = water.rest_depths_m()
+    if low == high:
+        depths = [f"{d:g}" for d in sorted({low, *steps})]
+    else:
+        depths = [f"{d:g}" for d in sorted(set(steps))] + [f"{low:.3g} to {high:.3g} (sloping)"]
     said = depths[0] if len(depths) == 1 else f"{', '.join(depths[:-1])} and {depths[-1]}"
     return f"water, level at {water.level_m:g} m {where}, {said} m deep"
 
@@ -488,18 +492,19 @@ def _depth_places(water: WaterBody, to: "_Map") -> list[tuple[tuple[float, float
     for zone in water.bottom.zones:
         mask = _fill_mask(InsideAreasMask(type="inside_areas", areas=zone.areas), to)
         zoned = ImageChops.lighter(zoned, mask)
-        places.append((mask, zone.depth_m))
+        places.append((mask, f"{zone.depth_m:g}"))
     rest = ImageChops.subtract(_water_fill(water, to), zoned)
-    places.append((rest, water.bottom.depth.depth_m))
+    low, high = water.rest_depths_m()
+    places.append((rest, f"{low:g}" if low == high else f"{low:.3g}-{high:.3g}"))
     found = []
-    for mask, depth_m in places:
+    for mask, depth in places:
         at = np.argwhere(np.asarray(mask) > 0)
         if len(at):
             # the point of the area nearest a place above its middle: the word lies on the
             # water, clear of the camera's mark in the middle of the plan
             aim = at.mean(axis=0) - [(at[:, 0].max() - at[:, 0].min()) / 4, 0]
             y, x = at[np.argmin(((at - aim) ** 2).sum(axis=1))]
-            found.append(((float(x), float(y)), f"{depth_m:g} m deep"))
+            found.append(((float(x), float(y)), f"{depth} m deep"))
     return found
 
 

@@ -46,7 +46,14 @@ def issues(fields: dict[str, Any]) -> list[tuple[str, str, str, str]]:
 
 @pytest.mark.parametrize("form", [INPUT_HASH, LAYER_IDENTITY])
 def test_old_documents_keep_their_hashes(form: int) -> None:
-    scene = SceneSpec.model_validate(pool())
+    document = pool()
+    # since WP-8.9a the pool has walls, and its recipe's description no longer says it has none
+    said = document["metadata"]["description"]
+    assert "with no particles or waves." in said
+    document["metadata"]["description"] = said.replace(
+        "with no particles or waves.", "with no particles, waves or walls."
+    )
+    scene = SceneSpec.model_validate(document)
     text = json.dumps(hashed_form(scene, form), sort_keys=True)
     assert hashlib.sha256(text.encode()).hexdigest() == OLD_POOL
 

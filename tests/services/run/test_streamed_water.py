@@ -63,4 +63,6 @@ def test_a_scene_with_water_is_the_same_piece_by_piece(
     _same_products(tmp_path / "whole", tmp_path / "blocks")
     depth = _layers(tmp_path / "blocks")["water_depth"]
     assert 0.3 < np.isfinite(depth).mean() < 0.4  # 100 m x 80 m of 150 m x 150 m
-    assert set(np.unique(depth[np.isfinite(depth)]).round(3)) == {1.0, 6.0}
+    seen = depth[np.isfinite(depth)]
+    assert {1.0, 6.0} <= set(np.unique(seen).round(3))
+    assert seen.max() <= 6.0 + 1e-5  # between the two, and above 1 m, the walls

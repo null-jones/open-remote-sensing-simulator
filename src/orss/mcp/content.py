@@ -151,9 +151,10 @@ water:
 
 How clear the water is follows from what is in it: a run of water states its Secchi depth (how
 deep a white disk stays visible) and Kd(490) in its notes. Neither can be given. Refused: waves,
-sloping bottoms, layers in depth, surface scum and a turbidity in NTU. Not with terrain; bottoms
-are matt; nothing may lie wholly under water. Pool walls are not drawn: a slanted view sees
-bottom under the far bank, without direct sun. Truth outputs: water_depth, water_depth_below.
+layers in depth, surface scum and a turbidity in NTU. Upright walls stand at the outline and at
+every step (wall_material: optional). depth may slope (needs an outline): {type: slope, depth_m: 2,
+at_m: [0, 0], slope_deg: 5, down_toward_deg: 90}. Not with terrain; bottoms are matt; nothing may
+lie wholly under water. Truth outputs: water_depth, water_depth_below.
 new_scene recipe=pool writes an example.
 
 ## Terrain

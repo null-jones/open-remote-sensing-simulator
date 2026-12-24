@@ -35,14 +35,14 @@ surface: from the shallowest bottom and from the water itself (:func:`light_from
 
 
 WATER_BRIEF = (
-    "Water: flat, clear and pure (absorption illustrative below 700 nm), no waves or walls; "
+    "Water: flat, clear and pure (absorption illustrative below 700 nm), no waves; "
     "the sky on the bottom is that of open water."
 )
 """The one short line on what the water leaves out; the renderer's notes say it in full."""
 
 _STUFF_BRIEF = (
-    "Water: flat, the same at every depth (parts of its optics are illustrative), no waves, "
-    "walls or fluorescence; the sky on the bottom is that of open water."
+    "Water: flat, the same at every depth (parts of its optics are illustrative), no waves "
+    "or fluorescence; the sky on the bottom is that of open water."
 )
 #: the sun of the clarity figures where no sun is known, degrees from the zenith
 _ASSUMED_SUN_DEG = 30.0
@@ -137,7 +137,7 @@ def black_bands_note(bundle: RunBundle, optics: WaterOptics | None = None) -> st
     water = bundle.scene.water
     if water is None:
         return None
-    shallowest = min([water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)])
+    shallowest = min([water.rest_depths_m()[0], *(z.depth_m for z in water.bottom.zones)])
     centres = np.array(sorted(b.center_nm for b in bundle.sensor.band_table()))
     used = optics or document_optics(water)
     black = light_from_below(used, centres, shallowest) < BLACK_SHARE

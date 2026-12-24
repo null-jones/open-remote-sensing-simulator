@@ -849,11 +849,11 @@ def test_wp81b_6_the_records_of_scattering_water() -> None:
 
 
 def test_wp81b_7_a_run_says_what_scattering_water_leaves_out() -> None:
-    """Criterion 7 and the run's notes: scattering is in, waves and walls are not; the
+    """Criterion 7 and the run's notes: scattering is in, waves are not; the
     absorption below 700 nm stays marked illustrative; provenance names the scattering."""
     renderer = look(pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water()))
     notes = renderer.issues
-    for words in ("it scatters", "no waves or walls", "sideways", "surface only", "illustrative"):
+    for words in ("it scatters", "no waves yet", "sideways", "surface only", "illustrative"):
         assert sum(words in note for note in notes) == 1, words
     assert not any("absorption only" in note for note in notes)
     record = renderer.provenance()["water"]
