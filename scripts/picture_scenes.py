@@ -367,7 +367,7 @@ def marina(folder: Path, seed: int = 6) -> None:
         scale = 2.0 if i % 3 == 2 else float(rng.uniform(0.9, 1.2))
         place.add(f"tree_{i}", trees[i % 3], x, y, float(rng.uniform(0, 360)), "tree",
                   z=0.25, scale=scale)  # fmt: skip
-    for i, (x, y) in enumerate([(-6, 24), (5, 24.5), (-13, 23), (12, 23)]):
+    for i, (x, y) in enumerate([(-6, 25.5), (5, 26), (-13, 25), (12, 26)]):
         place.add(f"bench_{i}", "bench_street", x, y, 180, "bench", z=0.25)
     for i in range(70):
         x, y = float(rng.uniform(-28, 28)), float(rng.uniform(23.0, 27))

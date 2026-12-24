@@ -233,6 +233,65 @@
       "Elevation: US Geological Survey, 3D Elevation Program, tile n40w106 (public domain)."
     ]
   },
+  "marina.webp": {
+    "shows": "boats at a jetty over a sandy bed",
+    "size": [
+      1024,
+      768
+    ],
+    "scene": "scripts/picture_scenes.py: marina()",
+    "sensor": {
+      "columns": 1024,
+      "rows": 768,
+      "focal_mm": 6.0,
+      "pitch_um": 3.75,
+      "altitude_m": 74.0
+    },
+    "sun_zenith_azimuth_deg": [
+      45.0,
+      215.0
+    ],
+    "view_zenith_azimuth_deg": [
+      0.0,
+      0.0
+    ],
+    "centre_m": [
+      0.0,
+      12.0
+    ],
+    "samples": 16,
+    "seed": 3,
+    "display": "true_colour",
+    "stand_ins": 0,
+    "crop": null,
+    "models": [
+      "bench_street",
+      "boat_cabin_cruiser",
+      "boat_fishing_small",
+      "boat_inflatable",
+      "boat_motor_yacht",
+      "boat_runabout_wooden",
+      "broadleaf_tree_island",
+      "broadleaf_tree_small",
+      "conifer_fir_young",
+      "grass_tuft",
+      "shrub_willowleaf"
+    ],
+    "credits": [
+      "Street bench with backrest: Stuart Attenborrow, CC0-1.0, https://polyhaven.com/a/modular_street_seating",
+      "Cabin motor boat with flybridge helm: gogiart, CC-BY-4.0, https://sketchfab.com/3d-models/ss-minnow-iii-a2aa3f9dc66446a4b2c275b9380fc41e",
+      "Small inshore fishing boat with wheelhouse: Batuhan13, CC-BY-4.0, https://sketchfab.com/3d-models/fisher-boat-385b039e95754dca8d8c045ed0c515cf",
+      "Inflatable dinghy with plank seats: grs, CC-BY-4.0, https://sketchfab.com/3d-models/inflatable-boat-aeec3347dce34d399d93c35013f4304a",
+      "Flybridge motor yacht: angelo raffaele catalano, CC-BY-4.0, https://sketchfab.com/3d-models/motoryacht-35-0bdd7a0de7254426890bb5745bb7da6d",
+      "Open wooden-finish runabout with wraparound screen: gogiart, CC-BY-4.0, https://sketchfab.com/3d-models/speed-boat-05-4642235bd4b944108bb47cf9788222bd",
+      "Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01",
+      "Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02",
+      "Young fir: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/fir_sapling_medium",
+      "Tuft of meadow grass: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/grass_medium_01",
+      "Narrow-leaved shrub: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/shrub_02"
+    ],
+    "data": []
+  },
   "terminal-aerial.webp": {
     "shows": "from above, 25 cm pixels",
     "size": [
