@@ -95,8 +95,8 @@ test('WP-2.4g6.1-2 images appear, the page reopened shows the same, pause, resum
 
 test('WP-2.4g6.2 finish early keeps the images made, as a set', async ({ page, real }) => {
   const problems = watch(page);
-  await setsOf(page, real, 'early', ['cars']);
-  await go(page, real, 'early', 'cars');
+  await setsOf(page, real, 'finish-early', ['cars']);
+  await go(page, real, 'finish-early', 'cars');
   real.fault('hold', '2');
   await button(page, 'Make 8 images').click();
   await expect(made(page)).toHaveCount(2, { timeout: LONG });
@@ -193,8 +193,8 @@ test('WP-2.4g6 a second build waits and says for which', async ({ page, real }) 
 
 test('WP-2.4g6.4 three sets are told apart, copied and removed', async ({ page, real }) => {
   const problems = watch(page);
-  await setsOf(page, real, 'many', ['morning', 'evening', 'night'], 3);
-  await go(page, real, 'many', 'morning');
+  await setsOf(page, real, 'three', ['morning', 'evening', 'night'], 3);
+  await go(page, real, 'three', 'morning');
   await button(page, 'Make 3 images').click();
   await expect(line(page)).toContainText('Ready', { timeout: LONG });
   await button(page, 'Sets').click();

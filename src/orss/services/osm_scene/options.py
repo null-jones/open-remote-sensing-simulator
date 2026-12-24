@@ -1,5 +1,7 @@
 """What a caller may change about how a scene is built."""
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from orss.services.osm_scene import assumptions
@@ -41,7 +43,20 @@ class BuilderOptions(BaseModel):
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected: the roads' wear."
     )
     pitched_roofs: bool = Field(
-        default=True, description="Give houses without a mapped roof shape a gable."
+        default=True,
+        description="Give houses without a mapped roof shape a pitched roof; false builds "
+        "every roof flat.",
+    )
+    buildings: Literal["detailed", "plain"] = Field(
+        default="detailed",
+        description="detailed: houses with gabled or hipped roofs, eaves, chimneys, windows, "
+        "doors and several wall colours. plain: flat or gabled boxes.",
+    )
+    glass_windows: bool = Field(
+        default=False,
+        description="Make the panes of detailed houses clear glass that mirrors sun and sky: it "
+        "needs more samples (rare bright specks at the default 64) and traces the whole run in "
+        "Python, which is slower. Left false, panes are dark and matt.",
     )
     car_parks: bool = Field(default=True, description="Lay out bays and cars in parking areas.")
     occupancy: float = Field(default=0.5, ge=0, le=1, description="Share of bays with a car.")

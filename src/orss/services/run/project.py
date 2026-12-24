@@ -10,6 +10,7 @@ from typing import Literal
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.errors import SpecValidationError
 from orss.instrument.spec.models import SensorSpec
+from orss.scene.copies import Expansion
 from orss.scene.spec import SceneSpec
 from orss.services.jobs.models import JobInput
 from orss.services.projects import get_document
@@ -97,7 +98,7 @@ def load_project_bundle(
         atmosphere,
         effective_grid(run, sensor),
         effective_acquisition(run.acquisition, scene, sensor),
-        expand_scene(scene, base, "scenes"),
+        Expansion.of(expand_scene(scene, base, "scenes")),
         tuple(i for i in (*issues, *cross) if not i.is_error),
     )
     return bundle, base

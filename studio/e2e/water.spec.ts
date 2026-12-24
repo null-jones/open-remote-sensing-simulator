@@ -317,7 +317,8 @@ test('WP-8.3b: from the card to the finished picture, and its depths in Look', a
   await shots(page, 'w10-look');
   await page.getByRole('button', { name: 'Display' }).click();
   await page.getByRole('combobox', { name: 'Layer', exact: true }).selectOption('water_depth');
-  await expect(page.getByTestId('stretch')).toContainText(/1(\.0+)?–10(\.0+)? m/);
+  // the walls are seen as well, from the surface down, so the shallowest depth is under 1 m
+  await expect(page.getByTestId('stretch')).toContainText(/ 0(\.\d+)?–10(\.0+)? m/);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(1000);
   await shots(page, 'w11-look-depth');

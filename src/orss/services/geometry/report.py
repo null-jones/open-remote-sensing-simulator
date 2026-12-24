@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import orss
 from orss.errors import OrssError, RevisionConflictError
+from orss.scene.spec.models import ScatterChoice, SceneObject
 from orss.services.geometry.models import GeometryProblem, ObjectCounts, Qualities, RunSummary
 from orss.services.geometry.run import (
     RunCheck,
@@ -151,10 +152,10 @@ def _locate(problem: GeometryProblem, lines: dict[tuple[str, str], _Place]) -> L
 
 def _simple_shapes(check: RunCheck) -> bool:
     """Whether a vehicle of the scene is a solid rather than a model, whatever wrote it."""
-    return any(
-        o.semantic_class == "vehicle" and o.geometry.type != "mesh"
-        for o in check.bundle.expanded_scene.objects.values()
-    )
+    expansion = check.bundle.expansion
+    kinds: list[SceneObject | ScatterChoice] = list(expansion.written.objects.values())
+    kinds += [choice for _, choice in expansion.used_choices()]
+    return any(o.semantic_class == "vehicle" and o.geometry.type != "mesh" for o in kinds)
 
 
 def _revisions(snapshot: RunSnapshot) -> list[str]:

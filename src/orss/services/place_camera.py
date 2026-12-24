@@ -285,6 +285,11 @@ def camera_for(
         across = max(MIN_ACROSS_M, ACROSS_OF_BOX * side)
         tops = [
             o["geometry"]["top_m"]
+            + o["geometry"].get("roof", {}).get("rise_m", 0.0)
+            + max(
+                (p.get("height_m", 0.0) for p in o["geometry"].get("roof", {}).get("parts", ())),
+                default=0.0,
+            )
             for o in document["objects"].values()
             if o["geometry"]["type"] == "extruded_polygon"
         ]
