@@ -125,8 +125,9 @@ the wall facing to turned away, wall and bed 0.1 to 0.8; 286 cases with walls of
 A turned wall has only the floor's light from the sun, and an unlit one none; the darkest sky
 and total are light so deep that next to none is left. **A second wall** 1 to 6 m opposite (2 m
 deep, 1 m down): sky −16 to +51 %, sun −97 to +77 %, both −64 to +67 %. **A slope**, straight
-down: within 5 % to 20°, 8 % at 30° over a bed of 0.4 and 16 % over 0.7, 22 % at 45° over 0.7,
-31 % over 0.9.
+down, by the bed's reflectance: at 20° within 5 % over 0.4, 7 % over 0.6 and 11 % over 0.8
+(clear water, 3 m); at 30° 8 % over 0.4 and 16 % over 0.7; at 45° 22 % over 0.7 and 31 % over
+0.9.
 
 This walk and the reviewer's own are built alike, so their agreement is weak evidence;
 independent of both are the white furnace and the closed form without scattering.

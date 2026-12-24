@@ -113,7 +113,9 @@ view shows them. The bottom may also slope:
     depth: {type: slope, depth_m: 2.0, at_m: [0, 0], slope_deg: 8, down_toward_deg: 90}
 ```
 
-The light on walls is **approximate**: typically within about 10 %, at worst 70 % too bright or next to dark.
+The light on walls is **approximate**: on a wall that faces the sun, typically within about
+10 %, but up to 40 % too dark near its foot. Do not rely on a wall turned from the sun or nearly
+edge-on to it: it is typically 25 % too dark, and up to 57 % in well-lit water.
 
 <details markdown="1">
 <summary>How walls are lit, and all about slopes</summary>
