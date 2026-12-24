@@ -93,6 +93,7 @@ __all__ = [
     "dataset_report",
     "estimate_build_dataset",
     "plan_project_dataset",
+    "preview_spec",
     "register_dataset_operation",
     "resume_dataset",
 ]
@@ -653,7 +654,7 @@ def build_project_dataset(
     )
 
 
-def _preview_spec(spec: DatasetSpec, images: int) -> DatasetSpec:
+def preview_spec(spec: DatasetSpec, images: int) -> DatasetSpec:
     """The set's first ``images`` images, at few samples; never more than the set's own."""
     few = {
         name: min(getattr(spec.samples_per_pixel, name), _PREVIEW_SAMPLES)
@@ -678,7 +679,7 @@ def estimate_preview_dataset(
         return CostEstimate(time_s=120.0, confidence="low", basis=basis)
     try:
         item = _pinned(inputs)
-        spec = _preview_spec(_document(root, item.name, item.revision_id), parameters.images)
+        spec = preview_spec(_document(root, item.name, item.revision_id), parameters.images)
         seconds = estimate_time(spec, range(spec.count), read_timings()).central_s
         disk = estimate_of_spec(spec)[1]
     except OrssError:
@@ -715,7 +716,7 @@ def preview_project_dataset(
     if output is None:
         raise InvalidJobRequestError("dataset.preview needs a project")
     item = _pinned(context.inputs)
-    spec = _preview_spec(
+    spec = preview_spec(
         _document(str(output.parent.parent), item.name, item.revision_id), parameters.images
     )
     context.progress.report(0.0, "reading the dataset and the libraries")

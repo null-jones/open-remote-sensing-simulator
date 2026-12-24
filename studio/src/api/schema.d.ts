@@ -58,6 +58,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dataset-kinds/{kind}/needs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Needs
+         * @description What a new set of this kind lacks: what getting its data would download.
+         */
+        get: operations["listDatasetKindNeeds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/examples": {
         parameters: {
             query?: never;
@@ -1760,6 +1780,21 @@ export interface components {
              * @description The class whose objects the set is mainly for.
              */
             main_class?: string | null;
+            /**
+             * @default {
+             *       "full": {
+             *         "car_park": 192,
+             *         "lawn": 32,
+             *         "terminal": 32
+             *       },
+             *       "quick": {
+             *         "car_park": 32,
+             *         "lawn": 8,
+             *         "terminal": 8
+             *       }
+             *     }
+             */
+            quality: components["schemas"]["orss__services__dataset_kinds__Qualities"];
             /** Sensors */
             sensors: components["schemas"]["SensorChoice"][];
             /** Title */
@@ -1941,6 +1976,11 @@ export interface components {
              * @default 0
              */
             finishable: number;
+            /**
+             * Folder
+             * @description Where a finished set is on this computer.
+             */
+            folder?: string | null;
             /** Job Id */
             job_id?: string | null;
             /** Kind */
@@ -1959,7 +1999,17 @@ export interface components {
             preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
+            /**
+             * Preview Left S
+             * @description About the seconds a preview at work still needs; None when none is.
+             */
+            preview_left_s?: number | null;
             problem?: components["schemas"]["DatasetProblem"] | null;
+            /**
+             * Quality
+             * @description Quick or full, by the samples of the build shown, else of the document; None for other numbers.
+             */
+            quality?: ("quick" | "full") | null;
             /**
              * State
              * @enum {string}
@@ -3299,6 +3349,11 @@ export interface components {
              * @description Else a free one.
              */
             name?: string | null;
+            /**
+             * Quality
+             * @description Samples of a set of this kind; without it, a document's default.
+             */
+            quality?: ("quick" | "full") | null;
         };
         /** NoiseEstimate */
         NoiseEstimate: {
@@ -3996,14 +4051,6 @@ export interface components {
             proof: string;
         };
         /**
-         * Qualities
-         * @description A run at each quality it can be asked for.
-         */
-        Qualities: {
-            full: components["schemas"]["QualityCheck"];
-            preview: components["schemas"]["QualityCheck"];
-        };
-        /**
          * QualityCheck
          * @description Whether a run can be simulated at one quality.
          */
@@ -4203,7 +4250,7 @@ export interface components {
              * @default []
              */
             problems: components["schemas"]["LocatedProblem"][];
-            qualities: components["schemas"]["Qualities"];
+            qualities: components["schemas"]["orss__services__geometry__models__Qualities"];
             /** Revision */
             revision: number;
             /** Run */
@@ -4254,6 +4301,18 @@ export interface components {
             preview: components["schemas"]["TimeRange"];
             /** Preview Gsd M */
             preview_gsd_m: number;
+        };
+        /**
+         * Samples
+         * @description ``samples_per_pixel`` of a dataset document.
+         */
+        Samples: {
+            /** Car Park */
+            car_park: number;
+            /** Lawn */
+            lawn: number;
+            /** Terminal */
+            terminal: number;
         };
         /**
          * SaveResult
@@ -5069,6 +5128,23 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * Qualities
+         * @description The samples of the two choices of quality. ``full`` meets the noise rule of a release in
+         *     most images; ``quick`` takes about a quarter of the time and is for trying.
+         */
+        orss__services__dataset_kinds__Qualities: {
+            full: components["schemas"]["Samples"];
+            quick: components["schemas"]["Samples"];
+        };
+        /**
+         * Qualities
+         * @description A run at each quality it can be asked for.
+         */
+        orss__services__geometry__models__Qualities: {
+            full: components["schemas"]["QualityCheck"];
+            preview: components["schemas"]["QualityCheck"];
+        };
     };
     responses: never;
     parameters: never;
@@ -5174,6 +5250,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetKind"][];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listDatasetKindNeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Need"][];
                 };
             };
             /** @description The request was refused. */

@@ -709,7 +709,8 @@ def _draw(folder: Path, layer: str, size: int) -> Image.Image:
         resample = exact
     else:
         base = Image.fromarray(read_png(folder / "rgb.png"))
-        resample = Image.Resampling.BOX if size < max(base.size) else exact
+        # enlarged smoothly: boxes drawn afterwards stay sharp over a picture that is not blocky
+        resample = Image.Resampling.BOX if size < max(base.size) else Image.Resampling.BICUBIC
     factor = size / max(base.size)
     shape = (max(1, round(base.width * factor)), max(1, round(base.height * factor)))
     picture = base.resize(shape, resample)
@@ -735,5 +736,5 @@ def _draw(folder: Path, layer: str, size: int) -> Image.Image:
             max(low[0], round((x + w) * factor) - 1),
             max(low[1], round((y + h) * factor) - 1),
         )
-        draw.rectangle([*low, *high], outline=colour)
+        draw.rectangle([*low, *high], outline=colour, width=max(1, round(size / 256)))
     return picture

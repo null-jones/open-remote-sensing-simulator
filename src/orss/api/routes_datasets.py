@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from orss.api.conditional import unchanged
 from orss.api.context import ContextDep
 from orss.services.dataset_data import fetch_dataset_data
+from orss.services.dataset_forecast import kind_needs
 from orss.services.dataset_jobs import (
     DatasetObjects,
     DatasetReport,
@@ -22,7 +23,7 @@ from orss.services.dataset_jobs import (
     plan_project_dataset,
     resume_dataset,
 )
-from orss.services.dataset_kinds import DatasetKind, dataset_kinds
+from orss.services.dataset_kinds import DatasetKind, Need, Quality, dataset_kinds
 from orss.services.dataset_sets import (
     DatasetList,
     DatasetSummary,
@@ -63,6 +64,10 @@ class NewDataset(BaseModel):
     kind: str | None = Field(default=None, max_length=64, description="Start from this kind.")
     copy_of: str | None = Field(default=None, max_length=64, description="Or copy this set.")
     name: str | None = Field(default=None, max_length=64, description="Else a free one.")
+    quality: Quality | None = Field(
+        default=None,
+        description="Samples of a set of this kind; without it, a document's default.",
+    )
 
 
 def _png(data: bytes) -> Response:
@@ -73,6 +78,12 @@ def _png(data: bytes) -> Response:
 def kinds() -> tuple[DatasetKind, ...]:
     """The scenes a set can be made of, and what can be chosen for each."""
     return dataset_kinds()
+
+
+@router.get("/dataset-kinds/{kind}/needs", operation_id="listDatasetKindNeeds")
+def needs(kind: str) -> tuple[Need, ...]:
+    """What a new set of this kind lacks: what getting its data would download."""
+    return kind_needs(kind)
 
 
 @router.get("/projects/{slug}/datasets", operation_id="listDatasets")
@@ -90,6 +101,7 @@ def create(slug: str, body: NewDataset, context: ContextDep) -> DatasetSummary:
         kind=body.kind,
         copy_of=body.copy_of,
         name=body.name,
+        quality=body.quality,
     )
 
 

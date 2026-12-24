@@ -8,12 +8,13 @@ a path.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -29,7 +30,8 @@ from orss.errors import (
     ProjectBusyError,
     RevisionConflictError,
 )
-from orss.services.dataset_kinds import dataset_document, kind_of
+from orss.services.dataset_kinds import Quality, dataset_document, kind_of, quality_of
+from orss.services.dataset_timing import estimate_time, read_timings
 from orss.services.dataset_view import (
     JOURNAL,
     BuildView,
@@ -109,6 +111,20 @@ class DatasetSummary(_Model):
     )
     problem: DatasetProblem | None = None
     updated_utc: datetime
+    quality: Quality | None = Field(
+        default=None,
+        description=(
+            "Quick or full, by the samples of the build shown, else of the document; None for "
+            "other numbers."
+        ),
+    )
+    folder: str | None = Field(
+        default=None, description="Where a finished set is on this computer."
+    )
+    preview_left_s: float | None = Field(
+        default=None,
+        description="About the seconds a preview at work still needs; None when none is.",
+    )
 
 
 class DatasetList(_Model):
@@ -241,6 +257,31 @@ def _preview_is_old(root: str, name: str, spec: DatasetSpec, job: JobStatus | No
     return shown.model_dump(exclude=skip) != spec.model_dump(exclude=skip)
 
 
+def _preview_left(
+    runner: JobRunner, root: str, name: str, job: JobStatus | None
+) -> float | None:
+    """From the images it has timed, else from what images take on this computer."""
+    from orss.services.dataset_jobs import preview_spec
+
+    if job is None or job.state not in ACTIVE_STATES:
+        return None
+    view = open_view(runner, job.job_id)
+    seconds = [
+        float(line["seconds"])
+        for line in view.own.values()
+        if isinstance(line.get("seconds"), float | int)
+    ]
+    todo = view.count - len(view.made) - len(view.failed)
+    if seconds:
+        return todo * math.fsum(seconds) / len(seconds)
+    pinned = next(i for i in job.inputs if i.kind == "dataset")
+    spec = preview_spec(_spec(root, name, pinned.revision_id), view.count or 4)
+    total = estimate_time(spec, range(spec.count), read_timings()).central_s
+    started = job.started_utc
+    elapsed = 0.0 if started is None else (datetime.now(UTC) - started).total_seconds()
+    return max(0.0, total - elapsed)
+
+
 def _summary(
     runner: JobRunner,
     root: str,
@@ -254,11 +295,13 @@ def _summary(
     view = open_view(runner, latest.job_id) if latest else None
     made = tuple(sorted(view.made)) if view else ()
     changed = False
+    shown_spec = spec
     updated = head.timestamp_utc
     if latest is not None:
         pinned = next(i for i in latest.inputs if i.kind == "dataset")
         built = get_document(root, "dataset", name, pinned.revision_id).revision
         changed = built.content_hash != head.content_hash
+        shown_spec = _spec(root, name, pinned.revision_id)
         updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
     state: SetState = "draft"
     size = 0
@@ -286,6 +329,9 @@ def _summary(
         finishable=view.finishable if view else 0,
         problem=_problem(latest, view) if state == "failed" and latest and view else None,
         updated_utc=updated,
+        quality=quality_of(shown_spec),
+        folder=str(view.folder) if view and state == "ready" else None,
+        preview_left_s=_preview_left(runner, root, name, preview),
     )
 
 
@@ -347,6 +393,7 @@ def create_dataset(
     kind: str | None = None,
     copy_of: str | None = None,
     name: str | None = None,
+    quality: Quality | None = None,
 ) -> DatasetSummary:
     """A new set of ``kind``, or a copy of the set ``copy_of`` that differs only in its name
     and its seed. Without ``name`` a free one is chosen; the seed is one above the highest of
@@ -374,7 +421,7 @@ def create_dataset(
             base = copy_of
         else:
             assert kind is not None  # noqa: S101 - checked above
-            content = dataset_document(kind, seed).model_dump(mode="json")
+            content = dataset_document(kind, seed, quality=quality).model_dump(mode="json")
             base = kind
         chosen = name or _free_name(base, names)
         try:
