@@ -2,16 +2,64 @@
 
 You bring an elevation file of a place; you get its spectral image, with hills that shade and slope as they do there.
 
-## Do this first
+## From a file to a picture
 
-1. Get an elevation file that covers your place: a GeoTIFF, for example a USGS 3DEP or Copernicus GLO-30 tile. ORSS does not download it. Put it in a folder as `dem.tif`.
-2. Get the file's hash, so that a run is tied to exactly this file:
+You need an elevation file that covers your place: a GeoTIFF, for example a USGS 3DEP or Copernicus GLO-30 tile. ORSS does not download it. Call it `dem.tif` here.
+
+1. Take the ground you want out of it. Say where (latitude, longitude in degrees) and how large (metres, east-west by north-south):
+
+<!-- run -->
+```bash
+orss scene new terrain dem.tif --centre 45.0,-30.0 --size-m 300x220 --unit m --vertical-datum EGM2008 --credit "a made-up hill" -o scene.yaml
+```
+
+This writes `scene.yaml` and, beside it, the terrain file it reads. It prints the extent, the lowest and highest ground, the steepest slope, how far apart the file's posts are and the credit line.
+
+| If | Give |
+|---|---|
+| the file does not name its height unit or datum | `--unit m` and `--vertical-datum` (3DEP: `NAVD88`; GLO-30: `EGM2008`) |
+| you have a box, not a centre | `--box south,west,north,east` instead of `--centre` and `--size-m` |
+| you have a scene already | `--into scene.yaml` instead of `-o` |
+| posts are missing | `--fill-holes-m 100` |
+
+Heights are metres above the file's vertical datum. In the scene, x is east and y north of the centre, and an object's height is above the ground under it. A refusal names what to change.
+
+2. Copy [`examples/sensors/aerial_rgbn.yaml`](../../examples/sensors/aerial_rgbn.yaml) to `sensor.yaml`, and save this as `run.yaml`:
+
+<!-- file: run.yaml -->
+```yaml
+kind: run
+schema_version: 0
+scene: {path: scene.yaml}
+sensor: {path: sensor.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+seed: 1
+```
+
+3. Check, then render a small picture:
+
+<!-- run -->
+```bash
+orss check run.yaml
+```
+
+```bash
+orss run run.yaml --preview -o out
+```
+
+Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`. The new scene's ground is a flat grey (reflectance 0.2) and its sun is a placeholder: change them in `scene.yaml`, or give `--ground-class surface.lawn` for a measured spectrum ([getting the spectra](getting-started.md#2-get-the-spectra)).
+
+Over HTTP (`POST /api/v1/projects/{slug}/terrain`) and MCP (`import_terrain`) it is the same, with the elevation file copied into the project's folder first. The Studio's plan view shows the relief with contour lines.
+
+## By hand, with things on the ground
+
+1. Put the file in a folder as `dem.tif` and get its hash, so that a run is tied to exactly this file:
 
    ```bash
    shasum -a 256 dem.tif      # sha256sum on Linux
    ```
 
-3. Save this as `scene.yaml`. Set `origin` to a point inside the file, `sha256` to the hash, and `vertical_datum` and `credit` to your provider's. USGS 3DEP is `NAVD88` and `usgs-3dep`; Copernicus GLO-30 is `EGM2008` and `copernicus-glo-30`.
+2. Save this as `scene.yaml`. Set `origin` to a point inside the file, `sha256` to the hash (from step 1), and `vertical_datum` and `credit` to your provider's. USGS 3DEP is `NAVD88` and `usgs-3dep`; Copernicus GLO-30 is `EGM2008` and `copernicus-glo-30`.
 
 <!-- file: scene.yaml -->
 ```yaml
@@ -24,7 +72,7 @@ ground:
   material: grass
   elevation:
     path: dem.tif
-    sha256: <the hash from step 2>
+    sha256: <the hash from step 1>
     vertical_datum: EGM2008
     unit: m
     credit: a made-up hill
@@ -38,21 +86,10 @@ objects:
     material: roof
     semantic_class: building
     instance_id: 1
+    seat: plinth     # level on a plinth; a solid that only stands there is cut into the slope
 ```
 
-4. Copy [`examples/sensors/aerial_rgbn.yaml`](../../examples/sensors/aerial_rgbn.yaml) to `sensor.yaml`, and save this as `run.yaml`:
-
-<!-- file: run.yaml -->
-```yaml
-kind: run
-schema_version: 0
-scene: {path: scene.yaml}
-sensor: {path: sensor.yaml}
-atmosphere: {preset: midlatitude_summer_clear}
-seed: 1
-```
-
-5. Check, without rendering:
+3. Check, without rendering, with the same `run.yaml`:
 
 <!-- run -->
 ```bash
@@ -77,11 +114,12 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east 69 to 81, north -44 to -36, up 0 to 5 m
-  note: elevation posts are 1.11 m apart and pixels 0.34 m: the ground between posts is smoothed, and banks or ditches narrower than 2.22 m are not in it
+  Terrain on the plan, heights above EGM2008: highest 145.0 m at east -30, north 10; lowest 100.0 m at east 130, north -130. Contour lines every 2 m, relief shaded as lit from the north-west.
+  note: 1.11 m elevation under 0.341 m pixels (dem.tif, EGM2008): slopes are smooth between the posts; banks or ditches narrower than 2.22 m are not in the ground
 No geometry problems.
 ```
 
-6. Render a small picture first. The lawn is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+4. Render a small picture first. The lawn is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
 
 ```bash
 orss run run.yaml --preview -o out
@@ -102,5 +140,7 @@ A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the pict
 - Copernicus GLO-30 is a surface model: buildings and trees are already in it, so do not add them again (`check` warns).
 - The atmosphere is computed for one height, the mean ground in view.
 - The 3D view does not draw terrain yet; `check`, `run` and the plan picture do.
+- `check` warns of objects that float above or sink into a slope by more than 0.5 m.
+- Water on terrain is not supported yet: a scene with both is refused.
 
 Fields, object seating and the accepted file formats: [terrain in a scene](specs.md#terrain) and [elevation files](../science/physics/geodesy.md#elevation-files-read_elevation).

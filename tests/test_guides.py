@@ -67,7 +67,9 @@ def run_command(source: str) -> str:
 
 def assert_same_output(printed: str, shown: str) -> None:
     """Equal text; numbers to 1e-3, since the last digit may differ between machines."""
-    printed, shown = printed.rstrip(), shown.rstrip()
+    # the name of a terrain file holds a hash of its bytes, which another zlib may change
+    hashed = re.compile(r"-elevation-[0-9a-f]{8}")
+    printed, shown = (hashed.sub("-elevation-#", text).rstrip() for text in (printed, shown))
     assert NUMBER.sub("#", printed) == NUMBER.sub("#", shown)
     got = [float(n) for n in NUMBER.findall(printed)]
     want = [float(n) for n in NUMBER.findall(shown)]
@@ -82,7 +84,8 @@ MODELS_COMMAND = "orss data get models --scene scene.json"
 def test_the_guide_prints_what_it_says(
     page: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """WP-2.14p, point 3: as a user sees it, with published models on and an empty home."""
+    """WP-2.14p, point 3: as a user sees it, with published models on and an empty home.
+    For terrain.md, WP-2.9c (6): from an elevation file to a checked scene by its commands."""
     run_guide(page, tmp_path, monkeypatch, None)
 
 
@@ -126,7 +129,7 @@ def run_guide(
         if marker.startswith("file: "):
             assert_classes_exist(source)
             (tmp_path / marker.removeprefix("file: ")).write_text(
-                source.replace("<the hash from step 2>", sha), encoding="utf-8"
+                source.replace("<the hash from step 1>", sha), encoding="utf-8"
             )
         elif marker == "models":
             assert source.strip() == MODELS_COMMAND

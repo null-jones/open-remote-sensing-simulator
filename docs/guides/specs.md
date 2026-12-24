@@ -888,6 +888,7 @@ Choosing a backend can add `not_honoured`, `approximated` and `unsupported_by_ba
 | `horizon_in_view`, `sun_below_horizon` | Unbounded footprint; dark image |
 | `frame_past_terrain`, `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the camera sees past the file, looks outside it, or is not above the ground |
 | `buried_by_slope`, `steep_terrain` | Terrain: ground rises over an object, or is steeper than 30 degrees |
+| `floats_over_terrain`, `sinks_into_terrain` | Terrain: an object's side is more than 0.5 m above the ground, or in it. Tilted, draped and plinthed objects are not judged |
 
 Occlusion is not considered, and a mesh counts as its bounding box.
 
