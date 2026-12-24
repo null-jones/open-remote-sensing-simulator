@@ -261,6 +261,18 @@
             "title": "Recipe",
             "type": "string"
           },
+          "samples_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.",
+            "title": "Samples Needed"
+          },
           "seconds": {
             "anyOf": [
               {
@@ -367,6 +379,18 @@
           "recipe": {
             "title": "Recipe",
             "type": "string"
+          },
+          "samples_needed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.",
+            "title": "Samples Needed"
           },
           "seconds": {
             "anyOf": [

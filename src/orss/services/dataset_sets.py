@@ -14,6 +14,7 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -173,6 +174,12 @@ def _size(folder: Path) -> int:
     return total
 
 
+@lru_cache(maxsize=200_000)
+def _image_size(folder: str) -> int:
+    """The bytes of a made image, which does not change."""
+    return _size(Path(folder))
+
+
 def _state(job: JobStatus, complete: bool) -> SetState:
     if job.state == "queued":
         return "queued"
@@ -257,7 +264,9 @@ def _summary(
     size = 0
     if latest is not None and view is not None:
         state = _state(latest, view.finished and len(made) >= view.count)
-        size = sum(_size(view.made[k]) for k in made)
+        size = sum(_image_size(str(view.made[k])) for k in made)
+        # finished early: the set has fewer images than its document asks for
+        changed = changed or (state == "ready" and view.count != spec.count)
     shown = _preview_of(runner, previews or [])
     preview = next((j for j in previews or [] if j.job_id == shown), None)
     return DatasetSummary(

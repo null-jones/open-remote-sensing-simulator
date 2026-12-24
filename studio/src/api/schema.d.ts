@@ -1449,6 +1449,11 @@ export interface components {
             objects_list: components["schemas"]["ImageObject"][];
             /** Recipe */
             recipe: string;
+            /**
+             * Samples Needed
+             * @description Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.
+             */
+            samples_needed?: number | null;
             /** Seconds */
             seconds?: number | null;
             /** Split */
@@ -1494,6 +1499,11 @@ export interface components {
             };
             /** Recipe */
             recipe: string;
+            /**
+             * Samples Needed
+             * @description Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.
+             */
+            samples_needed?: number | null;
             /** Seconds */
             seconds?: number | null;
             /** Split */
