@@ -155,12 +155,20 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 
 ORSS carries the index of the 118 third-party models of the release `models-v1` (their
 manifests, credits, sizes and SHA-256 sums, and no model's geometry but the roof triangles of
-buildings). With
-`ORSS_PUBLISHED_MODELS=on` (or `true`, `yes`; `off`, `false`, `no`; anything else is refused)
-the recipes choose from it, together with your own libraries, whether
+buildings). The recipes choose from it, together with your own libraries, whether
 a model has been fetched or not: **the same seed gives the same scene before and after**, and a
-complete local library gives the same scene and the same hashes as before. It is off by default
-until the Studio can fetch from it.
+complete local library gives the same scene and the same hashes as before.
+`ORSS_PUBLISHED_MODELS=off` (or `false`, `no`; `on`, `true`, `yes`; anything else is refused)
+leaves it out: then only your own libraries count, and without one there are simple shapes.
+
+After writing such a scene, `orss scene new` says in one line what is missing and how large,
+with the command that gets it (`orss data get models --scene FILE`). The MCP tool `new_scene` and
+the HTTP car park example answer with the same as fields (`missing_models`). In the Studio one
+button, **Get models**, fetches them; if the site cannot be reached, **Use simple shapes** beside
+**Try again** writes the car park example again from the same recipe and seed without published
+models, with **Undo**. It is offered only for the example as it was written; a scene that was
+changed, or written by `new_scene` or the command line, is written again with
+`ORSS_PUBLISHED_MODELS=off`.
 
 A scene drawn with published models that are not here yet can be saved, checked and changed, but
 not simulated: the run is refused when it is submitted, with the ids and the size

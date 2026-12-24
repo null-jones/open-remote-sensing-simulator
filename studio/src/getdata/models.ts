@@ -22,6 +22,8 @@ export interface Needed {
   lacking?: Lacking;
   /** Files of the scene that are not there and that no fetch brings. */
   unknown: readonly string[];
+  /** The scene can be written again with simple shapes. */
+  simple: boolean;
 }
 
 export function useNeeded(slug: string, scene: string | undefined): Needed {
@@ -51,6 +53,7 @@ export function useNeeded(slug: string, scene: string | undefined): Needed {
         ? { models: found.models, fetch: { project: slug, scene, bytes: found.total_bytes } }
         : undefined,
     unknown: (scene && found?.unknown_paths) || [],
+    simple: !!scene && !!found?.simple_shapes,
   };
 }
 

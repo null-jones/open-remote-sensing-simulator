@@ -973,7 +973,8 @@ def _missing(found: SceneModels) -> dict[str, Any]:
 
 _FETCH_HINT = (
     "These published 3D models are not here yet, so a run of the scene fails. Tell the user the "
-    "size, then call fetch_models."
+    "size, then call fetch_models. If the download cannot reach the site, the server can be "
+    "restarted with ORSS_PUBLISHED_MODELS=off and the scene written again, with simple shapes."
 )
 
 

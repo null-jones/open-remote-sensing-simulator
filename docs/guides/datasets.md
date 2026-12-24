@@ -176,6 +176,11 @@ orss dataset check mini                         # again, later
 orss dataset chip  dataset.yaml --index 7 --out chip7
 ```
 
+The recipes draw from the [published 3D models](recipes.md#published-models). `plan` names the ones
+that are not on this computer, with their size and the command that fetches them
+(`orss data get models ID...`), and `build` refuses until they are here. Without a network,
+`ORSS_PUBLISHED_MODELS=off` builds from simple shapes (and models of your own).
+
 The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
 fails a check, 130 or 143 when stopped.
 

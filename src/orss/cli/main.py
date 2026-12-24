@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from orss.services.data import Catalogue
+    from orss.services.models import SceneModels
     from orss.services.run.estimate import RunEstimate
 
 __all__ = ["app", "build_app", "main", "render_report"]
@@ -151,8 +152,36 @@ def _spectra_hint(exc: Exception) -> None:
         )
 
 
+def _run_models_hint(exc: Exception, run_path: Path) -> None:
+    """How this command line gets the published models the run's scene is without."""
+    from orss.services.models import scene_of_run
+    from orss.specs.codes import IssueCode
+
+    if not any(i.code is IssueCode.MISSING_MODELS for i in getattr(exc, "issues", ())):
+        return
+    if (scene := scene_of_run(run_path)) is not None:
+        typer.echo(f"`orss data get models --scene {shlex.quote(str(scene))}` gets them", err=True)
+        typer.echo(_NO_NETWORK, err=True)
+
+
 def _models_command(ids: "Sequence[str]", fine: bool) -> str:
     return f"orss data get models {' '.join(ids)}" + (" --fine" if fine else "")
+
+
+_NO_NETWORK = (
+    "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene or build "
+    "the dataset again with it"
+)
+
+
+def _missing_models_line(found: "SceneModels", scene: Path) -> str:
+    """One line: what a written scene lacks, how large, and the command that gets it."""
+    from orss.services.models import missing_sentence
+
+    return (
+        f"note: {missing_sentence(found)}; `orss data get models --scene "
+        f"{shlex.quote(str(scene))}` gets them"
+    )
 
 
 def _models_hint(exc: Exception) -> None:
@@ -161,6 +190,7 @@ def _models_hint(exc: Exception) -> None:
 
     if isinstance(exc, ModelsMissingError):
         typer.echo(f"`{_models_command(exc.models, exc.fine)}` fetches them", err=True)
+        typer.echo(_NO_NETWORK, err=True)
 
 
 def build_app(
@@ -257,6 +287,7 @@ def build_app(
         except SpecError as exc:
             typer.echo(f"error: {exc}", err=True)
             _spectra_hint(exc)
+            _run_models_hint(exc, run)
             raise typer.Exit(code=1) from None
         except (OrssError, OSError) as exc:
             typer.echo(f"error: {exc}", err=True)
@@ -361,6 +392,7 @@ def build_app(
             line.clear()
             typer.echo(f"error: {exc}", err=True)
             _spectra_hint(exc)
+            _run_models_hint(exc, run_file_path)
             raise typer.Exit(code=1) from None
         except RunResourceError as exc:
             line.clear()
@@ -817,6 +849,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 fine = any(m.fine for m in found.missing_models)
                 ids = [m.id for m in found.missing_models]
                 typer.echo(f"`{_models_command(ids, fine)}` fetches them")
+                typer.echo(_NO_NETWORK)
                 if found.scenes_looked_at < found.count:
                     typer.echo(f"(from {found.scenes_looked_at} scenes; later ones may need more)")
             for kind, state, warning in input_gaps():
@@ -1045,6 +1078,8 @@ def _add_osm_command(new_app: typer.Typer) -> None:
         if not verbose and made.brief != made.report:
             _print_plain(console, f"-v lists all {len(made.report)} lines")
         _print_plain(console, made.credit)
+        if made.unfetched.models:
+            _print_plain(console, _missing_models_line(made.unfetched, made.path))
         typer.echo(f"wrote {made.path}", err=True)
 
 
@@ -1148,12 +1183,14 @@ def _new_scene(
 
     from orss.errors import InvalidRecipeParameterError, OrssError
     from orss.scene.recipes.assets import install_assets
+    from orss.services.models import missing_in_scene, missing_sentence, unfetched
     from orss.services.recipes import (
         SPECTRA_NOTE,
         asset_library,
         recipe_document,
         save_recipe,
     )
+    from orss.specs.codes import IssueCode
 
     parameters = {key: value for key, value in values.items() if value is not None}
     try:
@@ -1179,6 +1216,8 @@ def _new_scene(
                 library=library,
             )
             for issue in saved.issues or saved.warnings:
+                if issue.code == IssueCode.MISSING_MODELS.value:
+                    continue  # said below, with the size and the command
                 typer.echo(f"{issue.path}: {issue.message}", err=True)
             if not saved.valid:
                 raise typer.Exit(code=1)
@@ -1186,6 +1225,9 @@ def _new_scene(
             typer.echo(f"saved scene {name}{number}")
             if SPECTRA_NOTE in saved.message:
                 typer.echo(f"note: {SPECTRA_NOTE}", err=True)
+            if (found := missing_in_scene(project, name)).models:
+                scene = project / "documents" / "scenes" / f"{name}.yaml"
+                typer.echo(_missing_models_line(found, scene), err=True)
             return
         built = recipe_document(recipe, parameters, library)
         for issue in built.issues:
@@ -1199,6 +1241,13 @@ def _new_scene(
             typer.echo(built.text, nl=False)
             if library is not None:
                 typer.echo("note: mesh files are copied only with --out or --project", err=True)
+            absent = unfetched(built.document, library, Path(os.devnull))
+            if absent.models:
+                typer.echo(
+                    f"note: {missing_sentence(absent)}; write it with --out FILE, then "
+                    "`orss data get models --scene FILE` gets them",
+                    err=True,
+                )
             return
         taken = f"error: {out} exists; choose another --out"
         if out.exists():
@@ -1206,7 +1255,7 @@ def _new_scene(
             raise typer.Exit(code=1)
         out.parent.mkdir(parents=True, exist_ok=True)
         if library is not None:
-            install_assets(built.document, library, out.parent)
+            install_assets(built.document, library, out.parent, skip_missing=True)
         try:
             with out.open("x", encoding="utf-8", newline="\n") as stream:
                 stream.write(built.text)
@@ -1214,6 +1263,9 @@ def _new_scene(
             typer.echo(taken, err=True)
             raise typer.Exit(code=1) from None
         typer.echo(f"wrote {out}", err=True)
+        absent = unfetched(built.document, library, out.parent)
+        if absent.models:
+            typer.echo(_missing_models_line(absent, out), err=True)
     except InvalidRecipeParameterError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(code=1) from None
