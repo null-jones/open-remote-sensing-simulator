@@ -1,4 +1,5 @@
-"""What two figures share: a lawn under a clear summer sky over London on 21 June."""
+"""What several figures share: a lawn under a clear summer sky over London on 21 June, and a
+camera that ORSS does not ship and nobody built."""
 
 from __future__ import annotations
 
@@ -8,9 +9,37 @@ from typing import Any
 SPECTRUM = "usgs_splib07:splib07a_Lawn_Grass_GDS91_green_BECKa_AREF"
 """A lawn measured from 205 to 2976 nm without a gap; public domain."""
 LATITUDE_DEG, LONGITUDE_DEG = 51.5, -0.1
-ALTITUDE_M = 533_500.0
-"""Dragonette-004's orbit."""
+ALTITUDE_M = 500_000.0
+"""A round height of a low orbit."""
 ATMOSPHERE = "midlatitude_summer_clear"
+
+
+def example_camera() -> Any:
+    """A made-up camera with round values, so that no figure says anything about a real one."""
+    from orss.instrument.spec.models import SensorSpec
+
+    return SensorSpec.model_validate(
+        {
+            "kind": "sensor",
+            "schema_version": 0,
+            "metadata": {"name": "An example camera (made up)"},
+            "bands": {
+                "type": "list",
+                "items": [{"id": "red", "name": "Red", "center_nm": 665, "fwhm_nm": 30}],
+            },
+            "camera": {"type": "gsd", "gsd_m": 5.0, "swath_m": 1000.0},
+            "platform": {"altitude_m": ALTITUDE_M},
+            "detector": {
+                "bit_depth": 10,
+                "integration_time_s": 0.005,
+                "quantum_efficiency": 0.6,
+                "full_well_electrons": 50_000,
+                "read_noise_electrons": 20,
+                "dark_current_electrons_per_s": 10,
+            },
+            "optics": {"aperture_diameter_mm": 100, "transmission": 0.8},
+        }
+    )
 
 
 def release(spectrum: str, wavelength_nm: Any) -> Any:

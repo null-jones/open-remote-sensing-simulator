@@ -4,8 +4,9 @@
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
-The asset library of 3D models is not public yet. Everything on this page works without it, with
-simple shapes: cars are boxes and trees are spheres.
+The recipes place real 3D models, from the [published set](#published-models) that ORSS knows of.
+With `ORSS_PUBLISHED_MODELS=off` everything on this page works with simple shapes instead: cars are
+boxes and trees are spheres.
 
 ```bash
 orss scene new car-park --bays 60 --condition 0.6 --seed 3 --out car_park.yaml
@@ -62,8 +63,9 @@ densest at the trunk and gone before the edge of the crown.
 ## Real vehicles and plants
 
 The asset library's repository (Open Remote Sensing Assets) is not public yet; its models are
-published as a release of this one (below). Without a library the
-recipes work and place simple shapes: boxes for cars and spheres for trees.
+published as a release of this one ([below](#published-models)), and the recipes use them by
+default. With `ORSS_PUBLISHED_MODELS=off` and no library of your own they place simple shapes:
+boxes for cars and spheres for trees.
 
 With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
 files fetched) the recipes place real models instead of boxes and balls:
@@ -509,9 +511,10 @@ invented.
   950 nm. With `spectra` `natural` or `measured` a run estimates those stretches and says so
   ([physics/gap-filling.md](../science/physics/gap-filling.md)); with `strict_spectra: true` it cannot take
   the grass or leaf classes with `generic_vnir_swir_10nm`, or dry grassland with Sentinel-2.
-* Without an asset library cars are boxes and trees are spheres. The building is always a box.
+* With `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes, trees are spheres
+  and the building is a box.
 * The preview below only marks mesh objects.
-* Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
-  or fades a path at its ends.
+* Repairs are rectangles, grouped where the surface failed. Spots can be clustered and paths can
+  fade at their ends ([layered surfaces](specs.md#layered-surfaces)); not every recipe mark uses it.
 * `crack_m_per_m2` is the cracked area over the crack width. The crack field's cracks taper, so
   their length on the ground is somewhat more than that figure.

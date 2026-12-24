@@ -88,13 +88,16 @@ Concept figures
   Buildings Set", "Fairheaven SW '84", "Ace '11" and "Kiri '10" by Daniel Zhabotinsky and "Medellin
   Street Lamp" by Sebastian ramirez muñoz, all changed, CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/); and models of Poly Haven, CC0.
-  docs/images/learn/numbers/light-path.json, radiance-reflectance.json and spectra.json and the
+  sun-height.json, samples.json, labels.json and quick-full.json in the same folder and their
+  pictures show models of these authors too, changed, under the same licences.
+  docs/images/learn/numbers/light-path.json, radiance-reflectance.json, spectra.json and water-depth.json and the
   pictures drawn from them use spectra of the USGS Spectral Library Version 7 (Kokaly et al. 2017,
   doi:10.3133/ds1035), public domain, thinned to 5 nm steps where they are kept: a lawn grass
   (GDS91), an old black road asphalt (GDS376), a green plastic tarpaulin (GDS339) and Ottawa
   quartz sand (GDS74).
   The light and radiance numbers of these figures use the TSIS-1 HSRS solar spectrum (LASP),
   CC BY 4.0, as computed by ORSS with its HITRAN gas table.
+  The same holds for the light on the ground in sun-height.json.
 
 Data that comes with a download of ORSS
   Material spectra, the TSIS-1 HSRS solar spectrum and a gas absorption table. They are not in

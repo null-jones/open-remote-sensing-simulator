@@ -124,11 +124,13 @@ without a wall.
 
 ## How far to trust it
 
-The water is solved as level layers without end, so:
+What the whole simulator does not model is in [Can I trust the numbers?](../science/trust.md#what-is-not-modelled). For
+water: it is solved as level layers without end, so:
 
 - **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
-  deep, comes out 1 to 62 % too dark (1 % in pure water, 26 to 35 % in clear water 5 to 10 m
-  deep, 49 to 62 % in coastal water). Edges and depth steps are too sharp. This matters for
+  deep, comes out about 6 to 28 % too dark in the picture. In the light from the bottom alone,
+  which is what mapping a bottom uses, it is 1 to 62 %: least in pure water, most in coastal
+  water. Edges and depth steps are too sharp. This matters for
   mapping a patchy bottom at pixels of 1 to 5 m and for depth near a step; an even bottom is not
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
