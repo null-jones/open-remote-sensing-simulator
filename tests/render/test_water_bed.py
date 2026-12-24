@@ -37,7 +37,12 @@ from orss.render.geometry import box_mesh, transform_matrix
 from orss.render.renderer import Renderer
 from orss.render.water import BottomZone, Slope, Water, water_shape_sha256, with_water
 from orss.render.water_bed import bed_of
-from orss.render.water_column import DEPTH_NODES_M, REFRACTION_INDEX, WaterOptics
+from orss.render.water_column import (
+    DEPTH_NODES_M,
+    REFRACTION_INDEX,
+    WaterOptics,
+    depth_weights,
+)
 from orss.render.water_document import compile_water, document_optics
 from orss.render.water_phase import FournierForandPhase
 from orss.render.water_trace import WaterTrace, water_tile_bytes
@@ -297,15 +302,19 @@ def test_wp89a_a_slope_of_zero_is_a_constant_depth() -> None:
 
 @pytest.mark.parametrize("view", [0.0, 30.0, 60.0])
 @pytest.mark.parametrize("scatters", [False, True])
-def test_wp89a_furnace_with_walls_a_step_and_a_slope(view: float, scatters: bool) -> None:
+@pytest.mark.parametrize("deepest_m", [2.0, 10.0])
+def test_wp89a_furnace_with_walls_a_step_and_a_slope(
+    view: float, scatters: bool, deepest_m: float
+) -> None:
     """WP-8.9a: uniform sky 1, no absorption, bed and walls 1: every pixel is 1, to the 0.5 %
-    of ADR-0009, section 9. The frame holds walls, a step and a 15 degree slope."""
+    of ADR-0009, section 9. The frame holds walls, a step and a 15 degree slope; to 10 m the walls
+    reach far above the bed beside them, so that the water between counts."""
     clear = WaterOptics(WL, np.zeros(3), np.full(3, N), np.zeros(3))
     if scatters:
         clear = clear.with_scatterer(0.3, FournierForandPhase())
     outline = rectangle(-2, -2, 2, 2)
     zone = rectangle(-2, -2, -0.5, 2)
-    scene = pool([(1.0, 0, zone), (2.0, 0, None)], [grey(1.0)], outline=outline, optics=clear)
+    scene = pool([(1.0, 0, zone), (deepest_m, 0, None)], [grey(1.0)], outline=outline, optics=clear)
     assert scene.water is not None
     water = Water(scene.water.bottom, clear, outline, slope=Slope((0.0, 0.0), 15.0, 90.0))
     gsd = 3.9 * math.cos(math.radians(view)) / 12  # all of the frame is water, wall to wall
@@ -543,10 +552,10 @@ def test_wp89a_a_sunny_wall_in_water_with_content_is_within_its_measured_error(
 #: and of the sky's light at any of the three wavelengths that the test allows: the measured
 #: one and a tenth of it
 WALL_CASES = [
-    (0.0, 0.0, 0.4, 0.4, 0.10, 0.37),
-    (0.0, 180.0, 0.4, 0.4, 0.80, 0.37),
-    (0.3, 60.0, 0.4, 0.4, 0.14, 0.33),
-    (0.0, 0.0, 0.1, 0.6, 0.17, 0.54),
+    (0.0, 0.0, 0.4, 0.4, 0.10, 0.11),
+    (0.0, 180.0, 0.4, 0.4, 0.80, 0.11),
+    (0.3, 60.0, 0.4, 0.4, 0.14, 0.15),
+    (0.0, 0.0, 0.1, 0.6, 0.17, 0.13),
 ]
 
 
@@ -682,6 +691,45 @@ def test_wp89a_shadows_on_a_slope_are_those_of_a_fine_march(east: float) -> None
     found = water.bed.blocked(xy, depth, normal, step)
     np.testing.assert_array_equal(found[clear], under[clear] > 0.02)
     assert 0.1 < found.mean() < 0.9
+
+
+def test_wp89a_light_by_way_of_the_bed_in_front_has_the_depth_of_that_bed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Over a level 10 m bed, every history of light by way of the bed in front of a wall holds
+    the term and the share ``rho / (1 - s rho)`` of nodes of 10 m, sun and sky, by camera paths
+    and after a bounce, not of the wall's own depth."""
+    box = [(box_mesh(), transform_matrix((0.0, 0.0, 0.4), scale=(0.8, 0.8, 0.8)), [0])]
+    scene = parts_scene(box, [grey(1.0)], grey(1.0))
+    water = Water((BottomZone(10.0, 0),), turbid(), rectangle(-2, -2, 2, 2))
+    of_the_bed = set(depth_weights(np.array([10.0]))[0].ravel().tolist())
+    seen: list[tuple[bool, int, set[int]]] = []
+    write = WaterTrace._write
+
+    def spy(self: WaterTrace, *args: Any) -> None:
+        paths, index, symbols, channel, _ = args[2:]
+        if len(index) and len(symbols) == 3:
+            every = np.arange(len(DEPTH_NODES_M))
+            reflected = self._beside_symbol(1, every, np.zeros_like(every))
+            floor = np.isin(symbols[2], reflected)
+            if floor.any():
+                depth = np.searchsorted(reflected, symbols[2][floor])
+                term = symbols[0][floor] - self._symbol(0, 0, 0)
+                directions = int(self._symbol(0, 1, 0) - self._symbol(0, 0, 0))
+                assert (term // directions % len(DEPTH_NODES_M) == depth).all()
+                bounced = bool(hasattr(paths, "length") and np.any(paths.length[index] > 0))
+                seen.append((bounced, channel, set(depth.tolist())))
+        write(self, *args)
+
+    monkeypatch.setattr(WaterTrace, "_write", spy)
+    image(
+        look(with_water(scene, water), 35.0, 0.0, sun=(20.0, 90.0), rows=6, cols=6, gsd=0.5,
+             max_depth=8, samples_per_pixel=64)
+    )  # fmt: skip
+    assert {(bounced, channel) for bounced, channel, _ in seen} >= {
+        (False, 0), (False, 1), (True, 0), (True, 1)
+    }  # fmt: skip
+    assert all(depths <= of_the_bed for _, _, depths in seen)
 
 
 def test_wp89a_after_a_bounce_a_shaded_wall_gets_no_sun_from_the_side(
