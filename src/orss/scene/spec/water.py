@@ -106,6 +106,12 @@ class ConstantDepth(SpecModel):
         return data
 
 
+def _depth_schema(schema: dict[str, Any]) -> None:
+    """Publish the number shorthand beside the depth object."""
+    ref = {key: schema.pop(key) for key in ("$ref", "allOf") if key in schema}
+    schema["anyOf"] = [{"type": "number", "exclusiveMinimum": 0, "maximum": MAX_DEPTH_M}, ref]
+
+
 class BottomZoneSpec(SpecModel):
     """A level step of the bottom, shallower than the rest."""
 
@@ -136,7 +142,8 @@ class WaterBottom(SpecModel):
 
     depth: ConstantDepth = Field(
         description="The deepest part, which is everywhere no zone is: metres, or "
-        "{type: constant, depth_m: ...}."
+        "{type: constant, depth_m: ...}.",
+        json_schema_extra=_depth_schema,
     )
     material: Id | None = Field(
         default=None,
@@ -216,8 +223,10 @@ class WaterBody(SpecModel):
 
     preset: Literal["pure_water"] = Field(
         default="pure_water",
-        description="Which water. 'pure_water': clear fresh water at 25 degC that only absorbs; "
-        "below 700 nm its absorption is illustrative, not measured.",
+        description="Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. "
+        "So far only its absorption is simulated, not its own scattering, so results with it "
+        "will change when scattering comes (WP-8.4). Below 700 nm its absorption is still "
+        "illustrative, not measured.",
     )
     outline: WaterOutline | None = Field(
         default=None,

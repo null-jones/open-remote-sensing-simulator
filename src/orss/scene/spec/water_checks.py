@@ -8,7 +8,7 @@ Objects under water are checked when the scene is compiled, which knows their sh
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-from orss.scene.spec.surfaces import AreaShape, LayeredMaterial
+from orss.scene.spec.surfaces import AreaShape
 from orss.scene.spec.terrain import TerrainGround
 from orss.specs.base import Problem
 from orss.specs.codes import IssueCode, Severity
@@ -19,11 +19,13 @@ if TYPE_CHECKING:
     from orss.scene.spec.models import SceneSpec
     from orss.scene.surface.areas import InsideAreas
 
-__all__ = ["water_errors", "water_warnings"]
+__all__ = ["areas_overlap", "water_errors", "water_warnings"]
 
 _GRID = 96
-#: a zone with less than this share of it inside the outline is worth a warning
-_OUTSIDE_SHARE = 0.01
+#: an area no wider than this anywhere holds no water, m
+_NO_WIDTH_M = 1e-9
+#: a depth below this is practically no water: more likely a mistake of units, m
+_HARDLY_M = 0.001
 
 Box = tuple[float, float, float, float]
 
@@ -57,6 +59,52 @@ def _shared(first: Box, second: Box) -> Box | None:
     if high[0] - low[0] <= 1e-9 or high[1] - low[1] <= 1e-9:
         return None
     return (*low, *high)
+
+
+def areas_overlap(first: "InsideAreas", second: "InsideAreas") -> bool:
+    """Whether two sets of areas share ground, on a grid over what their boxes share: touching
+    is not overlapping, and a part much thinner than 1/96 of the shared box can be missed."""
+    import numpy as np
+
+    boxes = []
+    for shape in (first, second):
+        points = np.array([p for outer, _ in shape.areas for p in outer], np.float64)
+        boxes.append((*points.min(axis=0).tolist(), *points.max(axis=0).tolist()))
+    common = _shared(boxes[0], boxes[1])
+    if common is None:
+        return False
+    at = _points(common)
+    return bool(((first.evaluate(at) > 0) & (second.evaluate(at) > 0)).any())
+
+
+def _has_water(area: AreaShape) -> bool:
+    """Whether anything of ``area``'s outline is left outside its holes: a horizontal line
+    between two corners' heights crosses it. An outline on one straight line, or one that a
+    hole takes away, has none."""
+    import numpy as np
+
+    rings = [np.asarray(r, np.float64) for r in (area.outer_m, *area.holes_m)]
+    heights = np.unique(np.concatenate([r[:, 1] for r in rings]))
+
+    def spans(ring: "np.ndarray", y: float) -> list[tuple[float, float]]:
+        a, b = ring, np.roll(ring, -1, axis=0)
+        cross = (a[:, 1] > y) != (b[:, 1] > y)
+        a, b = a[cross], b[cross]
+        x = np.sort(a[:, 0] + (y - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1]))
+        return list(zip(x[::2].tolist(), x[1::2].tolist(), strict=True))
+
+    for y in ((heights[1:] + heights[:-1]) / 2).tolist():
+        holes = sorted(span for ring in rings[1:] for span in spans(ring, y))
+        for start, end in spans(rings[0], y):
+            for hole_start, hole_end in holes:
+                if hole_end <= start:
+                    continue
+                if hole_start - start > _NO_WIDTH_M:
+                    break
+                start = max(start, hole_end)
+            if end - start > _NO_WIDTH_M:
+                return True
+    return False
 
 
 def _glossy(scene: "SceneSpec", name: str) -> str | None:
@@ -100,23 +148,31 @@ def water_errors(scene: "SceneSpec") -> list[Problem]:
             )
         )
     for path, name in _bottom_materials(scene):
-        if isinstance(scene.materials.get(name), LayeredMaterial) or name in scene.materials:
-            glossy = _glossy(scene, name)
-            if glossy is not None:
-                what = "" if glossy == name else f" (in {name!r})"
-                problems.append(
-                    Problem(
-                        path,
-                        IssueCode.NOT_YET_SUPPORTED,
-                        f"glass and metal bottoms are not there yet: {glossy!r}{what} is one. "
-                        "Give a matt material",
-                        name,
-                    )
+        glossy = _glossy(scene, name)
+        if glossy is not None:
+            what = "" if glossy == name else f" (in {name!r})"
+            problems.append(
+                Problem(
+                    path,
+                    IssueCode.NOT_YET_SUPPORTED,
+                    f"glass and metal bottoms are not there yet: {glossy!r}{what} is one. "
+                    "Give a matt material",
+                    name,
                 )
+            )
     zones = water.bottom.zones
     shapes = [_inside(z.areas) for z in zones]
     boxes = [_box(z.areas) for z in zones]
-    if water.outline is not None:
+    if water.outline is not None and not any(_has_water(a) for a in water.outline.areas):
+        problems.append(
+            Problem(
+                ("water", "outline", "areas"),
+                IssueCode.INVALID_RANGE,
+                "holds no water: its corners are on one line, or its holes take all of it. "
+                "Give an outline with an area, or remove water",
+            )
+        )
+    elif water.outline is not None:
         outline = _inside(water.outline.areas)
         for number, (shape, box) in enumerate(zip(shapes, boxes, strict=True)):
             points = _points(box)
@@ -132,12 +188,7 @@ def water_errors(scene: "SceneSpec") -> list[Problem]:
                 )
     for second in range(len(zones)):
         for first in range(second):
-            common = _shared(boxes[first], boxes[second])
-            if common is None:
-                continue
-            points = _points(common)
-            both = (shapes[first].evaluate(points) > 0) & (shapes[second].evaluate(points) > 0)
-            if both.any():
+            if areas_overlap(shapes[first], shapes[second]):
                 problems.append(
                     Problem(
                         ("water", "bottom", "zones", second, "areas"),
@@ -153,25 +204,22 @@ def water_errors(scene: "SceneSpec") -> list[Problem]:
 def water_warnings(scene: "SceneSpec") -> list[Problem]:
     """What is probably not meant."""
     water = scene.water
-    if water is None or water.outline is None:
+    if water is None:
         return []
-    import numpy as np
-
-    found: list[Problem] = []
-    outline = _inside(water.outline.areas)
-    for number, zone in enumerate(water.bottom.zones):
-        points = _points(_box(zone.areas))
-        points = points[_inside(zone.areas).evaluate(points) > 0]
-        if len(points):
-            outside = float(np.mean(outline.evaluate(points) <= 0))
-            if _OUTSIDE_SHARE < outside < 1:
-                found.append(
-                    Problem(
-                        ("water", "bottom", "zones", number, "areas"),
-                        IssueCode.APPROXIMATED,
-                        f"reaches {outside:.0%} outside water.outline; that part is under the "
-                        "ground",
-                        severity=Severity.WARNING,
-                    )
-                )
-    return found
+    depths: list[tuple[tuple[str | int, ...], float]]
+    depths = [(("water", "bottom", "depth", "depth_m"), water.bottom.depth.depth_m)]
+    depths += [
+        (("water", "bottom", "zones", i, "depth_m"), zone.depth_m)
+        for i, zone in enumerate(water.bottom.zones)
+    ]
+    return [
+        Problem(
+            path,
+            IssueCode.APPROXIMATED,
+            f"{depth:g} m is under 1 mm, practically no water: depths are in metres. For dry "
+            "ground, leave the place out of the water's outline",
+            severity=Severity.WARNING,
+        )
+        for path, depth in depths
+        if depth < _HARDLY_M
+    ]

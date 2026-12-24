@@ -5858,7 +5858,7 @@
         "preset": {
           "const": "pure_water",
           "default": "pure_water",
-          "description": "Which water. 'pure_water': clear fresh water at 25 degC that only absorbs; below 700 nm its absorption is illustrative, not measured.",
+          "description": "Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. So far only its absorption is simulated, not its own scattering, so results with it will change when scattering comes (WP-8.4). Below 700 nm its absorption is still illustrative, not measured.",
           "title": "Preset",
           "type": "string"
         },
@@ -5900,7 +5900,16 @@
       "description": "The bottom: one depth for the whole body, and level zones that are shallower.",
       "properties": {
         "depth": {
-          "$ref": "#/$defs/ConstantDepth",
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000.0,
+              "type": "number"
+            },
+            {
+              "$ref": "#/$defs/ConstantDepth"
+            }
+          ],
           "description": "The deepest part, which is everywhere no zone is: metres, or {type: constant, depth_m: ...}.",
           "title": "Depth"
         },

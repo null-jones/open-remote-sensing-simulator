@@ -213,3 +213,134 @@ def test_the_estimate_knows_the_share_of_water() -> None:
     dry = replace(bundle, scene=bundle.scene.model_copy(update={"water": None}))
     wet_s = estimate.estimate_run(bundle).time_s
     assert wet_s > estimate.estimate_run(dry).time_s * 1.05
+
+
+# -- the review of WP-8.3 -------------------------------------------------------------------
+
+
+def box(x_m: float, z_m: float) -> dict[str, Any]:
+    return {
+        "geometry": {"type": "box", "size_m": [0.5, 0.5, 0.5]},
+        "transform": {"translation_m": [x_m, 0.0, z_m]},
+        "material": "grey",
+        "semantic_class": "debris",
+        "instance_id": 1,
+    }
+
+
+def test_review_h2_an_object_is_judged_at_the_water_level(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    from orss.errors import OrssError
+
+    scene = plate_scene(0.4)
+    scene["water"] = {"level_m": -5.0, "bottom": {"depth": 2.0}}
+    scene["objects"] = {"b": box(0.0, -2.0)}  # below z = 0, 3 m above the water
+    run(write_run, scene, tmp_path / "above")
+    scene["water"]["level_m"] = 2.0
+    scene["objects"] = {"b": box(0.0, 1.0)}  # above z = 0, under the water
+    with pytest.raises(OrssError, match="wholly under the water"):
+        run(write_run, scene, tmp_path / "under")
+
+
+def test_review_h2_what_is_buried_beside_the_water_is_no_concern_of_it(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    scene = pool()
+    scene["objects"] = {"b": box(3.0, -1.0)}
+    run(write_run, scene, tmp_path / "out")
+
+
+def test_review_m2_an_object_over_the_water_by_its_footprint_alone_is_refused(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    from orss.errors import OrssError
+
+    scene = pool()
+    slab = box(30.0, -1.0)  # its middle and corners are beside the water, its west end not
+    slab["geometry"]["size_m"] = [60.0, 40.0, 0.5]
+    scene["objects"] = {"slab": slab}
+    with pytest.raises(OrssError, match="wholly under the water"):
+        run(write_run, scene, tmp_path / "out")
+
+
+def test_review_m2_a_sunk_ring_round_the_water_is_not_over_it(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    scene = pool()
+    scene["objects"] = {
+        "kerb": {
+            "geometry": {
+                "type": "extruded_polygon",
+                "outer_m": [[-3, -3], [3, -3], [3, 3], [-3, 3]],
+                "holes_m": [[[-2, -2], [2, -2], [2, 2], [-2, 2]]],
+                "base_m": -0.3,
+                "top_m": 0.0,
+            },
+            "transform": {"translation_m": [0.0, 0.0, 0.0]},
+            "material": "grey",
+            "semantic_class": "kerb",
+            "instance_id": 1,
+        }
+    }
+    run(write_run, scene, tmp_path / "out")
+
+
+def test_review_m5_a_level_above_the_sensor_is_refused_at_its_field(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    from orss.errors import OrssError
+
+    scene = plate_scene(0.4)
+    scene["water"] = {"level_m": 600.0, "bottom": {"depth": 2.0}}  # the sensor is 500 m up
+    with pytest.raises(OrssError, match="/water/level_m") as caught:
+        run(write_run, scene, tmp_path / "out")
+    assert "fault in the simulator" not in str(caught.value)
+
+
+def test_review_h2_the_suns_mirror_in_water_is_kept_from_the_surroundings(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    import json
+
+    scene = plate_scene(0.4)
+    scene["water"] = {"bottom": {"depth": 2.0}}
+    # the sun is 40 degrees from the zenith towards 150: seen from 330 at 40 it is mirrored
+    run(write_run, scene, tmp_path / "out", view_zenith_deg=40.0, view_azimuth_deg=330.0)
+    glint = json.loads((tmp_path / "out" / "summary.json").read_text(encoding="utf-8"))["glint"]
+    assert glint["pixels"] > 0
+
+
+def test_review_h2_only_surface_reflectance_of_a_whole_water_pixel_may_be_missing() -> None:
+    from types import SimpleNamespace
+
+    from orss.services.run.pipeline import _finite
+
+    wet = SimpleNamespace(scene=SimpleNamespace(water=object()))
+    values = np.ones((2, 2, 3))
+    values[0, 0] = np.nan
+    assert _finite(wet, "surface_reflectance", values)  # type: ignore[arg-type]
+    assert not _finite(wet, "radiance", values)  # type: ignore[arg-type]
+    values[1, 1, 0] = np.nan  # one band of a pixel: a fault
+    assert not _finite(wet, "surface_reflectance", values)  # type: ignore[arg-type]
+
+
+def test_review_h2_water_has_no_surface_reflectance_and_says_why_it_is_nan(
+    write_run: RunWriter, tmp_path: Path
+) -> None:
+    path = write_run(pool(), sensor(), outputs=["radiance", "surface_reflectance"])
+    run_file(path, tmp_path / "out")
+    layer = read_zarr(tmp_path / "out" / "product.zarr")["surface_reflectance"]
+    assert layer.nodata is not None
+    assert np.isnan(layer.nodata)
+    values = layer[:, :, :]
+    assert np.all(np.isnan(values[32, at(1.0)]))
+    assert np.all(np.isfinite(values[32, at(-2.7)]))
+
+
+def test_review_h2_the_products_say_that_the_absorption_is_not_measured(
+    nadir: tuple[Any, Path],
+) -> None:
+    _, out = nadir
+    summary = (out / "summary.json").read_text(encoding="utf-8")
+    assert "Its absorption below 700 nm is illustrative, not measured; from 700 nm" in summary

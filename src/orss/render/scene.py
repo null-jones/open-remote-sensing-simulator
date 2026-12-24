@@ -718,7 +718,7 @@ def compile_scene(
     if scene.water is not None:
         check_above_water(
             scene.water,
-            list(scene.objects),
+            scene.objects,
             meshes,
             [(i.mesh, i.matrix) for i in instances[: len(scene.objects)]],
         )

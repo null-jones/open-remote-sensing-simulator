@@ -412,7 +412,9 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
     ]
 
 
-def _water_issues(run: RunSpec, scene: SceneSpec, grid: RegularGrid | None) -> list[Issue]:
+def _water_issues(
+    run: RunSpec, scene: SceneSpec, grid: RegularGrid | None, altitude_m: float
+) -> list[Issue]:
     """What a run asks of water that it cannot give, or of a scene without water."""
     if scene.water is None:
         return [
@@ -426,6 +428,17 @@ def _water_issues(run: RunSpec, scene: SceneSpec, grid: RegularGrid | None) -> l
             )
             for index, name in enumerate(run.outputs)
             if name.startswith("water_depth")
+        ]
+    level = scene.water.level_m
+    if level >= altitude_m:
+        return [
+            Issue(
+                "scene",
+                "/water/level_m",
+                IssueCode.INVALID_RANGE,
+                f"the water's level, {_g(level)} m, is not below the sensor, {_g(altitude_m)} m "
+                "up: lower level_m or raise the sensor",
+            )
         ]
     if grid is None or grid.start_nm >= WATER_FROM_NM:
         return []
@@ -510,7 +523,12 @@ def validate_run_documents(
             # no spectrum need reach a band that is refused
             *([] if thermal else _material_issues(scene, sensor, grid)),
             *_output_issues(run, sensor),
-            *_water_issues(run, scene, grid),
+            *_water_issues(
+                run,
+                scene,
+                grid,
+                effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m,
+            ),
             *_acquisition_issues(run, scene, atmosphere),
             *_aerosol_profile_issues(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m, atmosphere
