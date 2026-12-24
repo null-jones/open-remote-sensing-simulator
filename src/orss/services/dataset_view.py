@@ -724,8 +724,11 @@ def _draw(folder: Path, layer: str, size: int) -> Image.Image:
         (160, 160, 160) if a["iscrowd"] else (255, 60, 60) if a["truncated"] else (255, 220, 0)
         for a in annotations
     ]
-    for vehicle, colour in zip(annotations, colours, strict=True):
-        mask = seen == vehicle["instance_id"]
+    for colour in sorted(set(colours)):  # one pass of the image for each colour
+        numbers = [
+            a["instance_id"] for a, c in zip(annotations, colours, strict=True) if c == colour
+        ]
+        mask = np.isin(seen, numbers)
         tinted[mask] = 0.6 * tinted[mask] + 0.4 * np.array(colour)
     picture = Image.fromarray(tinted.astype(np.uint8))
     draw = ImageDraw.Draw(picture)
