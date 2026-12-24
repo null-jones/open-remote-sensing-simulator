@@ -87,17 +87,22 @@ export function restore(
   );
 }
 
+/** The query of one document at its head, to read it before it is changed. */
+export const storedQuery = (slug: string, kind: Kind, name: string) => ({
+  queryKey: key(slug, kind, name),
+  queryFn: async () =>
+    (await unwrap(
+      api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
+        params: { path: { slug, kind, name } },
+      }),
+    )) as unknown as Stored,
+});
+
 export function useStored(slug: string, kind: Kind, name: string | undefined) {
   return useQuery({
-    queryKey: key(slug, kind, name ?? ''),
+    ...storedQuery(slug, kind, name ?? ''),
     enabled: !!name,
     meta: pending.get(`${slug}/${kind}/${name}`) ? undefined : POLL,
-    queryFn: async () =>
-      (await unwrap(
-        api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
-          params: { path: { slug, kind, name: name! } },
-        }),
-      )) as unknown as Stored,
   });
 }
 

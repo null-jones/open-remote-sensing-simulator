@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from orss import _os
 from orss.errors import (
@@ -75,6 +75,13 @@ class DatasetSummary(_Model):
     job_id: str | None = None
     preview_job_id: str | None = None
     changed: bool = False
+    preview_changed: bool = Field(
+        default=False,
+        description=(
+            "The preview shows older choices: the document has changed since, in more than "
+            "its number of images and its description."
+        ),
+    )
     state: SetState
     left_s: float | None = None
     bytes: int = 0
@@ -167,6 +174,15 @@ def _preview_of(runner: JobRunner, previews: list[JobStatus]) -> str | None:
     return previews[0].job_id if previews else None
 
 
+def _preview_is_old(root: str, name: str, spec: DatasetSpec, job: JobStatus | None) -> bool:
+    if job is None:
+        return False
+    pinned = next(i for i in job.inputs if i.kind == "dataset")
+    shown = _spec(root, name, pinned.revision_id)
+    skip = {"count", "metadata"}
+    return shown.model_dump(exclude=skip) != spec.model_dump(exclude=skip)
+
+
 def _summary(
     runner: JobRunner,
     root: str,
@@ -191,6 +207,8 @@ def _summary(
     if latest is not None and view is not None:
         state = _state(latest, view.finished and len(made) >= view.count)
         size = sum(_size(view.made[k]) for k in made)
+    shown = _preview_of(runner, previews or [])
+    preview = next((j for j in previews or [] if j.job_id == shown), None)
     return DatasetSummary(
         name=name,
         title=_title(name, spec),
@@ -198,8 +216,9 @@ def _summary(
         count=view.count if view and view.count else spec.count,
         made=len(made),
         job_id=None if latest is None else latest.job_id,
-        preview_job_id=_preview_of(runner, previews or []),
+        preview_job_id=shown,
         changed=changed,
+        preview_changed=_preview_is_old(root, name, spec, preview),
         state=state,
         left_s=time_left_s(view) if view else None,
         bytes=size,
