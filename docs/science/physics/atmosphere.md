@@ -864,7 +864,7 @@ from 60 to 80:
 **The 1.4 micrometre water vapour band is not followed.** Where the gases pass 12 to 25 % of the
 light there, the reflected sky can be off by 28 to 46 % to 60 degrees; its brightness is 1 to
 3 % of that at 865 nm. No shape of the list is like that sky. Light on a wall is much less
-affected: off by at most 1.8 % of all the light it receives there.
+affected: off by at most 1.8 % of all the light it receives in those cases.
 
 *The first set* was run for the eight shapes, before the two of deep absorption were added, and
 has been seen since: 412, 490, 610, 740, 762, 780, 865, 940,
@@ -883,47 +883,53 @@ zenith and from 60 to 80, where the sky is brighter than 1 % of its brightness a
 
 The table is the first set run again with the ten shapes.
 
-**The 1130 nm band with a low sun is not followed either.** At sun 70 degrees the error there is
-28 to 33 % to 60 degrees (at 0 and 45 degrees: 3.5 and 8 %). Eight shapes gave 7.5 to 10 % at
-sun 70; either shape of deep absorption brings the larger error, and without both of them the
-walls are lit up to half wrong.
+**Against the sky as it was** (shapes picked per case, or with a gas table solved at 518 and
+896 nm). The same references, every third case by index, to 60 degrees from the zenith, sky
+over 1 % of its brightness at 865 nm: 185 cases in the bands (gases pass 3 to 70 %) and 388
+outside them. "Nearer" and "farther" count the cases that moved by more than half a point;
+errors in percent, median / worst.
 
-**The scan inside the bands, and what it says: the list of ten is not an improvement there.**
-`validation/sky_in_gas_bands.py` (table in `sky_in_gas_bands.json`): 40 wavelengths in the
-absorption bands, sun 0, 30, 45, 60 and 70 degrees, AOD 0.05 and 0.4, water vapour 0.5 and
-3.5 cm; reference with 16 streams (within 0.11 % of 64). Where the gases pass 3 to 70 % and
-the sky is over 1 % of its brightness at 865 nm (438 cases), ten shapes against eight are
-nearer by more than half a point in 77 and farther in 165; taking the worst case of each of
-the 40 wavelengths over everything, ten are nearer at none and farther at 32. They are mostly
-nearer with the sun to 30 degrees and mostly farther from 45. Largest error of the sky to 60
-degrees, eight / ten shapes, percent, sky over 1 % of that at 865 nm:
+| | before | now | nearer / farther |
+|---|---|---|---|
+| mirrored sky, in the bands | 13 / 149 | 3.0 / 42 | 133 / 14 |
+| mirrored sky, outside | 2.5 / 249 | 1.1 / 7.7 | 178 / 10 |
+| worst upright wall, in the bands | 7.3 / 131 | 4.9 / 38 | 99 / 64 |
+| worst upright wall, outside | 0.7 / 129 | 0.5 / 39 | 136 / 67 |
+| wall facing the sun, in the bands | 0.2 / 2.3 | 0.3 / 10 | 7 / 32 |
+| wall facing the sun, outside | 0.1 / 8.5 | 0.1 / 20 | 46 / 14 |
+| level ground | 0.0 / 0.0 | 0.0 / 0.0 | 0 / 0 |
+
+A wall's error is a share of all its light (black ground, so a wall turned from the sun has
+the sky alone). **The wall facing the sun is the one thing that got worse at its worst case**,
+though it stays small in most.
+
+**Inside the bands, over every case** (`validation/sky_in_gas_bands.py`, table in
+`sky_in_gas_bands.json`: 40 wavelengths, sun 0 to 70 degrees, AOD 0.05 and 0.4, water vapour
+0.5 and 3.5 cm; reference with 16 streams, within 0.11 % of 64), the largest error of the sky
+to 60 degrees, percent:
 
 | band, nm | sun 0 | 30 | 45 | 60 | 70 |
 |---|---|---|---|---|---|
-| 720 | 1.6 / 1.9 | 3.8 / 4.1 | 3.9 / 4.1 | 3.7 / 3.9 | 4.7 / 5.5 |
-| 760 | 1.6 / 1.4 | 4.4 / 5.3 | 4.5 / 5.4 | 6.0 / 7.4 | 10 / 12 |
-| 820 | 1.5 / 1.6 | 3.1 / 3.1 | 3.1 / 3.2 | 3.0 / 3.1 | 3.7 / 4.2 |
-| 940 | 25 / 6 | 26 / 11 | 22 / 13 | 20 / 37 | 24 / 59 |
-| 1130 | 50 / 7 | 66 / 12 | 69 / 20 | 33 / 42 | 8 / 14 |
-| 1270 | 1.4 / 1.5 | 1.6 / 1.9 | 1.8 / 2.0 | 2.4 / 2.5 | 3.3 / 3.3 |
-| 1400 | 11 / 2 | 17 / 7 | 16 / 13 | 14 / 23 | 15 / 27 |
-| 1900 | 16 / 2 | 25 / 9 | 13 / 13 | 7 / 13 | 7 / 13 |
-| 2000 to 2060 | 2.1 / 1.5 | 2.6 / 2.2 | 2.3 / 2.8 | 1.9 / 3.0 | 2.7 / 3.1 |
+| 720 | 1.9 | 4.1 | 4.1 | 3.9 | 5.5 |
+| 760 | 1.4 | 5.3 | 5.4 | 7.4 | 12 |
+| 820 | 1.6 | 3.1 | 3.2 | 3.1 | 4.2 |
+| 940 | 6 | 11 | 13 | 37 | 59 |
+| 1130 | 7 | 12 | 20 | 42 | 14 |
+| 1270 | 1.5 | 1.9 | 2.0 | 2.5 | 3.3 |
+| 1400 | 2 | 7 | 13 | 23 | 27 |
+| 1900 | 2 | 9 | 13 | 13 | 13 |
+| 2000 to 2060 | 1.5 | 2.2 | 2.8 | 3.0 | 3.1 |
 
-Above 2350 nm the sky is under 1 % everywhere; where it is that faint errors reach 150 %. The
-drawn cases above missed all this: none of their wavelengths lies deep in a band with a low
-sun, so the figures there understate what a band can do.
-
-*Light on surfaces in the same scan.* Level ground: all its light is right within 0.25 %.
-Upright walls, where ten shapes are what they were added for: nearer than eight in 202 cases
-and farther in 1. With ten, a wall facing the sun is off by up to 10 % of its light (eight:
-20 %; with the sun overhead it gets no direct light), and a wall turned from the sun, lit here
-by the sky alone because the ground is black, by up to 30 % (eight: 48 %).
+Above 2350 nm the sky is under 1 % everywhere; where it is that faint errors reach 150 %.
+Level ground's light is right within 0.25 %. The two shapes of deep absorption make walls
+nearer than eight shapes did (202 cases, farther in 1) and the sky with a low sun farther (in
+the bands, 165 cases against 77 nearer). The drawn cases above have no wavelength deep in a
+band with a low sun, so their figures understate what a band can do.
 
 *Why no one list does it* (the last two lines are inferences, not tested):
 
 1. Inside a band the sky's pattern changes with the absorption, the absorber's height and the
-   sun's height together, far more than eight or ten fixed skies span.
+   sun's height together, far more than ten fixed skies span.
 2. One set of coefficients serves both what a mirror shows and the light on surfaces.
 3. The fit's target between the solved points is itself interpolated between anchors.
 4. A shape of deep absorption is the sky of one wavelength, with its scattering, not of a band.

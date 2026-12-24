@@ -63,9 +63,10 @@ water: it is solved as level layers without end, so:
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
 - **The sky's reflection** is within about 6 % of the sky it mirrors to 60° from straight up
-  outside the gases' absorption bands. Inside the water vapour bands near 940, 1130, 1400 and
-  1900 nm its pattern can be off by 60 % (more where the sky is all but black), worst with the
-  sun 45° or more from straight up; the light on level ground is right there within 0.3 %.
+  outside the gases' absorption bands (8 % at worst). Inside the water vapour bands near 940,
+  1130, 1400 and 1900 nm its pattern can be off by 60 % (more where the sky is all but black),
+  worst with the sun 45° or more from straight up; the light on level ground is right there
+  within 0.3 %.
   Light the ground around throws back into the sky is spread evenly, so over bright ground the
   reflection can be off by much more: about 30 % over soil and 40 % over vegetation at 865 nm.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
