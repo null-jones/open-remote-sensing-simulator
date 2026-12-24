@@ -1,12 +1,15 @@
 """WP-2.10c2: ``scene.from_map`` through the generic HTTP jobs route."""
 
 import json
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 import pytest
 from apihelpers import Server
+from tests.osm.test_pbf import data_block, num, pbf, raw, zig
 from tests.services.place.small_map import ORIGIN, hamlet
 
 from orss.services.operations import register_user_operations
@@ -88,3 +91,46 @@ def test_wp210c2_the_result_and_status_hold_no_path_of_the_server(
     seen = result.text + client.get(f"/jobs/{job}").text + json.dumps(jobs(client))
     assert str(tmp_path) not in seen
     assert str(Path.home()) not in seen
+
+
+def test_wp210c2_many_submits_of_a_costly_map_leave_the_server_answering(
+    client: httpx.Client, server: Server, project: str, tmp_path: Path
+) -> None:
+    # a few kilobytes that ask the reader for nine million fields
+    node = raw(1, num(1, zig(1)) + num(8, zig(520000000)) + num(9, zig(50000000)))
+    block = data_block([], node) + b"\xf8\x01\x00" * 3_000_000
+    source = tmp_path / "costly.osm.pbf"
+    source.write_bytes(pbf(data_block([], node)))
+    workspace = tmp_path / "workspace" / project
+    name = keep_map(workspace, source).name
+    costly = pbf(block, block, block)
+    assert len(costly) < 40_000
+    (workspace / "documents" / "scenes" / "maps" / "costly.osm.pbf").write_bytes(costly)
+    assert name != "costly.osm.pbf"
+    jobs_made: list[str] = []
+    codes: list[int] = []
+
+    def ask() -> None:
+        response = submit(client, map="costly.osm.pbf", box=BOX)
+        codes.append(response.status_code)
+        if response.status_code == 202:
+            jobs_made.append(response.json()["job_id"])
+
+    threads = [threading.Thread(target=ask) for _ in range(44)]
+    try:
+        for thread in threads:
+            thread.start()
+        slowest = 0.0
+        while any(thread.is_alive() for thread in threads):
+            started = time.monotonic()
+            assert client.get("/projects/survey").status_code == 200
+            slowest = max(slowest, time.monotonic() - started)
+            time.sleep(0.05)
+        for thread in threads:
+            thread.join(60)
+    finally:
+        for job in jobs_made:
+            client.post(f"/jobs/{job}/cancel")
+    assert set(codes) <= {202, 429}, codes
+    assert 202 in codes
+    assert slowest < 1.0

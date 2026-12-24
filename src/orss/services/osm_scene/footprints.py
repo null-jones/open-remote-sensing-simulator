@@ -27,6 +27,10 @@ _MARGIN_M = 1e-6
 """Kept round every box an edge is looked up with, so that rounding leaves none out."""
 
 
+_BAND_ENTRIES = 8
+"""Most bands an edge of an outline is kept in, on average: it bounds the memory."""
+
+
 class _Area:
     """An outline with holes. A large one has thousands of edges and a query concerns a few
     metres of them, so the edges are kept in bands from south to north: a query reads only the
@@ -38,8 +42,14 @@ class _Area:
         count = sum(map(len, rings))
         self._south = min(p[1] for ring in rings for p in ring)
         north = max(p[1] for ring in rings for p in ring)
+        # An edge is kept in every band it spans, so long edges would fill them all: fewer
+        # bands until each edge is kept a few times on average.
+        heights = [abs(b[1] - a[1]) for ring in rings for a, b in geometry.edges(ring)]
+        tall = max(north - self._south, _MARGIN_M)
         self._bands = min(max(count // 4, 1), 256)
-        self._per_m = self._bands / max(north - self._south, _MARGIN_M)
+        while self._bands > 1 and sum(heights) / tall * self._bands > _BAND_ENTRIES * count:
+            self._bands //= 2
+        self._per_m = self._bands / tall
         # per band: (min x, min y, max x, max y, the edge as geometry.edges gives it)
         self._edges: list[list[tuple[float, float, float, float, Any, Any]]] = [
             [] for _ in range(self._bands)

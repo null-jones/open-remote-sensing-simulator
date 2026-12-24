@@ -50,6 +50,7 @@ from orss.services._common import (
     has_invisible_characters,
 )
 from orss.services.material_classes import class_catalog
+from orss.services.projects import journal
 from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
 from orss.services.projects._store import (
@@ -126,7 +127,6 @@ __all__ = [
     "patch_document",
     "restore_revision",
     "save_document",
-    "save_run_before_scene",
     "snapshot_run",
     "verify_project",
 ]
@@ -545,10 +545,16 @@ def save_run_before_scene(
 
     A writer of both saves the run first, so that a process killed in between leaves no scene
     that looks finished. The run is checked against ``scene``, the content about to be saved as
-    ``scene_name``, instead of the scene of that name in the project.
+    ``scene_name``, instead of the scene of that name in the project. Not for interfaces: it is
+    the only way to save a run whose scene is not there, so only a writer of both may use it.
+
+    Raises:
+        SpecValidationError: ``scene`` is not a valid scene; nothing is saved.
     """
     checked = check_data(scene, "scene", catalog=class_catalog())
-    coming = None if checked.spec is None else (scene_name, checked.spec)
+    if checked.spec is None or not checked.ok:
+        raise SpecValidationError(list(checked.issues))
+    coming = (scene_name, checked.spec)
     return _save(
         root, "run", name, content, base_revision=base_revision, author=author, message=message,
         coming=coming,
@@ -1424,6 +1430,7 @@ def verify_project(root: str | os.PathLike[str], *, repair_views: bool = False) 
     passing check does and does not prove.
     """
     check_flag(repair_views, "repair_views")
+    journal.recover(open_layout(root).root)
     layout = open_layout(root)
     problems: list[str] = []
     repaired: list[str] = []

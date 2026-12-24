@@ -1,7 +1,6 @@
 """WP-2.10c2: what the first picture of a place shows, what is said about missing models, a map
 in the PBF form, and a process that is killed while it writes."""
 
-import math
 import subprocess
 import sys
 from pathlib import Path
@@ -64,27 +63,31 @@ def far_house() -> Map:
 
 
 @pytest.mark.parametrize(("side", "altitude"), [(200, 230.0), (300, 230.0), (600, 460.0)])
-def test_wp210c2_the_camera_looks_at_what_stands_and_shows_150_m_or_more(
+def test_wp210c2_the_picture_holds_the_one_mapped_house_and_shows_150_m_or_more(
     project: Path, side: int, altitude: float
 ) -> None:
     result = make_place_scene(project, parameters(project, far_house(), side))
     acquisition = document(project, "run")["acquisition"]
-    # the house's near corner, or one of the garden trees assumed just before it
-    assert math.dist(acquisition["scene_centre_offset_m"], (80, 85)) < 8
+    camera = result.camera
+    east, north = acquisition["scene_centre_offset_m"]
+    assert abs(85 - east) <= camera.image_width_m / 2
+    assert abs(90 - north) <= camera.image_height_m / 2
     assert acquisition["sensor_altitude_m"] == altitude
-    assert result.camera.sensor_altitude_m == altitude
-    assert list(result.camera.scene_centre_offset_m) == acquisition["scene_centre_offset_m"]
-    assert result.camera.image_height_m >= max(150, side / 2)
-    assert f"{altitude:g} m up" in result.camera.note
+    assert camera.sensor_altitude_m == altitude
+    assert list(camera.scene_centre_offset_m) == [east, north]
+    assert camera.image_height_m >= max(150, side / 2)
+    assert f"{altitude:g} m up" in camera.note
+    assert "-" not in camera.note
     problems = {p.code for p in check_project_run(project, "place").geometry.problems}
     assert problems <= {"out_of_view"}
 
 
-def test_wp210c2_the_middle_is_looked_at_where_something_stands_on_it(project: Path) -> None:
-    town = far_house()
+def test_wp210c2_nearest_the_middle_where_pictures_hold_the_same(project: Path) -> None:
+    town = Map()
     town.box(-5, -5, 5, 5, building="house", height="6")
-    result = make_place_scene(project, parameters(project, town))
+    result = make_place_scene(project, parameters(project, town, 600))
     assert result.camera.scene_centre_offset_m == (0.0, 0.0)
+    assert "looks at the middle of the box" in result.camera.note
 
 
 def test_wp210c2_a_height_that_is_set_is_kept(project: Path) -> None:
@@ -157,7 +160,7 @@ def test_wp210c2_a_pbf_map_runs_through_the_job(project: Path, tmp_path: Path) -
 
 _KILLED = """
 import os, signal, sys
-from orss.services import place_job
+from orss.services import place_commit, place_job
 from orss.services.place_map import PlaceBox
 
 root, name, box, at, replace = sys.argv[1:]
@@ -173,8 +176,8 @@ def counted(real):
         return real(*args, **kwargs)
     return save
 
-place_job.save_document = counted(place_job.save_document)
-place_job.save_run_before_scene = counted(place_job.save_run_before_scene)
+place_commit.save_document = counted(place_commit.save_document)
+place_commit.save_run_before_scene = counted(place_commit.save_run_before_scene)
 place_job.make_place_scene(root, place_job.PlaceParameters(
     map=name, box=PlaceBox.model_validate_json(box), replace=replace == "yes"))
 """

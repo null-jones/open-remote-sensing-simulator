@@ -28,7 +28,7 @@ from orss.errors import (
     SceneTooLargeError,
     TargetExistsError,
 )
-from orss.services import place_job, place_map
+from orss.services import place_commit, place_job, place_map
 from orss.services.geometry.run import check_project_run
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.material_classes import class_catalog
@@ -473,7 +473,7 @@ def test_wp210c2_ac6_the_run_passes_check(project: Path, town: str) -> None:
     check = check_project_run(project, result.run)
     # it would raise for a document that is not valid; the warnings are of spectra that are not
     # here either, and no geometry problem is found (meshes not fetched are judged by nothing)
-    # the camera looks at the middle: things far from it are out of view, and nothing else
+    # the picture is smaller than the box: things outside it are out of view, and nothing else
     assert {p.code for p in check.geometry.problems} <= {"out_of_view"}
     assert {w.code.value for w in check.warnings} <= {"unverified_reference"}
     run = yaml.safe_load(get_document(project, "run", "place").text)
@@ -598,7 +598,7 @@ def test_wp210c2_a_failure_while_writing_leaves_the_project_as_it_was(
         make_place_scene(project, parameters(town))
     before = {n: get_document(project, *n.split(":")).text for n in names(project)}
     files = {n: h for n, h in state(project).items() if not n.startswith("revisions")}
-    real_save, real_install = place_job.save_document, place_job.install_assets
+    real_save, real_install = place_commit.save_document, place_commit.install_assets
 
     def save(root: Any, kind: str, *args: Any, **kwargs: Any) -> Any:
         if kind == broken and not kwargs.get("dry_run"):
@@ -614,11 +614,11 @@ def test_wp210c2_a_failure_while_writing_leaves_the_project_as_it_was(
             raise OSError(28, "No space left on device")
         return real_save_run(*args, **kwargs)
 
-    real_save_run = place_job.save_run_before_scene
-    monkeypatch.setattr(place_job, "save_document", save)
-    monkeypatch.setattr(place_job, "save_run_before_scene", save_run)
+    real_save_run = place_commit.save_run_before_scene
+    monkeypatch.setattr(place_commit, "save_document", save)
+    monkeypatch.setattr(place_commit, "save_run_before_scene", save_run)
     if broken == "models":
-        monkeypatch.setattr(place_job, "install_assets", install)
+        monkeypatch.setattr(place_commit, "install_assets", install)
     with pytest.raises(OSError, match="No space"):
         make_place_scene(project, parameters(town, seed=9, replace=replacing))
     after = {n: get_document(project, *n.split(":")).text for n in names(project)}

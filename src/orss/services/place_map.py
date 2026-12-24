@@ -292,12 +292,27 @@ def write_credit(folder: Path) -> Path | None:
     return None
 
 
+def keep_bytes(folder: Path, name: str, data: bytes) -> bool:
+    """Keep ``data`` as ``folder / name``, a name made of its hash; whether it was written. A
+    file of that name that no longer holds those bytes is put right."""
+    try:
+        atomic_write(folder, name, data, overwrite=False)
+    except TargetExistsError:
+        path = folder / name
+        if _os.is_link_path(path) or not path.is_file():
+            raise UnsafePathError(f"documents/scenes: {name!r} is not a plain file") from None
+        if path.stat().st_size == len(data) and _file_bytes(path, repr(name)) == data:
+            return False
+        atomic_write(folder, name, data, overwrite=True)
+    return True
+
+
 def keep_map(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> KeptMap:
     """Read the map file at ``path`` and keep a copy in the project, named by its hash.
 
-    A copy that is there already is left as it is. This is the only function here that takes a
-    path of the computer: it is for the command line and libraries, never for a client of a
-    server.
+    A copy that is there already is left as it is, or put right if it was changed. This is the
+    only function here that takes a path of the computer: it is for the command line and
+    libraries, never for a client of a server.
 
     Raises:
         PlaceMapError: the file cannot be read or is too large.
@@ -310,8 +325,7 @@ def keep_map(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> Kept
     extract = parse_osm(data, name=shown)
     name = f"{hashlib.sha256(data).hexdigest()}.{extension_of(data)}"
     folder = maps_directory(root, create=True)
-    with contextlib.suppress(TargetExistsError):
-        atomic_write(folder, name, data, overwrite=False)
+    keep_bytes(folder, name, data)
     write_credit(folder)
     return _described(name, data, extract)
 
@@ -423,7 +437,7 @@ class Outline(BaseModel):
 # Time of the job from what a box holds, fitted on three boxes of one town on one computer:
 # 300 m, 3.6 work, 5.5 s; 600 m, 6.4 work, 9 to 15 s; 600 m, 14.8 work, 34 s.
 _TIME_S, _TIME_POWER, _LEAST_S = 1.05, 1.3, 2.0
-_LOW, _HIGH, _HIGH_ADD_S = 0.7, 2.0, 5.0
+_LOW, _HIGH, _HIGH_ADD_S = 0.4, 2.0, 5.0
 """The range round the fit: a busy computer took up to 1.8 times the time of a quiet one."""
 WARN_ABOVE_S = 60.0
 ADVISE_BELOW_S = 30.0
@@ -451,15 +465,15 @@ def box_work(selection: Selection) -> float:
     return points / 1000 + things / 100
 
 
-def box_time(work: float, side_m: float) -> BoxTime:
-    """The range of the time of a box ``side_m`` a side holding ``work`` (:func:`box_work`).
+def box_time(work: float, area_m2: float) -> BoxTime:
+    """The range of the time of a box of ``area_m2`` holding ``work`` (:func:`box_work`).
     The advice assumes the same things per square metre in a smaller box."""
     middle = max(_TIME_S * work**_TIME_POWER, _LEAST_S)
     low, high = round(_LOW * middle), round(_HIGH * middle + _HIGH_ADD_S)
     warning = None
     if high > WARN_ABOVE_S:
         quick = ((ADVISE_BELOW_S - _HIGH_ADD_S) / _HIGH / _TIME_S) ** (1 / _TIME_POWER)
-        side = max(int(side_m * math.sqrt(quick / work) / 10) * 10, int(MIN_SIDE_M))
+        side = max(int(math.sqrt(area_m2 * quick / work) / 10) * 10, int(MIN_SIDE_M))
         warning = (
             f"Building this box may take up to {high} s. A box of about {side} x {side} m "
             f"would take under {ADVISE_BELOW_S:.0f} s."
@@ -570,7 +584,7 @@ def summarise_extract(
         outlines_cut=cut,
         notes=selection.notes,
         too_much=too_much,
-        time=box_time(box_work(selection), max(box.size_m())),
+        time=box_time(box_work(selection), math.prod(box.size_m())),
         credit=f"{ATTRIBUTION} ({LICENCE}, {LICENCE_URL})",
     )
 
