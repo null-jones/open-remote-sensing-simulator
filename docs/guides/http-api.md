@@ -1,5 +1,7 @@
 # HTTP API
 
+This page lists the routes. To run a simulation without writing a program, see [Run from the command line](command-line.md).
+
 Drive ORSS from your own program: make projects, save documents, run simulations and read the results over HTTP. The Web Studio uses the same routes. One server serves one **workspace**, a folder of projects.
 
 ## Do this first
@@ -210,6 +212,9 @@ A product is a Zarr store under `outputs/`; its `product_id` is that path with `
 | `GET /jobs/{job_id}/dataset`, `.../chips` | A built dataset (`cursor`) |
 | `GET /jobs/{job_id}/dataset/contact-sheet.png`, `.../chips/{chip}/overlay.png` | Its pictures |
 | `GET /models/needed?project=&scene=`, `POST /models/fetch` | The [published models](recipes.md#published-models) a scene lacks, and fetching them as a job |
+| `GET /data`, `POST /data/fetch` | The [data sets](data.md) and their state, and fetching the missing ones as a job |
+| `POST /models/simple-shapes` | Writes the car park example's scene again without published models |
+| `GET /studio/hello`, `POST /studio/quit` | Used by `orss studio`: proof that a server is the running Studio, and ending it |
 
 ### Studio
 

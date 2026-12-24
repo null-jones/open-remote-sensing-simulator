@@ -296,6 +296,27 @@ def _turn_to(normal: FloatArray) -> FloatArray:
     return np.asarray(np.eye(3) + cross + cross @ cross / (1.0 + z), np.float64)
 
 
+def _placed_together(scene: SceneSpec) -> list[list[str]]:
+    """The object ids that share one seat: those of one group, and those joined by
+    ``level_with`` (with the groups of both), in scene order."""
+    parent: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def root(key: tuple[str, str]) -> tuple[str, str]:
+        while parent.setdefault(key, key) != key:
+            parent[key] = parent[parent[key]]
+            key = parent[key]
+        return key
+
+    for name, obj in scene.objects.items():
+        for other in (("group", obj.group), ("object", obj.level_with)):
+            if other[1] is not None:
+                parent[root(("object", name))] = root((other[0], other[1]))
+    together: dict[tuple[str, str], list[str]] = {}
+    for name in scene.objects:
+        together.setdefault(root(("object", name)), []).append(name)
+    return list(together.values())
+
+
 def seat_scene(
     scene: SceneSpec, surface: TerrainSurface, mesh_bounds: MeshBounds | None = None
 ) -> dict[str, Placement]:
@@ -329,18 +350,9 @@ def seat_scene(
     )
     if (kept := surface.memo.get(asked)) is not None:
         return dict(cast(dict[str, Placement], kept))
-    together: dict[tuple[str, str], list[str]] = {}
-    for name, obj in scene.objects.items():
-        if obj.level_with is not None:
-            key = ("level", obj.level_with)
-        elif obj.group is not None:
-            key = ("group", obj.group)
-        else:
-            key = ("level", name)
-        together.setdefault(key, []).append(name)
-
+    together = _placed_together(scene)
     found: dict[str, Placement] = {}
-    for names in together.values():
+    for names in together:
         parts: list[Footprint] = []
         ranges: list[tuple[float, float]] = []
         for name in names:

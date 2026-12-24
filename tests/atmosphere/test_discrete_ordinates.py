@@ -452,7 +452,7 @@ def test_version_names_the_solver_release() -> None:
 def test_molecular_phase_function_includes_depolarisation() -> None:
     """``chi_2 = 0.096``: ``P = 0.76 + 0.72 cos^2``, mean 1 over the sphere."""
     assert rayleigh_phase_function([0.0, 90.0]) == pytest.approx([1.48, 0.76], rel=1e-12, abs=0)
-    assert solver(state(), geometry()).chi_r[2] == 0.096
+    assert solver(state(), geometry()).moments_of[1][2] == 0.096
 
 
 def test_default_backend_is_multiple_scattering() -> None:

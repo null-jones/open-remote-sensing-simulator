@@ -27,6 +27,7 @@ const TITLES: Record<string, string> = {
   blur: 'Blur',
   glint: 'Glint',
   layer_surface_reflectance: 'Albedo, not image',
+  terrain_elevation: 'Elevation data',
   terrain_shadows: 'Missing shadows',
   terrain_heights: 'Terrain heights',
 };

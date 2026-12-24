@@ -672,6 +672,7 @@ def _without_holes(
             "fill_holes_m",
             f"is not set and {told} are missing: set it to the widest hole to fill, or use a "
             "complete elevation file",
+            reason="holes_unset",
         )
     limit = scalar("fill_holes_m", fill_holes_m, 0.0, 1e5)
     row_m, col_m = _spacing_m(grid, frame, rows, cols)
@@ -711,6 +712,7 @@ def _without_holes(
             "fill_holes_m",
             f"of {limit:g} m does not fill the {int(too_wide.sum())} holes that are wider or "
             f"reach the edge of the grid ({told})",
+            reason="holes_unfilled",
         )
     unknown = np.isin(labels, wanted)
     if (count := int(unknown.sum())) > MAX_FILLED_POSTS:

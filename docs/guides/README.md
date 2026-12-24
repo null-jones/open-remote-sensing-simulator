@@ -6,11 +6,20 @@
 
 | I want to | Read |
 |---|---|
-| Work in the browser | [Web Studio](studio.md) |
+| Work in the browser | [Use the Studio](studio.md) |
+| Generate a car park, lawn, pool or terminal | [Make a scene](make-a-scene.md) |
+| Put my own 3D model in a scene | [Use your own 3D model](own-model.md) |
 | Put water in a scene | [Water](water.md) |
 | Simulate a real place from OpenStreetMap | [A scene from OpenStreetMap](osm.md) |
 | Simulate a place on its real terrain | [A scene on real terrain](terrain.md) |
-| Get the measured spectra and other data | [Data on request](data.md) |
+| Describe my own camera | [Describe your own sensor](own-sensor.md) |
+| Make a picture with one command | [Run from the command line](command-line.md) |
+| Make an image larger than memory | [Make very large images](large-images.md) |
+| Get values in Python, or a GeoTIFF or ENVI file | [Read the results](read-results.md) |
+| Make labelled training images | [Make training images](training-images.md) |
+| Have a language model do it | [Let a language model do it](language-model.md) |
+| Get the measured spectra, sun and 3D models | [Get the data](data.md) |
+| Understand a message the program shows | [Fix a problem](troubleshooting.md) |
 | Open the Mac download | [Opening ORSS on a Mac](mac-app.md) |
 
 ## Look it up
