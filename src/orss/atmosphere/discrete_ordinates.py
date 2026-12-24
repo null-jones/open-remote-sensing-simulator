@@ -51,8 +51,11 @@ from orss.atmosphere.model import (
     SunViewGeometry,
 )
 from orss.atmosphere.points import (
+    ANCHOR_DEPTHS,
+    ANCHOR_WAVELENGTHS_NM,
     POINT_STREAMS,
     PROFILE_SPLIT_M,
+    SKY_SHAPE_ANCHORS,
     PointSolution,
     anchor_shapes,
     solve_points,
@@ -100,9 +103,10 @@ _AEROSOL_QUANTILES = (0.75, 0.5, 0.25, 0.1, 0.02)
 _LEVEL_MERGE_M = 1.0
 
 _SKY_ERROR_TEXT = (
-    "sky radiance tabulated in 13 by 36 bins from the solver's own at chosen wavelengths "
-    "(irradiance on shaded surfaces within about 3 percent of the light they receive; inside "
-    "gas bands up to 9 percent on surfaces facing away from the sun)"
+    "sky radiance from eight skies of the solver's own (to 60 degrees from the zenith within "
+    "about 4 percent, 14 percent in the 1130 nm water vapour band, aerosol asymmetry 0.6 to "
+    "0.76; irradiance on shaded surfaces within about 1 percent of the light they receive); "
+    "light thrown back by the ground is added as a level sky"
 )
 
 # US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.
@@ -293,10 +297,11 @@ class DiscreteOrdinatesBackend:
     spherical albedo), both over a black surface. Nodes are spaced geometrically in wavelength
     and the results interpolated; direct transmittances are computed at every wavelength.
 
-    The sky basis is the isotropic shape and up to ``sky_shapes``
-    :class:`~orss.atmosphere.sky.TabulatedSky`, the solver's own sky at wavelengths chosen for
-    the case. Every wavelength is fitted to them with non-negative coefficients whose diffuse
-    horizontal irradiance is the solver's.
+    The sky basis is the isotropic shape and ``sky_shapes``
+    :class:`~orss.atmosphere.sky.TabulatedSky`, the solver's own sky at the wavelengths and
+    absorption depths of :data:`~orss.atmosphere.points.SKY_SHAPE_ANCHORS`. Every wavelength is
+    fitted to them with non-negative coefficients whose diffuse horizontal irradiance is the
+    solver's.
 
     Attributes:
         solar_1au: solar irradiance at 1 AU (see
@@ -305,7 +310,7 @@ class DiscreteOrdinatesBackend:
         streams: number of discrete ordinates, even, in [8, 64].
         wavelength_nodes: number of wavelengths solved, in [4, 4000]; a grid with no more
             wavelengths is solved at every one.
-        sky_shapes: largest number of tabulated sky shapes, in [1, 12].
+        sky_shapes: number of tabulated sky shapes, in [1, 12]; fewer than 8 loses accuracy.
         gas_table: absorption data; ``None`` leaves gas absorption out. With a table, the
             tables hold the means of products formed at its points
             (:mod:`orss.atmosphere.gas_tables`), ``two_way_resolved`` and ``line_products``.
@@ -387,7 +392,7 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         base = (
-            f"4+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"5+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
@@ -675,13 +680,23 @@ class DiscreteOrdinatesBackend:
             return _interpolate(nodes_nm, np.array(values), wavelength)
 
         e_diff = spectral([n.diffuse_irradiance for n in solved])
+        # The shapes are solved for themselves, so that the grid has no say in them.
+        levels = profile.levels_m(altitude)
+        gases = anchor_shapes(levels)
+        shaped = [
+            solver.solve(
+                ANCHOR_WAVELENGTHS_NM[p], None if q == 0 else ANCHOR_DEPTHS[q] * gases[r], sky=True
+            )
+            for p, q, r in SKY_SHAPE_ANCHORS[: self.sky_shapes]
+        ]
+        every = [*solved, *shaped]
         fit = SkyFit(
-            np.stack([n.sky_bins for n in solved]),
-            np.array([n.diffuse_irradiance for n in solved]),
-            self.sky_shapes,
-            samples=np.stack([n.sky_mirror for n in solved]),
+            np.stack([n.sky_bins for n in every]),
+            np.array([n.diffuse_irradiance for n in every]),
+            range(len(solved), len(every)),
+            np.stack([n.sky_mirror for n in every]),
         )
-        targets = fit.targets
+        targets = fit.targets[: len(solved)]
         if nodes_nm.size != wavelength.size:
             targets = CubicSpline(np.log(nodes_nm), targets, axis=0)(np.log(wavelength))
         coeff = fit.coefficients(targets, e_diff)

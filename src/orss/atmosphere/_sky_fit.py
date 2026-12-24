@@ -1,18 +1,18 @@
-"""Choosing tabulated sky shapes from the solver's own sky, and fitting every wavelength to them.
+"""Tabulated sky shapes from the solver's own sky, and fitting every wavelength to them.
 
 The solver's sky radiance is averaged into the bins of :mod:`orss.atmosphere.sky` (the sky is
-symmetric about the sun's vertical plane, so only azimuth bins 0 to 18 are computed). The
-shapes are the binned skies of up to ``count`` of the solved wavelengths, chosen greedily to
-make the worst fit error over all solved wavelengths small. A fit minimises, with
-non-negative coefficients, the radiance misfit (solid-angle weighted) together with the misfit
-in the irradiance of a few generic partly obstructed surfaces, and then imposes the diffuse
-horizontal irradiance exactly.
+symmetric about the sun's vertical plane, so only azimuth bins 0 to 18 are computed) and kept
+at the mirror nodes. The shapes are the skies of solves named by the caller, which do not
+depend on what is asked for. A fit minimises, with non-negative coefficients, the relative
+misfit (solid-angle weighted) in the radiance at a thinned set of mirror nodes, and then
+imposes the diffuse horizontal irradiance exactly.
 """
 
 from __future__ import annotations
 
 import functools
 import math
+from collections.abc import Sequence
 
 import numpy as np
 from numpy.typing import NDArray
@@ -34,8 +34,12 @@ N_ZENITH = len(SKY_ZENITH_EDGES_DEG) - 1
 #: Azimuth bins 0 to 18; bin ``36 - k`` mirrors bin ``k``.
 N_HALF = SKY_AZIMUTH_BINS // 2 + 1
 _POINTS = POINTS_PER_BIN
-_CONSTRAINT_WEIGHT = 100.0
-_RECEIVER_WEIGHT = 1.0
+#: The mirror nodes the fit looks at: every third zenith angle to 75 degrees (below that the
+#: sky is brighter and steeper than a few shapes can follow) and every fourth azimuth.
+FIT_ZENITH = tuple(i for i in range(1, len(MIRROR_ZENITH_DEG), 3) if MIRROR_ZENITH_DEG[i] <= 75.0)
+FIT_AZIMUTH = tuple(range(0, len(MIRROR_AZIMUTH_DEG), 4))
+#: A target below this share of its largest value is weighted as if it had it.
+_TARGET_FLOOR = 1e-6
 
 
 @functools.cache
@@ -121,104 +125,85 @@ def _receivers() -> FloatArray:
     )
 
 
+def _horizontal() -> FloatArray:
+    """The weights giving the horizontal irradiance factor of a ``(13, 19)`` binned sky."""
+    return _fold(sky_bin_irradiance_factors()).ravel()
+
+
+def _fit_nodes(table: FloatArray) -> FloatArray:
+    """The values of a mirror table ``(..., 40, 57)`` at the nodes of the fit, ``(..., m)``."""
+    picked = table[..., FIT_ZENITH, :][..., FIT_AZIMUTH]
+    return picked.reshape(*table.shape[:-2], -1)
+
+
 @functools.cache
-def _operator() -> tuple[FloatArray, FloatArray]:
-    """``T``, mapping a binned sky to the fitted rows, and the horizontal irradiance weights."""
-    factors = sky_bin_irradiance_factors()
-    horizontal = _fold(factors).ravel()
-    cosines = np.cos(np.radians(SKY_ZENITH_EDGES_DEG))
-    ring = (cosines[:-1] - cosines[1:]) * (2.0 * math.pi / SKY_AZIMUTH_BINS)
-    solid = _fold(np.repeat(ring[:, np.newaxis], SKY_AZIMUTH_BINS, axis=1)).ravel()
-    matrix = np.vstack(
-        [
-            np.diag(np.sqrt(solid)),
-            _RECEIVER_WEIGHT * _receivers(),
-            _CONSTRAINT_WEIGHT * horizontal,
-        ]
-    )
-    return matrix, horizontal
+def _fit_weights() -> FloatArray:
+    """The square root of the solid angle each node of the fit stands for, to a constant."""
+    zenith = np.radians([MIRROR_ZENITH_DEG[i] for i in FIT_ZENITH])
+    return np.repeat(np.sqrt(np.sin(zenith)), len(FIT_AZIMUTH))
 
 
 class SkyFit:
-    """The shapes chosen for one set of solved skies, ready to fit any wavelength.
+    """The shapes taken from one set of solved skies, ready to fit any wavelength.
 
     Args:
         skies: the solver's binned skies, ``(n_nodes, 13, 19)``, W m^-2 sr^-1 nm^-1 per unit
             extraterrestrial irradiance.
         diffuse: the diffuse horizontal irradiance at each node, per unit extraterrestrial.
-        count: the largest number of shapes to choose.
-        candidates: the nodes the shapes may be chosen from and are judged on; default all.
-        samples: ``None``, or each node's :func:`mirror_table`, ``(n_nodes, 40, 57)``.
+        shape_nodes: the nodes that are the shapes, in the order of the bases; one without
+            light is left out.
+        samples: each node's :func:`mirror_table`, ``(n_nodes, 40, 57)``.
 
     Attributes:
-        chosen: the node index of each shape, ascending.
+        chosen: the node index of each shape, in the order given.
         shapes: ``(len(chosen), 13, 36)``, each with horizontal irradiance factor pi.
-        mirror_shapes: the mirror samples of each shape, scaled by the same factor as the shape,
-            or ``None`` for each without ``samples``.
-        targets: ``(n_nodes, m)``: each node's sky in the reduced space of :meth:`coefficients`.
+        mirror_shapes: the mirror samples of each shape, scaled by the same factor as the shape.
+        targets: ``(n_nodes, m)``: each node's sky at the nodes of the fit, per unit diffuse
+            irradiance. Linear in the sky, so it can be interpolated.
     """
 
     def __init__(
         self,
         skies: FloatArray,
         diffuse: FloatArray,
-        count: int,
-        candidates: list[int] | None = None,
-        samples: FloatArray | None = None,
+        shape_nodes: Sequence[int],
+        samples: FloatArray,
     ) -> None:
-        matrix, horizontal = _operator()
         flat = skies.reshape(skies.shape[0], -1)
-        integral = flat @ horizontal
+        # row by row: a matrix product differs in the last bit with the number of rows
+        weights = _horizontal()
+        integral = np.array([row @ weights for row in flat])
         usable = (integral > 0.0) & (diffuse > 0.0)
-        shapes = np.where(
-            usable[:, np.newaxis],
-            math.pi * flat / np.where(usable, integral, 1.0)[:, np.newaxis],
-            0.0,
-        )
-        normalised = flat / np.where(usable, diffuse, 1.0)[:, np.newaxis]
-        rows = matrix @ normalised.T
-        rows[-1] = _CONSTRAINT_WEIGHT
-        iso = np.ones((flat.shape[1], 1))
-        columns = matrix @ np.hstack([iso, shapes.T])
-        # One QR of everything: every later fit is a problem of at most 1 + 2 n_nodes rows.
-        _, r = np.linalg.qr(np.hstack([columns, rows]))
-        n_columns = columns.shape[1]
-        self._columns: FloatArray = r[:, :n_columns]
-        self.targets: FloatArray = r[:, n_columns:].T.copy()
+        self.targets: FloatArray = _fit_nodes(samples) / np.where(usable, diffuse, 1.0)[:, None]
         self.targets[~usable] = 0.0
-
-        eligible = range(flat.shape[0]) if candidates is None else candidates
-        nodes = [int(i) for i in eligible if usable[i]]
-        chosen: list[int] = []
-        while nodes and len(chosen) < count:
-
-            def score(candidate: int, taken: tuple[int, ...] = tuple(chosen)) -> float:
-                matrix_c = self._columns[:, [0] + [1 + j for j in (*taken, candidate)]]
-                errors = [nnls(matrix_c, self.targets[i], maxiter=500)[1] for i in nodes]
-                return max(errors) + float(np.mean(errors))
-
-            best = min((i for i in nodes if i not in chosen), key=score, default=None)
-            if best is None:
-                break
-            chosen.append(best)
-        self.chosen: tuple[int, ...] = tuple(sorted(chosen))
+        self.chosen: tuple[int, ...] = tuple(int(i) for i in shape_nodes if usable[i])
+        scale = [math.pi / integral[i] for i in self.chosen]
         self.shapes: FloatArray = np.array(
-            [mirrored(shapes[i].reshape(N_ZENITH, N_HALF)) for i in self.chosen]
+            [
+                mirrored((flat[i] * factor).reshape(N_ZENITH, N_HALF))
+                for i, factor in zip(self.chosen, scale, strict=True)
+            ]
         ).reshape(len(self.chosen), N_ZENITH, SKY_AZIMUTH_BINS)
-        self.mirror_shapes: tuple[FloatArray | None, ...] = tuple(
-            None if samples is None else samples[i] * (math.pi / integral[i]) for i in self.chosen
+        self.mirror_shapes: tuple[FloatArray, ...] = tuple(
+            samples[i] * factor for i, factor in zip(self.chosen, scale, strict=True)
         )
-        self._used: FloatArray = self._columns[:, [0] + [1 + i for i in self.chosen]]
+        columns = [np.ones(_fit_weights().size), *(_fit_nodes(m) for m in self.mirror_shapes)]
+        self._columns: FloatArray = np.stack(columns, axis=1)
 
     def coefficients(self, targets: FloatArray, diffuse: FloatArray) -> FloatArray:
         """Coefficients of the isotropic sky and the shapes, ``(1 + n_shapes, n)``, for ``n``
-        reduced targets ``(n, m)`` and their diffuse irradiances ``(n,)``. Each column times
-        pi sums to its diffuse irradiance."""
-        result = np.zeros((self._used.shape[1], diffuse.size))
+        targets ``(n, m)`` and their diffuse irradiances ``(n,)``. Each column times pi sums to
+        its diffuse irradiance."""
+        weights = _fit_weights()
+        result = np.zeros((self._columns.shape[1], diffuse.size))
         for index, (target, total) in enumerate(zip(targets, diffuse, strict=True)):
             if total <= 0.0:
                 continue
-            coeff, _ = nnls(self._used, target, maxiter=500)
+            coeff = np.zeros(self._columns.shape[1])
+            largest = target.max()
+            if largest > 0.0:
+                relative = weights / np.maximum(target, _TARGET_FLOOR * largest)
+                coeff, _ = nnls(self._columns * relative[:, None], weights, maxiter=500)
             if coeff.sum() <= 0.0:
                 coeff = np.zeros_like(coeff)
                 coeff[0] = 1.0
