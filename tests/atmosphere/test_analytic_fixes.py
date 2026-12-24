@@ -609,19 +609,17 @@ def test_diffuse_upward_transmittance_is_what_the_backend_stores() -> None:
 
 @pytest.mark.slow
 def test_typical_values_of_the_diffuse_upward_transmittance() -> None:
-    """Finding 3: sample values for the report (aod 0.15, Angstrom 1.3, omega 0.93, g 0.7,
-    1013.25 hPa, view zenith 10 degrees), regression-pinned to 1e-4 relative; they were
-    cross-checked by the brute-force oracle at 550 nm (see the reciprocity tests for the
-    oracle's agreement)."""
+    """Finding 3: typical values (aod 0.15, Angstrom 1.3, omega 0.93, g 0.7, 1013.25 hPa, view
+    zenith 10 degrees) against the oracle, which has the same depolarised molecular phase
+    function. A list of numbers pinned here went stale when 9d9b4504 added depolarisation."""
     s = state(aod_550nm=0.15, aerosol_single_scattering_albedo=0.93)
     lam = np.array([450.0, 550.0, 865.0, 1600.0])
     layer = layer_optics(lam, s)
     got = diffuse_upward_transmittance(layer, 10.0)
-    tau_r = float(layer.tau_rayleigh[1])
-    tau_a = float(layer.tau_aerosol[1])
-    oracle_550 = brute_force_upward_transmittance(tau_r, tau_a, 0.93, 0.7, 10.0)
-    assert float(got[1]) == pytest.approx(oracle_550, rel=TD_REL, abs=0)
-    assert got.tolist() == pytest.approx([0.1576, 0.1266, 0.0695, 0.03124], rel=1e-3, abs=0)
+    for i in range(lam.size):
+        tau_r, tau_a = float(layer.tau_rayleigh[i]), float(layer.tau_aerosol[i])
+        oracle = brute_force_upward_transmittance(tau_r, tau_a, 0.93, 0.7, 10.0)
+        assert float(got[i]) == pytest.approx(oracle, rel=TD_REL, abs=0), lam[i]
 
 
 # --------------------------------------------------------------------- finding 4: cost
