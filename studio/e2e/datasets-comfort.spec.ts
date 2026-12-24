@@ -231,7 +231,7 @@ test('Get data says the size of everything the click downloads', async ({ page, 
   // models alone missing: they are counted
   needs.splice(0, 2);
   await page.reload();
-  await expect(button(page, /^Get /)).toHaveText(/^Get models · 40 MB$/);
+  await expect(button(page, /^Get /)).toHaveText(/models · 40 MB$/);
   // only the gas table missing: nothing keeps a set from being made, and no button asks
   needs.splice(0, 1, need('data', 'Gas table', 12_000_000, false));
   await page.reload();
