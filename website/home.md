@@ -92,7 +92,7 @@ Small images that each come with the truth per pixel: object, material, shadow a
 
 What has been tested and against what. No image has been compared with a real one.
 
-[What is checked](science/README.md#validation-and-what-is-not-validated)
+[What is checked](science/trust.md)
 
 </div>
 

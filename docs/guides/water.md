@@ -56,7 +56,8 @@ without a wall.
 
 ## How far to trust it
 
-The water is solved as level layers without end, so:
+What the whole simulator does not model is in [Can I trust the numbers?](../science/trust.md#what-is-not-modelled). For
+water: it is solved as level layers without end, so:
 
 - **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
   deep, comes out 1 to 62 % too dark (1 % in pure water, 26 to 35 % in clear water 5 to 10 m

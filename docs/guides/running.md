@@ -411,6 +411,9 @@ keep workspaces and outputs near the root of a drive. What differs:
 
 ## Limits
 
+What was compared with what, and the full list of what is not modelled:
+[Can I trust the numbers?](../science/trust.md)
+
 - Results are not yet validated against field measurements.
 - Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
   continuum, NO2 and line mixing; the solar spectrum is synthetic unless a measured one is given

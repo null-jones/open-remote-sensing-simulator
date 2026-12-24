@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 685" width="480" height="685" role="img" font-family="'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>How close does ORSS come when the answer is known?</title>
+<desc>A dot for each of the 27 tests on scenes with known answers, placed by how far the worst result was from the known answer, out of the largest miss allowed. All 27 dots lie left of the limit line.</desc>
+<rect width="480" height="685" rx="8" fill="#f6f6f6"/>
+<text x="16" y="24" font-size="16" fill="#1a1a1a" font-weight="600">Largest miss of each test, out of the limit</text>
+<path d="M232 56L232 629" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="232" y="650" font-size="15" fill="#595959" text-anchor="middle">0</text>
+<path d="M342 56L342 629" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="342" y="650" font-size="15" fill="#595959" text-anchor="middle">half</text>
+<path d="M452 56L452 629" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="452" y="650" font-size="15" fill="#595959" text-anchor="middle">limit</text>
+<path d="M452 56L452 629" fill="none" stroke="#1a1a1a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="222" y="77" font-size="15" fill="#1a1a1a" text-anchor="end">horizontal plate 0</text>
+<path d="M232 72L378.1 72" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="378.1" cy="72" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="98" font-size="15" fill="#1a1a1a" text-anchor="end">horizontal plate 30</text>
+<path d="M232 93L374.1 93" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="374.1" cy="93" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="119" font-size="15" fill="#1a1a1a" text-anchor="end">horizontal plate 60</text>
+<path d="M232 114L375 114" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="375" cy="114" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="140" font-size="15" fill="#1a1a1a" text-anchor="end">horizontal plate 80</text>
+<path d="M232 135L376.8 135" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="376.8" cy="135" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="161" font-size="15" fill="#1a1a1a" text-anchor="end">tilted plate south east sun</text>
+<path d="M232 156L345.1 156" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="345.1" cy="156" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="182" font-size="15" fill="#1a1a1a" text-anchor="end">tilted plate west sun</text>
+<path d="M232 177L382.5 177" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="382.5" cy="177" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="203" font-size="15" fill="#1a1a1a" text-anchor="end">tilted plate steep</text>
+<path d="M232 198L338.9 198" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="338.9" cy="198" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="224" font-size="15" fill="#1a1a1a" text-anchor="end">white furnace</text>
+<path d="M232 219L347.7 219" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="347.7" cy="219" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="245" font-size="15" fill="#1a1a1a" text-anchor="end">ported sphere</text>
+<path d="M232 240L353.4 240" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="353.4" cy="240" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="266" font-size="15" fill="#1a1a1a" text-anchor="end">perpendicular plates</text>
+<path d="M232 261L382.9 261" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="382.9" cy="261" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="287" font-size="15" fill="#1a1a1a" text-anchor="end">coloured shadow</text>
+<path d="M232 282L347.7 282" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="347.7" cy="282" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="308" font-size="15" fill="#1a1a1a" text-anchor="end">shadow edge</text>
+<path d="M232 303L352.6 303" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="352.6" cy="303" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="329" font-size="15" fill="#1a1a1a" text-anchor="end">diagonal mixture 45</text>
+<path d="M232 324L361.4 324" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="361.4" cy="324" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="350" font-size="15" fill="#1a1a1a" text-anchor="end">diagonal mixture 28</text>
+<path d="M232 345L362.2 345" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="362.2" cy="345" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="371" font-size="15" fill="#1a1a1a" text-anchor="end">panel mosaic</text>
+<path d="M232 366L385.6 366" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="385.6" cy="366" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="392" font-size="15" fill="#1a1a1a" text-anchor="end">sloped receiver shaded</text>
+<path d="M232 387L352.6 387" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="352.6" cy="387" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="413" font-size="15" fill="#1a1a1a" text-anchor="end">sloped receiver sunlit</text>
+<path d="M232 408L354.3 408" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="354.3" cy="408" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="434" font-size="15" fill="#1a1a1a" text-anchor="end">level receiver</text>
+<path d="M232 429L347.7 429" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="347.7" cy="429" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="455" font-size="15" fill="#1a1a1a" text-anchor="end">open receiver</text>
+<path d="M232 450L327.9 450" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="327.9" cy="450" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="476" font-size="15" fill="#1a1a1a" text-anchor="end">orientation scene</text>
+<path d="M232 471L232 471" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="232" cy="471" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="497" font-size="15" fill="#1a1a1a" text-anchor="end">oblique box faces</text>
+<path d="M232 492L349.5 492" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="349.5" cy="492" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="518" font-size="15" fill="#1a1a1a" text-anchor="end">oblique box ground</text>
+<path d="M232 513L399.6 513" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="399.6" cy="513" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="539" font-size="15" fill="#1a1a1a" text-anchor="end">sky superposition</text>
+<path d="M232 534L232 534" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="232" cy="534" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="560" font-size="15" fill="#1a1a1a" text-anchor="end">reflectance linearity</text>
+<path d="M232 555L243.9 555" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="243.9" cy="555" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="581" font-size="15" fill="#1a1a1a" text-anchor="end">reciprocity orthographic</text>
+<path d="M232 576L242.1 576" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="242.1" cy="576" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="602" font-size="15" fill="#1a1a1a" text-anchor="end">reciprocity perspective</text>
+<path d="M232 597L232 597" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="232" cy="597" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+<text x="222" y="623" font-size="15" fill="#1a1a1a" text-anchor="end">sky from sun</text>
+<path d="M232 618L325.3 618" fill="none" stroke="#d2d2d2" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="325.3" cy="618" r="5.5" fill="#0672b0" stroke="#f6f6f6" stroke-width="2"/>
+</svg>
