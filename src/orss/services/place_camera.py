@@ -4,8 +4,9 @@
 picture holds the most mapped content: first the most mapped buildings, then the most other
 mapped things (trees, tree rows, hedges, street lamps, car parks), then the most road and
 water; the nearest to the middle of the box where several are equal. Grass and trees that are
-assumed count for nothing. The picture is at least 150 m across, or half the box's longer side
-if that is more.
+assumed count for nothing. A picture of which one building covers more than a third loses to
+any that holds at least half as many mapped things and has no such building. The picture is at
+least 150 m across, or half the box's longer side if that is more.
 """
 
 import contextlib
@@ -36,6 +37,8 @@ ACROSS_OF_BOX = 0.5
 _CLEARANCE_M = 60.0
 _STEP_M = 10.0
 """Spacing of the places looked at, and of the points a line is counted by."""
+FILLS = 1 / 3
+"""A building that covers more of the picture than this fills it."""
 _OUTPUTS = (
     "radiance", "toa_reflectance", "surface_reflectance", "abundance", "shadow_fraction",
     "height", "instance_id", "material_id", "class_mask",
@@ -133,16 +136,7 @@ def _mapped(features: Features) -> tuple[list[tuple[float, float]], ...]:
     """Points that stand for what is mapped: buildings, other things, roads and water."""
     buildings = {(b.source.kind, b.source.id): _middle(b.polygons[0].outer)
                  for b in features.buildings}  # fmt: skip
-    other = [tree.position for tree in features.trees]
-    other += [s.position for s in features.standing if s.value == "street_lamp"]
-    for row in features.tree_rows:
-        other += _along(row.line)
-    for barrier in features.barriers:
-        if barrier.kind == "hedge":
-            other += _along(barrier.line)
-    for area in features.areas:
-        if area.category == "parking":
-            other += [_middle(p.outer) for p in area.polygons]
+    other = [p for group in _things(features) for p in group]
     ways: list[tuple[float, float]] = []
     for road in features.roads:
         ways += _along(road.line)
@@ -151,7 +145,71 @@ def _mapped(features: Features) -> tuple[list[tuple[float, float]], ...]:
     for body in features.water_areas:
         for polygon in body.polygons:
             ways += _along([*polygon.outer, polygon.outer[0]])
-    return list(buildings.values()), [(p[0], p[1]) for p in other], ways
+    return list(buildings.values()), other, ways
+
+
+def _things(features: Features) -> list[list[tuple[float, float]]]:
+    """The points of each mapped thing that is neither a building, a road nor water: a tree or
+    lamp is one point, a tree row or hedge several, a car park the middle of each part."""
+    found = [[(t.position[0], t.position[1])] for t in features.trees]
+    found += [
+        [(s.position[0], s.position[1])] for s in features.standing if s.value == "street_lamp"
+    ]
+    found += [list(_along(row.line)) for row in features.tree_rows]
+    found += [list(_along(b.line)) for b in features.barriers if b.kind == "hedge"]
+    for area in features.areas:
+        if area.category == "parking":
+            found += [[_middle(p.outer)] for p in area.polygons]
+    return found
+
+
+def _clipped_m2(
+    ring: Sequence[Sequence[float]], west: float, south: float, east: float, north: float
+) -> float:
+    """The area of a ring inside a rectangle (Sutherland-Hodgman, then the shoelace formula)."""
+    points = [(p[0], p[1]) for p in ring]
+    for axis, limit, sign in ((0, west, 1), (0, east, -1), (1, south, 1), (1, north, -1)):
+        kept: list[tuple[float, float]] = []
+        for a, b in zip(points, points[1:] + points[:1], strict=True):
+            da, db = sign * (a[axis] - limit), sign * (b[axis] - limit)
+            if da >= 0:
+                kept.append(a)
+            if (da >= 0) != (db >= 0):
+                t = da / (da - db)
+                kept.append((a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])))
+        points = kept
+        if not points:
+            return 0.0
+    pairs = zip(points, points[1:] + points[:1], strict=True)
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in pairs)) / 2
+
+
+def _filled(
+    features: Features, xs: _Points, ys: _Points, width_m: float, height_m: float
+) -> NDArray[np.bool_]:
+    """For each place ``(xs[i], ys[j])``, whether one building fills its picture."""
+    most = FILLS * width_m * height_m
+    rings: dict[tuple[object, int], list[tuple[Sequence[Sequence[float]], Any]]] = {}
+    for b in features.buildings:
+        for polygon in b.polygons:
+            rings.setdefault((b.source.kind, b.source.id), []).append(
+                (polygon.outer, polygon.holes)
+            )
+    found = np.zeros((len(xs), len(ys)), dtype=bool)
+    for polygons in rings.values():
+        corners = np.array([p[:2] for outer, _ in polygons for p in outer], dtype=float)
+        low, high = corners.min(axis=0), corners.max(axis=0)
+        if np.prod(high - low) <= most:
+            continue
+        for i, x in enumerate(xs):
+            for j, y in enumerate(ys):
+                sides = (x - width_m / 2, y - height_m / 2, x + width_m / 2, y + height_m / 2)
+                covered = sum(
+                    _clipped_m2(outer, *sides) - sum(_clipped_m2(h, *sides) for h in holes)
+                    for outer, holes in polygons
+                )
+                found[i, j] |= covered > most
+    return found
 
 
 def _aim(
@@ -170,22 +228,33 @@ def _aim(
         return np.linspace(-reach, reach, 2 * math.ceil(reach / _STEP_M) + 1)
 
     xs, ys = places(east - west, width_m), places(north - south, height_m)
-    counts = []
-    for points in _mapped(features):
+
+    def held(points: Sequence[tuple[float, float]]) -> NDArray[np.int64]:
+        """How many of ``points`` each place's picture holds."""
         p = np.array(
             [q for q in points if west <= q[0] <= east and south <= q[1] <= north], dtype=float
         ).reshape(-1, 2)
         in_x = np.abs(p[None, :, 0] - xs[:, None]) <= width_m / 2
         in_y = np.abs(p[None, :, 1] - ys[:, None]) <= height_m / 2
-        counts.append(in_x.astype(np.int64) @ in_y.astype(np.int64).T)
+        found: NDArray[np.int64] = in_x.astype(np.int64) @ in_y.astype(np.int64).T
+        return found
+
+    counts = [held(points) for points in _mapped(features)]
     if not any(c.any() for c in counts):
         return None
+    # each thing once, however many points stand for it
+    things = counts[0].copy()
+    for group in _things(features):
+        things += held(group) > 0
+    filled = _filled(features, xs, ys, width_m, height_m)
+    most_clear = things[~filled].max(initial=0)
     x, y = np.meshgrid(xs, ys, indexing="ij")
     # the last key is compared first; then the nearest to the middle, then west, then south
     order = np.lexsort(
         (y.ravel(), x.ravel(), np.hypot(x, y).ravel(), *(-c.ravel() for c in counts[::-1]))
     )
-    best = order[0]
+    allowed = ~filled.ravel() | (things.ravel() > 2 * most_clear)
+    best = order[allowed[order]][0]
     return round(float(x.ravel()[best]), 1) + 0.0, round(float(y.ravel()[best]), 1) + 0.0
 
 

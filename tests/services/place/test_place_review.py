@@ -593,3 +593,39 @@ def test_wp210c2_progress_moves_and_cancel_is_heard_while_the_scene_is_built(
             check_cancelled=cancel,
         )
     assert stages[-1] == "Building the scene: parked cars"
+
+
+def _hall(houses: int) -> Map:
+    """A hall with fifteen sheds beyond it, and ``houses`` too far west to share a picture
+    with them."""
+    town = Map()
+    town.box(20, -290, 270, 290, building="industrial", height="8")
+    for j in range(15):
+        town.box(285, -30 + 4 * j, 295, -27 + 4 * j, building="shed")
+    for k in range(houses):
+        x, y = -295 + 30 * (k % 2), -80 + 30 * (k // 2)
+        town.box(x, y, x + 10, y + 10, building="house")
+    return town
+
+
+def test_wp210c2_a_hall_that_fills_the_picture_gives_way_to_the_houses(project: Path) -> None:
+    # the hall's picture holds 16 buildings, the houses' 10: half of 16 or more
+    result = make_place_scene(project, parameters(project, _hall(10), 600))
+    assert result.camera.scene_centre_offset_m[0] < 0
+    assert _held(result, -290, -75)
+
+
+def test_wp210c2_a_hall_with_little_else_is_still_looked_at(project: Path) -> None:
+    # two houses are less than half of the 16 in the hall's picture
+    result = make_place_scene(project, parameters(project, _hall(2), 600))
+    assert result.camera.scene_centre_offset_m[0] > 0
+    assert _held(result, 290, 0)
+
+
+def test_wp210c2_the_area_of_a_building_inside_a_picture() -> None:
+    from orss.services.place_camera import _clipped_m2
+
+    triangle = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
+    assert _clipped_m2(triangle, -1, -1, 11, 11) == pytest.approx(50.0)
+    assert _clipped_m2(triangle, 0, 0, 5, 5) == pytest.approx(25.0)
+    assert _clipped_m2(triangle, 20, 20, 30, 30) == 0.0
