@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
+from tests.example_models import needs_models
 
 from orss.atmosphere.solar_irradiance import (
     SolarSpectrum,
@@ -259,7 +260,7 @@ def test_every_example_run_is_covered() -> None:
     assert found == set(EXAMPLE_RUNS)
 
 
-@pytest.mark.parametrize("name", EXAMPLE_RUNS)
+@pytest.mark.parametrize("name", [n for n in EXAMPLE_RUNS if not needs_models(n)])
 def test_example_run_resolves_with_its_effective_acquisition(name: str) -> None:
     bundle = load_run_bundle(EXAMPLES.parent / f"{name}.run.yaml")
     grid = SpectralGrid(bundle.spectral_grid.wavelengths_nm())

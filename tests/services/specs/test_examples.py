@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from tests.example_models import needs_models
 
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec import SensorSpec
@@ -23,7 +24,7 @@ EXAMPLES = REPO / "examples"
 INVALID = Path(__file__).resolve().parent / "fixtures" / "invalid"
 
 EXAMPLE_FILES = sorted(p for p in EXAMPLES.rglob("*") if p.suffix in (".yaml", ".yml", ".json"))
-RUN_FILES = sorted(EXAMPLES.glob("*.run.yaml"))
+RUN_FILES = sorted(p for p in EXAMPLES.glob("*.run.yaml") if not needs_models(p.name))
 INVALID_FILES = sorted(INVALID.iterdir())
 
 JSON_EXPECTATIONS: dict[str, list[tuple[str, str, IssueCode]]] = {

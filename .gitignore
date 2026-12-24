@@ -48,3 +48,6 @@ out/
 
 # Rust build output
 rust/target/
+
+# Models `orss data get models --scene` puts beside an example
+examples/scenes/assets/
