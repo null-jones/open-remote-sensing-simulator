@@ -6,10 +6,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.atmosphere.gas.fascode_rfm import FASCODE
 from tests.services.test_atmosphere_runs import FLAT, MU0, MUV, acquisition, resolve, spec
 
+from orss.atmosphere.analytic import rayleigh_optical_depth
 from orss.atmosphere.discrete_ordinates import default_backend
 from orss.atmosphere.gas import GasTable, load_gas_table, profile_columns
+from orss.atmosphere.gas.afgl import ALTITUDE_KM
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
 from orss.services.atmosphere import describe_air, resolve_atmosphere
@@ -64,19 +67,26 @@ def water_table(temperature_k: tuple[float, ...] = (170, 200, 230, 260, 295, 340
 @pytest.mark.parametrize("name", PROFILES[:-1])
 def test_wp14m_ac1_water_bands_follow_beer_lambert_for_the_column(name: str) -> None:
     table = water_table()
-    runs = {
-        profile: resolve(spec(profile=profile), GRID, gas_table=table).compute_tables()
-        for profile in ("us_standard_1976", name)
-    }
-    standard, other = runs["us_standard_1976"], runs[name]
+    setups = [resolve(spec(profile=p), GRID, gas_table=table) for p in ("us_standard_1976", name)]
+    standard, other = (s.compute_tables() for s in setups)
     # molecules of water per cm2 in w cm of precipitable water: w g/cm2 / (18.015 g/mol) * N_A
     molecules = (WATER_CM[name] - WATER_CM["us_standard_1976"]) * 6.02214076e23 / 18.01528
     cross_section = table.cross_section_cm2["H2O"][0, 0, 0, WET]
-    ratio = np.exp(-cross_section * molecules * (1 / MU0 + 1 / MUV))
+    # the profiles also have their own sea-level pressure, which moves molecular scattering
+    pressures = [s.state.surface_pressure_hpa for s in setups]
+    low, high = (rayleigh_optical_depth(CENTRES_NM[WET], p) for p in pressures)
+    ratio = np.exp(-(cross_section * molecules + high - low) * (1 / MU0 + 1 / MUV))
     assert abs(math.log(ratio[0])) > 0.02  # the columns do differ
     measured = other.two_way_direct_w_m2_nm[WET] / standard.two_way_direct_w_m2_nm[WET]
     # 1e-4: splitting the layers at the solver's levels moves the water column by a few 1e-5
     assert measured == pytest.approx(ratio, rel=1e-4, abs=0)
+    # outside the band, at one surface pressure, nothing but rounding and layering differs
+    standard, other = (
+        resolve(
+            spec(profile=p, surface_pressure_hpa=1013.25), GRID, gas_table=table
+        ).compute_tables()
+        for p in ("us_standard_1976", name)
+    )
     for field in (
         "path_radiance_w_m2_sr_nm",
         "direct_irradiance_normal_w_m2_nm",
@@ -101,7 +111,11 @@ def test_wp14m_ac3_a_column_in_the_document_wins_and_us_standard_is_unchanged() 
     for field in ("path_radiance_w_m2_sr_nm", "two_way_direct_w_m2_nm"):
         assert np.array_equal(getattr(old, field), getattr(new, field))
     # the same column in another profile absorbs the same (constant cross-section)
-    tropical = resolve(spec(profile="tropical", water_vapour_cm=2.5), GRID, gas_table=table)
+    tropical = resolve(
+        spec(profile="tropical", water_vapour_cm=2.5, surface_pressure_hpa=1013.25),
+        GRID,
+        gas_table=table,
+    )
     assert tropical.compute_tables().two_way_direct_w_m2_nm == pytest.approx(
         new.two_way_direct_w_m2_nm, rel=1e-4, abs=0
     )
@@ -110,14 +124,14 @@ def test_wp14m_ac3_a_column_in_the_document_wins_and_us_standard_is_unchanged() 
 def test_wp14m_ac3_without_a_gas_table_every_profile_is_identical() -> None:
     reference = None
     for name in PROFILES:
-        setup = resolve(spec(profile=name), GRID)
+        setup = resolve(spec(profile=name, surface_pressure_hpa=1013.25), GRID)
         tables = setup.compute_tables()
         if reference is None:
             reference = tables
         for field in ("path_radiance_w_m2_sr_nm", "direct_irradiance_normal_w_m2_nm"):
             assert np.array_equal(getattr(tables, field), getattr(reference, field))
         (warning,) = [w for w in setup.warnings if w.path == "/model/profile"]
-        assert "the profile's gases and temperatures are ignored" in warning.message
+        assert "of the profile only the surface pressure is used" in warning.message
         assert warning.code.value == "not_honoured"
 
 
@@ -196,7 +210,7 @@ def test_wp14m_ac4_provenance_and_warnings_state_the_profile_and_columns() -> No
 
 def test_wp14m_ac4_the_air_line_of_a_check() -> None:
     model = spec(profile="midlatitude_winter").model
-    line = describe_air(model, 1013.25)
+    line = describe_air(model, 1018.0)
     assert "profile midlatitude_winter" in line
     assert "water vapour 0.85 cm (of the profile)" in line
     assert "ozone 377 DU (of the profile)" in line
@@ -209,7 +223,9 @@ def test_wp14m_ac4_the_schema_says_what_the_profile_does() -> None:
     from orss.atmosphere.spec.models import StandardProfileAtmosphere
 
     fields = StandardProfileAtmosphere.model_fields
-    assert "without one it changes nothing" in (fields["profile"].description or "")
+    assert "It sets the surface pressure where none is given" in (
+        fields["profile"].description or ""
+    )
     assert "4.11 tropical" in (fields["water_vapour_cm"].description or "")
     assert "277 tropical" in (fields["ozone_du"].description or "")
 
@@ -232,3 +248,50 @@ def test_wp14m_ac5_a_cache_never_returns_another_profiles_tables(
     assert np.array_equal(again.two_way_direct_w_m2_nm, made.two_way_direct_w_m2_nm)
     versions = {standard.backend.version, tropical.backend.version}
     assert len(versions) == 2
+
+
+def test_wp14n_absorption_is_the_sum_over_the_profile_s_layers() -> None:
+    """A cross-section that depends on pressure and temperature, against a sum over the layers
+    of table 1a written out here (from the second transcription)."""
+    s0, p_exponent, t_slope = 1.0e-24, 0.7, 0.012
+
+    def sigma(p_hpa: np.ndarray, t_k: np.ndarray) -> np.ndarray:
+        return s0 * (p_hpa / 500.0) ** p_exponent * np.exp(t_slope * (t_k - 250.0))
+
+    table = water_table()
+    p_nodes, t_nodes = table.pressure_hpa, table.temperature_k
+    # ln sigma is linear in ln p and in T, which the table's interpolation reproduces exactly
+    values = np.where(
+        table.cross_section_cm2["H2O"] > 0,
+        sigma(p_nodes[:, np.newaxis], t_nodes[np.newaxis, :])[np.newaxis, :, :, np.newaxis],
+        0.0,
+    )
+    table = replace(table, cross_section_cm2={"H2O": values})
+
+    column_cm = 2.0
+    p, t, x, _ = (np.array(c.split(), dtype=np.float64) for c in FASCODE["tropical"])
+    x = x * 1e-6
+    z = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
+    gravity = 9.80665 * (6356766.0 / (6356766.0 + 0.5 * (z[:-1] + z[1:]))) ** 2
+    scale = 1.0
+    for _ in range(8):  # the factor on x that gives the column (moist air weighs less)
+        mean = scale * 0.5 * (x[:-1] + x[1:])
+        molar = 0.0289644 * (1 - mean) + 0.01801528 * mean
+        water = -np.diff(p) * 100.0 / (gravity * molar) * 6.02214076e23 * 1e-4 * mean
+        scale *= column_cm * 6.02214076e23 / 18.01528 / water.sum()
+    # absorber-weighted mean pressure and temperature of each layer, x and T linear in p
+    weight = (2 * x[:-1] + x[1:]) / (3 * (x[:-1] + x[1:]))
+    p_mean = weight * p[:-1] + (1 - weight) * p[1:]
+    t_mean = weight * t[:-1] + (1 - weight) * t[1:]
+    tau = float(water @ sigma(p_mean, t_mean))
+
+    dry, wet = (
+        resolve(spec(profile="tropical", water_vapour_cm=w), GRID, gas_table=table).compute_tables()
+        for w in (0.0, column_cm)
+    )
+    ratio = wet.two_way_direct_w_m2_nm[WET] / dry.two_way_direct_w_m2_nm[WET]
+    measured = -np.log(ratio) / (1 / MU0 + 1 / MUV)
+    assert tau > 0.05
+    # 5e-3: the two transcriptions round the mixing ratios to 3 digits, and the solver's layer
+    # boundaries split some of the table's layers
+    assert measured == pytest.approx(tau, rel=5e-3, abs=0)

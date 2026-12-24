@@ -42,6 +42,7 @@ from scipy.special import ellipe
 
 from orss._site import doc_url
 from orss.atmosphere._common import real_scalar
+from orss.atmosphere.aerosol import measured_optical_depth, spectral_value
 from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
@@ -76,6 +77,9 @@ __all__ = [
     "rayleigh_optical_depth",
     "rayleigh_phase_function",
     "spherical_albedo",
+    "state_aerosol_optical_depth",
+    "state_asymmetry",
+    "state_single_scattering_albedo",
     "upward_transmittance",
 ]
 
@@ -324,6 +328,15 @@ def aerosol_optical_depth(
     return result
 
 
+def state_aerosol_optical_depth(wavelength_nm: ArrayLike, state: AtmosphereState) -> FloatArray:
+    """Aerosol optical depth of ``state`` at ``wavelength_nm``: from its measurements where it
+    holds them (:func:`orss.atmosphere.aerosol.measured_optical_depth`), else
+    :func:`aerosol_optical_depth` of its optical depth at 550 nm and Angstrom exponent."""
+    if state.aod_measured is None:
+        return aerosol_optical_depth(wavelength_nm, state.aod_550nm, state.angstrom_exponent)
+    return measured_optical_depth(_wavelength_array(wavelength_nm), state.aod_measured)
+
+
 def rayleigh_phase_function(scattering_angle_deg: ArrayLike) -> FloatArray:
     """Rayleigh phase function for unpolarised light.
 
@@ -480,11 +493,30 @@ class LayerOptics:
         return w_r, w_a
 
 
+def state_single_scattering_albedo(wavelength_nm: ArrayLike, state: AtmosphereState) -> FloatArray:
+    """The aerosol's single-scattering albedo of ``state`` at ``wavelength_nm`` (nm), in
+    [0, 1]: its one number, or :func:`orss.atmosphere.aerosol.spectral_value` of its
+    spectrum."""
+    wavelength = _wavelength_array(wavelength_nm)
+    if state.ssa_spectrum is None:
+        return np.full_like(wavelength, state.aerosol_single_scattering_albedo)
+    return spectral_value(wavelength, state.ssa_spectrum)
+
+
+def state_asymmetry(wavelength_nm: ArrayLike, state: AtmosphereState) -> FloatArray:
+    """The aerosol's asymmetry parameter ``g`` of ``state`` at ``wavelength_nm`` (nm),
+    dimensionless: as :func:`state_single_scattering_albedo`."""
+    wavelength = _wavelength_array(wavelength_nm)
+    if state.asymmetry_spectrum is None:
+        return np.full_like(wavelength, state.aerosol_asymmetry)
+    return spectral_value(wavelength, state.asymmetry_spectrum)
+
+
 def layer_optics(wavelength_nm: ArrayLike, state: AtmosphereState) -> LayerOptics:
     """The layer's optical depths and aerosol parameters for ``state`` at ``wavelength_nm``."""
     return LayerOptics(
         tau_rayleigh=rayleigh_optical_depth(wavelength_nm, state.surface_pressure_hpa),
-        tau_aerosol=aerosol_optical_depth(wavelength_nm, state.aod_550nm, state.angstrom_exponent),
+        tau_aerosol=state_aerosol_optical_depth(wavelength_nm, state),
         aerosol_single_scattering_albedo=state.aerosol_single_scattering_albedo,
         aerosol_asymmetry=state.aerosol_asymmetry,
     )
@@ -1147,6 +1179,11 @@ class AnalyticBackend:
                     f"{label} must be at most {MAX_ZENITH_DEG:g} degrees for the analytic "
                     f"backend (plane-parallel air mass, single scattering), got {zenith!r}"
                 )
+        if state.ssa_spectrum is not None or state.asymmetry_spectrum is not None:
+            raise InvalidAtmosphereStateError(
+                "the single-scattering backend takes one single-scattering albedo and one "
+                "asymmetry parameter for every wavelength; use the discrete-ordinates backend"
+            )
         _require_verified_asymmetry(state.aerosol_asymmetry)
         layer = layer_optics(grid.wavelength_nm, state)
         tau = layer.optical_depth

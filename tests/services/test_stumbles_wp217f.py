@@ -259,8 +259,8 @@ def test_wp217f_the_air_line_is_short_unless_asked(tmp_path: Path) -> None:
     (short,) = [x for x in orss("check", example).splitlines() if x.startswith("  air:")]
     assert len(short) < 130, short
     (long,) = [x for x in orss("check", "-v", example).splitlines() if x.startswith("  air:")]
-    assert "nothing without one" in long
-    assert "nothing without one" not in short
+    assert "sets the surface pressure" in long
+    assert "sets the surface pressure" not in short
 
 
 @pytest.mark.parametrize("fails", [False, True])

@@ -37,12 +37,28 @@ class Atmosphere:
     o3_scale: float = 1.0
 
 
+def _fitted_on(atmosphere: Atmosphere) -> AtmosphereProfile:
+    """The atmosphere the shipped table was fitted on: the standard's pressure and temperature
+    with simple parametric gases (water vapour exponential with a 2 km scale height over the
+    surface; ozone the Green form in number density, peaking at 22 km). Kept so that the table
+    can be rebuilt as it is; a run's standard atmosphere takes table 1f of Anderson et al.
+    (1986) (:func:`orss.atmosphere.gas.standard_profile`)."""
+    base = standard_profile(surface_pressure_hpa=atmosphere.surface_pressure_hpa)
+    height = base.altitude_m
+    u = (base.surface_elevation_m + height - 22_000.0) / 4_500.0
+    shape = np.exp(-np.abs(u)) / (1 + np.exp(-np.abs(u))) ** 2
+    ozone = shape / (base.pressure_hpa / base.temperature_k)
+    fractions = dict(base.mole_fraction)
+    fractions["H2O"] = 8e-3 * np.exp(-height / 2000.0) + 4e-6
+    fractions["O3"] = 8e-6 * ozone / ozone.max() + 3e-8
+    return AtmosphereProfile(
+        height, base.pressure_hpa, base.temperature_k, fractions, base.surface_elevation_m
+    ).scaled(water_vapour_cm=atmosphere.water_vapour_cm, ozone_du=344.0)
+
+
 def make_profile(atmosphere: Atmosphere) -> AtmosphereProfile:
     """The standard profile with these changes (temperatures shifted at every level)."""
-    base = standard_profile(
-        surface_pressure_hpa=atmosphere.surface_pressure_hpa,
-        water_vapour_cm=atmosphere.water_vapour_cm,
-    )
+    base = _fitted_on(atmosphere)
     fractions = dict(base.mole_fraction)
     for gas, factor in (
         ("CO2", atmosphere.co2_scale),

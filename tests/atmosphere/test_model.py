@@ -97,6 +97,12 @@ def state(**overrides: object) -> AtmosphereState:
     return AtmosphereState(**values)  # type: ignore[arg-type]
 
 
+# the fields of pairs are not numbers; they have tests of their own
+STATE_NUMBERS = [
+    f for f in dataclasses.asdict(state()) if not f.endswith(("_measured", "_spectrum"))
+]
+
+
 class TestAtmosphereState:
     def test_valid_state_and_immutability(self) -> None:
         """WP-1.4 AC4: a valid state is frozen."""
@@ -135,7 +141,10 @@ class TestAtmosphereState:
             with pytest.raises(InvalidAtmosphereStateError, match=field):
                 state(**{field: value})
 
-    @pytest.mark.parametrize("field", list(dataclasses.asdict(state())))
+    @pytest.mark.parametrize(
+        "field",
+        [f for f in dataclasses.asdict(state()) if not f.endswith(("_measured", "_spectrum"))],
+    )
     @pytest.mark.parametrize("bad", NOT_REAL_SCALARS)
     def test_non_finite_and_non_numeric(self, field: str, bad: object) -> None:
         """Item 4/7: NaN, infinity, bool, strings, complex, None, arrays and values too large
@@ -1544,6 +1553,8 @@ def encode_independently(t: AtmosphereTables) -> str:
     h.update(b"\x01" if t.two_way_resolved else b"\x00")
     h.update(b"\x01" if t.solar_is_synthetic else b"\x00")
     for value in dataclasses.astuple(t.state):
+        if value is None:  # aod_measured, only in the encoding when given
+            continue
         h.update(struct.pack("<d", value))
     g = t.geometry
     for value in (
