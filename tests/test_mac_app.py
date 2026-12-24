@@ -406,8 +406,10 @@ def test_4_the_stub_tells_the_user_when_its_parts_are_gone(tmp_path: Path, fault
         timeout=STUB_LIMIT_S,
         capture_output=True,
     )
-    assert done.returncode != 0
-    assert "missing or damaged" in told.read_text()
+    # said with everything, so that a failure under load shows its reason
+    seen = (done.returncode, done.stderr, told.read_text() if told.exists() else "no dialog")
+    assert done.returncode != 0, seen
+    assert "missing or damaged" in seen[2], seen
 
 
 @macos
