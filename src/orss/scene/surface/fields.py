@@ -37,6 +37,7 @@ from orss.scene.surface.noise import (
     cellular_noise,
     derive_seed,
     lattice_hash,
+    turned_points,
     uniform_from_hash,
     uniform_noise,
     warp_points,
@@ -209,8 +210,12 @@ class NoiseCover:
     grain_m: float = 0.0
     spread: float = 0.0
     modulation: Cluster | None = None
+    stretch: float = 1.0
+    direction_deg: float = 0.0
+    offset_m: tuple[float, float] = (0.0, 0.0)
 
     def __post_init__(self) -> None:
+        require_positive(self.stretch, "stretch")
         require(0.0 <= self.spread <= 10.0, "spread", "must be from 0 to 10")
         require_fraction(self.strength, "strength")
         require_non_negative(self.grain_m, "grain_m")
@@ -250,7 +255,12 @@ class NoiseCover:
         wanted = local > 0.0
         u = np.zeros(len(points))
         u[wanted] = uniform_noise(
-            warp_points(points[wanted], self.seed, self.warps),
+            turned_points(
+                warp_points(points[wanted], self.seed, self.warps),
+                self.direction_deg,
+                self.stretch,
+                self.offset_m,
+            ),
             self.seed,
             self.scales_m,
             self.weights,

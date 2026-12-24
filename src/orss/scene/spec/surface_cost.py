@@ -63,6 +63,8 @@ PER_BRIGHTNESS = 0.22
 """Each material whose brightness varies."""
 PER_STOP = 0.1
 """Each stop of a ramp: its weight and its share of the points."""
+PER_WARP = 0.3
+"""The domain warping of a ramp or a noise layer."""
 PER_RAMP_EDGE = 0.067
 """Each edge test above :data:`FREE_RAMP_EDGES` of a ramp's areas, on top of
 :data:`PER_EDGE_TEST`: looking up which of many overlapping outlines is last costs more than a
@@ -83,7 +85,7 @@ hostile document is refused quickly; layers beyond that count as being everywher
 
 
 def _noise(layer: NoiseLayer) -> float:
-    extra = 0.3 * bool(layer.warp) + 0.2 * bool(layer.cluster) + 0.2 * bool(layer.modulation)
+    extra = PER_WARP * bool(layer.warp) + 0.2 * bool(layer.cluster) + 0.2 * bool(layer.modulation)
     return 0.13 * len(layer.scales_m) + extra
 
 
@@ -126,6 +128,7 @@ def _paths(layer: PathsLayer) -> float:
 def _ramp(layer: "RampBase | RampLayer") -> float:
     seconds = 0.13 * len(layer.scales_m) + PER_STOP * len(layer.stops)
     seconds += sum(_brightened(stop) for stop in layer.stops)
+    seconds += PER_WARP * bool(layer.warp)
     if layer.areas:
         tests = checks._edge_tests(checks._as_mask(layer.areas))
         seconds += PER_AREAS_MASK + PER_EDGE_TEST * min(tests, FREE_RAMP_EDGES)
@@ -170,7 +173,7 @@ def _brightened(part: object) -> float:
 def base_charge(surface: LayeredMaterial) -> float:
     """What the base costs at every point."""
     if isinstance(surface.base, RampBase):
-        return _ramp(surface.base)
+        return _ramp(surface.base) + _brightened(surface.base)
     parts = surface.base.blend or ()
     seconds = PER_SPECTRUM * len(parts) + _brightened(surface.base)
     return seconds + sum(_brightened(part) for part in parts)

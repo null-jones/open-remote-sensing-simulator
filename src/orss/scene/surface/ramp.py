@@ -30,7 +30,7 @@ from orss.scene.surface._common import (
     require_seed,
 )
 from orss.scene.surface.areas import Area, InsideAreas
-from orss.scene.surface.noise import uniform_noise
+from orss.scene.surface.noise import Warp, turned_points, uniform_noise, warp_points
 
 
 def _odds(mix: float) -> float:
@@ -124,6 +124,7 @@ class Ramp:
         stretch: 1 or more.
         direction_deg: degrees counter-clockwise from east.
         areas: ``((outer, holes), start, stop)``; where they overlap the last counts.
+        warps: domain warping applied first, so that the direction of the patches drifts.
     """
 
     seed: int
@@ -133,6 +134,7 @@ class Ramp:
     stretch: float = 1.0
     direction_deg: float = 0.0
     areas: tuple[tuple[Area, float, float], ...] = ()
+    warps: tuple[Warp, ...] = ()
 
     def __post_init__(self) -> None:
         require_seed(self.seed)
@@ -144,14 +146,18 @@ class Ramp:
     def _outlines(self) -> InsideAreas:
         return InsideAreas(tuple(area for area, _, _ in self.areas))
 
+    def positions(self, points_m: npt.ArrayLike) -> FloatArray:
+        """Where the noise is read for these points: bent, turned and shortened along the
+        direction, so that features are long there."""
+        points = as_points(points_m)
+        return turned_points(
+            warp_points(points, self.seed, self.warps), self.direction_deg, self.stretch
+        )
+
     def places(self, points_m: npt.ArrayLike) -> FloatArray:
         """Where on the ramp each point lies, shape ``(n,)``, from 0 to 1."""
         points = as_points(points_m)
-        turn = math.radians(self.direction_deg)
-        cos, sin = math.cos(turn), math.sin(turn)
-        turned = np.empty_like(points)
-        turned[:, 0] = (points[:, 0] * cos + points[:, 1] * sin) / self.stretch
-        turned[:, 1] = points[:, 1] * cos - points[:, 0] * sin
+        turned = self.positions(points)
         u = np.clip(uniform_noise(turned, self.seed, self.scales_m), 0.0, 1.0)
         if self.areas:
             found = self._outlines.last_area(points)

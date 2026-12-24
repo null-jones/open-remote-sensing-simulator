@@ -41,6 +41,7 @@ from orss.scene.recipes.ground import OpenGround, Season, open_ground
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
+_LINE_CORNERS = 12_000  # most corners of the mowing lines together
 _ROW_M = 0.6  # between the fine lines of clippings and wheel tracks a mower leaves
 """Width of one pass of the mower (chosen); each differs by up to a fifth."""
 _SOIL_STRENGTH = 0.6
@@ -133,36 +134,109 @@ def _mowing(params: LawnParams) -> tuple[float, float, float, float, float]:
     return ux, uy, along, across, bow
 
 
+def _bowed(params: LawnParams, along: float, across: float) -> list[float]:
+    """The place ``along`` and ``across`` the mowing, with the bow of the passes."""
+    ux, uy, half, _, bow = _mowing(params)
+    across += bow * (1.0 - min((along / half) ** 2, 1.0))
+    return xy(along * ux - across * uy, along * uy + across * ux)
+
+
 def _mown(params: LawnParams, start: float, end: float, first: float, last: float) -> list[Any]:
     """The line from ``(start, first)`` to ``(end, last)``, along and across the mowing."""
-    ux, uy, half, _, bow = _mowing(params)
     count = max(math.ceil((end - start) / 12.0), 1) + 1
-    points = []
-    for along, across in zip(
-        np.linspace(start, end, count), np.linspace(first, last, count), strict=True
-    ):
-        across += bow * (1.0 - min((along / half) ** 2, 1.0))
-        points.append(xy(along * ux - across * uy, along * uy + across * ux))
-    return points
+    return [
+        _bowed(params, along, across)
+        for along, across in zip(
+            np.linspace(start, end, count), np.linspace(first, last, count), strict=True
+        )
+    ]
 
 
 def _passes(params: LawnParams) -> list[tuple[list[Any], float]]:
     """The fine lines a mower leaves, each with its width in metres: wider in every second pass,
-    where the blades lie away from the sensor."""
+    where the blades lie away from the sensor. They wander a little, differ in width and stop
+    in places."""
     _, _, half, across, _ = _mowing(params)
     rng = stream(params.seed, "mowing")
-    out = []
+    rows = []
     edge = -across - float(rng.uniform(0.0, _STRIPE_M))
     stripe_end, toned = edge, False
     while edge < across:
         if edge >= stripe_end:  # the next pass of the mower, the other way round
             stripe_end, toned = edge + _STRIPE_M * float(rng.uniform(0.8, 1.2)), not toned
         gap = _ROW_M * float(rng.uniform(0.6, 1.4))
-        wide = round((0.6 if toned else 0.3) * gap * float(rng.uniform(0.6, 1.4)), 3)
-        middle = edge + gap / 2
-        out.append((_mown(params, -half - 1.0, half + 1.0, middle, middle), wide))
+        rows.append((edge + gap / 2, (0.6 if toned else 0.3) * gap))
         edge += gap
+    start, end = -half - 1.0, half + 1.0
+    most = max(_LINE_CORNERS // len(rows), 4)  # the corners a mask may hold are limited
+    step = max(3.0, (end - start) / most)
+    out = []
+    for middle, wide in rows:
+        swing, length, phase = rng.uniform((0.04, 7.0, 0.0), (0.14, 19.0, 2 * math.pi), (2, 3)).T
+
+        def wandering(along: float, middle: float = middle, swing: Any = swing,
+                      length: Any = length, phase: Any = phase) -> float:  # fmt: skip
+            return float(middle + np.sum(swing * np.sin(2 * math.pi * along / length + phase)))
+
+        at = start - float(rng.uniform(0.0, 20.0))
+        while at < end:
+            stop = at + float(rng.uniform(8.0, 35.0))
+            first, last = max(at, start), min(stop, end)
+            if last - first > 1.0:
+                stations = [first, *np.arange(first + step, last, step).tolist(), last]
+                points = [_bowed(params, a, wandering(a)) for a in stations]
+                out.append((points, round(wide * float(rng.uniform(0.5, 1.5)), 3)))
+            at = stop + float(rng.uniform(0.3, 2.5))
     return out
+
+
+def _wear(params: LawnParams, use: Materials) -> list[Document]:
+    """One broad pale area where people play or turn: its outline is ragged and it fades over
+    a third of its radius. Nothing on a new lawn."""
+    c = params.condition
+    cover = round(curve(c, 0.75, 0.95), 4)
+    if cover <= 0:
+        return []
+    rng = stream(params.seed, "wear")
+    half_x, half_y = params.width_m / 2, params.depth_m / 2
+    radius = min(half_x, half_y) * float(rng.uniform(0.35, 0.55))
+    east = float(rng.uniform(-half_x + radius, half_x - radius))
+    north = float(rng.uniform(-half_y + radius, half_y - radius))
+    # a bent line: everything within reach of it, fading to nothing, has a ragged oblong shape
+    heading = float(rng.uniform(0.0, 2 * math.pi))
+    spine = []
+    for step in (-0.8, -0.25, 0.3, 0.8):
+        aside = float(rng.uniform(-0.45, 0.45))
+        spine.append(
+            xy(
+                east + radius * (step * math.cos(heading) - aside * math.sin(heading)),
+                north + radius * (step * math.sin(heading) + aside * math.cos(heading)),
+            )
+        )
+
+    def near(reach_m: float) -> list[Document]:
+        reach_m = round(reach_m, 2)
+        return [
+            {
+                "type": "near_polyline",
+                "polylines_m": [spine],
+                "distance_m": reach_m,
+                "fade_m": reach_m,
+            }
+        ]
+
+    # continuous cover (a wide spread) with little between the broad and the finest: no grain
+    # of a metre or two, which reads as worms in a picture of 1 m pixels
+    layer = _grass.noise("wear", use("thatch"), cover, [14.0, 0.7, 0.22], masks=near(radius))
+    found = [layer | {"spread": 4.0, "strength": round(curve(c, 0.85, 0.95), 4)}]
+    earth = round(curve(c, 0.3, 0.7), 4)  # trodden to the earth in its middle
+    if earth > 0:
+        layer = _grass.noise(
+            "wear_soil", use("soil"), earth, [9.0, 0.6, 0.2], masks=near(0.5 * radius)
+        )
+        # some green stays in it: the bare earth alone looks pink beside trodden turf
+        found.append(layer | {"spread": 4.0, "strength": 0.45, "semantic_class": "soil"})
+    return found
 
 
 def _layers(
@@ -195,6 +269,7 @@ def _layers(
                          masks=[{"type": "inside_areas", "lines": passes}])
             | {"spread": 3.0}
         )  # fmt: skip
+    layers += _wear(params, use)  # over the mower's lines: there is no grass left to lie
     weeds = pick(params.weeds_per_m2, c, 0.05, 0.2)
     if weeds > 0:
         layers.append(
