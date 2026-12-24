@@ -257,9 +257,7 @@ def _preview_is_old(root: str, name: str, spec: DatasetSpec, job: JobStatus | No
     return shown.model_dump(exclude=skip) != spec.model_dump(exclude=skip)
 
 
-def _preview_left(
-    runner: JobRunner, root: str, name: str, job: JobStatus | None
-) -> float | None:
+def _preview_left(runner: JobRunner, root: str, name: str, job: JobStatus | None) -> float | None:
     """From the images it has timed, else from what images take on this computer."""
     from orss.services.dataset_jobs import preview_spec
 
