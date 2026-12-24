@@ -69,11 +69,11 @@ Pictures
   docs/development/design/README.md.
 
 Concept figures
-  docs/images/learn/data/bands.json holds one spectrum, a grass, thinned to 5 nm steps, of
+  docs/images/learn/numbers/bands.json holds one spectrum, a grass, thinned to 5 nm steps, of
   "Hawaii 2000 vegetation species spectra" (Philip E. Dennison, Margaret E. Gardner, 2018,
   EcoSIS, doi:10.21232/C2HT0K), under the Open Data Commons Attribution License 1.0
   (https://opendatacommons.org/licenses/by/1-0/).
-  docs/images/learn/data/pixel-size.json and the pictures drawn from it show third-party 3D models:
+  docs/images/learn/numbers/pixel-size.json and the pictures drawn from it show third-party 3D models:
   "Generic passenger car pack" and "Generic civil service vehicles pack" by Comrade1280, "Rural
   Buildings Set", "Fairheaven SW '84", "Ace '11" and "Kiri '10" by Daniel Zhabotinsky and "Medellin
   Street Lamp" by Sebastian ramirez muñoz, all changed, CC BY 4.0

@@ -6,7 +6,7 @@
     mise exec -- uv run python scripts/plots.py --check         write nothing; say what differs
 
 Each figure is a module in scripts/plot_figures/ with a ``FIGURE``. ``--compute`` runs ORSS and
-writes the numbers to docs/images/learn/data/NAME.json; drawing reads only that file, so it needs
+writes the numbers to docs/images/learn/numbers/NAME.json; drawing reads only that file, so it needs
 no data, no renderer and no plotting library. The style and the list of figures are in
 docs/development/design/documentation.md.
 """
@@ -48,7 +48,7 @@ def figures() -> dict[str, Figure]:
 
 def numbers(figure: Figure) -> dict[str, Any]:
     """The committed numbers of a figure."""
-    path = OUTPUT / "data" / f"{figure.name}.json"
+    path = OUTPUT / "numbers" / f"{figure.name}.json"
     if not path.is_file():
         raise SystemExit(f"{figure.name} has no numbers yet: run with --compute")
     data: dict[str, Any] = json.loads(path.read_text("utf-8"))
@@ -84,7 +84,7 @@ def main(arguments: list[str]) -> int:
     for name in given.names or known:
         figure = known[name]
         if given.compute:
-            path = OUTPUT / "data" / f"{name}.json"
+            path = OUTPUT / "numbers" / f"{name}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             text = json.dumps(figure.compute(), separators=(",", ":"), allow_nan=False)
             path.write_text(text + "\n", "utf-8")

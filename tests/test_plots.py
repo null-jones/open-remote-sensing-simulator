@@ -9,6 +9,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -101,7 +102,7 @@ def test_the_air_figure_agrees_with_published_optical_depths() -> None:
     """At 550 nm: Rayleigh 0.0972 (Bodhaine et al. 1999, J. Atmos. Oceanic Technol. 16, 1854, sea
     level), ozone 0.030 (332 DU of mid-latitude summer at 3.3e-21 cm2), and the preset's aerosol.
     5 % is for the 5 nm grid, the pressure and the rounding of these depths."""
-    data = json.loads((plots.OUTPUT / "data" / "air.json").read_text("utf-8"))
+    data = json.loads((plots.OUTPUT / "numbers" / "air.json").read_text("utf-8"))
     at = data["wavelength_nm"].index(550)
     path = 1 / math.cos(math.radians(data["sun_zenith_deg"])) + 1
     for name, aerosol in (("clear", 0.1), ("hazy", 0.5)):
@@ -110,7 +111,7 @@ def test_the_air_figure_agrees_with_published_optical_depths() -> None:
 
 
 def test_a_band_records_a_value_between_the_least_and_the_most_of_the_grass_in_it() -> None:
-    data = json.loads((plots.OUTPUT / "data" / "bands.json").read_text("utf-8"))
+    data = json.loads((plots.OUTPUT / "numbers" / "bands.json").read_text("utf-8"))
     nm, grass = data["grass"]["wavelength_nm"], data["grass"]["reflectance"]
     for sensor in data["sensors"].values():
         for band in sensor["bands"]:
@@ -120,7 +121,7 @@ def test_a_band_records_a_value_between_the_least_and_the_most_of_the_grass_in_i
 
 
 def test_the_shares_of_a_pixel_make_a_whole() -> None:
-    data = json.loads((plots.OUTPUT / "data" / "pixel-size.json").read_text("utf-8"))
+    data = json.loads((plots.OUTPUT / "numbers" / "pixel-size.json").read_text("utf-8"))
     assert sum(data["shares"].values()) == pytest.approx(1.0, abs=1e-3)  # four digits each
 
 
@@ -156,3 +157,14 @@ def test_the_numbers_are_still_what_orss_computes(
             assert a == pytest.approx(b, rel=0.01, abs=5e-4), where
 
     compare(new, old, name)
+
+
+def test_the_numbers_of_every_figure_are_in_git() -> None:
+    """A folder that .gitignore leaves out works for its author and for nobody else."""
+    listed = subprocess.run(
+        ["git", "ls-files", "docs/images/learn/numbers"],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )  # fmt: skip
+    if listed.returncode:
+        pytest.skip("not a git checkout")
+    assert {Path(p).stem for p in listed.stdout.split()} == set(FIGURES)

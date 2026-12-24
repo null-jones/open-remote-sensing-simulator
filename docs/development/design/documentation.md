@@ -235,7 +235,7 @@ The frame, `scripts/plot_figures/_frame.py`, holds all of it; a figure cannot ch
 
 ### Making one
 
-One module for each figure in `scripts/plot_figures/`, found by itself: `compute` runs ORSS and returns numbers, `draw` turns them into a picture. The numbers are committed as `docs/images/learn/data/NAME.json`, so CI redraws and compares without data or a renderer, and a reader can check them.
+One module for each figure in `scripts/plot_figures/`, found by itself: `compute` runs ORSS and returns numbers, `draw` turns them into a picture. The numbers are committed as `docs/images/learn/numbers/NAME.json`, so CI redraws and compares without data or a renderer, and a reader can check them.
 
 ```bash
 mise exec -- uv run python scripts/plots.py NAME --compute   # run ORSS, then draw
