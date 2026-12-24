@@ -97,6 +97,9 @@ For the made-up hamlet it looks like this:
 
 ![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
 
+The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
+over a map of the same place.
+
 ## Credit OpenStreetMap
 
 The data is © OpenStreetMap contributors, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Say so wherever you show or share what is made from it. The scene records the source, licence and extract time, and the run's products carry the credit. What the licence asks of your own product is for you to decide ([ADR-0003](../development/adr/0003-georeferencing-and-terrain.md), section 7).

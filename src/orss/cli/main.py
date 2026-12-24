@@ -415,6 +415,31 @@ def build_app(
         for text in report.lines(verbose=verbose):
             _print_plain(out, text)
 
+    @app.command()
+    def geotiff(
+        output_dir: Annotated[
+            Path, typer.Argument(metavar="OUTPUT", help="The directory a run wrote.")
+        ],
+        layer: Annotated[str, typer.Argument(help="A layer of the product, such as radiance.")],
+        to: Annotated[
+            Path | None, typer.Option("--to", help="The file; default OUTPUT_<layer>.tif.")
+        ] = None,
+        overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace --to.")] = False,
+    ) -> None:
+        """Write one layer of a run as a GeoTIFF with its place on the map, for QGIS.
+
+        Needs a run of a scene with an ``origin``. Exits 2 if it cannot.
+        """
+        from orss.errors import OrssError
+        from orss.services.geotiff import export_geotiff
+
+        try:
+            written = export_geotiff(output_dir, layer, to, overwrite=overwrite)
+        except (OrssError, OSError, MemoryError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        _print_plain(Console(), f"wrote {written}")
+
     scene_app = typer.Typer(
         name="scene",
         help="Scene documents.",

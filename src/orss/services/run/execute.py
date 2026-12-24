@@ -14,6 +14,7 @@ from orss.services.run import pipeline as run_pipeline
 from orss.services.run.credits import ATTRIBUTION_NAME
 from orss.services.run.live import PreviewSink, live_preview
 from orss.services.run.output import (
+    PICTURE_GEOTIFF_NAME,
     PRODUCT_NAME,
     QUICKLOOK_NAME,
     SUMMARY_NAME,
@@ -79,7 +80,13 @@ def execute_run(
         report = _execute(plan, staging, output, progress, check_cancelled, tile_order, live)
         late = list(recovered)
         if into_existing:
-            names = (PRODUCT_NAME, QUICKLOOK_NAME, ATTRIBUTION_NAME, SUMMARY_NAME)
+            names = (
+                PRODUCT_NAME,
+                QUICKLOOK_NAME,
+                PICTURE_GEOTIFF_NAME,
+                ATTRIBUTION_NAME,
+                SUMMARY_NAME,
+            )
             move_results(staging, output, token, names)
         elif kept := replace_output(staging, output, token, overwrite):
             late.append(kept)
