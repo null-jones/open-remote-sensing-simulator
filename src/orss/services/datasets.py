@@ -364,8 +364,10 @@ def input_warnings() -> tuple[str, ...]:
 def _code_fingerprint() -> str:
     package = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()
-    # the YAML too: catalogues and presets feed recorded values
-    for source in sorted([*package.rglob("*.py"), *package.rglob("*.yaml")]):
+    # data files too (as for the pack cache): tables and presets feed recorded values
+    for source in sorted(package.rglob("*")):
+        if not source.is_file() or source.suffix == ".pyc":
+            continue
         digest.update(source.relative_to(package).as_posix().encode())
         digest.update(source.read_bytes())
     digest.update(f"{sys.version_info[:2]}".encode())
@@ -594,6 +596,10 @@ def dataset_chip(
         site=site,
     )
     return target
+
+
+STOPPED_DISK_FULL = "disk_full"
+"""The marker's ``stopped_code`` for a build that ran out of disk."""
 
 
 @dataclass(frozen=True)
@@ -855,7 +861,7 @@ def _build(
             }
         }
     )
-    stopped = ""
+    stopped = stopped_code = ""  # the code says why; the text is for people
     chips: dict[str, Path] = {}
     failures: list[dict[str, Any]] = []
     reused, told = 0, set[str]()
@@ -886,6 +892,7 @@ def _build(
             need = 2 * _chip_bytes(spec)
             if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
                 stopped = f"under {need / 1e6:.0f} MB of disk was free"
+                stopped_code = STOPPED_DISK_FULL
                 tell(index, f"{stopped}; stopping")
                 break
             eta = ""
@@ -915,6 +922,7 @@ def _build(
                 if min(shutil.disk_usage(_existing(p)).free for p in (folder, target)) < need:
                     # not the image's fault: what met a full disk says so in its own words
                     stopped = f"under {need / 1e6:.0f} MB of disk was free"
+                    stopped_code = STOPPED_DISK_FULL
                     tell(index, f"{stopped}; stopping")
                     break
                 failures.append(
@@ -952,6 +960,7 @@ def _build(
         sources=sources,
         warnings=warnings,
         stopped=stopped,
+        stopped_code=stopped_code,
         key=folder.name,
         scene_sha256="" if site is None else site.scene_sha256,
     )
@@ -971,6 +980,7 @@ def _write_set(
     sources: Mapping[str, str],
     warnings: tuple[str, ...],
     stopped: str,
+    stopped_code: str = "",
     key: str,
     scene_sha256: str = "",
 ) -> tuple[dict[str, Any], Path]:
@@ -1000,6 +1010,7 @@ def _write_set(
                     "cache_key": key,
                     "warnings": warnings,
                     "stopped": stopped,
+                    "stopped_code": stopped_code,
                     **({"site_scene_sha256": scene_sha256} if scene_sha256 else {}),
                 }
             )

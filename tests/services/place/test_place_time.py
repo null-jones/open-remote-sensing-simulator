@@ -76,12 +76,9 @@ def test_wp210c2_the_submit_states_a_time_by_area_and_size_of_file(
     # 10 + 90 * area / 600 m squared, a file of a few kilobytes adds nothing
     assert found.time_max_s == round(10 + 90 * (side / 600) ** 2)
     assert found.time_s == 1.0
-    assert ("A box of about" in found.basis) is warned
-    if warned:
-        named = int(re.search(r"about (\d+) x", found.basis).group(1))  # type: ignore[union-attr]
-        smaller = estimate_place(PlaceParameters(map=name, box=box(named)), str(project))
-        assert smaller.time_max_s is not None
-        assert smaller.time_max_s <= 30
+    # wp217i: without the map this is a bound, said as one, and no smaller side is advised
+    assert (f"takes at most about {found.time_max_s:.0f} s" in found.basis) is warned
+    assert "A box of about" not in found.basis
 
 
 def test_wp210c2_a_large_map_file_lengthens_the_estimate(project: Path) -> None:

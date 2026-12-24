@@ -230,7 +230,11 @@ def _killed_at(project: Path, given: PlaceParameters, at: int) -> int:
         real(*args, **kwargs)
 
     dead = SimpleNamespace(
-        locked=journal.locked, start=journal.start, finish=journal.finish, undo=lambda root: None
+        locked=journal.locked,
+        start=journal.start,
+        made=journal.made,
+        finish=journal.finish,
+        undo=lambda root: (),
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(place_commit, "journal", dead)
