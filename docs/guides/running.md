@@ -10,7 +10,6 @@ In a checkout of the repository the command is `mise exec -- uv run orss`; it is
 
 ```bash
 orss run examples/vehicles_uav.run.yaml                      # writes outputs/vehicles_uav/
-orss run examples/car_park_demo.run.yaml --pack starter.parquet
 orss run examples/orchard.run.yaml --pack starter.parquet --preview -o /tmp/look
 ```
 

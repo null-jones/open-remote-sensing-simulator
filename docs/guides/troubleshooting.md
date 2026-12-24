@@ -18,19 +18,19 @@ The part that draws pictures is missing. In the folder of ORSS, run `mise run se
 
 In the folder of ORSS, run `mise run studio-build`, then reload the page. Do this after a `git pull` too, after `mise run setup`.
 
-## "address already in use"
+## "port 8000 on 127.0.0.1 is already in use"
 
 Another program, perhaps an older ORSS, uses the port. `orss studio` picks another one by itself. For `orss serve`, add `--port 8010`.
 
 ## "This scene needs data."
 
-The scene uses measured spectra that are not on your computer. Press **Get data**, or run `orss data get`.
+The scene uses measured spectra that are not on your computer. Press the button beside the message (**Get data and models** or **Get spectra**), or run `orss data get`.
 
 ## "3D models of this scene are not here"
 
-Press **Get data**, or run the command the message ends with: `orss data get models --scene scene.yaml`. Without a network, write the scene again with `ORSS_PUBLISHED_MODELS=off`: it then uses simple shapes.
+Press **Get data and models** (or **Get models**), or run the command the message ends with: `orss data get models --scene scene.yaml`. If it says the models are **fetched but not beside the scene**, that command only copies them. Without a network, write a scene from a recipe again with `ORSS_PUBLISHED_MODELS=off`: it then uses simple shapes.
 
-## "Data: no measured sun" or "no gas table"
+## "Data: no measured sun", "no gas table" or "Data not here yet"
 
 This is a warning. The run works, with a made-up sun, or without the dark bands that water vapour and oxygen cut. For values to rely on, run `orss data get`.
 

@@ -174,7 +174,8 @@ changed, or written by `new_scene` or the command line, is written again with
 
 A scene drawn with published models that are not here yet can be saved, checked and changed, but
 not simulated: the run is refused when it is submitted, with the ids and the size
-(`missing_models`). That holds for the car park example too. A model counts as there only when
+(`missing_models`). Models fetched by id already are on the computer but not beside the scene:
+the refusal says so, and the same command copies them without a download. That holds for the car park example too. A model counts as there only when
 its meshes, its manifest, its credit and its maps are all beside the scene. A dataset build is
 refused before it writes anything, and stops, rather than leaving chips out, if a model goes
 missing while it runs. A fetch reads every file already on the computer and replaces a damaged

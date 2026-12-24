@@ -38,6 +38,18 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
   Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
 
+### Small things that stopped a new user
+
+- A scene whose 3D models are fetched but not copied beside it is said to be that (it was "0.0 MB to download"), with the command that copies them. Only scenes a recipe or `scene new osm` wrote are told to be written again without a network.
+- In the Studio a button that fetches is named for what it fetches: **Get data**, **Get data and models**, **Get spectra**. **Car park example** is first.
+- `orss studio` says at most one line about data at start; `orss data list` and `orss doctor` have the details.
+- `car_park_demo` (cars as boxes, for the release smoke test) is no longer listed as an example.
+- With a material pack to hand, saving a run on a server and `orss check` no longer say that a scene's spectrum ids "cannot be checked without" one.
+- Roofs that a recipe laid on building models no longer warn that they streak on steep faces.
+- `orss serve` on a taken port says so and names `--port`.
+- The `air:` line of `orss check` is short; `--verbose` adds what the profile does.
+- `orss check` refuses a run whose scene names models that are not there, as `orss run` does.
+
 ### Added
 
 - Terrain from an elevation file you have: `orss scene new terrain` (also `import_terrain` over MCP and `POST /api/v1/projects/{slug}/terrain`) cuts the area out and writes a scene on it, or adds it to one. A check and a run say which elevation was used and its resolution against the pixel, and warn of objects that float over or sink into a slope. New OpenStreetMap imports give buildings `seat: plinth`, and the parts of one building one level, so they stand level on a slope; scenes on flat ground look as before. The plan view shades the relief and draws contour lines. An object with `level_with` may now be in a `group`.

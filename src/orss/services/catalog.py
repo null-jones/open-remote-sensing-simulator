@@ -147,9 +147,15 @@ def _examples() -> Iterator[tuple[ExampleSummary, Path]]:
         yield ExampleSummary(kind=kind, name=name, path=relative.as_posix()), path
 
 
+#: Files that ship and load by name but are not offered as examples: the release smoke test
+#: needs a car park that runs without 3D models, so its cars are boxes.
+_UNLISTED = frozenset({"car_park_demo.run.yaml", "scenes/car_park_demo.yaml"})
+
+
 def list_examples() -> tuple[ExampleSummary, ...]:
-    """Every example document shipped with ORSS (the repository's ``examples/``)."""
-    return tuple(summary for summary, _ in _examples())
+    """The example documents shipped with ORSS (the repository's ``examples/``), but for the
+    test scene."""
+    return tuple(summary for summary, _ in _examples() if summary.path not in _UNLISTED)
 
 
 def get_example(kind: str, name: str) -> Example:
