@@ -305,7 +305,7 @@ class TerrainFollow(SpecModel):
     high ground barer. The shares of the stops stay as asked over the whole elevation file
     (or elevation.extent_m); terrain says where, not how much."""
 
-    type: Literal["terrain"] = Field(description="Selects the scene's terrain.")
+    type: Literal["terrain"] = Field(default="terrain", description="Selects the scene's terrain.")
     quantity: TerrainQuantityName = Field(
         description=f"{_QUANTITY_HELP} Wet ground goes to the first stops, steep and high "
         "ground to the last."

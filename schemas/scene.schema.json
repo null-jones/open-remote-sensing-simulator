@@ -6258,6 +6258,7 @@
       "properties": {
         "type": {
           "const": "terrain",
+          "default": "terrain",
           "description": "Selects the scene's terrain.",
           "title": "Type",
           "type": "string"
@@ -6282,7 +6283,6 @@
         }
       },
       "required": [
-        "type",
         "quantity"
       ],
       "title": "TerrainFollow",

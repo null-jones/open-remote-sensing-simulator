@@ -33,7 +33,7 @@ The elevation file (or `elevation.extent_m` of it, with 30 m round it) is resamp
 
 **Wetness index** (Beven and Kirkby, Hydrological Sciences Bulletin 24, 43-69, 1979, [doi:10.1080/02626667909491834](https://doi.org/10.1080/02626667909491834); seen as a bibliographic record and summary). `a` is the area draining through a unit length of contour, `tan beta` the slope above, at least 0.001. Each cell passes its area to all lower neighbours in proportion to `drop / distance`: the multiple flow direction of Quinn, Beven, Chevallier and Planchon (Hydrological Processes 5, 59-79, 1991) and of Freeman (Computers & Geosciences 17, 413-422, 1991) with exponent 1, as [RichDEM describes them](https://richdem.readthedocs.io/en/stable/flow_metrics.html). Quinn's paper is also cited for a weighting by contour length, which ORSS leaves out. The cells are solved from the highest down as one sparse triangular system, so the work grows with the number of cells.
 
-Checked: exact on a plane that falls along an axis; on a cone `a` is within 20 % of `r / 2` from 15 cells off the apex (3 to 15 % high, falling with distance). Flow to the single steepest neighbour fails the cone.
+Checked: exact on a plane that falls along an axis; on a cone `a` is within 20 % of `r / 2` from 15 cells off the apex (2 to 15 % high, falling with distance). Flow to the single steepest neighbour fails the cone.
 
 ## Pits, level ground, missing posts, edges
 
