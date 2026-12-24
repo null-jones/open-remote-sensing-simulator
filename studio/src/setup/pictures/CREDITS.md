@@ -49,9 +49,10 @@ Spectra of slum remain under the Mozilla Public License 2.0 (https://www.mozilla
 
 ## pool.webp
 
-The shipped pool scene with its own sun, seen with a 4.5 cm square-pixel camera at view zenith 40
-degrees from the south (48 samples), the middle 560 x 336 pixels kept. The water's absorption
-below 700 nm is illustrative.
+The shipped pool scene with its own sun, seen with a square-pixel camera (about 5.7 cm) at view
+zenith 40 degrees from the south (48 samples), the middle 560 x 336 pixels kept. The water is pure:
+it absorbs and scatters. Its absorption below 700 nm is illustrative; its scattering is that of
+A. Morel (1974).
 
 Refractive index, and absorption from 700 nm, of liquid water: D. J. Segelstein, Master thesis, University of Missouri-Kansas City (1981), from the refractiveindex.info database (M. N. Polyanskiy, Sci. Data 11, 94, 2024), CC0 1.0. Absorption below 700 nm is an illustrative value of ORSS, from no measurement.
 

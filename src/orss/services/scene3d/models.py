@@ -11,6 +11,8 @@ __all__ = [
     "ViewObject",
     "ViewSun",
     "ViewTexture",
+    "ViewWater",
+    "ViewWaterZone",
 ]
 
 Vec3 = tuple[float, float, float]
@@ -66,6 +68,32 @@ class ViewGround(_Model):
     )
 
 
+class ViewWaterZone(_Model):
+    depth_m: float
+    material: str = Field(description="The bottom's material.")
+    colour: str | None = Field(
+        description="The colour of the water as seen over this bottom, #rrggbb (sRGB): an "
+        "estimate for looking at, not the simulation."
+    )
+    no_colour: str | None = Field(description="Why there is no colour, or a placeholder grey.")
+
+
+class ViewWater(_Model):
+    preset: str = Field(description="Which water the scene document names.")
+    kd_490_per_m: float = Field(
+        description="Diffuse attenuation coefficient of the light going down, at 490 nm, 1/m."
+    )
+    secchi_m: float = Field(
+        description="Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for "
+        "50 m or more."
+    )
+    level_m: float
+    outline: bool = Field(description="False: the water covers everything.")
+    zones: tuple[ViewWaterZone, ...] = Field(
+        description="The bottom everywhere no zone says otherwise first, then each zone."
+    )
+
+
 class ViewCamera(_Model):
     position_m: Vec3
     right: Vec3
@@ -107,6 +135,7 @@ class SceneViewInfo(_Model):
     bounds_max_m: Vec3
     objects: tuple[ViewObject, ...]
     ground: ViewGround
+    water: ViewWater | None = Field(description="The scene's water, if it has any.")
     camera: ViewCamera | None
     sun: ViewSun | None
     textures: tuple[ViewTexture, ...]

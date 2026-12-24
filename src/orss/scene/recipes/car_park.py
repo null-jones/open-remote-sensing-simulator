@@ -71,7 +71,7 @@ from orss.scene.recipes._place import (
     shapes_note,
     stretch_note,
 )
-from orss.scene.recipes._surroundings import surroundings
+from orss.scene.recipes._surroundings import surroundings, verge_ground
 from orss.scene.recipes.aisle import (
     crack_layers,
     paving_layers,
@@ -531,7 +531,8 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
         {"type": "inside_polygon", "polygon_m": [xy(*p) for p in plan.paved], "invert": True}
     ]
     edges = [_closed(plan.paved), _closed(_building_outline(plan))]
-    layers = surroundings(outside, edges, c, use)
+    size_m = min(plan.width_m, plan.depth_m)
+    layers = surroundings(outside, edges, c, use, params.seed, size_m)
     if c > 0:
         half_x, half_y = plan.width_m / 2, plan.depth_m / 2
         layers.append(
@@ -851,13 +852,12 @@ def _islands(
         objects.append((f"roof_unit_{unit + 1}", box))
         corners = ((x, y), (x + 1.6, y), (x + 1.6, y + 1.2), (x, y + 1.2))
         units.append(_closed(corners))
+    island = verge_ground(params.condition, use, params.seed)
     surface: Document = {
         "type": "layered",
-        "base": _grass.turf(
-            use, 0.7, dry=curve(params.condition, 0.25, 0.45, new=0.05),
-            thatch=curve(params.condition, 0.05, 0.1),
-        ),
+        "base": island.ramp,
         "layers": [
+            island.grain("leaves"),
             _grass.noise("soil", use("soil"), curve(params.condition, 0.15, 0.4, new=0.05),
                          [1.5, 0.4, 0.1], softness=0.4),
             # soil and fallen leaves collect inside the kerb (chosen)

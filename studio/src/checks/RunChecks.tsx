@@ -85,7 +85,11 @@ function Found({ slug, report }: { slug: string; report: Report }) {
     `Plan of the scene from above, north up: ${counts.total} objects` +
     (counts.in_view === null ? '' : `, ${counts.in_view} wholly in view`) +
     `, ${count === 0 ? 'no layout problems' : `${count} layout problem${count > 1 ? 's' : ''}`}. ` +
-    'The full description is under "Check as text".';
+    'The full description is under "Check as text".' +
+    report.notes
+      .filter((n) => n.startsWith('water,'))
+      .map((n) => ` The ${n}.`)
+      .join('');
 
   return (
     <>

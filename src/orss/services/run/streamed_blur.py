@@ -28,6 +28,7 @@ from orss.instrument import (
     block_mean,
     block_repeat,
     detect_block,
+    detector_pattern,
 )
 from orss.io import ZarrWriter
 from orss.render.assembly import EnvironmentAccumulator
@@ -291,6 +292,14 @@ class BlurredRows:
                 plan.detector,
                 np.random.SeedSequence(key),
                 row_start=start // block,
+                **detector_pattern(
+                    plan.detector,
+                    values.shape[1],
+                    plan.band_set.n_bands,
+                    row_start=start // block,
+                    n_rows=values.shape[0],
+                    bands=bands,
+                ),
             )
             dn[:, :, bands] = block_repeat(result.dn, block, rows, columns)
             saturated[:, :, bands] = block_repeat(result.saturated, block, rows, columns)

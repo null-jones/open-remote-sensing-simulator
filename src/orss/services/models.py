@@ -35,6 +35,7 @@ from orss.errors import (
     DataVerificationError,
     ModelArchiveError,
     ModelsMissingError,
+    OrssError,
     UnknownModelError,
 )
 from orss.factory.documents import scene_documents
@@ -47,11 +48,12 @@ from orss.scene.recipes.assets import (
     AssetLibrary,
     install_assets,
     is_beside,
+    placed_entries,
     used_assets,
 )
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
-from orss.scene.spec.models import Mesh, SceneSpec
+from orss.scene.spec.models import Mesh, ScatterChoice, SceneObject, SceneSpec
 from orss.services import data
 from orss.services.data import (
     Cancelled,
@@ -78,12 +80,16 @@ __all__ = [
     "library_with_published",
     "missing_in_scene",
     "missing_model_issues",
+    "missing_sentence",
     "models_cache",
     "needed_models",
     "published_assets",
+    "published_state",
     "scene_models",
+    "scene_of_run",
     "scene_requests",
     "shipped_index",
+    "unfetched",
     "unknown_in_file",
 ]
 
@@ -240,10 +246,9 @@ def _unknown(
 ) -> tuple[str, ...]:
     """The mesh paths under ``assets/`` that are not there and that no library has."""
     known = used_assets(document, library)
-    objects = document.get("objects")
     found = set()
-    for entry in objects.values() if isinstance(objects, Mapping) else ():
-        geometry = entry.get("geometry") if isinstance(entry, Mapping) else None
+    for entry in placed_entries(document):
+        geometry = entry.get("geometry")
         if not isinstance(geometry, Mapping) or geometry.get("type") != "mesh":
             continue
         path = str(geometry.get("path", ""))
@@ -275,6 +280,19 @@ def scene_requests(
     open_project(root)
     document = _scene(root, scene, revision)
     return _lacking(document, library, Path(root) / "documents" / "scenes")
+
+
+def published_state(
+    *, index: ModelIndex | None = None, cache: Path | None = None
+) -> tuple[int, int, int]:
+    """``(fetched, published, bytes)``: how many published models are on this computer, how
+    many there are, and what downloading all of them takes."""
+    index, folder = index or shipped_index(), cache or models_cache()
+    fetched = 0
+    if folder is not None:
+        fetched = sum(not _missing(entry, False, folder) for entry in index.models)
+    size = sum(a.bytes for entry in index.models for a in _wanted(entry, True))
+    return fetched, len(index.models), size
 
 
 def needed_models(
@@ -356,9 +374,12 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
     """The issue ``missing_models`` if ``scene`` names published models that are not whole
     under ``scene_dir`` (mesh, manifest, credit and maps), with their ids and what fetching
     them downloads; else empty. Costs a few looks at the disk for a scene that has them."""
+    placed: dict[str, SceneObject | ScatterChoice] = dict(scene.objects)
+    for name, scatter in scene.scatter.items():
+        placed.update({f"{name}/{i}": choice for i, choice in enumerate(scatter.choices)})
     meshes = {
         name: o
-        for name, o in scene.objects.items()
+        for name, o in placed.items()
         if isinstance(o.geometry, Mesh) and o.geometry.path.startswith(f"{PREFIX}/")
     }
     library = published_assets() if meshes else None
@@ -386,6 +407,39 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
             size,
         ),
     )
+
+
+def unfetched(
+    document: Mapping[str, object], library: AssetLibrary | None, directory: str | os.PathLike[str]
+) -> SceneModels:
+    """The published models ``document`` names that are not whole under ``directory``, where
+    the document lies or will lie, with what fetching them downloads; none without a library.
+    """
+    if library is None:
+        return SceneModels(())
+    requests = _lacking(document, library, Path(directory))
+    return needed_models(requests) if requests else SceneModels(())
+
+
+def missing_sentence(found: SceneModels) -> str:
+    """What is missing and how large, as one clause: "3 3D models of this scene are not here
+    (4.0 MB to download)"."""
+    count = len(found.models)
+    what = f"{count} 3D models of this scene are" if count > 1 else "a 3D model of this scene is"
+    size = found.total_bytes
+    amount = f"{size / 1e6:.1f} MB to download" if size else "fetched, but not beside the scene"
+    return f"{what} not here ({amount})"
+
+
+def scene_of_run(run_path: str | os.PathLike[str]) -> Path | None:
+    """The scene file a run file names, or ``None`` if it cannot be told."""
+    try:
+        found = parse_yaml(Path(run_path).read_text(encoding="utf-8"), document="run").data
+    except (OSError, UnicodeDecodeError, OrssError):
+        return None
+    scene = found.get("scene") if isinstance(found, dict) else None
+    path = scene.get("path") if isinstance(scene, dict) else None
+    return Path(run_path).parent / path if isinstance(path, str) else None
 
 
 def file_requests(path: str | os.PathLike[str], library: AssetLibrary) -> dict[str, bool]:

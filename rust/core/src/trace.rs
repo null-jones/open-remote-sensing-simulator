@@ -755,6 +755,10 @@ impl Tile {
     }
 
     /// The most the tile has held, and needs to be taken back, so far: bytes.
+    pub fn table_size(&self) -> usize {
+        self.recorder.histories.table_size()
+    }
+
     pub fn counted_bytes(&self) -> usize {
         self.counted
     }

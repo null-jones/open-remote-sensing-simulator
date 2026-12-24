@@ -1,5 +1,6 @@
 """WP-8.3a: a run of a scene with water: truth, labels, notes and credits (ADR-0009)."""
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,12 @@ import pytest
 from tests.services.run.conftest import RunWriter, band_list, plate_scene, sensor_document
 
 from orss.io import read_zarr
-from orss.services.run import run_file
+from orss.render.water_column import WaterOptics
+from orss.render.water_phase import FournierForandPhase
+from orss.services.material_classes import class_catalog
+from orss.services.run import estimate, run_file
+from orss.services.run.water import BLACK_SHARE, light_from_below
+from orss.services.specs.crosscheck import load_run_bundle
 
 BANDS = [(450.0, 20.0), (650.0, 20.0), (850.0, 20.0)]
 INDEX = 1.34  # of water at these wavelengths, to a hundredth; used only for the oracle below
@@ -48,6 +54,10 @@ def run(write_run: RunWriter, scene: dict[str, Any], out: Path, **view: float) -
     return read_zarr(out / "product.zarr")
 
 
+#: the short notes of the run in each folder
+BRIEF: dict[Path, tuple[str, ...]] = {}
+
+
 @pytest.fixture(scope="module")
 def nadir(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Path]:
     import yaml
@@ -64,7 +74,7 @@ def nadir(tmp_path_factory: pytest.TempPathFactory) -> tuple[Any, Path]:
         f"seed: 11\nsamples_per_pixel: 32\noutputs: {LAYERS}\n"
     )
     out = folder / "out"
-    run_file(folder / "case.run.yaml", out)
+    BRIEF[out] = run_file(folder / "case.run.yaml", out).brief
     return read_zarr(out / "product.zarr"), out
 
 
@@ -119,7 +129,7 @@ def test_the_run_says_what_water_cannot_do_and_credits_its_constants(
     extra = product.provenance.to_dict()["extra"]
     assert extra["water_body"]["preset"] == "pure_water"
     summary = (out / "summary.json").read_text(encoding="utf-8")
-    assert "No scattering" in summary
+    assert "scatters it a little" in summary
     assert "Water is black from 850 nm on (1 of 3 bands)" in summary
 
 
@@ -187,6 +197,26 @@ def test_the_renderer_still_knows_the_optics_are_illustrative(nadir: tuple[Any, 
     _, out = nadir
     summary = (out / "summary.json").read_text(encoding="utf-8")
     assert "water: its absorption below 700 nm is illustrative, not measured" in summary
+
+
+def test_the_short_caveats_say_what_water_leaves_out_once(nadir: tuple[Any, Path]) -> None:
+    """WP-8.3b: one short line on water, none of the renderer's repeated beside it."""
+    brief = BRIEF[nadir[1]]
+    assert sum(line.startswith("Water: flat") for line in brief) == 1
+    assert sum("does not spread sideways" in line for line in brief) == 1
+    assert not any("water: flat" in line for line in brief)
+    assert not any("water: polarisation" in line for line in brief)
+
+
+def test_the_estimate_knows_the_share_of_water() -> None:
+    """WP-8.3b: the pool covers about 144 of the 26 x 20 m the drone camera sees."""
+    pool_run = Path(__file__).parents[3] / "examples" / "pool.run.yaml"
+    bundle = load_run_bundle(pool_run, catalog=class_catalog())
+    share = estimate._water_share(bundle, estimate.run_camera(bundle, preview=False))
+    assert share == pytest.approx(144 / (26.18 * 19.64), abs=0.02)
+    dry = replace(bundle, scene=bundle.scene.model_copy(update={"water": None}))
+    wet_s = estimate.estimate_run(bundle).time_s
+    assert wet_s > estimate.estimate_run(dry).time_s * 1.05
 
 
 # -- the review of WP-8.3 -------------------------------------------------------------------
@@ -318,3 +348,27 @@ def test_review_h2_the_products_say_that_the_absorption_is_not_measured(
     _, out = nadir
     summary = (out / "summary.json").read_text(encoding="utf-8")
     assert "Its absorption below 700 nm is illustrative, not measured; from 700 nm" in summary
+
+
+def test_review81b_m5_a_band_is_black_only_if_the_water_shows_nothing_either() -> None:
+    """With scattering, water that hides its bottom still sends light of its own back."""
+    grid = np.array([400.0, 900.0])
+    a, b = np.full(2, 2.0), np.full(2, 20.0)
+    absorbing = WaterOptics(grid, a, np.full(2, INDEX), np.zeros(2))
+    turbid = absorbing.with_scatterer(b, FournierForandPhase())
+    at = np.array([550.0])
+    # 20 m: exp(-2 * 2 * 20) of the bottom is left; the water's own glow is 0.33 b_b / (a + b_b)
+    assert light_from_below(absorbing, at, 20.0)[0] < BLACK_SHARE
+    backward = 20.0 * FournierForandPhase().backscatter_fraction()
+    glow = 0.33 * backward / (2.0 + backward)
+    assert light_from_below(turbid, at, 20.0)[0] == pytest.approx(glow, rel=1e-6, abs=0)
+    assert glow > BLACK_SHARE
+
+
+def test_review81b_m5_the_estimate_knows_scattering() -> None:
+    """The run's estimate counts the column's solve and the records of scattering water."""
+    pool_run = Path(__file__).parents[3] / "examples" / "pool.run.yaml"
+    bundle = load_run_bundle(pool_run, catalog=class_catalog())
+    dry = replace(bundle, scene=bundle.scene.model_copy(update={"water": None}))
+    wet, none = estimate.estimate_run(bundle), estimate.estimate_run(dry)
+    assert wet.memory_bytes > none.memory_bytes + estimate._WATER_SOLVER_BYTES

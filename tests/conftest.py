@@ -27,6 +27,9 @@ os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
 os.environ.setdefault("ORSS_MATERIAL_PACK", "")
 os.environ.setdefault("ORSS_OPENSPECLIB_DIR", "")
 os.environ.setdefault("ORSS_GAS_TABLE", "")
+# Published models are on for users; the scenes of most tests are of simple shapes. Also here
+# for fixtures wider than one test, which run before the per-test one below.
+os.environ["ORSS_PUBLISHED_MODELS"] = "off"
 
 
 @pytest.fixture(scope="session")
@@ -55,6 +58,32 @@ def clean_subprocess_env() -> dict[str, str]:
 
 
 @pytest.fixture(autouse=True)
+def _no_download_from_elsewhere(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test that forgets to name its own server must not download into the developer's data
+    folder. The variable reaches the job processes too."""
+    if request.node.get_closest_marker("network") is None:
+        monkeypatch.setenv("ORSS_DOWNLOADS_LOCAL_ONLY", "1")
+    # nor note how long made-up images took among the computer's own
+    monkeypatch.setenv("ORSS_TIMINGS", "off")
+
+
+@pytest.fixture(autouse=True)
+def _nothing_found_stays() -> Iterator[None]:
+    """A command run in process notes what it found in the environment; a later test must not
+    look again because of it."""
+    names = ("ORSS_FOUND", "ORSS_FOUND_MARK")
+    saved = {n: os.environ.get(n) for n in names}
+    yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+
+
+@pytest.fixture(autouse=True)
 def _no_asset_library(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's asset library must not change what the recipes write in tests."""
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", "")
@@ -80,6 +109,12 @@ def _restore_default_registry() -> Iterator[None]:
 def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tests neither read nor fill the user's cache of material packs."""
     monkeypatch.setenv("ORSS_PACK_CACHE", "off")
+
+
+@pytest.fixture(autouse=True)
+def _no_notes_of_notices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests do not note in the user's cache what has been said once."""
+    monkeypatch.setenv("ORSS_NOTICES", "off")
 
 
 @pytest.fixture(autouse=True)

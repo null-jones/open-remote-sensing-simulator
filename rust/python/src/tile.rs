@@ -162,6 +162,11 @@ impl Tile {
         })
     }
 
+    /// Size of the merged histories so far (`Histories::table_size`), bytes.
+    fn table_bytes(&mut self) -> PyResult<usize> {
+        Ok(self.running()?.table_size())
+    }
+
     /// How many picks the layer request asks for.
     fn picks(&mut self) -> PyResult<usize> {
         Ok(self.running()?.request().pick.len())

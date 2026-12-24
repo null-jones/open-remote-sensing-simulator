@@ -67,7 +67,54 @@ Errors are absolute transmittance. The fit controls transmittance only; scatteri
 
 ## Profiles
 
-`standard_profile` uses the pressure and temperature formula of the U.S. Standard Atmosphere, 1976. **The gas profiles are not the AFGL profiles** (Anderson et al. 1986, AFGL-TR-86-0110): only a PDF of that report was found, and none was saved or transcribed. They are ORSS approximations: water vapour exponential (2 km) plus 4 ppm; ozone in Green's form (peak 22 km, width 4.5 km) plus 30 ppb; constant CO2 420, CH4 1.9, N2O 0.335, CO 0.1 ppm and O2 20.946 %. Default columns (1.42 cm water, 344 DU ozone) are the nominal U.S. Standard values, from memory. CH4, N2O and CO in reality fall with height in the stratosphere, so their columns are a few percent high. Surface temperature follows the standard atmosphere and cannot yet be set separately. The other five standard profiles of the atmosphere spec are not provided.
+The atmosphere document's `profile` sets what the gases of a run with a gas table see
+(`profile_atmosphere`). Without a table it changes nothing.
+
+| `profile` | Temperature, pressure, H2O and O3 against height | Water vapour, cm | Ozone, DU |
+|---|---|---|---|
+| `tropical` | AFGL table 1a | 4.11 | 277 |
+| `midlatitude_summer` | AFGL table 1b | 2.92 | 332 |
+| `midlatitude_winter` | AFGL table 1c | 0.85 | 377 |
+| `subarctic_summer` | AFGL table 1d | 2.08 | 345 |
+| `subarctic_winter` | AFGL table 1e | 0.42 | 376 |
+| `us_standard_1976` | US Standard 1976 with ORSS's parametric gases (`standard_profile`) | 1.42 | 344 |
+
+The columns are above sea level and apply when the document gives no `water_vapour_cm` or
+`ozone_du`; a value in the document always wins.
+
+**Sources.** The heights, pressures, temperatures and mole fractions are tables 1a to 1e of
+Anderson, Clough, Kneizys, Chetwynd and Shettle (1986), AFGL-TR-86-0110, a US Air Force report
+approved for public release, read from the electronic copy
+<https://github.com/rayference/afgl1986> (MIT licence). The columns are those listed for the
+model atmospheres in the MODTRAN 6 help page "Model Atmosphere"
+(<http://modtran.spectral.com/static/modtran6/html/help_atmosphere_model.html>, read through a
+web search, in atm-cm; water converted by 18.015 / 22414). Integrating the AFGL tables with
+`layer_columns` gives columns within 2.5 % of them (water within 1 %). Wang et al. (2015),
+*Remote Sensing* 7, 4268, doi:10.3390/rs70404268, give 4.11, 2.92 and 0.85 g cm-2 for the
+tropical and mid-latitude atmospheres.
+
+**Ground height.** The ground is at the height the US Standard 1976 atmosphere gives the run's
+surface pressure. The AFGL atmosphere is cut there, its pressures are multiplied by one factor
+(within a few percent of 1) so that the surface has exactly that pressure, and the default
+columns are the tabulated ones times the share of the AFGL column above the ground: at 3000 m
+tropical has 0.77 cm of water vapour left over 701 hPa. `us_standard_1976` keeps 1.42 cm and
+344 DU at every height, as it always has.
+
+**What does not follow the profile.** The surface pressure made from a ground height, the
+vertical distribution of molecules and aerosol for scattering (US Standard 1976), and CO2 420,
+CH4 1.9, N2O 0.335, CO 0.1 ppm and O2 20.946 %, constant with height. CH4, N2O and CO in reality
+fall with height in the stratosphere, so their columns are a few percent high.
+
+**The table's axes.** With their own columns all profiles over ground from 0 to 3000 m lie inside
+the shipped table (170 to 340 K, water mole fraction up to 0.08, up to 1100 hPa). A column that
+takes the water vapour beyond the table is refused with the largest one that fits. The table
+was fitted to atmospheres with the water-vapour shape of `standard_profile`
+([gas-table-build.md](gas-table-build.md)); its accuracy for the AFGL shapes has not been
+compared line by line.
+
+The US Standard gas profiles are ORSS approximations: water vapour exponential (2 km) plus
+4 ppm; ozone in Green's form (peak 22 km, width 4.5 km) plus 30 ppb. Its default columns (1.42 cm,
+344 DU) are the nominal US Standard values.
 
 ## Not included
 

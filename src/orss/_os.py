@@ -31,6 +31,7 @@ import gc
 import io
 import itertools
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -39,7 +40,7 @@ import sys
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import IO, BinaryIO
 
@@ -51,6 +52,7 @@ __all__ = [
     "adopt_lock",
     "clone_or_copy",
     "close",
+    "command_line",
     "directory_in_the_way",
     "ended_by",
     "entry_stat",
@@ -90,6 +92,7 @@ __all__ = [
     "signal_group_leader",
     "spawn_watcher",
     "spawn_with_lock",
+    "stay_awake",
     "take_lock",
     "touch",
     "unlink",
@@ -104,6 +107,10 @@ if sys.platform != "win32":
 
     O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
     O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+    def command_line(words: Sequence[str]) -> str:
+        """``words`` as a user can paste them into a terminal."""
+        return shlex.join(words)
 
     # ---------------------------------------------------------------- files and directories
 
@@ -467,6 +474,11 @@ else:  # pragma: no cover - measured by the Windows CI job only
     _directories: dict[int, tuple[Path, os.stat_result]] = {}
     _numbers = itertools.count(-1000, -1)
     _RETRY_WAITS_S = (0.001, 0.002, 0.005, 0.01, 0.02, *(0.05,) * 40)
+
+    def command_line(words: Sequence[str]) -> str:
+        """``words`` as a user can paste them into a terminal: single quotes mean nothing to
+        the command prompt."""
+        return subprocess.list2cmdline(words)
 
     def _retrying[T](action: Callable[[], T]) -> T:
         """``action``, tried again while Windows says another handle is in the way."""
@@ -1073,3 +1085,35 @@ else:  # pragma: no cover - measured by the Windows CI job only
             return path.resolve().is_relative_to(Path.home().resolve())
         except (OSError, RuntimeError):
             return False
+
+
+@contextlib.contextmanager
+def stay_awake() -> Iterator[None]:
+    """Keep the computer from going to sleep by itself while the block runs (macOS and
+    Windows; closing a lid still sleeps). Best effort: where it cannot, nothing happens."""
+    if sys.platform == "darwin":
+        try:  # ends by itself when this process does, however that happens
+            helper = subprocess.Popen(  # noqa: S603 - a system program, fixed arguments
+                ["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError:
+            yield
+            return
+        try:
+            yield
+        finally:
+            helper.terminate()
+            helper.wait()
+    elif sys.platform == "win32":  # pragma: no cover - measured by the Windows CI job only
+        continuous, system_required = 0x8000_0000, 0x0000_0001
+        api = ctypes.windll.kernel32
+        api.SetThreadExecutionState(continuous | system_required)
+        try:
+            yield
+        finally:
+            api.SetThreadExecutionState(continuous)
+    else:
+        yield

@@ -35,7 +35,7 @@ It prints:
 (560.0, 840.0) by-hand
 ```
 
-For your own run, `read_zarr("out/product.zarr")`; `cube["radiance"][row, column]` is one pixel's spectrum, as in [getting started](getting-started.md#4-the-same-from-the-command-line).
+For your own run, `read_zarr("out/product.zarr")`; `cube["radiance"][row, column]` is one pixel's spectrum, as in [reading the products](running.md#reading-the-products).
 
 ## 1. What is in a product
 
@@ -183,6 +183,58 @@ any order. It writes a chunk when all of it has arrived, so it holds only unfini
 the files are the ones `write_zarr` writes. `finish(provenance)` completes the product; without
 it, or after an error, nothing is left at the target.
 
+## Open the image in QGIS
+
+A scene with a place (an `origin`; scenes made from OpenStreetMap and terrain scenes have one)
+gives a run whose image knows where it is:
+
+```bash
+orss run run.yaml -o out          # the summary prints "Place:" and "Map:"
+orss geotiff out radiance         # any layer, values unchanged: out_radiance.tif
+```
+
+In QGIS, drag in `out/quicklook.tif` (the true-colour picture) or a layer's `.tif`, over a
+background such as *XYZ Tiles > OpenStreetMap*. The coordinate system is the scene's own frame
+(metres east and north of the origin, a transverse Mercator that QGIS lists as a user-defined
+CRS), or the UTM zone of a [map grid](#put-the-image-on-a-map-grid). The `.zarr` product holds the
+same position (`georeference.map`) but QGIS does not read it from there.
+
+The image is **not orthorectified**: the ground is where the map says, but what stands above it
+leans away from the image centre by its height times its distance from the centre over the
+sensor's height (a 10 m building 100 m from the centre, seen from 500 m: 2 m).
+
+**When there is no transform.** For a tilted view or terrain whose relief moves the ground of a
+pixel more than half a pixel, no transform is written and the run's notes say why. The GeoTIFF
+then has the four corners as ground control points in WGS 84; QGIS warps it to fit them.
+
+### Put the image on a map grid
+
+To lay an image over an existing raster, such as a Sentinel-2 tile, give its grid. The pixels then
+coincide with that raster's: the camera is moved, turned and scaled, nothing is resampled.
+
+```yaml
+acquisition:
+  map_grid:
+    crs: "EPSG:32631"                  # WGS 84 UTM only: 326zz north, 327zz south
+    upper_left_easting_m: 644760       # outer corner of the upper-left pixel
+    upper_left_northing_m: 5777520
+    pixel_size_m: 10
+    columns: 42
+    rows: 42
+```
+
+The grid's columns, rows and pixel size replace the camera's, so it may not be combined with
+`scene_centre_offset_m` or `image_top_azimuth_deg`. The scene needs an `origin` within 100 km.
+Grids that share pixel corners (whole pixels apart) give images that do too. For bands with a
+coarser `native_gsd_m`, put the upper-left corner on a multiple of the coarsest size.
+
+The scene's frame is turned from UTM north (the difference of the two meridian convergences) and
+UTM stretches distances by a factor near 1. The camera takes both from the grid's centre. They
+change across an image in nearly the same way in both projections, so little is left: at 52 degrees
+north, for a square grid centred on the origin, at most 0.2 mm for 0.5 km, 6 mm for 2.5 km and
+9 cm for 10 km (see [geodesy](../science/physics/geodesy.md#an-image-on-a-map)). The run records the
+figure for its image (`georeference.map.error_m`) and warns above half a pixel.
+
 ## 4. Quick-looks
 
 A quick-look is a PNG for people and language models: three bands as colour, or one as grey.
@@ -233,7 +285,7 @@ What a write followed by a read gives back. "Refused" means the writer raises `I
 | `description-refused` | any text | **refused:** a non-ASCII description, or one with leading or trailing spaces |
 | `band-table` | centres, FWHM, names, in the given order | the same (`wavelength`, `fwhm`, `band names`, in nm) |
 | `provenance` | complete, in the group's attributes | complete, in `<layer>.provenance.json` bound by SHA-256 |
-| `georeference` | preserved | **refused** unless `drop_georeference=True`, then not written (no ENVI field) |
+| `georeference` | preserved | a map transform without rotation is written as `map info` and `coordinate system string`; anything else is **refused** unless `drop_georeference=True`, then not written |
 | `other-layers` | all layers | only the layer named in the call is written; the others are not (an explicit argument, not a surprise) |
 | `layer-order` | preserved | not applicable (one layer) |
 | `two-d-refused` | 2-D layers stored | **refused:** a 2-D layer (ENVI needs rows, columns, bands) |
@@ -280,7 +332,7 @@ assert provenance.spectra[0].license == "CC0-1.0"
 | Item | |
 |---|---|
 | `orss_product` | `format` (`orss.product`), `format_version` (1), layer names in order |
-| `georeference` | A JSON object of the caller's, or `null` |
+| `georeference` | A JSON object of the caller's, or `null`. A run of a scene with a place writes `map`: `crs` (name, `epsg`, `wkt`, projection parameters), `transform` `[x0, a, b, y0, d, e]` with `x = x0 + a column + b row`, `y = y0 + d column + e row` and (0, 0) the outer corner of the upper-left pixel, `reason` where it is `null`, and `error_m` |
 | `orss_layer` | `kind`, `unit`, `nodata` (`"NaN"`, an integer or `null`), `description`, `source_dtype`, `bands` (`centre_nm`, `fwhm_nm`, `names`, and `native_gsd_m` for a coarser band) |
 | Dimensions | `row`, `col`, `band` |
 | Type | Float layers as float32 unless `keep_dtype=True`; a value beyond float32 is an error |

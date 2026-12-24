@@ -1232,6 +1232,37 @@
       "title": "CrossingStroke",
       "type": "object"
     },
+    "Cyanobacteria": {
+      "additionalProperties": false,
+      "description": "Blue-green algae with gas vacuoles, which scatter strongly backwards.",
+      "properties": {
+        "chlorophyll_mg_m3": {
+          "default": 0.0,
+          "description": "Chlorophyll-a of the cyanobacteria, mg/m3, 0 to 2000 (above 500: a surface scum forms, which is not modelled). Lake blooms have 20 to 500.",
+          "maximum": 2000,
+          "minimum": 0,
+          "title": "Chlorophyll mg m3",
+          "type": "number"
+        },
+        "phycocyanin_mg_m3": {
+          "anyOf": [
+            {
+              "maximum": 5000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Their phycocyanin, the blue pigment, mg/m3, 0 to 5000; default: as the measured culture has for that chlorophyll (about 1.5 times it, an estimate).",
+          "title": "Phycocyanin mg m3"
+        }
+      },
+      "title": "Cyanobacteria",
+      "type": "object"
+    },
     "Cylinder": {
       "additionalProperties": false,
       "description": "A closed cylinder centred on the object origin with its axis along local +z.",
@@ -2077,8 +2108,15 @@
           "type": "string"
         },
         "base": {
-          "$ref": "#/$defs/Base",
-          "description": "What lies under all layers.",
+          "description": "What lies under all layers: one material, a blend or a ramp.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Base"
+            },
+            {
+              "$ref": "#/$defs/RampBase"
+            }
+          ],
           "title": "Base"
         },
         "layers": {
@@ -2093,6 +2131,7 @@
                 "noise": "#/$defs/NoiseLayer",
                 "patches": "#/$defs/PatchesLayer",
                 "paths": "#/$defs/PathsLayer",
+                "ramp": "#/$defs/RampLayer",
                 "spots": "#/$defs/SpotsLayer"
               },
               "propertyName": "type"
@@ -2103,6 +2142,9 @@
               },
               {
                 "$ref": "#/$defs/BlendLayer"
+              },
+              {
+                "$ref": "#/$defs/RampLayer"
               },
               {
                 "$ref": "#/$defs/PatchesLayer"
@@ -3939,6 +3981,437 @@
         }
       },
       "title": "ProvenanceEntry",
+      "type": "object"
+    },
+    "RampArea": {
+      "additionalProperties": false,
+      "description": "An outline that uses a part of a ramp.",
+      "properties": {
+        "outer_m": {
+          "description": "Corners [east, north] in order, either way round; the last joins the first (repeating the first at the end is allowed).",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              },
+              {
+                "maximum": 1000000.0,
+                "minimum": -1000000.0,
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 20000,
+          "minItems": 3,
+          "title": "Outer (m)",
+          "type": "array"
+        },
+        "holes_m": {
+          "default": [],
+          "description": "Outlines of the parts left out: a point is in the area when it is inside outer_m and inside none of these. A hole reaching outside adds nothing.",
+          "items": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                },
+                {
+                  "maximum": 1000000.0,
+                  "minimum": -1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "maxItems": 20000,
+            "minItems": 3,
+            "type": "array"
+          },
+          "maxItems": 1000,
+          "title": "Holes (m)",
+          "type": "array"
+        },
+        "from": {
+          "description": "Where the part begins on the ramp: 0 the start of the first stop, 1 the end of the last. A stop takes the stretch of this scale that its share gives it.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "From place",
+          "type": "number"
+        },
+        "to": {
+          "description": "Where the part ends; at least 'from'.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "To place",
+          "type": "number"
+        }
+      },
+      "required": [
+        "outer_m",
+        "from",
+        "to"
+      ],
+      "title": "RampArea",
+      "type": "object"
+    },
+    "RampBase": {
+      "additionalProperties": false,
+      "description": "A ramp of materials as what lies under all layers.",
+      "properties": {
+        "stops": {
+          "description": "The materials in order, for example from the greenest to the barest. Neighbours in the list lie side by side on the ground.",
+          "items": {
+            "$ref": "#/$defs/RampStop"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Stops",
+          "type": "array"
+        },
+        "scales_m": {
+          "default": [
+            48.0,
+            16.0,
+            5.0,
+            1.6,
+            0.5
+          ],
+          "description": "Lattice spacings of the noise that makes the pattern, metres, not patch sizes: patches are about as large. The default levels off at about 20 m, while real grass still varies at 40 m: on large ground give a largest scale of 100 m or more. Shares hold over ground several times the largest.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "mix": {
+          "default": 0.35,
+          "description": "0.02: patches of one material with sharp edges; 1: the same mixture everywhere. The mean share of each stop does not depend on it.",
+          "maximum": 1,
+          "minimum": 0.02,
+          "title": "Mix",
+          "type": "number"
+        },
+        "stretch": {
+          "default": 1.0,
+          "description": "Patches are this many times longer along direction_deg than across it (mowing, slope, wind).",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Stretch",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction of the long side of the patches, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "areas": {
+          "default": [],
+          "description": "Outlines (fields), each with its own part of the ramp. Where several overlap the last one counts; outside all of them the whole ramp is used.",
+          "items": {
+            "$ref": "#/$defs/RampArea"
+          },
+          "maxItems": 5000,
+          "title": "Areas",
+          "type": "array"
+        },
+        "type": {
+          "const": "ramp",
+          "description": "Selects a ramp.",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stops",
+        "type"
+      ],
+      "title": "RampBase",
+      "type": "object"
+    },
+    "RampLayer": {
+      "additionalProperties": false,
+      "description": "Materials in an order, as grass runs from lush through thin and dry to bare soil.",
+      "properties": {
+        "stops": {
+          "description": "The materials in order, for example from the greenest to the barest. Neighbours in the list lie side by side on the ground.",
+          "items": {
+            "$ref": "#/$defs/RampStop"
+          },
+          "maxItems": 8,
+          "minItems": 2,
+          "title": "Stops",
+          "type": "array"
+        },
+        "scales_m": {
+          "default": [
+            48.0,
+            16.0,
+            5.0,
+            1.6,
+            0.5
+          ],
+          "description": "Lattice spacings of the noise that makes the pattern, metres, not patch sizes: patches are about as large. The default levels off at about 20 m, while real grass still varies at 40 m: on large ground give a largest scale of 100 m or more. Shares hold over ground several times the largest.",
+          "items": {
+            "maximum": 10000,
+            "minimum": 0.005,
+            "type": "number"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Scales (m)",
+          "type": "array"
+        },
+        "mix": {
+          "default": 0.35,
+          "description": "0.02: patches of one material with sharp edges; 1: the same mixture everywhere. The mean share of each stop does not depend on it.",
+          "maximum": 1,
+          "minimum": 0.02,
+          "title": "Mix",
+          "type": "number"
+        },
+        "stretch": {
+          "default": 1.0,
+          "description": "Patches are this many times longer along direction_deg than across it (mowing, slope, wind).",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Stretch",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction of the long side of the patches, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "areas": {
+          "default": [],
+          "description": "Outlines (fields), each with its own part of the ramp. Where several overlap the last one counts; outside all of them the whole ramp is used.",
+          "items": {
+            "$ref": "#/$defs/RampArea"
+          },
+          "maxItems": 5000,
+          "title": "Areas",
+          "type": "array"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A name, unique in the surface. It fixes the layer's random seed, so a named layer keeps its pattern when others are added. Random patches, spots and cracks are placed anew when their density or size changes.",
+          "title": "Name"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Set the random pattern directly instead of deriving it from the scene seed, the surface and the layer's name (or content).",
+          "title": "Seed"
+        },
+        "masks": {
+          "default": [],
+          "description": "Where the layer may be: the product of these masks.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "inside_areas": "#/$defs/InsideAreasMask",
+                "inside_polygon": "#/$defs/InsidePolygonMask",
+                "near_edge": "#/$defs/NearEdgeMask",
+                "near_footprints": "#/$defs/NearFootprintsMask",
+                "near_objects": "#/$defs/NearObjectsMask",
+                "near_polyline": "#/$defs/NearPolylineMask",
+                "of_layer": "#/$defs/OfLayerMask"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/InsidePolygonMask"
+              },
+              {
+                "$ref": "#/$defs/InsideAreasMask"
+              },
+              {
+                "$ref": "#/$defs/OfLayerMask"
+              },
+              {
+                "$ref": "#/$defs/NearEdgeMask"
+              },
+              {
+                "$ref": "#/$defs/NearPolylineMask"
+              },
+              {
+                "$ref": "#/$defs/NearFootprintsMask"
+              },
+              {
+                "$ref": "#/$defs/NearObjectsMask"
+              }
+            ]
+          },
+          "maxItems": 8,
+          "title": "Masks",
+          "type": "array"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this layer is what shows, for example 'road_marking', instead of the class of the ground or object. By default the layer changes no class.",
+          "title": "Semantic class"
+        },
+        "type": {
+          "const": "ramp",
+          "description": "Selects a ramp.",
+          "title": "Type",
+          "type": "string"
+        },
+        "coverage": {
+          "default": 1.0,
+          "description": "Fraction of what lies below replaced.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Coverage",
+          "type": "number"
+        }
+      },
+      "required": [
+        "stops",
+        "type"
+      ],
+      "title": "RampLayer",
+      "type": "object"
+    },
+    "RampStop": {
+      "additionalProperties": false,
+      "description": "One material of a ramp, at its place in the order.",
+      "oneOf": [
+        {
+          "required": [
+            "material"
+          ]
+        },
+        {
+          "required": [
+            "class"
+          ]
+        }
+      ],
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Id of a material of the materials table (not itself layered). Give this or 'class'.",
+          "title": "Material"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9_]*((\\.[a-z0-9_]+)+|(\\.[a-z0-9_]+)*\\.\\*)$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A material class, instead of 'material': one spectrum is drawn from it for the scene.",
+          "title": "Material class"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Vary the brightness of this material over the ground.",
+          "title": "Brightness"
+        },
+        "share": {
+          "description": "Mean fraction of the ramp's area; the shares of the stops add to 1. They hold over ground several times the largest of 'scales_m': on a smaller surface one seed can differ much from the share (a 20 m lawn asked for 0.55 with 48 m as the largest scale can get 0.23).",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Share",
+          "type": "number"
+        },
+        "semantic_class": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Label class where this stop is what shows, for example 'soil'. By default that of the layer, else of the ground or object.",
+          "title": "Semantic class"
+        }
+      },
+      "required": [
+        "share"
+      ],
+      "title": "RampStop",
       "type": "object"
     },
     "RandomLayout": {
@@ -5853,14 +6326,45 @@
     },
     "WaterBody": {
       "additionalProperties": false,
-      "description": "A level body of clear water (ADR-0009). Absorption is the only thing it does to light so\nfar: no scattering, waves, or walls.",
+      "description": "A level body of water (ADR-0009): pure, or with minerals, algae, cyanobacteria and\ndissolved matter in it, the same at every depth. No waves or walls.",
       "properties": {
         "preset": {
-          "const": "pure_water",
           "default": "pure_water",
-          "description": "Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. So far only its absorption is simulated, not its own scattering, so results with it will change when scattering comes (WP-8.4). Below 700 nm its absorption is still illustrative, not measured.",
+          "description": "Which water. A preset fills salinity and content where the document leaves them out; a value that is given stays. 'pure_water': real, pure water, which scatters a little and has no turbidity (its absorption below 700 nm is illustrative). 'clear_sea': open blue sea. 'coastal': a little sediment and algae. 'river_mouth': yellow-brown with sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. 'bog_lake': brown with dissolved matter.",
+          "enum": [
+            "pure_water",
+            "clear_sea",
+            "coastal",
+            "river_mouth",
+            "green_lake",
+            "cyanobacteria_bloom",
+            "bog_lake"
+          ],
           "title": "Preset",
           "type": "string"
+        },
+        "salinity": {
+          "default": "fresh",
+          "description": "'sea' or 'fresh' water: salt water scatters 30 % more. Its absorption is that of pure water.",
+          "enum": [
+            "fresh",
+            "sea"
+          ],
+          "title": "Salinity",
+          "type": "string"
+        },
+        "content": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaterContent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What is in the water; default: nothing, or what the preset says. Its absorption below 700 nm rests on the illustrative absorption of pure water.",
+          "title": "Content"
         },
         "outline": {
           "anyOf": [
@@ -5944,6 +6448,59 @@
         "depth"
       ],
       "title": "WaterBottom",
+      "type": "object"
+    },
+    "WaterContent": {
+      "additionalProperties": false,
+      "description": "What is in the water, the same at every depth. Everything adds up; all of it 0 is pure\nwater.",
+      "properties": {
+        "minerals_mg_l": {
+          "default": 0.0,
+          "description": "Suspended minerals (sediment), mg/L, 0 to 1000 (fits end near 100). Clear sea under 0.5, coast 1 to 10, a river in flood above 50.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Minerals mg l",
+          "type": "number"
+        },
+        "minerals_backscatter_fraction": {
+          "default": 0.018,
+          "description": "Share of the minerals' scattering that goes backwards, 0.002 to 0.05.",
+          "maximum": 0.05,
+          "minimum": 0.002,
+          "title": "Minerals backscatter fraction",
+          "type": "number"
+        },
+        "chlorophyll_mg_m3": {
+          "default": 0.0,
+          "description": "Chlorophyll-a of algae (not cyanobacteria), mg/m3, 0 to 1000 (fits end near 25). Open sea 0.05 to 0.5, coast 1 to 10, a green lake 10 to 100.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Chlorophyll mg m3",
+          "type": "number"
+        },
+        "cyanobacteria": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cyanobacteria"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Cyanobacteria; default: none.",
+          "title": "Cyanobacteria"
+        },
+        "dissolved_440_per_m": {
+          "default": 0.0,
+          "description": "Absorption of coloured dissolved organic matter at 440 nm, 1/m, 0 to 100. Sea 0.01 to 0.3, lake 0.3 to 3, brown bog water 5 to 20.",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Dissolved 440 per (m)",
+          "type": "number"
+        }
+      },
+      "title": "WaterContent",
       "type": "object"
     },
     "WaterOutline": {

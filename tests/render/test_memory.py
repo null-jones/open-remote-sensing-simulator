@@ -21,8 +21,9 @@ from orss.render import rust_loop
 from orss.render.camera import Camera
 from orss.render.geometry import box_mesh, plane_mesh, transform_matrix
 from orss.render.histories import Histories
+from orss.render.ledger import LEDGER
 from orss.render.materials import BiLambertian, Lambertian
-from orss.render.renderer import Renderer, estimate_render, tile_bytes
+from orss.render.renderer import Renderer, estimate_render, history_bytes, tile_bytes
 from orss.render.scene import RenderScene
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -31,7 +32,7 @@ import tile_memory
 GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(36)]] * 13)
 LOOPS = ["python", "rust"]
 #: a limit at which the tiles of :func:`_renderer` split once or twice
-SMALL = 600_000
+SMALL = 80_000
 
 
 def _loop(loop: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -143,7 +144,7 @@ def test_c2_a_split_tile_gives_the_same_picture(
     whole = _renderer(built)
     assert _leaf_count(whole) == 1
     one = _image(whole)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
     split = _renderer(built)
     assert _leaf_count(split) >= 4
     assert split.tracer_name == ("python" if split.unsupported else loop)
@@ -175,7 +176,7 @@ def test_c2_a_split_follows_the_same_paths_and_uses_no_number_twice(
     _loop(loop, monkeypatch)
     block = (0, 0, 48, 48)
     whole = _renderer(_leaves()).trace_tile(block)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
     split = _renderer(_leaves()).trace_tile(block)
     assert len(split.parts) >= 4
     assert sum(h.n_records for _, h in split.parts) == whole.histories.n_records
@@ -197,7 +198,7 @@ def test_c2_the_bytes_are_the_same_on_every_machine_for_any_workers_and_order(
 ) -> None:
     """2, 6 and 64 GiB pretended, 1, 3 and 8 workers, tiles backwards: a split render's bytes."""
     _loop(loop, monkeypatch)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
     scene = _leaves()
     first = None
     for gib, workers, backwards in ((2, 1, False), (6, 3, True), (64, 8, False)):
@@ -224,21 +225,21 @@ def test_c1_no_block_holds_more_histories_than_the_limit(
 ) -> None:
     """By the tracers' own counts; and a tile shaded as it is traced keeps none of them."""
     _loop(loop, monkeypatch)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
     made = _renderer(_leaves())
     held: list[int] = []
     inner = Renderer._leaves
 
-    def spy(self: Renderer, block: Any, noise: Any) -> Any:
-        for part, result in inner(self, block, noise):
+    def spy(self: Renderer, block: Any, *args: Any) -> Any:
+        for part, result in inner(self, block, *args):
             held.append(result.histories.table_bytes)
             yield part, result
 
     monkeypatch.setattr(Renderer, "_leaves", spy)
     tile = made.trace_tile((0, 0, 48, 48), WL)
     assert len(held) >= 4
-    assert 0 < max(held) <= SMALL // renderer_module._HISTORY_COPIES
-    assert sum(held) > SMALL // renderer_module._HISTORY_COPIES  # it did not fit whole
+    assert 0 < max(held) <= SMALL
+    assert sum(held) > SMALL  # it did not fit whole
     assert tile.parts == ()
     with pytest.raises(RenderError, match="shaded as it was traced"):
         tile.transfer(WL[:2])
@@ -251,7 +252,7 @@ def test_a_pixel_alone_over_the_limit_is_traced_and_said(
     _loop(loop, monkeypatch)
     block = (20, 20, 3, 4)
     whole = _renderer(_leaves()).trace_tile(block).transfer(WL)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 5)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 5)
     made = _renderer(_leaves())
     tile = made.trace_tile(block)
     assert len(tile.parts) == 12
@@ -266,7 +267,7 @@ def test_c4_a_split_tile_is_checked_before_every_bounce_and_can_be_stopped(
     """``check`` is called as often as the camera and bounce rays are intersected, in the
     stopped blocks and in their quarters, and raising late in the retracing stops the tile."""
     _loop(loop, monkeypatch)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
     made = _renderer(_leaves())
     calls = {"check": 0, "intersect": 0, "stop": 0}
     intersect = made.intersector.intersect
@@ -290,28 +291,89 @@ def test_c4_a_split_tile_is_checked_before_every_bounce_and_can_be_stopped(
     assert calls["intersect"] == calls["stop"] - 1
 
 
-def test_c1_the_planned_tile_is_the_fixed_parts_and_the_limit(
+def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Nothing of it is measured or piloted: the limit enters as it is, the noise groups as
-    their sums and the estimates made of them."""
+    """Nothing of it is measured or piloted: the noise groups enter as their sums and the
+    estimates made of them, the histories as the limit of a table and its working copies."""
     plain = settings(samples_per_pixel=64, tile_size=32)
     noisy = settings(samples_per_pixel=64, tile_size=32, noise_wavelength_nm=(450.0, 550.0))
-    with_limit = tile_bytes(plain, 32, 32, 2, 10)
-    assert tile_bytes(noisy, 32, 32, 2, 10) - with_limit == 32 * 32 * 2 * 8 * 4 * 3 * 2
-    limit = renderer_module.HISTORY_LIMIT_BYTES
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 0)
-    assert with_limit - tile_bytes(plain, 32, 32, 2, 10) == limit
+    without = tile_bytes(plain, 32, 32, 2, 10)
+    assert tile_bytes(noisy, 32, 32, 2, 10) - without == 32 * 32 * 2 * 8 * 4 * 3 * 2
+    most, likely = history_bytes(plain, 32 * 32)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 1000)
+    assert history_bytes(plain, 32 * 32)[0] == most - renderer_module._HISTORY_COPIES * (
+        200 * 6 * 32 * 32 * 64 - 1000  # fewer samples than would fill the limit
+    )
     monkeypatch.undo()
-    made = _renderer(_leaves(), workers=8, memory_budget_bytes=2**36)
+    assert 0 < likely < most
+    # a small tile cannot have more histories than its samples make
+    few = settings(samples_per_pixel=4, tile_size=16)
+    assert history_bytes(few, 16 * 16)[0] < 16 * 2**20
+    made = _renderer(_leaves(), workers=8)
     estimate = estimate_render(made.scene, made.camera, made.settings, 2, 100)
-    # the image has two tiles of 48 px, so never more than two at once
-    assert made.tiles_in_flight(100) > 2
-    assert estimate.tiles_in_flight == 2
-    one = made.tile_memory((0, 0, 48, 48), 100)
-    assert estimate.peak_bytes > estimate.tiles_in_flight * one
-    record = made.provenance()
-    assert record["history_limit_bytes"] == limit
+    figures = made.tile_figures(100)
+    assert estimate.tiles_in_flight == figures.in_flight == 2  # the image has two tiles
+    assert figures.history_bytes >= figures.most_bytes
+    assert estimate.peak_bytes > figures.total_bytes
+    assert made.provenance()["table_limit_bytes"] == renderer_module.TABLE_LIMIT_BYTES
+
+
+def test_c3_the_tiles_in_flight_do_not_count_their_histories_at_their_worst() -> None:
+    """Eight tiles of little: eight at once, as without histories."""
+    made = _renderer(_leaves(), rows=384, cols=48, workers=8, memory_budget_bytes=2**30)
+    assert made.tiles_in_flight(100) == 8
+
+
+@pytest.mark.parametrize("workers", [1, 2, 8])
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c1_the_histories_of_all_tiles_stay_within_the_budget(
+    loop: str, workers: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A budget of little more than one tile: tiles wait, and the bytes are the same."""
+    _loop(loop, monkeypatch)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
+    monkeypatch.setattr(renderer_module, "_RECORD_BYTES", 1)
+    free = _renderer(_leaves(), rows=96, tile_size=24, workers=1)
+    wanted = _bytes(_image(free))
+    most = free.tile_figures(WL.size).most_bytes
+    budget = most + 100_000
+    made = _renderer(_leaves(), rows=96, tile_size=24, workers=workers, history_budget_bytes=budget)
+    assert made.tiles_in_flight(WL.size) == min(workers, 12)
+    monkeypatch.setattr(LEDGER, "peak_bytes", 0)
+    waited: list[int] = []
+    wait = LEDGER._changed.wait
+    monkeypatch.setattr(LEDGER._changed, "wait", lambda t: waited.append(1) or wait(t))
+    found = np.zeros((96, 56, 3), np.float32)
+    for tile in made.tiles(WL):
+        h, w = tile.missed.shape
+        at = (slice(tile.row_offset, tile.row_offset + h), slice(tile.col_offset, None))
+        found[at[0], tile.col_offset : tile.col_offset + w] = tile.transfer(WL).k_dir
+    assert found.tobytes() == wanted["dir"]
+    assert 0 < LEDGER.peak_bytes <= max(made.tile_figures(WL.size).history_bytes, most)
+    assert LEDGER.total_bytes == 0
+    if workers == 8:
+        assert waited
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c4_a_tile_that_raises_leaves_nothing_counted(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _loop(loop, monkeypatch)
+    made = _renderer(_leaves())
+    calls: list[int] = []
+
+    def check() -> None:
+        calls.append(1)
+        if len(calls) == 4:
+            raise KeyboardInterrupt
+
+    made.check = check
+    with pytest.raises(KeyboardInterrupt):
+        made.trace_tile((0, 0, 48, 48), WL)
+    assert LEDGER.total_bytes == 0
+    assert not LEDGER._shares
 
 
 def test_c3_a_tile_of_a_plain_scene_is_traced_whole() -> None:
@@ -319,8 +381,7 @@ def test_c3_a_tile_of_a_plain_scene_is_traced_whole() -> None:
     made = _renderer(_leaves(), tile_size=48, samples_per_pixel=64)
     tile = made.trace_tile((0, 0, 48, 48))
     assert len(tile.parts) == 1
-    limit = renderer_module.HISTORY_LIMIT_BYTES // renderer_module._HISTORY_COPIES
-    assert tile.histories.table_bytes < limit / 2
+    assert tile.histories.table_bytes < renderer_module.TABLE_LIMIT_BYTES / 2
 
 
 def _check(name: str) -> None:
@@ -357,6 +418,23 @@ def test_c1_the_planned_figure_holds_for_hostile_tiles(
 ) -> None:
     _loop(loop, monkeypatch)
     _check(name)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("loop", LOOPS)
+@pytest.mark.parametrize("workers", [1, 2, 8])
+@pytest.mark.parametrize(
+    ("name", "tile"),
+    [("uneven", 128), ("uneven256", 128), ("samples1024", 16), ("splits16", 64), ("leaves64", 32)],
+)
+def test_c1_the_planned_figure_holds_for_the_sum_over_all_tiles(
+    name: str, tile: int, workers: int, loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A budget for the histories of 512 MiB and one tile."""
+    _loop(loop, monkeypatch)
+    found = tile_memory.measured(name, workers, tile)
+    assert found["planned"] >= found["peak"], found
+    assert 0 < found["counted"] <= found["budget"], found
 
 
 @pytest.mark.parametrize("loop", LOOPS)

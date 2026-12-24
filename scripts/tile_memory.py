@@ -5,10 +5,12 @@ Each case runs in a process of its own, so that the high-water mark of one does 
     uv run python scripts/tile_memory.py              # every case
     uv run python scripts/tile_memory.py leaves64     # one case
     uv run python scripts/tile_memory.py --list
+    uv run python scripts/tile_memory.py --workers 8 uneven   # the whole image, 8 tiles at once
 
 The figure is the process's peak resident size (``ru_maxrss``) after a tile has been traced and
 turned into its transfer block, less the peak before it (libraries, scene and intersector built),
-beside the figure a run is planned with.
+beside the figure a run is planned with. With ``--workers`` it is every tile of the image, that many
+at a time, sharing a budget for their path histories of 512 MiB and one tile.
 Cases marked (example) use the scenes in ``examples/`` and need the spectra: set
 ``ORSS_OPENSPECLIB_DIR``. ``ORSS_CORE=rust`` measures the Rust loop where it is installed.
 """
@@ -23,7 +25,8 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -32,6 +35,7 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import TabulatedSky
 from orss.render.camera import Camera
 from orss.render.geometry import Instance, TriangleMesh, plane_mesh, transform_matrix
+from orss.render.ledger import LEDGER
 from orss.render.materials import (
     BiLambertian,
     Curve,
@@ -360,10 +364,37 @@ def measure(case: Case) -> dict[str, float]:
     return {"peak": peak, "planned": renderer.tile_memory(block, wavelengths.size)}
 
 
-def measured(name: str) -> dict[str, float]:
-    """:func:`measure` of the named case in a process of its own."""
+def measure_image(case: Case, workers: int, tile: int) -> dict[str, float]:
+    """Every tile of the case's image, ``workers`` at a time; run it in a fresh process."""
+    renderer = build(case, replace(settings_of(case), workers=workers, tile_size=tile))
+    wavelengths = np.linspace(450.0, 850.0, case.wavelengths)
+    one = renderer.tile_figures(wavelengths.size)
+    renderer.settings = replace(renderer.settings, history_budget_bytes=2**29 + one.most_bytes)
+    figures = renderer.tile_figures(wavelengths.size)
+    renderer.trace_tile((0, 0, 1, 1), wavelengths)  # loads what the first tile loads
+    LEDGER.peak_bytes = 0
+    before = _peak_rss()
+
+    def traced(block: tuple[int, int, int, int]) -> None:
+        renderer.trace_tile(block, wavelengths).transfer(wavelengths)
+
+    with ThreadPoolExecutor(renderer.tiles_in_flight(wavelengths.size)) as pool:
+        list(pool.map(traced, renderer.blocks()))
+    return {
+        "peak": _peak_rss() - before,
+        "planned": figures.total_bytes,
+        "counted": LEDGER.peak_bytes,
+        "budget": figures.history_bytes,
+        "in_flight": figures.in_flight,
+    }
+
+
+def measured(name: str, workers: int = 0, tile: int = 0) -> dict[str, float]:
+    """:func:`measure` of the named case, or with ``workers`` :func:`measure_image` of it in
+    tiles of ``tile`` pixels (0: the case's), in a process of its own."""
+    more = ["--workers", str(workers), "--tile", str(tile)]
     code = subprocess.run(  # noqa: S603 - this script, with a name of CASES
-        [sys.executable, str(Path(__file__).resolve()), "--child", name],
+        [sys.executable, str(Path(__file__).resolve()), "--child", name, *more],
         capture_output=True,
         text=True,
         check=False,
@@ -379,9 +410,16 @@ def main(report: Callable[[str], None] = print) -> None:
     parser.add_argument("cases", nargs="*", help="names of cases; default all")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--child", help=argparse.SUPPRESS)
+    parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--tile", type=int, default=0)
     args = parser.parse_args()
     if args.child:
-        report(json.dumps(measure(CASES[args.child])))
+        case = CASES[args.child]
+        if args.workers:
+            found = measure_image(case, args.workers, args.tile or case.side)
+        else:
+            found = measure(case)
+        report(json.dumps(found))
         return
     if args.list:
         report("\n".join(f"{name:14s} {case}" for name, case in CASES.items()))
@@ -389,7 +427,7 @@ def main(report: Callable[[str], None] = print) -> None:
     report(f"{'case':14s} {'peak MB':>8s} {'planned':>8s} {'planned/peak':>12s}")
     for name in args.cases or CASES:
         try:
-            r = measured(name)
+            r = measured(name, args.workers, args.tile)
         except RuntimeError as exc:
             report(f"{name:14s} {str(exc).strip().splitlines()[-1][:100]}")
             continue

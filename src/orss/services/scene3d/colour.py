@@ -29,6 +29,7 @@ __all__ = [
     "illuminant",
     "linear_to_srgb",
     "reflectance_to_linear_rgb",
+    "srgb_to_linear",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -111,3 +112,9 @@ def linear_to_srgb(linear: FloatArray) -> FloatArray:
     return np.asarray(
         np.where(c <= 0.0031308, 12.92 * c, 1.055 * np.maximum(c, 1e-12) ** (1 / 2.4) - 0.055)
     )
+
+
+def srgb_to_linear(srgb: FloatArray) -> FloatArray:
+    """The inverse of :func:`linear_to_srgb`, 0 to 1 in and out."""
+    c = np.clip(np.asarray(srgb, dtype=np.float64), 0.0, 1.0)
+    return np.asarray(np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4))

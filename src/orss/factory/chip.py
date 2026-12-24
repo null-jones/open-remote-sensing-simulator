@@ -45,6 +45,7 @@ from orss.instrument import (
     band_set_from_spec,
     calibration,
     detector_parameters_from_spec,
+    pattern_record,
     radiance_from_dn,
 )
 from orss.instrument.spec.models import FramingCamera, SensorSpec
@@ -454,6 +455,9 @@ def export_chip(
         ),
         # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
         "blur": _blur(sensor),
+        # only for a detector with a fixed pattern, so that other chips are as before. The
+        # pattern is the camera's: every chip of a set has the same one
+        **_fixed_pattern(params),
         "vehicles": len(vehicles),
         "instances": len(annotated),
         # pixels of a vehicle in mask_instance where mask_class says something else
@@ -521,6 +525,23 @@ def export_chip(
     finally:
         _os.remove_tree(staging, ignore_errors=True)
     return chip
+
+
+def _fixed_pattern(params: Any) -> dict[str, Any]:
+    """Which of a chip's files and figures hold the camera's fixed pattern."""
+    record = pattern_record(params)
+    if not record:
+        return {}
+    # image.tif and rgb.png are calibrated digital numbers, with no flat-field correction
+    return {
+        "fixed_pattern": {
+            **record,
+            "in_image": True,
+            "in_radiance": False,
+            "in_surface_reflectance": False,
+            "in_noise_sensor": False,
+        }
+    }
 
 
 def _blur(sensor: SensorSpec) -> dict[str, Any] | None:

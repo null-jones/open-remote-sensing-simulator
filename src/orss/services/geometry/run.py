@@ -19,10 +19,11 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
 from orss.services.geometry.models import GeometryReport, Qualities, QualityCheck, RunSummary
-from orss.services.geometry.plan import draw_plan, ground_shapes
+from orss.services.geometry.plan import draw_plan, ground_shapes, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.material_classes import class_catalog
+from orss.services.run.water import clarity_sentence
 from orss.services.specs.acquisition import effective_acquisition
 from orss.services.specs.crosscheck import (
     RunBundle,
@@ -70,7 +71,8 @@ class RunCheck:
         ground = self.bundle.scene.ground.semantic_class
         note = None if self.terrain is None else "terrain not drawn; shadows as if flat"
         layers = ground_shapes(self.bundle.scene)
-        return draw_plan(items, camera, sun, self.geometry, ground, layers, note)
+        water = self.bundle.scene.water
+        return draw_plan(items, camera, sun, self.geometry, ground, layers, note, water)
 
     def brief(self) -> dict[str, object]:
         """The few facts of the summary that say whether the picture is the intended one,
@@ -152,6 +154,11 @@ def check_run(
         scatter_ids=tuple(bundle.scene.scatter),
         terrain=terrain,
     )
+    if (water := bundle.scene.water) is not None:
+        angles = sun_angles(bundle.acquisition)
+        clear = clarity_sentence(water, None if angles is None else angles[0])
+        said = (*geometry.notes, water_sentence(water), clear)
+        geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
     warnings = (*bundle.warnings, *_sharpness(bundle))
     return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)

@@ -158,6 +158,24 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-8.1a, 8.2 | Water: level, clear, absorbing, over a bottom of any depth, with refraction, the sky and the sun mirrored in it | **Merged** 2026-12-23 | wp/8.2-fixes | Scientific review against own formulas and tracers: right within 0.3 % in 90 % of 7,560 cases; three errors found and fixed. No scattering, waves or walls; absorption below 700 nm is illustrative |
 | WP-2.14k | The 118 published 3D models are fetched for a scene by API, MCP, command line and data sets; checked by SHA-256, with their credits | **Merged** 2026-12-23 | wp/2.14k2-models-everywhere | Security review, all findings done. Off by default until WP-2.14p |
 | WP-2.14o | Studio: the same button gets the 3D models of a scene | **Merged** 2026-12-23 | wp/2.14o-studio-models | 211 browser journeys; the orchestrator fetched the real 121 MB of the car park by clicks from an empty home folder and simulated it |
+| WP-2.13k | Container terminal training sets: right labels, more variety | **Merged** 2026-12-24 | wp/2.13k-fixes | Combined review, findings done |
+| WP-8.3a, b | Water in scene documents, as a pool recipe, in Set up, the 3D view, the plan and the results | **Merged** 2026-12-24 | wp/8.3b-studio-water | Review; browser journeys; used by the orchestrator. Known: a thin line of wrong depth at depth steps, since pools have no walls yet (WP-8.9) |
+| WP-8.1b | Water scatters light: molecules and particles, solved in depth | **Merged** 2026-12-24 | wp/8.1b-solver | Scientific review; Mobley's problems 2 and 6 met within twice the published spread. Light does not yet spread sideways (WP-8.10a) |
+| WP-1.17 | Images up to very large sizes, piece by piece on disk | **Merged** 2026-12-24 | wp/1.17-fixes | Combined review; the memory plan is being replaced by a counted bound (WP-1.16h) |
+| WP-2.15d | A detector's fixed pattern noise | **Merged** 2026-12-24 | wp/2.15d-fixed-pattern | Combined review |
+| WP-2.14p | The published 3D models are used by default | **Merged** 2026-12-24 | wp/2.14p-models-on | Orchestrator's check and browser journeys |
+| WP-2.14g | ORSS.app and its disk image for macOS | **Merged** 2026-12-24 | wp/2.14g-fixes | Review; built and tried on GitHub's Mac without a network. Not signed by Apple; not yet tried by hand with a downloaded copy |
+| WP-1.4m | The atmosphere's profile sets temperatures, pressures, gas heights and columns | **Merged** 2026-12-24 | wp/1.4m-profiles | Follows Beer-Lambert within 1e-3. Scientific review running; not compared with another radiative transfer program |
+| WP-2.4g1 to g4 | Datasets as documents, plan, preview and data, as services | **Merged** 2026-12-24 | wp/2.4g4-preview | Combined review, findings done; the page itself is WP-2.4g5 to g10 |
+| WP-2.16 design | Comparison with real Sentinel-2 images: design and pass criteria | **Merged** 2026-12-24 | wp/2.16-sentinel2-design | Downloads wait for the owner |
+| WP-2.17 design | Documentation: audit, structure, README, first three concept plots | **Merged** 2026-12-24 | wp/2.17-docs | Writers at work on the pages (WP-2.17a to d) and on what stumbles in the program (e) |
+| WP-2.17a, c, e | Install and First image pages, Learn pages with seven figures and a glossary, seven stumbling blocks in the program | **Merged** 2026-12-24 | `integrate/sixth` | b (How to) and d (more Learn pages) in progress; `air` figure is recomputed after WP-1.4n |
+| WP-1.13p-2 | Lawns, meadows and verges on one ramp | **Merged** 2026-12-24 | `integrate/sixth` | Lawns close to photographs; meadows too smooth (p-2b in progress) |
+| WP-2.10d | Images on a map grid, GeoTIFF | **Merged** 2026-12-24 | `integrate/sixth` | Position confirmed with GDAL |
+| WP-8.5a | Turbidity, algae, cyanobacteria, dissolved matter | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review passed after fixes. Attenuation of algae 50 to 64 % below Morel's sea average, stated in the physics page |
+| WP-8.2b | Mirrored sky without steps | In progress | `wp/8.2b-mirrored-sky` | Defect in main: brightness of dark smooth water wrong by up to about 20 % (560 nm) and 50 % (865 nm) at nadir |
+| WP-8.9a | Side walls and sloping bottoms of water | In progress | `wp/8.9a-bed-shape` | |
+| Windows | The standard tests on GitHub's Windows machine | **Merged** 2026-12-24 | integrate/sixth | About 16,500 passed; 27 failures explained and fixed or skipped with a reason |
 
 ## Unverified or deferred
 
@@ -212,3 +230,5 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | 2026-12-23 | Owner: water and bathymetry move ahead of thermal, lidar and SAR, because they serve optical remote sensing. The design record starts now; the phase and milestone numbers stay as names. |
 | 2026-12-23 | Owner approved the water data D1 and D3 to D8 (ADR-0009, section 8). D2 is dropped because it needs a login. The 118 models of release `models-v1` and the files of `data-v1` are public; ORSS fetches models only once WP-2.14k and 2.14o are merged |
 | 2026-12-23 | The Datasets page (WP-2.4g) starts with 100 images, has its own place in the rail, and writes YOLO beside COCO; decided by the orchestrator, the owner may change it |
+| 2026-12-23 | Owner: every picture and example in the README and the documentation shows actual models, not simple primitives, and is visually interesting. WP-2.13g part 1 |
+| 2026-12-23 | Owner: compare ORSS with a real Sentinel-2 image (WP-2.16), and bring the README and documentation up to date, easier to follow and find, with plots that explain concepts (WP-2.17) |

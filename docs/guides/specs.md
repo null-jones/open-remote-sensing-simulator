@@ -65,6 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
+  air: profile midlatitude_summer sets the gas temperatures, pressures, gas heights and default columns of a run with a gas table, and nothing without one; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
@@ -202,6 +203,7 @@ detector:                     # optional; defaults (a silicon VNIR class) except
   prnu_relative_std: 0        # per-pixel gain non-uniformity, 0 to 0.1; default 0
   drnu_relative_std: 0        # dark-current non-uniformity (log-normal), 0 to 2; default 0
   offset_nonuniformity_electrons: 0  # additive per-pixel offset std in e-; default 0
+  pattern_seed: 0             # which specimen of the sensor: another gives another pattern
 optics:                       # optional
   aperture_diameter_mm: 25    # needed for DN; f-number must be >= 0.5
   transmission: 0.9           # (0, 1]
@@ -217,6 +219,13 @@ bands:
     - {id: red, center_nm: 660, fwhm_nm: 30}
     - {id: nir, center_nm: 860, fwhm_nm: 40}
 ```
+
+**Fixed pattern.** `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` above 0 give the detector an uneven response, and the digital numbers of a run carry it. Nothing corrects it: there is no flat-field step.
+
+- A `framing` camera has its own value for each pixel and band. A `gsd` camera is taken to be a pushbroom (one detector row reads every line), so it has one value for each column and band: stripes along the track.
+- The pattern belongs to the sensor, not to the run. Runs that differ in `seed` have the same pattern, so the chips of one dataset share it, as the images of one real camera do. `pattern_seed` (default 0) gives another specimen of the same sensor. Two sensor documents with the same columns, rows and bands and the same `pattern_seed` draw the same pattern. A preview has larger pixels, so its pattern is not that of the full run.
+- Radiance, reflectance and the renderer's noise layers do not hold the pattern. `summary.json` says so under `fixed_pattern`, which a uniform detector does not have.
+- No shipped sensor preset sets any of the three, so preset runs are unchanged. A sensor document of your own that sets one gives other digital numbers than it did before runs applied it.
 
 **Camera** is `framing` (focal length and pixel pitch, as above) or `gsd` (`gsd_m` and `swath_m`). A framing camera's ground pixel at nadir is `altitude_m × pixel_pitch_um / focal_length_mm / 1000` metres.
 
@@ -454,7 +463,7 @@ In a run:
 - The atmosphere is computed for the mean ground height in view. An explicit `surface_elevation_m` must be within 200 m of it. The summary names bands that are off by more than 1 % elsewhere ([rendering](../science/physics/rendering.md)).
 - The `height` output is above the ground under each point, with a `ground_elevation` layer.
 - Ground towards the sun is read as far as it can shade the image, at most 5 km.
-- `summary.json` has `terrain` and `georeference`. The image is not orthorectified.
+- `summary.json` has `terrain` and `georeference`. The image is not orthorectified; over gentle relief it has a map transform, else corners only ([QGIS](products.md#open-the-image-in-qgis)).
 - The 3D view refuses terrain (`terrain_unsupported`).
 
 Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
@@ -520,12 +529,13 @@ materials:
 
 Each layer covers a fraction of every point and hides that much of what lies below. The fractions add to 1 and are the `abundance` truth. Positions are metres (east, north). Unlike the sun, `rotation_deg`, `start_deg` and `sweep_deg` turn counter-clockwise from **east**.
 
-`base` is one `material` or `class`, or a `blend` of 2 to 8, each with a `share`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
+`base` is one `material` or `class`, a `blend` of 2 to 8, each with a `share`, or a `ramp`. A layer names a `material` or `class`. `brightness: {cv, scales_m}` varies how bright it is over the ground. A surface has at most 64 layers.
 
 | Layer `type` | Main fields | For |
 |---|---|---|
 | `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
+| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `areas` | Materials in an order: grass, thin, dry, soil |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
 | `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
@@ -533,6 +543,25 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share`, `factor` | Oil, litter, weeds |
 
 `factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
+
+A **ramp** orders 2 to 8 `stops` (`material` or `class`, `share`, optionally `brightness` and `semantic_class`), so that soil lies inside dry grass and dry inside thin:
+
+```yaml
+base:
+  type: ramp
+  stops:                     # in order; the shares add to 1
+    - {material: lush, share: 0.55}
+    - {material: thin, share: 0.33}
+    - {material: dry, share: 0.11}
+    - {material: soil, share: 0.01, semantic_class: soil}
+  scales_m: [48, 16, 5, 1.6, 0.5]   # lattice spacings of the noise, not patch sizes
+  mix: 0.35                  # 0.02 sharp patches, 1 the same mixture everywhere
+  stretch: 2                 # patches longer along direction_deg
+  direction_deg: 25
+  areas: []                  # outlines, each with its own part of the ramp: from and to, 0 to 1
+```
+
+The shares hold over ground several times the largest of `scales_m`; on a smaller surface one seed can differ much from them, so give a small place smaller scales. The default levels off at about 20 m; on large ground use a largest scale of 100 m or more.
 
 Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 
@@ -734,7 +763,7 @@ yard-v2 2 van
 | `camera` (`framing`) | `focal_length_mm`, `pixel_pitch_um`, `columns`, `rows` (1 to 65 536) |
 | `camera` (`gsd`) | `gsd_m`, `swath_m`, `along_track_m` (default: the swath) |
 | `platform` | `altitude_m`, `view_zenith_deg` (default 0), `view_azimuth_deg` (default 0); `type: fixed` |
-| `detector` | `quantum_efficiency`, `integration_time_s`, `full_well_electrons`, `read_noise_electrons`, `dark_current_electrons_per_s`, `bit_depth`, `gain_electrons_per_dn`, `bias_dn`, `prnu_relative_std`, `drnu_relative_std`, `offset_nonuniformity_electrons` |
+| `detector` | `quantum_efficiency`, `integration_time_s`, `full_well_electrons`, `read_noise_electrons`, `dark_current_electrons_per_s`, `bit_depth`, `gain_electrons_per_dn`, `bias_dn`, `prnu_relative_std`, `drnu_relative_std`, `offset_nonuniformity_electrons`, `pattern_seed` |
 | `optics` | `aperture_diameter_mm` (needed for `dn`; f-number at least 0.5), `transmission`, `blur` |
 
 The detector defaults are a generic silicon camera. They are wrong beyond about 1000 nm, so give a short-wave infrared detector its own values. Without `bias_dn` the bias is set so that fewer than 0.5 % of dark pixels read 0; DN 0 means no data ([instrument](../science/physics/instrument.md), section 3b).
@@ -777,15 +806,15 @@ Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoi
 
 | Field of `model` (`standard_profile`) | Meaning |
 |---|---|
-| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110) |
+| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). With a gas table: the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. Without one it changes nothing |
 | `aerosol_type` | `continental` (default), `maritime`, `urban`, `desert` |
 | `aod_550nm` | 0 to 5, default 0.1 |
 | `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
-| `water_vapour_cm` | 0 to 10, above the surface; default the profile's |
-| `ozone_du` | 0 to 1000; default the profile's |
+| `water_vapour_cm` | 0 to 10, above the surface; default the profile's: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`, at any height) |
+| `ozone_du` | 0 to 1000; default the profile's: 277, 332, 377, 345, 376 and 344 in the same order |
 | `surface_elevation_m` | -500 to 9000, above mean sea level; or `surface_pressure_hpa` (300 to 1100), not both |
 
-With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases take the profile's values. Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
+With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases are the same for every profile, and the surface pressure of a ground height and the scattering by molecules follow the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
 
 ### Run fields
 
@@ -830,6 +859,8 @@ acquisition:
   sensor_altitude_m: 180
   scene_centre_offset_m: [20, -5]      # [east, north]
 ```
+
+`map_grid` puts the image on a given UTM grid instead (see [products](products.md#put-the-image-on-a-map-grid)).
 
 `earth_sun_distance_au` may be given with solar angles. Errors: a time with angles or a distance; one angle without the other; a time with no place anywhere; a distance when the scene's sun is a time; `place.height_m` more than 200 m from the atmosphere's `surface_elevation_m`. When the run's sun differs from the scene's, `orss run` warns with both.
 

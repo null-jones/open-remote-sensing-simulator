@@ -11,6 +11,7 @@ import traceback
 import webbrowser
 from collections.abc import Callable
 from pathlib import Path
+from typing import Literal
 
 import orss
 from orss._folders import log_dir
@@ -18,8 +19,8 @@ from orss.api import server
 from orss.api.app import ServerSettings, create_app
 from orss.services.find_data import use_found_data
 from orss.services.material_library import warm_material_library
+from orss.services.operations import register_user_operations
 from orss.services.renderer_state import start_renderer_check
-from orss.services.run.job import register_run_operation
 from orss.services.studio import (
     HOST,
     PREFERRED_PORT,
@@ -33,6 +34,7 @@ from orss.services.studio import (
     listening_socket,
     opening_url,
     quit_running,
+    running_jobs_of,
 )
 
 __all__ = ["run_studio"]
@@ -135,7 +137,7 @@ def _serve(
     record = Record(sock.getsockname()[1], secrets.token_urlsafe(32), orss.__version__)
     session = StudioSession(record)
     session.on_redeemed = lambda nonce: instance.sweep(used=nonce)
-    register_run_operation()
+    register_user_operations()
     use_found_data(say)
     application = create_app(
         ServerSettings(
@@ -180,30 +182,69 @@ def _serve(
             handler.close()
 
 
-def _replace(instance: Instance, record: Record, *, say: Say, ask: Ask | None) -> Claim | Record:
+def _replacement_question(record: Record, jobs: int | None) -> str:
+    """What the application asks when a Studio of another version runs."""
+    sentence = (
+        f"ORSS {record.version or 'of an older version'} is still running; you opened ORSS "
+        f"{orss.__version__}. To use this one, the running one has to quit."
+    )
+    if jobs is None:
+        return f"{sentence} Any work still running in it will stop."
+    if jobs:
+        counted = "1 job" if jobs == 1 else f"{jobs} jobs"
+        return f"{sentence} Work is running in it ({counted}) and will stop."
+    return sentence
+
+
+def _take_over(
+    instance: Instance, record: Record, jobs: Literal["stop", "keep"], say: Say
+) -> Claim | Record:
+    """Quit the Studio of ``record`` and claim its place; its record if it did not quit."""
+    # One that cannot be told to quit may have ended meanwhile: look once, then give up.
+    wait_s = _QUIT_S if quit_running(record, jobs=jobs) else 0.0
+    deadline = time.monotonic() + wait_s
+    while True:
+        # It still answers for a moment while it shuts down.
+        found = instance.claim(waiting=say)
+        if found != record or time.monotonic() >= deadline:
+            return found
+        time.sleep(0.2)
+
+
+def _replace(
+    instance: Instance, record: Record, *, say: Say, ask: Ask | None, confirm: Ask | None = None
+) -> Claim | Record | None:
     """For a running Studio of another version: say so, offer to quit it and then take its
-    place. Returns the claim if it quit, else its record."""
+    place. Returns the claim if it quit, else its record.
+
+    With ``confirm`` (the application) the question is one sentence and there is no third way:
+    yes stops its jobs and takes its place, no returns ``None`` and nothing is opened.
+
+    Raises:
+        StudioError: it was to quit for ``confirm`` and did not.
+    """
     if record.version == orss.__version__:
         return record
-    say(
-        f"ORSS {record.version or 'of an older version'} is still running; this is "
-        f"{orss.__version__}."
-    )
+    old = record.version or "of an older version"
+    if confirm is not None:
+        if not confirm(_replacement_question(record, running_jobs_of(record))):
+            return None
+        found = _take_over(instance, record, "stop", say)
+        if found == record:
+            raise StudioError(
+                f"ORSS {old} did not quit. Quit it under About in the Studio and open ORSS again."
+            )
+        return found
+    say(f"ORSS {old} is still running; this is {orss.__version__}.")
     if ask is None:
         say("To use this one, quit that one under About in the Studio and start ORSS again.")
         return record
     if not ask("Quit it and start this one? Its running jobs go on."):
         return record
-    if quit_running(record):
-        # It still answers for a moment while it shuts down.
-        deadline = time.monotonic() + _QUIT_S
-        while time.monotonic() < deadline:
-            found = instance.claim(waiting=say)
-            if found != record:
-                return found
-            time.sleep(0.2)
-    say("It did not quit.")
-    return record
+    found = _take_over(instance, record, "keep", say)
+    if found == record:
+        say("It did not quit.")
+    return found
 
 
 def run_studio(
@@ -211,6 +252,7 @@ def run_studio(
     *,
     say: Say,
     ask: Ask | None = None,
+    confirm_replace: Ask | None = None,
     port: int = PREFERRED_PORT,
     browse: bool = True,
     print_address: bool = False,
@@ -223,6 +265,8 @@ def run_studio(
         workspace: the workspace.
         say: tells the person a line, on their terminal.
         ask: asks them a yes-or-no question; ``None`` if nobody can answer.
+        confirm_replace: for the application, which has no terminal: asked with one sentence
+            whether to quit a running Studio of another version and take its place.
         port: the preferred port.
         browse: open a browser, else print the address.
         print_address: only print a fresh one-time address of the Studio that runs.
@@ -244,7 +288,10 @@ def run_studio(
                 _print_address(found, say)
             return
         if isinstance(found, Record):
-            found = _replace(instance, found, say=say, ask=ask)
+            replaced = _replace(instance, found, say=say, ask=ask, confirm=confirm_replace)
+            if replaced is None:
+                return
+            found = replaced
         if isinstance(found, Record):
             _show(instance, found, browse, say)
             return

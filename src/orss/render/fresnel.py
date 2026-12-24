@@ -52,7 +52,8 @@ def _check_index(n: FloatArray, k: FloatArray) -> None:
 def _polarised(c: FloatArray, n: FloatArray, k: FloatArray) -> tuple[FloatArray, FloatArray]:
     """``(R_s, R_p)`` of one interface."""
     m2 = (n + 1j * k) ** 2
-    g = np.sqrt(m2 - 1.0 + c * c)  # m cos(transmission angle), principal branch
+    with np.errstate(invalid="ignore"):  # NaN in, NaN out: Windows warns of it
+        g = np.sqrt(m2 - 1.0 + c * c)  # m cos(transmission angle), principal branch
     out = []
     for a in (c.astype(np.complex128), m2 * c):
         denominator = a + g

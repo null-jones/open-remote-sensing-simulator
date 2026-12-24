@@ -16,6 +16,7 @@ with ``mu`` the cosines in water (index 1.34), ``F`` Fresnel's law at ``n(lambda
 the share of the bottom's light that the surface and the water send back down to it.
 """
 
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -216,8 +217,12 @@ def render(
         target_m=TARGET_M,
         projection="orthographic",
     )
+    scene = compile_scene(checked.spec)
+    assert scene.water is not None
+    # the oracle is water that only absorbs; what scattering adds is tested with the solver
+    scene = replace(scene, water=replace(scene.water, optics=pure_water(None)))
     found = Renderer(
-        compile_scene(checked.spec),
+        scene,
         camera,
         SUN_ZENITH_DEG,
         SUN_AZIMUTH_DEG,

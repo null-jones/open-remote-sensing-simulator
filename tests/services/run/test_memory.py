@@ -3,6 +3,7 @@ machines."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -25,36 +26,36 @@ def _pretend(monkeypatch: pytest.MonkeyPatch, gib: int) -> None:
     )
 
 
-def test_the_estimate_counts_the_tile_budget_of_the_machine(
+def test_the_estimate_counts_the_history_budget_of_the_machine(
     write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The tiles in flight stay within a quarter of the machine's memory, 2 GiB at most, so
-    that is what is counted for them: 512 MiB less on a 6 GiB machine than on an 8 or 16 GiB
-    one. (On a smaller one still, one tile is more than the quarter.)"""
-    bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=16)))
-    found = {}
-    for gib in (6, 8, 16):
+    """The histories of the tiles in flight get a sixth of the machine's memory, 2 to 4 GiB:
+    a run of many tiles is told more on a larger machine, a run of one tile is not."""
+    large = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=600)))
+    small = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=16)))
+    found, one = {}, {}
+    for gib in (8, 12, 24):
         _pretend(monkeypatch, gib)
-        found[gib] = estimate_run(bundle).memory_bytes
-    assert found[8] == found[16]
-    assert found[8] - found[6] == 2**29
+        found[gib] = estimate_run(large).memory_bytes
+        one[gib] = estimate_run(small).memory_bytes
+    if (os.cpu_count() or 1) > 1:  # one tile at a time needs no more than one tile's histories
+        assert found[8] == found[12] < found[24]
+    assert one[8] == one[12] == one[24] < 1e9
 
 
 def test_a_small_machine_is_told_of_one_tile_at_least(
     write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """On a pretended 1 GiB machine the budget for tiles is 256 MiB, less than one tile of
-    128 px: the figure before planning counts the tile, as the plan does."""
+    """On a pretended 1 GiB machine the budgets are 256 MiB, less than one tile of 128 px:
+    the figure before planning counts the tile and its histories, as the plan does."""
     bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=128)))
     _pretend(monkeypatch, 1)
     estimate = estimate_run(bundle)
-    one = renderer.tile_bytes(
-        renderer.RenderSettings(samples_per_pixel=bundle.run.samples_per_pixel, tile_size=128),
-        128,
-        128,
-        SKY_BASES,
-        10,
+    settings = renderer.RenderSettings(
+        samples_per_pixel=bundle.run.samples_per_pixel, tile_size=128
     )
+    one = renderer.tile_bytes(settings, 128, 128, SKY_BASES, 10)
+    one += renderer.history_bytes(settings, 128 * 128)[0]
     assert one > 256 * 2**20
     # beside the process, what the run holds and the atmosphere's tables, the tile is there
     assert estimate.memory_bytes - estimate.beside_bytes - estimate_module._PROCESS_BYTES >= one

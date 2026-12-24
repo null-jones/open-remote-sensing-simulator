@@ -143,6 +143,27 @@ _FLOAT_TEXT = _INT_TEXT
 # ---------------------------------------------------------------------- writing
 
 
+def _map_fields(georeference: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """``map info`` and ``coordinate system string`` of a georeference with a map transform
+    that has no rotation; empty otherwise (ENVI's rotation is read differently by different
+    programs)."""
+    block = georeference.get("map")
+    if not isinstance(block, Mapping) or block.get("transform") is None:
+        return []
+    x0, a, b, y0, d, e = (float(v) for v in block["transform"])
+    if b != 0.0 or d != 0.0 or a <= 0.0 or e >= 0.0:
+        return []
+    crs = block["crs"]
+    tied = f"1, 1, {x0!r}, {y0!r}, {a!r}, {-e!r}"
+    epsg = crs.get("epsg")
+    if epsg is None:
+        info = f"{{Transverse Mercator, {tied}, WGS-84, units=Meters}}"
+    else:
+        hemisphere = "South" if int(epsg) >= 32700 else "North"
+        info = f"{{UTM, {tied}, {int(epsg) % 100}, {hemisphere}, WGS-84, units=Meters}}"
+    return [("map info", info), ("coordinate system string", f"{{{crs['wkt']}}}")]
+
+
 def _format_list(values: list[str]) -> str:
     lines = [
         ", ".join(values[i : i + _VALUES_PER_LINE]) for i in range(0, len(values), _VALUES_PER_LINE)
@@ -308,8 +329,11 @@ def write_envi(
     ``bands`` times that of ``bil``/``bip``), and an in-memory source is sliced ``bands``
     times.
 
+    A map transform without rotation is written as ``map info`` and ``coordinate system
+    string``.
+
     What ENVI cannot carry is never dropped silently: only the one named layer is written
-    (the product's other layers are not), the product's georeference has no ENVI field and is
+    (the product's other layers are not), a georeference without such a transform is
     refused unless ``drop_georeference=True``, and layers ENVI cannot hold (2-D, bool or a
     dtype other than the six above, a non-ASCII description) are refused. See the table in
     ``docs/guides/products.md``.
@@ -322,8 +346,7 @@ def write_envi(
         interleave: ``"bsq"`` (default), ``"bil"`` or ``"bip"``.
         byte_order: ``"little"`` (default) or ``"big"``.
         overwrite: replace an existing bundle (never a file or a symlink).
-        drop_georeference: acknowledge that the product's georeference (if it has one) is not
-            written. Without it a product with a georeference is refused.
+        drop_georeference: write no map position, whatever the product has.
 
     Returns:
         The bundle's absolute path; the header is ``<path>/<layer>.hdr``.
@@ -359,12 +382,15 @@ def write_envi(
         )
     check_layer_source(selected)  # the metadata rules the reader applies
     check_writable_layer(layer, tuple(selected.shape), selected.dtype.itemsize)
+    placed: list[tuple[str, str]] = []
     if product.georeference is not None and not drop_georeference:
-        raise InvalidProductError(
-            "the product has a georeference, which ENVI bundles written by ORSS cannot carry; "
-            "pass drop_georeference=True to write the layer without it, or write a Zarr product "
-            "to keep it"
-        )
+        placed = _map_fields(product.georeference)
+        if not placed:
+            raise InvalidProductError(
+                "the product has a georeference that an ENVI header cannot carry (only a map "
+                "transform without rotation can be written); pass drop_georeference=True to write "
+                "the layer without it, or write a Zarr or GeoTIFF file to keep it"
+            )
     if interleave not in _INTERLEAVES:
         raise InvalidProductError(f"interleave must be one of {_INTERLEAVES}, got {interleave!r}")
     if byte_order not in ("little", "big"):
@@ -386,7 +412,7 @@ def write_envi(
             provenance_file=provenance_file,
             provenance_sha256=provenance_sha256,
             data_sha256=data_sha256,
-        )
+        ) + "".join(f"{key} = {value}\n" for key, value in placed)
         return text.encode("ascii")
 
     if selected.description != selected.description.strip():

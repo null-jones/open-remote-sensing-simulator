@@ -38,6 +38,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dataset-kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kinds
+         * @description The scenes a set can be made of, and what can be chosen for each.
+         */
+        get: operations["listDatasetKinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/examples": {
         parameters: {
             query?: never;
@@ -185,8 +205,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Chips */
+        /**
+         * Chips
+         * @description The images made so far (and those that failed), in every state of the build. ``after``
+         *     gives those of higher numbers, which is what is new.
+         */
         get: operations["listDatasetChips"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chip
+         * @description One image: what was drawn for it, its objects, noise and files.
+         */
+        get: operations["getDatasetChip"];
         put?: never;
         post?: never;
         delete?: never;
@@ -212,6 +256,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{job_id}/dataset/chips/{chip}/picture.png": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Picture
+         * @description One image as a PNG of ``size`` pixels, showing ``layer`` (none, objects, classes,
+         *     materials or shadow).
+         */
+        get: operations["getDatasetChipPicture"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}/dataset/contact-sheet.png": {
         parameters: {
             query?: never;
@@ -223,6 +288,27 @@ export interface paths {
         get: operations["getDatasetContactSheet"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/dataset/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume
+         * @description A new job that renders only what the build has not made, on the document revision it
+         *     was given; with ``made_only``, none: the set of the images made so far.
+         */
+        post: operations["resumeDataset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -340,6 +426,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/models/simple-shapes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simple Shapes
+         * @description Write the car park example's scene again without published models: for a computer that
+         *     cannot reach the site. Undo by restoring ``previous``.
+         */
+        post: operations["useSimpleShapes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations": {
         parameters: {
             query?: never;
@@ -427,6 +534,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Datasets */
+        get: operations["listDatasets"];
+        put?: never;
+        /**
+         * Create
+         * @description A new set from a kind, or a copy of one; the service picks a free name and seed.
+         */
+        post: operations["createDataset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/datasets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete */
+        delete: operations["deleteDataset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/datasets/{name}/get-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Data
+         * @description Get all the plan says is missing, as one job.
+         */
+        post: operations["fetchDatasetData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/datasets/{name}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Objects
+         * @description The objects and images per class the set is expected to have; takes some seconds.
+         */
+        get: operations["countDatasetObjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/datasets/{name}/plan": {
         parameters: {
             query?: never;
@@ -436,7 +621,8 @@ export interface paths {
         };
         /**
          * Plan
-         * @description What a build of the dataset would make, its time and its disk; nothing is rendered.
+         * @description What a build of the dataset would make, its time, its disk and what it lacks; nothing is
+         *     rendered.
          */
         get: operations["planDataset"];
         put?: never;
@@ -1129,6 +1315,8 @@ export interface components {
          * @description What the car park example wrote into a project.
          */
         CarParkExample: {
+            /** @description Published models the scene names and this computer lacks; POST /models/fetch with the project and scene gets them. */
+            missing_models?: components["schemas"]["ModelsNeeded"] | null;
             /**
              * Run
              * @description The name of its run document.
@@ -1160,12 +1348,191 @@ export interface components {
              */
             path: string;
         };
+        /** ChipDetail */
+        ChipDetail: {
+            /**
+             * Draw
+             * @default []
+             */
+            draw: components["schemas"]["DrawnValue"][];
+            /** Error */
+            error?: string | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["ImageFile"][];
+            /** Id */
+            id: string;
+            /**
+             * Noise
+             * @description Renderer noise as a share of the sensor's, worst region.
+             */
+            noise?: number | null;
+            /**
+             * Noise Over Rule
+             * @default false
+             */
+            noise_over_rule: boolean;
+            /**
+             * Objects
+             * @description Objects with boxes, by class.
+             */
+            objects: {
+                [key: string]: number;
+            };
+            /**
+             * Objects List
+             * @default []
+             */
+            objects_list: components["schemas"]["ImageObject"][];
+            /** Recipe */
+            recipe: string;
+            /** Seconds */
+            seconds?: number | null;
+            /** Split */
+            split: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "made" | "reused" | "failed";
+        };
         /** ChipPage */
         ChipPage: {
-            /** Chip Ids */
+            /**
+             * Chip Ids
+             * @description The images of this page that have pictures.
+             */
             chip_ids: string[];
+            /**
+             * Chips
+             * @default []
+             */
+            chips: components["schemas"]["ChipSummary"][];
             /** Next Cursor */
-            next_cursor: string | null;
+            next_cursor?: string | null;
+        };
+        /** ChipSummary */
+        ChipSummary: {
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Noise Over Rule
+             * @default false
+             */
+            noise_over_rule: boolean;
+            /**
+             * Objects
+             * @description Objects with boxes, by class.
+             */
+            objects: {
+                [key: string]: number;
+            };
+            /** Recipe */
+            recipe: string;
+            /** Seconds */
+            seconds?: number | null;
+            /** Split */
+            split: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "made" | "reused" | "failed";
+        };
+        /**
+         * ClassCount
+         * @description One class in the images made so far, by split.
+         */
+        ClassCount: {
+            /**
+             * Area
+             * @description Share of the pixels.
+             */
+            area: number;
+            /** Few */
+            few?: ("test" | "train") | null;
+            /** Id */
+            id: string;
+            /** Images */
+            images: {
+                [key: string]: number;
+            };
+            /**
+             * Objects
+             * @description None: no boxes.
+             */
+            objects?: {
+                [key: string]: number;
+            } | null;
+        };
+        /**
+         * ClassForecast
+         * @description How many objects and images of one class a set is expected to have, by split.
+         */
+        ClassForecast: {
+            /** Boxes */
+            boxes: boolean;
+            /** Few */
+            few?: ("test" | "train") | null;
+            /** Id */
+            id: string;
+            /** Images */
+            images: {
+                [key: string]: number;
+            };
+            /** Images Needed */
+            images_needed?: number | null;
+            /** Objects */
+            objects?: {
+                [key: string]: number;
+            } | null;
+        };
+        /**
+         * Control
+         * @description One control over what varies, at ``path`` (a JSON Pointer) of the dataset document.
+         *
+         *     ``range`` and ``int_range`` set ``{"min": a, "max": b}`` there; ``share`` (a fraction) and
+         *     ``number`` set one value. Any value or pair from ``min`` to ``max`` gives a valid document.
+         */
+        Control: {
+            /** About */
+            about: string;
+            /**
+             * Ends
+             * @description Words for the two ends of the scale.
+             */
+            ends?: [
+                string,
+                string
+            ] | null;
+            /**
+             * Group
+             * @enum {string}
+             */
+            group: "scene" | "light" | "air" | "view";
+            /** Id */
+            id: string;
+            /** Max */
+            max: number;
+            /** Min */
+            min: number;
+            /** Path */
+            path: string;
+            /** Step */
+            step: number;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "range" | "int_range" | "share" | "number";
+            /** Unit */
+            unit?: string | null;
         };
         /**
          * CostEstimate
@@ -1304,6 +1671,54 @@ export interface components {
              */
             total_bytes: number;
         };
+        /** DatasetKind */
+        DatasetKind: {
+            /** About */
+            about: string;
+            /** Classes */
+            classes: components["schemas"]["KindClass"][];
+            /** Controls */
+            controls: components["schemas"]["Control"][];
+            first: components["schemas"]["FirstSet"];
+            /** Id */
+            id: string;
+            /** Layers */
+            layers: components["schemas"]["Layer"][];
+            /**
+             * Main Class
+             * @description The class whose objects the set is mainly for.
+             */
+            main_class?: string | null;
+            /** Sensors */
+            sensors: components["schemas"]["SensorChoice"][];
+            /** Title */
+            title: string;
+            /** Unavailable */
+            unavailable?: string | null;
+        };
+        /** DatasetList */
+        DatasetList: {
+            /** Datasets */
+            datasets: components["schemas"]["DatasetSummary"][];
+            /**
+             * Problems
+             * @default []
+             */
+            problems: string[];
+        };
+        /**
+         * DatasetObjects
+         * @description What the images of a set are expected to hold, from its scenes drawn, not rendered.
+         */
+        DatasetObjects: {
+            /** Classes */
+            classes: components["schemas"]["ClassForecast"][];
+            /**
+             * Drawn
+             * @description Scenes looked at; below the set's count they are scaled.
+             */
+            drawn: number;
+        };
         /**
          * DatasetReport
          * @description A summary of bounded size. The first four fields are the answer.
@@ -1323,6 +1738,11 @@ export interface components {
             class_share: {
                 [key: string]: number;
             };
+            /**
+             * Classes
+             * @default []
+             */
+            classes: components["schemas"]["ClassCount"][];
             /** Complete */
             complete: boolean;
             /** Dataset */
@@ -1340,6 +1760,12 @@ export interface components {
              */
             failures: components["schemas"]["FailureCause"][];
             /**
+             * Finishable
+             * @description The images that finishing the set now would keep.
+             * @default 0
+             */
+            finishable: number;
+            /**
              * First Failed Checks
              * @default []
              */
@@ -1348,6 +1774,13 @@ export interface components {
             for_release: boolean;
             /** Job Id */
             job_id: string;
+            /** Left S */
+            left_s?: number | null;
+            /**
+             * Made
+             * @default 0
+             */
+            made: number;
             /**
              * Near Duplicates
              * @default 0
@@ -1389,6 +1822,53 @@ export interface components {
             why: string;
         };
         /**
+         * DatasetSummary
+         * @description One set: what it is and where it stands.
+         */
+        DatasetSummary: {
+            /**
+             * Bytes
+             * @default 0
+             */
+            bytes: number;
+            /**
+             * Changed
+             * @default false
+             */
+            changed: boolean;
+            /** Count */
+            count: number;
+            /**
+             * Cover
+             * @default []
+             */
+            cover: string[];
+            /** Job Id */
+            job_id?: string | null;
+            /** Kind */
+            kind: string;
+            /** Left S */
+            left_s?: number | null;
+            /** Made */
+            made: number;
+            /** Name */
+            name: string;
+            /** Preview Job Id */
+            preview_job_id?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "draft" | "queued" | "running" | "paused" | "failed" | "ready";
+            /** Title */
+            title: string;
+            /**
+             * Updated Utc
+             * Format: date-time
+             */
+            updated_utc: string;
+        };
+        /**
          * DeleteResult
          * @description Outcome of deleting a project from a workspace.
          */
@@ -1408,6 +1888,11 @@ export interface components {
             outputs_entries: number;
             /** Slug */
             slug: string;
+        };
+        /** DeletedDataset */
+        DeletedDataset: {
+            /** Freed Bytes */
+            freed_bytes: number;
         };
         /**
          * DiffResult
@@ -1635,6 +2120,15 @@ export interface components {
              */
             text_format: "yaml" | "json";
         };
+        /** DrawnValue */
+        DrawnValue: {
+            /** Title */
+            title: string;
+            /** Unit */
+            unit?: string | null;
+            /** Value */
+            value: string | number;
+        };
         /** EstimateRequest */
         EstimateRequest: {
             /** Operation */
@@ -1750,6 +2244,22 @@ export interface components {
              * @description The current revision; null: never saved.
              */
             revision: number | null;
+        };
+        /**
+         * FirstSet
+         * @description What a set of this kind, as first chosen, would be: shown before one exists.
+         */
+        FirstSet: {
+            /** Bytes */
+            bytes: number;
+            /**
+             * Classes
+             * @default []
+             */
+            classes: components["schemas"]["ClassForecast"][];
+            /** Count */
+            count: number;
+            time: components["schemas"]["TimeEstimate"];
         };
         /**
          * Footprint
@@ -1890,6 +2400,13 @@ export interface components {
              */
             total: number;
         };
+        /** ImageFile */
+        ImageFile: {
+            /** Bytes */
+            bytes: number;
+            /** Name */
+            name: string;
+        };
         /**
          * ImageInfo
          * @description What an image shows. Image pixel ``i`` is centred on source pixel
@@ -1941,6 +2458,26 @@ export interface components {
              * @description Image width, pixels.
              */
             width: number;
+        };
+        /** ImageObject */
+        ImageObject: {
+            /**
+             * Bbox Px
+             * @description x, y, width, height in pixels.
+             */
+            bbox_px: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Class */
+            class: string;
+            /**
+             * Inside
+             * @description Share of the object's outline within the image.
+             */
+            inside: number;
         };
         /** ImageSummary */
         ImageSummary: {
@@ -2314,6 +2851,18 @@ export interface components {
             run_name?: string | null;
         };
         JsonValue: unknown;
+        /** KindClass */
+        KindClass: {
+            /**
+             * Boxes
+             * @description Whether objects of the class have boxes to count.
+             */
+            boxes: boolean;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
         /** LabelClass */
         LabelClass: {
             /**
@@ -2344,6 +2893,23 @@ export interface components {
              * @description Drawn transparent, not listed in classes.
              */
             nodata: number | null;
+        };
+        /**
+         * Layer
+         * @description A label layer a picture can show.
+         */
+        Layer: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "boxes" | "classes" | "amount";
+            /** Unit */
+            unit?: string | null;
         };
         /** LayerInfo */
         LayerInfo: {
@@ -2562,6 +3128,12 @@ export interface components {
             /** Models */
             models: components["schemas"]["ModelNeeded"][];
             /**
+             * Simple Shapes
+             * @description The scene can be written again with simple shapes, without these models.
+             * @default false
+             */
+            simple_shapes: boolean;
+            /**
              * Total Bytes
              * @description What fetching them downloads.
              */
@@ -2573,6 +3145,49 @@ export interface components {
              */
             unknown_paths: string[];
         };
+        /**
+         * Need
+         * @description Something to be got before a set can be built as it should.
+         */
+        Need: {
+            /**
+             * Bytes
+             * @description About what is downloaded.
+             */
+            bytes: number;
+            /** Licence */
+            licence: string;
+            /**
+             * Required
+             * @description Whether the build refuses without it.
+             */
+            required: boolean;
+            /** Title */
+            title: string;
+            /**
+             * What
+             * @enum {string}
+             */
+            what: "data" | "models";
+        };
+        /** NewDataset */
+        NewDataset: {
+            /**
+             * Copy Of
+             * @description Or copy this set.
+             */
+            copy_of?: string | null;
+            /**
+             * Kind
+             * @description Start from this kind.
+             */
+            kind?: string | null;
+            /**
+             * Name
+             * @description Else a free one.
+             */
+            name?: string | null;
+        };
         /** NoiseEstimate */
         NoiseEstimate: {
             /**
@@ -2582,6 +3197,13 @@ export interface components {
             relative_standard_error: number;
             /** Wavelength Nm */
             wavelength_nm: number;
+        };
+        /** NumberRange */
+        NumberRange: {
+            /** Max */
+            max: number;
+            /** Min */
+            min: number;
         };
         /**
          * ObjectCounts
@@ -2923,6 +3545,12 @@ export interface components {
         ProjectDatasetPlan: {
             /** Chips */
             chips: number;
+            /**
+             * Classes
+             * @description Expected objects and images per class, where asked for.
+             * @default []
+             */
+            classes: components["schemas"]["ClassForecast"][];
             /** Dataset */
             dataset: string;
             /** Estimated Disk Bytes */
@@ -2934,11 +3562,23 @@ export interface components {
             /** Held Out Assets */
             held_out_assets: string[];
             /**
+             * Made
+             * @description Images of this document that are made already.
+             * @default 0
+             */
+            made: number;
+            /**
              * Missing Models
              * @description Published models to fetch before the build, which refuses without them.
              * @default []
              */
             missing_models: components["schemas"]["MissingModel"][];
+            /**
+             * Needs
+             * @description What is missing to build the set as it should be.
+             * @default []
+             */
+            needs: components["schemas"]["Need"][];
             /** Needs Confirm Long */
             needs_confirm_long: boolean;
             /** Next Step */
@@ -2962,6 +3602,10 @@ export interface components {
             splits: {
                 [key: string]: number;
             };
+            /** @description The range of time to make the images that are left. */
+            time?: components["schemas"]["TimeEstimate"] | null;
+            /** @description Another build that a build of this set would wait for. */
+            waits_for?: components["schemas"]["WaitsFor"] | null;
             /**
              * Warnings
              * @description What is wrong with the server's inputs.
@@ -3219,6 +3863,14 @@ export interface components {
              * @description What is wrong and what to do.
              */
             message?: string | null;
+        };
+        /** ResumeDataset */
+        ResumeDataset: {
+            /**
+             * Made Only
+             * @default false
+             */
+            made_only: boolean;
         };
         /**
          * RevisionInfo
@@ -3490,11 +4142,31 @@ export interface components {
              * @description Triangles drawn, every copy counted.
              */
             triangles: number;
+            /** @description The scene's water, if it has any. */
+            water: components["schemas"]["ViewWater"] | null;
         };
         /** SchemaList */
         SchemaList: {
             /** Kinds */
             kinds: string[];
+        };
+        /**
+         * SensorChoice
+         * @description A sensor a set can use; ``patch`` is a JSON Merge Patch of the dataset document.
+         */
+        SensorChoice: {
+            /** Bands */
+            bands: number;
+            /** @description Ground pixel at nadir, metres. */
+            gsd_m: components["schemas"]["NumberRange"];
+            /** Id */
+            id: string;
+            /** Patch */
+            patch: {
+                [key: string]: unknown;
+            };
+            /** Title */
+            title: string;
         };
         /**
          * ServiceErrorInfo
@@ -3544,6 +4216,19 @@ export interface components {
              * @enum {string}
              */
             recovery: "history" | "file" | "none";
+        };
+        /** SimpleShapesResult */
+        SimpleShapesResult: {
+            /**
+             * Previous
+             * @description The revision to restore to undo it.
+             */
+            previous: number;
+            /**
+             * Revision
+             * @description The revision written, with simple shapes.
+             */
+            revision: number;
         };
         /** Spectrum */
         Spectrum: {
@@ -3612,6 +4297,18 @@ export interface components {
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
         };
+        /** TimeEstimate */
+        TimeEstimate: {
+            /** High S */
+            high_s: number;
+            /** Low S */
+            low_s: number;
+            /**
+             * Measured Here
+             * @description Whether this computer's own images were timed.
+             */
+            measured_here: boolean;
+        };
         /**
          * TimeRange
          * @description One quality of a run: the size of its picture, and the seconds a simulation is expected to
@@ -3641,6 +4338,13 @@ export interface components {
              * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
              */
             share: number | null;
+        };
+        /** UseSimpleShapes */
+        UseSimpleShapes: {
+            /** Project */
+            project: string;
+            /** Scene */
+            scene: string;
         };
         /** ViewCamera */
         ViewCamera: {
@@ -3864,6 +4568,67 @@ export interface components {
             /** Width */
             width: number;
         };
+        /** ViewWater */
+        ViewWater: {
+            /**
+             * Kd 490 Per M
+             * @description Diffuse attenuation coefficient of the light going down, at 490 nm, 1/m.
+             */
+            kd_490_per_m: number;
+            /** Level M */
+            level_m: number;
+            /**
+             * Outline
+             * @description False: the water covers everything.
+             */
+            outline: boolean;
+            /**
+             * Preset
+             * @description Which water the scene document names.
+             */
+            preset: string;
+            /**
+             * Secchi M
+             * @description Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for 50 m or more.
+             */
+            secchi_m: number;
+            /**
+             * Zones
+             * @description The bottom everywhere no zone says otherwise first, then each zone.
+             */
+            zones: components["schemas"]["ViewWaterZone"][];
+        };
+        /** ViewWaterZone */
+        ViewWaterZone: {
+            /**
+             * Colour
+             * @description The colour of the water as seen over this bottom, #rrggbb (sRGB): an estimate for looking at, not the simulation.
+             */
+            colour: string | null;
+            /** Depth M */
+            depth_m: number;
+            /**
+             * Material
+             * @description The bottom's material.
+             */
+            material: string;
+            /**
+             * No Colour
+             * @description Why there is no colour, or a placeholder grey.
+             */
+            no_colour: string | null;
+        };
+        /** WaitsFor */
+        WaitsFor: {
+            /** Dataset */
+            dataset: string;
+            /** Job Id */
+            job_id: string;
+            /** Left S */
+            left_s?: number | null;
+            /** Project */
+            project: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -3931,6 +4696,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listDatasetKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetKind"][];
                 };
             };
             /** @description The request was refused. */
@@ -4320,6 +5123,11 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string | null;
+                split?: string | null;
+                class?: string | null;
+                state?: string | null;
+                after?: string | null;
+                limit?: number;
             };
             header?: never;
             path: {
@@ -4336,6 +5144,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChipPage"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getDatasetChip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+                chip: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChipDetail"];
                 };
             };
             /** @description The request was refused. */
@@ -4399,6 +5248,57 @@ export interface operations {
             };
         };
     };
+    getDatasetChipPicture: {
+        parameters: {
+            query?: {
+                layer?: string;
+                size?: number;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+                chip: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description The client's copy (If-None-Match) is current. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getDatasetContactSheet: {
         parameters: {
             query?: never;
@@ -4417,6 +5317,50 @@ export interface operations {
                 };
                 content: {
                     "image/png": string;
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    resumeDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResumeDataset"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
                 };
             };
             /** @description The request was refused. */
@@ -4669,6 +5613,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsNeeded"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    useSimpleShapes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UseSimpleShapes"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimpleShapesResult"];
                 };
             };
             /** @description The request was refused. */
@@ -4951,6 +5937,213 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteResult"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listDatasets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetList"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    createDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDataset"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetSummary"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    deleteDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedDataset"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    fetchDatasetData: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    countDatasetObjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetObjects"];
                 };
             };
             /** @description The request was refused. */

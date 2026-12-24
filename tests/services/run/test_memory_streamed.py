@@ -44,7 +44,7 @@ def test_c2_a_split_streamed_run_is_the_split_run_held_in_scratch_files(
 ) -> None:
     """Every tile above the limit, so traced in parts: the streamed run writes the store and
     the picture of the run that holds the whole image, byte for byte."""
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 100_000)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 12_000)
     path = _case(write_run, name="split")
     execute_run(plan_run(load_run_bundle(path), path.parent), tmp_path / "whole")
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
@@ -79,15 +79,15 @@ def test_c4_progress_never_goes_back_and_a_split_run_can_be_cancelled(
 ) -> None:
     """A stopped block reports nothing, so what is told only grows; cancelling while quarters
     are traced leaves nothing behind."""
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 100_000)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 12_000)
     if streamed:
         monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
     splits: list[int] = []
     inner = renderer_module.Renderer._leaves
 
-    def spy(self: Any, block: Any, noise: Any) -> Any:
+    def spy(self: Any, block: Any, *args: Any) -> Any:
         splits.append(block[2] * block[3])
-        yield from inner(self, block, noise)
+        yield from inner(self, block, *args)
 
     monkeypatch.setattr(renderer_module.Renderer, "_leaves", spy)
     path = _case(write_run, name="cancel")

@@ -13,7 +13,7 @@ download is built for.
 
 ## Start it
 
-[Getting started](getting-started.md#1-install) installs ORSS and the Studio. Then, in the checkout:
+[Install ORSS](install.md) installs ORSS and the Studio. Then, in the checkout:
 
 ```bash
 mise exec -- uv run orss serve --workspace ~/orss-workspace
@@ -25,8 +25,8 @@ if it is not there; it holds your projects. After a `git pull`, run `mise run se
 `mise run studio-build` and reload. Port 8000 taken? Add `--port 8010`.
 
 The **Car park example** needs measured spectra, which are not in the repository.
-[Get them](getting-started.md#2-get-the-spectra) into `data/openspeclib/v0.3.0/` before you start
-the server. It finds them there by itself and says so.
+Press **Get data** in the Studio, or run `orss data get` ([data](data.md)). A copy of OpenSpecLib
+in `data/openspeclib/v0.3.0/` is found by itself too.
 
 Already have the checkout? `git pull`, then the last three commands. If the browser says the
 Studio has not been built, run `mise run studio-build` and reload. Port 8000 taken? Add
@@ -120,12 +120,14 @@ The car park takes spectra from a material pack: an OpenSpecLib release in
 `ORSS_OPENSPECLIB_DIR` (a release folder) names. Without a usable one the flat
 site comes first, and a run that needs spectra cannot be started and offers the flat site.
 
-The car park is written by the [car park recipe](recipes.md) as the example is made. With
-`ORSS_ASSET_LIBRARY` set where the server runs (the `assets` folder of the asset library) its
-cars and plants are real models, whose meshes are copied into the project (about 83 MB each
-time the example is made). Without it, or where it has no vehicles or cannot be read, there are
-fewer, simple box cars and no trees, and Set up, the run check and the scene
-document say so.
+The car park is written by the [car park recipe](recipes.md) as the example is made. Its
+cars, plants and building are [published 3D models](recipes.md#published-models), and until they
+are on this computer the Studio says **Some 3D models are not here** and offers **Get models**
+with the size (with the data, **Get data**, if that is missing too). If the site cannot be reached,
+**Use simple shapes** beside **Try again** writes the scene again with box cars and no trees, and
+**Undo** brings the other back. With `ORSS_PUBLISHED_MODELS=off` where the server runs, and no
+library of your own with vehicles, there are fewer, simple box cars and no trees, and Set up, the
+run check and the scene document say so. `ORSS_ASSET_LIBRARY` adds models of your own.
 
 ## Simulate
 

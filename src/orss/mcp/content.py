@@ -70,21 +70,36 @@ ORSS simulates spectral imagery. A PROJECT holds five kinds of DOCUMENT (YAML):
 
 ## Workflow
 1. open_project (no argument lists projects) or create_project.
-2. get_schema(kind) gives a minimal and a full example. Copy and edit them.
-3. write_document for the scene, then sensor and atmosphere (skip for presets), then the run.
-   A run can only be saved after what it refers to; it names them as scenes/<name>.yaml,
-   sensors/<name>.yaml and atmospheres/<name>.yaml.
+2. A car park, lawn, container terminal or pool: new_scene(recipe=car_park, lawn,
+   container_terminal or pool, project=..., name=main) writes the scene from a few numbers.
+   Anything else: get_schema(kind) gives a minimal and a full example to copy and edit.
+3. write_document for the scene (unless new_scene saved it), then sensor and atmosphere (skip
+   for presets), then the run. A run can only be saved after what it refers to; it names them
+   as scenes/<name>.yaml, sensors/<name>.yaml and atmospheres/<name>.yaml.
 4. To change part of a document use patch_document; dry_run=true tries it without saving.
 5. An edit of a scene, sensor or atmosphere is accepted even if it breaks a saved run; the
    result then lists runs_now_invalid and runs_new_problems. A patch with dry_run=true lists
    runs_would_break instead. check_documents(project) checks everything again.
 6. Look at what you built: check_documents gives each run's pixel size, footprint, objects in
    view and shadows, and view_plan draws it from above. Compare both with what was asked.
+Also: describe_preset, get_document, sun_path (to choose a time), estimate_run, and list_jobs,
+watch_job and cancel_job for jobs.
 
 A check with no errors means the documents are complete and consistent. Then read the
 warnings: those in document "layout" are likely mistakes (buried, floating or overlapping
 objects, a camera inside or below an object, objects out of view), though some are intended.
 Nothing checks occlusion, lighting or realism.
+
+## Presets
+Sensors: sentinel2a_msi, sentinel2b_msi, sentinel2c_msi, landsat8_oli, worldview_legion,
+wyvern_dragonette_001, wyvern_dragonette_002, wyvern_dragonette_003, wyvern_dragonette_004,
+wyvern_dragonette_005, safran_seeing230_ident, generic_vnir_swir_10nm.
+Atmospheres: midlatitude_summer_clear, midlatitude_summer_hazy, midlatitude_winter_clear,
+tropical_maritime, us_standard_clear, none.
+An atmosphere document is {type: none} or {type: standard_profile, profile: ..., aod_550nm:
+..., aerosol_type: ...}. Profiles: tropical, midlatitude_summer, midlatitude_winter,
+subarctic_summer, subarctic_winter, us_standard_1976. Aerosols: continental, maritime,
+urban, desert.
 
 ## Where the camera looks
 At the scene origin (x = 0, y = 0 on the ground; a run's acquisition.scene_centre_offset_m
@@ -97,8 +112,10 @@ direction of its top, clockwise from north (90: east is up, south is right).
 
 ## Layered surfaces (wear, markings, dirt)
 A material can be {type: layered, base: {material: asphalt}, layers: [...]}. Layers, bottom
-first, are noise, blend, patches, cracks, markings, paths or spots; each covers a fraction of
-what is below (see get_schema detail=json_schema for fields). Lengths are metres;
+first, are noise, blend, ramp, patches, cracks, markings, paths or spots; each covers a fraction
+of what is below (see get_schema detail=json_schema for fields). A ramp (a layer, or the base:
+{type: ramp, stops: [{material, share}, ...]}) orders materials, e.g. lush, thin, dry, soil;
+mix 0.02 gives patches with sharp edges, 1 the same mixture everywhere. Lengths are metres;
 rotation_deg is counter-clockwise from EAST. Name layers so that adding others keeps their
 pattern (changing the density or size of patches, spots or cracks places them anew); set the
 scene's seed for another variation.
@@ -110,11 +127,29 @@ Scatter choices can draw materials: [{material, weight}] and dirt: {material, am
 
 ## Water
 A scene may hold one level body of clear water: water: {outline: {areas: [...]}, bottom:
-{depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It only absorbs and mirrors
-light: no scattering, waves, turbidity, algae or sloping bottoms (asking is refused). Pool walls
-are not drawn: a slanted view sees bottom under the far bank, without direct sun. Not with
-terrain; bottoms are matt; nothing may lie wholly under water. Truth outputs: water_depth,
-water_depth_below. new_scene recipe="pool" writes an example.
+{depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It mirrors, absorbs and
+scatters as pure water: no turbidity, algae, waves or sloping bottoms (asking is refused).
+Pool walls are not drawn: a slanted view sees bottom under the far bank, without direct sun.
+Not with terrain; bottoms are matt; nothing may lie wholly under water. Truth outputs:
+water_depth, water_depth_below. new_scene recipe=pool writes an example.
+
+## Terrain
+ground: {type: terrain, material: m, elevation: {path, sha256, vertical_datum, unit, credit}}
+follows an elevation file (GeoTIFF) and needs origin; object heights are then above the ground.
+ORSS downloads no terrain and you cannot upload one: a person puts the file beside the scene
+(the project's documents/scenes/ folder) and gives you its SHA-256 and credit.
+
+## 3D geometry and models
+Geometry is box, plane, sphere, cylinder or {type: mesh, path: ...} (.obj, .ply, .gltf, .glb,
+read from beside the scene). You cannot upload files. The car park, lawn and terminal recipes
+use published 3D models that are downloaded on demand: new_scene, check_documents and
+plan_dataset report missing_models with their size. Tell the user the size, then call
+fetch_models and follow the job with watch_job.
+
+## OpenStreetMap
+No tool makes a scene from a map. The user can, where ORSS runs:
+orss scene new osm EXTRACT --bbox south,west,north,east --out scene.yaml
+from an extract they saved. Its credit to OpenStreetMap must stay with what is published.
 
 ## How results work
 - A write that does not validate is NOT saved: valid=false with issues (document, path as a
@@ -145,14 +180,10 @@ water_depth_below. new_scene recipe="pool" writes an example.
 
 ## Making images
 start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and
-labels. It returns a job_id and an estimate at once; watch_job shows progress and, when done,
-the picture and the warnings. Use preview=true first. Tell the user the warnings: results are
+labels. It returns a job_id and an estimate at once. watch_job shows progress (wait_s waits up
+to 30 s: call it again until the job has ended) and, when done, the picture and the warnings.
+Use preview=true first. Tell the user the warnings: results are
 not yet validated against field measurements.
-
-## 3D models
-Scenes may use published 3D models that are downloaded on demand. new_scene, check_documents
-and plan_dataset report missing_models with their size. Tell the user the size, then call
-fetch_models and follow the job with watch_job.
 
 ## Datasets (training images)
 write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the
@@ -162,14 +193,12 @@ and what to do next; view_dataset_chip shows one chip with its vehicle boxes. A 
 24 hours, or over half the free disk, is refused until confirm_long is true: ask the user
 first. A build that stopped is started again; finished chips are kept.
 
-## Not available yet
+## Not available
 - Images come only from start_run. If it is not in your tools, this server cannot render: say
   so, and never invent results.
-- Layered surfaces (worn paint, patches, damaged grass) can be written in a scene but cannot
-  be rendered yet: start_run refuses them.
-- Spectral-library search: give materials as constant or tabulated reflectance. Library
-  spectrum_ids are accepted but not checked against a library yet.
-- Uploading mesh files: use box, plane, sphere and cylinder geometry.
+- There is no search of the spectral library: name a class ({type: class, class: ...}; an
+  unknown one is refused with near matches) or give a constant or tabulated reflectance.
+  Library spectrum_ids are looked up when the run starts.
 """
 
 

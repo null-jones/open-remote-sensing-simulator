@@ -1,9 +1,10 @@
 """Vertical profiles of pressure, temperature and gases, and layer column amounts.
 
-The pressure and temperature of :func:`standard_profile` are those of the U.S. Standard
-Atmosphere, 1976. Its gas profiles are **parametric approximations chosen by ORSS**, not the
-AFGL profiles of Anderson et al. (1986): no machine-readable copy of that report's tables was
-found on a web page. See ``docs/science/physics/gas-absorption.md``.
+:func:`standard_profile` has the pressure and temperature of the U.S. Standard Atmosphere,
+1976, with gas profiles that are **parametric approximations chosen by ORSS**. The other five
+atmospheres of :func:`profile_atmosphere` take pressure, temperature, water vapour and ozone
+against height from the AFGL tables of Anderson et al. (1986)
+(:mod:`orss.atmosphere.gas.afgl`). See ``docs/science/physics/gas-absorption.md``.
 """
 
 from __future__ import annotations
@@ -17,14 +18,18 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy import constants
 
+from orss.atmosphere.gas.afgl import AFGL_PROFILES, ALTITUDE_KM, afgl_table
 from orss.errors import InvalidGasProfileError
 
 __all__ = [
     "DOBSON_UNIT_PER_CM2",
     "GASES",
+    "PROFILE_COLUMNS",
     "AtmosphereProfile",
     "LayerColumns",
     "layer_columns",
+    "profile_atmosphere",
+    "profile_columns",
     "standard_profile",
 ]
 
@@ -63,6 +68,23 @@ _WELL_MIXED = {"CO2": 420e-6, "CH4": 1.9e-6, "N2O": 0.335e-6, "CO": 0.1e-6, "O2"
 #: Default columns, the nominal values of the U.S. Standard profile.
 _DEFAULT_WATER_CM = 1.42
 _DEFAULT_OZONE_DU = 344.0
+
+#: Profile name to ``(water vapour, cm; ozone, Dobson units)`` above sea level: what a run uses
+#: when the document gives no column. The values are those listed for the model atmospheres
+#: (in atm-cm) in the MODTRAN 6 help page "Model Atmosphere",
+#: http://modtran.spectral.com/static/modtran6/html/help_atmosphere_model.html, with water
+#: converted by ``18.015 / 22414``; integrating the AFGL tables themselves gives columns
+#: within 2.5 % of them. The US Standard pair is ORSS's long-standing default.
+PROFILE_COLUMNS: Mapping[str, tuple[float, float]] = MappingProxyType(
+    {
+        "tropical": (4.11, 277.0),
+        "midlatitude_summer": (2.92, 332.0),
+        "midlatitude_winter": (0.85, 377.0),
+        "subarctic_summer": (2.08, 345.0),
+        "subarctic_winter": (0.42, 376.0),
+        "us_standard_1976": (_DEFAULT_WATER_CM, _DEFAULT_OZONE_DU),
+    }
+)
 
 _WATER_SCALE_HEIGHT_M = 2000.0
 _WATER_FLOOR = 4e-6  # stratospheric mole fraction
@@ -343,3 +365,115 @@ def standard_profile(
     fractions["O3"] = ozone
     profile = AtmosphereProfile(z, pressure, temperature, fractions, ground)
     return profile.scaled(water_vapour_cm=water_vapour_cm, ozone_du=ozone_du)
+
+
+def _afgl_above(name: str, ground_m: float) -> AtmosphereProfile:
+    """The AFGL atmosphere ``name`` from ``ground_m`` above sea level upwards, with its own
+    pressures and amounts of water vapour and ozone. ``ln p`` is linear in height between the
+    tabulated levels and temperature and mole fractions linear in pressure; below sea level
+    pressure and temperature continue the lowest layer and the mole fractions are those of
+    sea level."""
+    height = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
+    pressure, temperature, water, ozone = afgl_table(name)
+    log_p = np.log(pressure)
+    if ground_m >= 0:
+        ground_p = float(np.exp(np.interp(ground_m, height, log_p)))
+        ground_t, ground_w, ground_o = (
+            float(np.interp(ground_p, pressure[::-1], v[::-1])) for v in (temperature, water, ozone)
+        )
+    else:
+        share = ground_m / (height[1] - height[0])
+        ground_p = float(np.exp(log_p[0] + share * (log_p[1] - log_p[0])))
+        ground_t = float(temperature[0] + share * (temperature[1] - temperature[0]))
+        ground_w, ground_o = float(water[0]), float(ozone[0])
+    above = height > ground_m + 1.0  # no layer thinner than 1 m
+
+    def cut(at_ground: float, values: FloatArray) -> FloatArray:
+        return np.concatenate([[at_ground], values[above]])
+
+    levels = cut(0.0, height - ground_m)
+    fractions = {gas: np.full(levels.size, value) for gas, value in _WELL_MIXED.items()}
+    fractions["H2O"] = cut(ground_w, water) * 1e-6
+    fractions["O3"] = cut(ground_o, ozone) * 1e-6
+    return AtmosphereProfile(
+        levels, cut(ground_p, pressure), cut(ground_t, temperature), fractions, ground_m
+    )
+
+
+def _ground_m(name: str, surface_pressure_hpa: float) -> float:
+    if name not in PROFILE_COLUMNS:
+        raise InvalidGasProfileError(
+            f"unknown profile {name!r}; valid: {', '.join(PROFILE_COLUMNS)}"
+        )
+    if not (math.isfinite(surface_pressure_hpa) and 300 <= surface_pressure_hpa <= 1100):
+        raise InvalidGasProfileError("surface_pressure_hpa must be in [300, 1100]")
+    return _geopotential_of_pressure(surface_pressure_hpa)
+
+
+def profile_columns(
+    name: str, *, surface_pressure_hpa: float = _USSA_P0_HPA
+) -> tuple[float, float]:
+    """Water vapour (cm) and ozone (Dobson units) above the surface that the profile ``name``
+    brings when none are asked for.
+
+    At 1013.25 hPa these are :data:`PROFILE_COLUMNS`. Over higher or lower ground, for the five
+    AFGL atmospheres, each is multiplied by the share of the AFGL column that lies above the
+    ground (the height the US Standard 1976 atmosphere gives the surface pressure). The US
+    Standard profile keeps 1.42 cm and 344 DU at every height.
+
+    Raises:
+        InvalidGasProfileError: unknown name, or surface pressure outside [300, 1100] hPa.
+    """
+    ground = _ground_m(name, surface_pressure_hpa)
+    water, ozone = PROFILE_COLUMNS[name]
+    if name not in AFGL_PROFILES:
+        return water, ozone
+    here, sea = _afgl_above(name, ground), _afgl_above(name, 0.0)
+    return (
+        water * here.column_per_cm2("H2O") / sea.column_per_cm2("H2O"),
+        ozone * here.column_per_cm2("O3") / sea.column_per_cm2("O3"),
+    )
+
+
+def profile_atmosphere(
+    name: str,
+    *,
+    surface_pressure_hpa: float = _USSA_P0_HPA,
+    water_vapour_cm: float | None = None,
+    ozone_du: float | None = None,
+) -> AtmosphereProfile:
+    """The atmosphere a run's gas absorption uses for the profile ``name``.
+
+    ``us_standard_1976`` is :func:`standard_profile`. The others are the AFGL atmosphere from
+    the ground upwards (the ground at the height the US Standard 1976 atmosphere gives
+    ``surface_pressure_hpa``), with all pressures multiplied by one factor so that the surface
+    has exactly that pressure, and the other gases well mixed as in :func:`standard_profile`.
+    Water vapour (cm of precipitable water) and ozone (Dobson units) are then scaled to the
+    columns given, else to those of :func:`profile_columns`.
+
+    Raises:
+        InvalidGasProfileError: unknown name, surface pressure outside [300, 1100] hPa, or a
+            bad column.
+
+    Reference: Anderson et al. (1986), AFGL-TR-86-0110.
+    """
+    ground = _ground_m(name, surface_pressure_hpa)
+    if name not in AFGL_PROFILES:
+        given = {"water_vapour_cm": water_vapour_cm, "ozone_du": ozone_du}
+        return standard_profile(
+            surface_pressure_hpa=surface_pressure_hpa,
+            **{key: value for key, value in given.items() if value is not None},
+        )
+    water, ozone = profile_columns(name, surface_pressure_hpa=surface_pressure_hpa)
+    profile = _afgl_above(name, ground)
+    scaled = AtmosphereProfile(
+        profile.altitude_m,
+        profile.pressure_hpa * (surface_pressure_hpa / profile.pressure_hpa[0]),
+        profile.temperature_k,
+        profile.mole_fraction,
+        ground,
+    )
+    return scaled.scaled(
+        water_vapour_cm=water if water_vapour_cm is None else water_vapour_cm,
+        ozone_du=ozone if ozone_du is None else ozone_du,
+    )

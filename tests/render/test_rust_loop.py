@@ -573,6 +573,13 @@ def test_instanced_and_cut_out_geometry_matches(
 # -- the choice of the loop ---------------------------------------------------------------------
 
 
+def _layered_stand_in(feature: str) -> object:
+    if feature == "ramp covers":
+        ramped = types.SimpleNamespace(surface=types.SimpleNamespace(has_ramp=True))
+        return types.SimpleNamespace(entries=(ramped,))
+    return None
+
+
 def unsupported_scene(feature: str) -> types.SimpleNamespace:
     wavelength = np.array([400.0, 900.0])
     grey = Lambertian(constant_curve(0.5))
@@ -586,7 +593,7 @@ def unsupported_scene(feature: str) -> types.SimpleNamespace:
         table.kind[0] = 9
     return types.SimpleNamespace(
         materials=table,
-        layered=None,
+        layered=_layered_stand_in(feature),
         terrain=object() if feature == "terrain" else None,
         water=object() if feature == "water" else None,
     )
@@ -756,13 +763,9 @@ def test_the_core_counts_histories_as_python_does(
     size = renderer(monkeypatch, "python").trace_tile((0, 0, 8, 9)).histories.table_bytes
     assert made.trace_tile((0, 0, 8, 9)).histories.table_bytes == size
     assert len(made.trace_tile((0, 0, 8, 9)).parts) == 1
-    monkeypatch.setattr(
-        renderer_module, "HISTORY_LIMIT_BYTES", size * renderer_module._HISTORY_COPIES
-    )
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", size)
     assert len(made.trace_tile((0, 0, 8, 9)).parts) == 1
-    monkeypatch.setattr(
-        renderer_module, "HISTORY_LIMIT_BYTES", (size - 1) * renderer_module._HISTORY_COPIES
-    )
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", size - 1)
     assert len(made.trace_tile((0, 0, 8, 9)).parts) == 4
 
 
@@ -776,7 +779,7 @@ def test_a_tile_over_the_limit_is_split_by_the_core(
 
     made = renderer(monkeypatch, "rust")
     monkeypatch.setattr(renderer_module, "trace_block", refuse)
-    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 50_000)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 8_000)
     assert max(len(tile.parts) for tile in made.tiles()) > 1
 
 

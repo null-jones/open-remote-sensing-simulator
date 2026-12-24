@@ -290,6 +290,8 @@ class _PathHistories:
         )
         self.renderer.check = request.check_cancelled
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
+        # also the budget of a preview's tiles, which run beside these
+        self.renderer.history_figures = self.renderer.tile_figures(request.wavelength_nm.size)
 
     def variant(
         self, camera: Camera, samples_per_pixel: int, seed: int, wavelength_nm: FloatArray

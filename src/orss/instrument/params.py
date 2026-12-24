@@ -105,6 +105,10 @@ class DetectorParameters:
             (log-normal), 0 to 2; see :func:`~orss.instrument.make_dark_current_map`.
         offset_nonuniformity_electrons: standard deviation of the additive per-pixel offset,
             electrons, >= 0; see :func:`~orss.instrument.make_offset_map`.
+        pattern_seed: which specimen of the sensor the maps of the three figures above are
+            (:func:`~orss.instrument.detector_pattern`), an integer >= 0.
+        pattern_by_column: True for a detector that is one row read for every image line (a
+            pushbroom), so the maps vary with the column and band only.
 
     Every numeric field also accepts a NumPy scalar and is stored as a Python ``float`` (or
     ``int`` for ``bit_depth``), so equal parameters compare and hash equal.
@@ -132,6 +136,8 @@ class DetectorParameters:
     prnu_relative_std: float = 0.0
     drnu_relative_std: float = 0.0
     offset_nonuniformity_electrons: float = 0.0
+    pattern_seed: int = 0
+    pattern_by_column: bool = False
 
     def __post_init__(self) -> None:
         set_ = object.__setattr__  # frozen: normalise NumPy scalars to Python numbers
@@ -174,6 +180,12 @@ class DetectorParameters:
                 f"bit_depth must be an integer from 1 to 32, got {self.bit_depth!r}"
             )
         set_(self, "bit_depth", bit_depth)
+        seed = _validate.integer("pattern_seed", self.pattern_seed, minimum=0)
+        set_(self, "pattern_seed", seed)
+        if not isinstance(self.pattern_by_column, bool):
+            raise InvalidInstrumentParameterError(
+                f"pattern_by_column must be True or False, got {self.pattern_by_column!r}"
+            )
         if self.dark_current_electrons_per_s * self.integration_time_s > MAX_POISSON_MEAN:
             raise InvalidInstrumentParameterError(
                 f"dark_current_electrons_per_s * integration_time_s = "
@@ -242,6 +254,9 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
     Units of the result: ``aperture_area_m2`` in m^2, ``pixel_solid_angle_sr`` in sr,
     ``integration_time_s`` in s, electrons for charges, DN for ``bias_dn``.
 
+    The fixed pattern of a camera given by GSD and swath is that of a pushbroom (one value
+    per column and band); a framing camera has one per pixel.
+
     Validity: on-axis, small-angle, flat-Earth nadir geometry (see
     ``docs/science/physics/instrument.md``).
 
@@ -279,6 +294,9 @@ def detector_parameters_from_spec(spec: SensorSpec) -> DetectorParameters:
         prnu_relative_std=det.prnu_relative_std,
         drnu_relative_std=det.drnu_relative_std,
         offset_nonuniformity_electrons=det.offset_nonuniformity_electrons,
+        pattern_seed=det.pattern_seed,
+        # a camera given by GSD and swath is a pushbroom; a framing camera has a 2-D array
+        pattern_by_column=not isinstance(camera, FramingCamera),
     )
 
 

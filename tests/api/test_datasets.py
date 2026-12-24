@@ -13,6 +13,7 @@ from PIL import Image
 from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 
+from orss.services import dataset_jobs
 from orss.services.dataset_jobs import DATASET_BUILD_SPEC, register_dataset_operation
 from orss.services.datasets import check_dataset
 from orss.services.jobs.registry import DEFAULT_REGISTRY
@@ -35,6 +36,9 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(library))
     for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR", "ORSS_GAS_TABLE"):
         monkeypatch.delenv(name, raising=False)
+    # The plan of a computer with the data; what a plan without them says is tested in
+    # tests/api/test_dataset_plan.py. Never what happens to lie in this checkout's data folder.
+    monkeypatch.setattr(dataset_jobs, "data_needs", lambda: ())
     DEFAULT_REGISTRY.register(
         DATASET_BUILD_SPEC.model_copy(update={"function": "tests.factory.fake_job:build"}),
         replace=True,
@@ -110,10 +114,9 @@ def test_wp27_plan_build_report_and_pictures(api: httpx.Client) -> None:
     assert report["output"] == f"outputs/{job['job_id']}/dataset"
     assert report["chip_ids"] == ["00000", "00001", "00002", "00003"]
     assert str(Path.home()) not in api.get(url).text
-    assert api.get(f"{url}/chips").json() == {
-        "chip_ids": report["chip_ids"],
-        "next_cursor": None,
-    }
+    page = api.get(f"{url}/chips").json()
+    assert (page["chip_ids"], page["next_cursor"]) == (report["chip_ids"], None)
+    assert [c["id"] for c in page["chips"]] == report["chip_ids"]
     assert api.get(url, params={"cursor": "2"}).json()["chip_ids"] == ["00002", "00003"]
     for bad in ("x", "-1", "1_0", " 2"):
         refused = api.get(url, params={"cursor": bad})
@@ -180,7 +183,7 @@ def test_wp27_cancel_and_resubmit_renders_only_the_rest(
     assert wait(api, job)["state"] == "cancelled"
     report = api.get(f"/jobs/{job}/dataset").json()
     assert report["why"].startswith("the build cancelled")
-    assert report["next_step"] == "start the build again; finished chips are kept"
+    assert report["next_step"] == "resume it; finished chips are kept"
     assert api.get(f"/jobs/{job}/dataset/contact-sheet.png").status_code == 404
     monkeypatch.setenv("ORSS_FAKE_CHIP_S", "0")
     again = submit(api, "cars").json()["job_id"]
