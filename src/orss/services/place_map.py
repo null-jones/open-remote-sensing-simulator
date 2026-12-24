@@ -420,6 +420,53 @@ class Outline(BaseModel):
     points_m: tuple[tuple[float, float], ...]
 
 
+# Time of the job from what a box holds, fitted on three boxes of one town on one computer:
+# 300 m, 3.6 work, 5.5 s; 600 m, 6.4 work, 9 to 15 s; 600 m, 14.8 work, 34 s.
+_TIME_S, _TIME_POWER, _LEAST_S = 1.05, 1.3, 2.0
+_LOW, _HIGH, _HIGH_ADD_S = 0.7, 2.0, 5.0
+"""The range round the fit: a busy computer took up to 1.8 times the time of a quiet one."""
+WARN_ABOVE_S = 60.0
+ADVISE_BELOW_S = 30.0
+
+
+class BoxTime(BaseModel):
+    """How long building the scene of a box may take."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    low_s: float
+    high_s: float
+    warning: str | None = Field(
+        description="Said when it may pass a minute, with a box that would be quick."
+    )
+
+
+def box_work(selection: Selection) -> float:
+    """What the time grows with: thousands of outline points, plus hundreds of outlines of
+    buildings, ground, water and car parks, plus hundreds of mapped trees."""
+    points = things = 0
+    for kind, line in _lines(selection):
+        points += len(line)
+        things += kind in ("building", "parking", "ground", "water", "tree")
+    return points / 1000 + things / 100
+
+
+def box_time(work: float, side_m: float) -> BoxTime:
+    """The range of the time of a box ``side_m`` a side holding ``work`` (:func:`box_work`).
+    The advice assumes the same things per square metre in a smaller box."""
+    middle = max(_TIME_S * work**_TIME_POWER, _LEAST_S)
+    low, high = round(_LOW * middle), round(_HIGH * middle + _HIGH_ADD_S)
+    warning = None
+    if high > WARN_ABOVE_S:
+        quick = ((ADVISE_BELOW_S - _HIGH_ADD_S) / _HIGH / _TIME_S) ** (1 / _TIME_POWER)
+        side = max(int(side_m * math.sqrt(quick / work) / 10) * 10, int(MIN_SIDE_M))
+        warning = (
+            f"Building this box may take up to {high} s. A box of about {side} x {side} m "
+            f"would take under {ADVISE_BELOW_S:.0f} s."
+        )
+    return BoxTime(low_s=low, high_s=high, warning=warning)
+
+
 class PlaceSummary(BaseModel):
     """What a box of a map holds, before any scene is built from it."""
 
@@ -441,6 +488,7 @@ class PlaceSummary(BaseModel):
     too_much: str | None = Field(
         description="Why this box cannot be built; null if nothing says so yet."
     )
+    time: BoxTime = Field(description="How long building it may take.")
     credit: str
 
 
@@ -522,6 +570,7 @@ def summarise_extract(
         outlines_cut=cut,
         notes=selection.notes,
         too_much=too_much,
+        time=box_time(box_work(selection), max(box.size_m())),
         credit=f"{ATTRIBUTION} ({LICENCE}, {LICENCE_URL})",
     )
 

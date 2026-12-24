@@ -528,6 +528,9 @@ class JobRunner:
         _check_text(operation, "operation")
         op = self._registry.get(operation)
         instance, _ = self._validate_parameters(op, parameters)
+        if op.spec.estimate_reads_project and project_root is not None:
+            found = self._check_project(project_root, None, (), None)
+            return _estimate_of(op, instance, found.root, found.inputs)
         if project_root is None or run_name is None or not op.spec.needs_run:
             return _estimate_of(op, instance)
         found = self._check_project(project_root, None, (), run_name)
@@ -749,7 +752,9 @@ class JobRunner:
         # the estimate and the worker read the environment, which a starting server may still
         # be filling
         wait_for_data()
-        reads_documents = op.spec.needs_run or op.spec.needs_dataset
+        reads_documents = (
+            op.spec.needs_run or op.spec.needs_dataset or op.spec.estimate_reads_project
+        )
         estimate = _estimate_of(op, instance, *((root, job_inputs) if reads_documents else ()))
         _admit(op, instance, estimate, root)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
@@ -768,7 +773,11 @@ class JobRunner:
                     # left out when unset, so that requests made before it existed still match
                     "operation": op.spec.model_dump(
                         mode="json",
-                        exclude=None if op.spec.one_at_a_time else {"one_at_a_time"},
+                        exclude={
+                            name
+                            for name in ("one_at_a_time", "estimate_reads_project")
+                            if not getattr(op.spec, name)
+                        },
                     ),
                     "parameters": data,
                     "inputs": [i.model_dump() for i in job_inputs],

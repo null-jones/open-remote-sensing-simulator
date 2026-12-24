@@ -60,6 +60,8 @@ from orss.services.place_map import (
     MAPS_FOLDER,
     KeptMap,
     PlaceBox,
+    box_time,
+    box_work,
     check_box_load,
     extension_of,
     load_map,
@@ -708,14 +710,40 @@ def place_job(parameters: PlaceParameters, context: JobContext) -> PlaceResult:
     )
 
 
-def estimate_place(parameters: PlaceParameters) -> CostEstimate:
-    """Time of the job: 3 s for a 300 m box of a town and 13 s for a 600 m box in the design's
-    measurement, so it grows about as the area's 1.2th power."""
+_ESTIMATE_READS_BYTES = 16 * 1024 * 1024
+"""A larger map is not read at submit: its size gives the estimate."""
+
+
+def estimate_place(
+    parameters: PlaceParameters, root: str | None = None, inputs: object = ()
+) -> CostEstimate:
+    """The time of the job from what the box holds, as a range, with a warning when it may
+    pass a minute. Without the map (no project, a large or unreadable file) the range is that
+    of anything from an empty box to a full one of this area."""
     width, height = parameters.box.size_m()
+    if root is not None:
+        with contextlib.suppress(OrssError, OSError):
+            if map_path(root, parameters.map).stat().st_size <= _ESTIMATE_READS_BYTES:
+                extract = load_map(root, parameters.map).extract
+                options = parameters.options.model_copy(update={"allow_empty": True})
+                work = box_work(select_features(extract, parameters.box.bbox(), options))
+                found = box_time(work, max(width, height))
+                basis = (
+                    "what the box holds (outline points, outlines, mapped trees), from timings "
+                    "of one town. Trees planted in woods and gardens are not counted."
+                )
+                return CostEstimate(
+                    time_s=found.low_s,
+                    time_max_s=found.high_s,
+                    confidence="low",
+                    basis=" ".join(filter(None, [found.warning, basis])),
+                )
+    share = width * height / 600**2
     return CostEstimate(
-        time_s=round(3.0 + 13.0 * (width * height / 600**2) ** 1.2, 1),
+        time_s=2.0,
+        time_max_s=round(5.0 + 90.0 * share),
         confidence="low",
-        basis="the box's area, from measurements of one town",
+        basis="the box's area only: the map was not read",
     )
 
 
@@ -740,6 +768,7 @@ _SPEC = OperationSpec(
     parameters="orss.services.place_job:PlaceParameters",
     result="orss.services.place_job:PlaceResult",
     estimator="orss.services.place_job:estimate_place",
+    estimate_reads_project=True,
     admit="orss.services.place_job:admit_place",
     description=(
         "Make the scene of a place, and a run of it, from a map file of the project "

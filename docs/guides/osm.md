@@ -119,11 +119,12 @@ print(result.objects, f"{result.heights_guessed} of {result.buildings} heights g
 ```
 
 - **The box** is given by its corners (`south_deg`, `west_deg`, `north_deg`, `east_deg`) or its centre with `width_m` and `height_m`. It is 300 m a side unless said, 100 m at least and 600 m at most. `box.shrunk()` is 0.7 of each side round the same middle, for a box that is too full.
-- **The summary** counts what the box holds, how many building heights the map does not give, and the outlines, without building a scene.
+- **The summary** counts what the box holds, how many building heights the map does not give, the outlines, and how long building may take, without building a scene.
+- **Time** is a range, from what the box holds. A 300 m box of a town took 5 to 6 s and a full 600 m box 34 to 43 s on a busy laptop. When the upper end passes a minute, `time.warning` says so and names a box that would take under 30 s. A job's cost estimate says the same.
 - **The same scene.** The scene records the map file's SHA-256, the box, seed, options and the ORSS version (`provenance.build`). The same input gives the same bytes.
 - **All or nothing.** If the job fails or is cancelled, the project is left as it was. A scene or run of the same name is not overwritten; `replace: true` adds a revision of both.
-- **The run** looks straight down at the middle from 120 m, on 21 June (21 December south of the equator) at 10:30 local solar time, with the drone camera `uav_multispectral`.
-- **3D models** not fetched yet are counted in the result (`models_missing`). Without any to choose from, no cars are placed; they are never plain boxes here.
+- **The run** looks straight down at the point nearest the middle where something stands, on 21 June (21 December south of the equator) at 10:30 local solar time, with the drone camera `uav_multispectral`. The camera is high enough for the picture to be at least 150 m across, or half the box's longer side: 230 m up for a 300 m box, 460 m for a 600 m box. `sensor_altitude_m` sets another height. `result.camera` says what was chosen.
+- **3D models** not fetched yet are counted in the result (`models_missing`). With none to choose from, no cars are placed, trees and street lamps are simple shapes, and `result.models_note` and the scene's description say so; `orss data get models` gets them.
 
 As a job: `start_place_scene(runner, PlaceParameters(...), project=slug)`, with progress and cancel.
 
