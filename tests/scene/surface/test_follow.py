@@ -575,15 +575,20 @@ def test_ranks_come_from_the_ground_between_the_cells() -> None:
 
 
 def test_the_noise_that_spreads_ties_is_not_the_ramps() -> None:
-    """Stripes two cells wide of two heights: no level ground, and much of it ties. With the
-    ramp's own noise spreading the ties, the places would follow that noise almost wholly."""
+    """Stripes 16 m wide of two heights (each under 1 ha, so ranked): most of the ground ties.
+    With the ramp's own noise spreading the ties, the places would follow that noise almost
+    wholly."""
     _, y = cells(120, 120, 2.0)
-    quantity = TerrainFields(heights((y // 4) % 2, 2.0)).quantity("height")
+    grid = heights((y // 16) % 2, 2.0)
+    quantity = TerrainFields(grid).quantity("height")
     assert quantity.level is None
-    points = inside(heights((y // 4) % 2, 2.0), 40_000, 8)
+    points = inside(grid, 40_000, 8)
     u = Ramp(5, SHARES, SCALES).places(points)
     places = Follow(quantity, "height", 0.8, 5, SCALES).places(points, u)
-    assert np.corrcoef(places, u)[0, 1] < 0.75
+    flat = points[:, 1] % 32 < 14  # between rows of the lower height: all of it ties
+    assert flat.mean() > 0.3
+    # with a noise of its own the places follow the ramp's only by their share of the mixture
+    assert np.corrcoef(places[flat], u[flat])[0, 1] < 0.85
 
 
 def test_follow_holds_inside_areas() -> None:
