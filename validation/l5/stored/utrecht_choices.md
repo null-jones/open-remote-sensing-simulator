@@ -16,6 +16,22 @@ rendering and before the other 35; nothing above changed:
   The prediction for Utrecht stays as ORSS makes it.
 - The real dark water was brighter than the range ORSS predicted from black to grass surroundings.
 
+## Changed after the timing tile, before anyone saw the image: placing on the grid
+
+`acquisition.map_grid` alone does not put a tilted view on its grid. Its camera keeps square
+pixels (the geometric mean of the two ground sides), so at 10 degrees off nadir the ground of a
+pixel is stretched by 1/cos(10) along the view's azimuth against the other direction: a tile of
+420 m is out by 2.3 m (0.23 pixel) at its corners, and neighbouring tiles err in opposite
+directions. A seam test on a made-up scene showed it; no real picture was involved.
+
+So each tile is rendered on a grid three times finer (and 1 product pixel wider on every side)
+with a ninth of the samples per fine pixel, the same rays in all, and each fine pixel is binned
+onto the product's pixels by where its centre meets the flat ground, a fine pixel across a border
+shared by area. Each product pixel is covered whole by the render of the one tile it belongs to,
+so no pixel is pieced together from two tiles. The fine pixel adds a box of 3.3 m to the pixel's
+own of 10 m before the blur (MTF 0.955 at Nyquist): accepted and not corrected, so the picture is
+that much softer than the sensor's.
+
 ## Scene
 
 | Choice | Value | Reason |
@@ -23,7 +39,7 @@ rendering and before the other 35; nothing above changed:
 | Picture | 252 x 252 pixels of 10 m, EPSG:32631, from (644760, 5777520) | the design's area, on the product's grid |
 | Tiles | 6 x 6 of 420 m; each scene 30 m beyond its render grid on every side (480 m inside) | the design |
 | Frame | one local frame, centred on the picture, for all 36 scenes | the importer scatters wood and garden trees on a lattice fixed to the scene frame: with a frame per tile, neighbours would place different trees along a border |
-| Placing on the grid | `acquisition.map_grid` | replaces the design's azimuth and pixel-size workaround |
+| Placing on the grid | `acquisition.map_grid` on a 3 times finer grid, then binned by true ground position | changed after the timing tile, see below |
 | Importer options | defaults, except `pixel_m` 10 (level of detail) and `allow_empty` (a tile of bare fields is still a tile) | nothing is tuned |
 | Scene seed | 20250612 for every tile | what is assumed about one element (height, roof) is then the same in every tile |
 | 3D models | the owner's library (vehicles, vegetation); published models off; no military models (the importer takes none) | trees matter at 10 m: crowns cover much of a suburb, and leaves are what makes them bright in the near infrared. Cars hardly do (a car is 8 % of a pixel), but cost little at the coarsest level of detail |
@@ -41,9 +57,9 @@ rendering and before the other 35; nothing above changed:
 | Water vapour, ozone | the same records (1.39 cm, 357.8 DU) | measured |
 | Profile, pressure | mid-latitude summer, 1013.25 hPa at the ground | season and sea level |
 | Bands | all 13, with the product's measured responses at 1 nm | the ten compared and three cheap ones |
-| Surroundings | one spectrum for all tiles: the mean surface reflectance over the 36 simulated tiles, from a first pass at 16 samples, linear between the band centres | the design's "seams" |
+| Surroundings | one spectrum for all tiles: the mean surface reflectance over the 36 simulated tiles, from a first pass at 18 samples, linear between the band centres | the design's "seams" |
 | Blur | the preset's in-flight MTF and native pixel sizes, once, on the joined picture; a margin is rendered beyond the outer sides | the design's "blur" |
-| Samples | 1024 per pixel | the design's test tile: under 2 % noise before the blur |
+| Samples | 1026 per product pixel (114 on each of its 9 fine pixels) | the design's 1024; the timing tile: median noise 2.3 % at 560 nm and 3.1 % at 840 nm per pixel before the blur |
 | Render seeds | `SeedSequence([20250612, pass, row, column])` | independent tiles |
 | Registration | none: the picture is made on the nominal grid | the shift is step d's |
 
