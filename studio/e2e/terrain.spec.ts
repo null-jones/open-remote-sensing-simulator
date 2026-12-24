@@ -75,7 +75,7 @@ test('c2: terrain imported over HTTP is on the plan, shaded, contoured and said'
     .toBeGreaterThan(0);
   await expect(panel.getByRole('list', { name: 'Notes' })).toContainText('m elevation under');
   await expect(panel.getByRole('list', { name: 'Layout problems' })).toContainText(
-    'cut into the ground',
+    'cuts into the ground',
   );
   await plan.scrollIntoViewIfNeeded();
   await shot(page, '80-terrain-plan-dark');
