@@ -24,9 +24,11 @@ from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
     data_absence,
+    data_in_brief,
     doctor_report,
     in_checkout,
     use_data,
+    use_fetched_pack,
     use_found_data,
 )
 
@@ -105,9 +107,15 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: bool = True) -> None:
+def _take_data(
+    run_path: Path | None = None,
+    *,
+    say_spectra: bool = True,
+    say: bool = True,
+    verbose: bool = True,
+) -> None:
     """Use the data ``orss serve`` would (:func:`use_data`) and say which sun and gas table, and
-    which spectra if the run at ``run_path`` takes any."""
+    which spectra if the run at ``run_path`` takes any; in one short line unless ``verbose``."""
     lines = use_data()
     if not say:
         return
@@ -119,13 +127,12 @@ def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: b
         from orss.services.run.plan import run_needs_spectra
 
         spectra = run_needs_spectra(run_path)
-    for line in lines:
-        if (
-            spectra
-            or line.startswith(("Data: measured sun", "Data: no measured sun"))
-            or (line.startswith(("Data: gas table", "Data: no gas table")))
-        ):
-            typer.echo(line, err=True)
+    of_run = ("Data: measured sun", "Data: no measured sun", "Data: gas table", "Data: no gas")
+    said = [line for line in lines if spectra or line.startswith(of_run)]
+    if not verbose and (brief := data_in_brief(said)) is not None:
+        said = [brief]
+    for line in said:
+        typer.echo(line, err=True)
     if gas_refused:
         typer.echo(_data_hint("gas", "rejected"), err=True)
 
@@ -164,7 +171,7 @@ def _run_models_hint(exc: Exception, run_path: Path) -> None:
         fetched = not any(i.value for i in lacking)  # the value is what is left to download
         typer.echo(_get_models_clause(scene, fetched), err=True)
         if not fetched and written_by_orss(scene):
-            typer.echo(_NO_NETWORK, err=True)
+            typer.echo(_NO_NETWORK_SCENE, err=True)
 
 
 def _get_models_clause(scene: Path, fetched: bool) -> str:
@@ -179,6 +186,9 @@ def _models_command(ids: "Sequence[str]", fine: bool) -> str:
     return f"orss data get models {' '.join(ids)}" + (" --fine" if fine else "")
 
 
+_NO_NETWORK_SCENE = (
+    "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene again with it"
+)
 _NO_NETWORK = (
     "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene or build "
     "the dataset again with it"
@@ -292,7 +302,7 @@ def build_app(
         from orss.errors import OrssError, SpecError
         from orss.services.geometry import check_run_file, render_check
 
-        _take_data(run, say_spectra=pack is None)
+        _take_data(run, say_spectra=pack is None, verbose=verbose)
         try:
             result = check_run_file(run, pack)
         except SpecError as exc:
@@ -386,7 +396,7 @@ def build_app(
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
-        _take_data(run_file_path, say_spectra=pack is None, say=not quiet)
+        _take_data(run_file_path, say_spectra=pack is None, say=not quiet, verbose=verbose)
         try:
             with stop_on_sigterm():
                 report = run_file(
@@ -1441,6 +1451,7 @@ def _new_scene(
             except yaml.YAMLError:
                 raise InvalidRecipeParameterError(key[:40], "is not a YAML value") from None
         library = asset_library(assets)
+        use_fetched_pack()  # spectrum ids are looked up in it, as a run would
         if project is not None:
             if out is not None:
                 raise InvalidRecipeParameterError("out", "cannot be used with --project")
