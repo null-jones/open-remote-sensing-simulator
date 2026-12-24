@@ -4,11 +4,18 @@ Used only to check ORSS. It imports nothing of ``orss``: the surface, the phase 
 the turning of a path come from :mod:`validation.reference_water`, which shares no code with
 the product either.
 
+**What its agreement with another walk is worth.** The scientific review of WP-8.9a wrote its
+own Monte Carlo of the same scene and the two agree, but they are built the same way (a
+backward walk with the same phase functions, the same next-event estimate of the sun), so their
+agreement is weak evidence: a shared mistake of method would show in neither. Independent of
+both are the furnace (a white box of water that takes nothing, under a uniform sky, gives 1) and
+the closed form without scattering (``tests/render/test_water_closed_form.py``).
+
 Scene: a level surface (exact unpolarised Fresnel law, refraction both ways, total internal
 reflection), homogeneous water on the side ``x > 0`` of an upright Lambertian wall at
 ``x = 0``, a level Lambertian bed at depth ``D``, the sun, and a uniform sky. The wall and the
-bed go on for ever, and there is nothing else: no other wall, no object, no bank above the
-water.
+bed go on for ever. There is nothing else, unless ``far_wall_m`` puts a second wall like the
+first opposite it: no object, no bank above the water.
 
 Frame: ``x`` out of the wall into the water, ``y`` along it, ``z`` the depth, positive
 downwards (m). A path runs backwards, from the viewer into the water. The viewer looks in the
@@ -62,6 +69,8 @@ class WallScene:
         b_per_m: scattering coefficient, m^-1, >= 0.
         phase: its phase function.
         n: real refractive index of water relative to air.
+        far_wall_m: ``x`` of a second wall of the same reflectance, facing the first, m;
+            None: there is none.
     """
 
     a_per_m: tuple[float, ...]
@@ -71,6 +80,7 @@ class WallScene:
     b_per_m: float = 0.0
     phase: Phase = field(default_factory=FournierForand)
     n: float = 1.34
+    far_wall_m: float | None = None
 
 
 def trace(
@@ -116,13 +126,17 @@ def trace(
     alive = np.arange(walks)
     out = np.zeros((walks, 2, len(a)))
 
+    far = math.inf if scene.far_wall_m is None else scene.far_wall_m
+
     def direct(at: FloatArray) -> FloatArray:
-        lit = at[:, 0] + lean * at[:, 2] >= 0  # not past the wall on the way up
+        top = at[:, 0] + lean * at[:, 2]  # x where the way up meets the surface
+        lit = (top >= 0) & (top <= far)  # not past a wall on the way up
         return np.asarray(beam * lit[:, None] * np.exp(-np.outer(at[:, 2], (a + b) / mu)))
 
     surfaces = (  # which, its normal into the water, its axis, its place, its reflectance
         (1, (0.0, 0.0, -1.0), 2, depth, scene.bed_reflectance),
         (3, (1.0, 0.0, 0.0), 0, 0.0, scene.wall_reflectance),
+        (4, (-1.0, 0.0, 0.0), 0, far, scene.wall_reflectance),
     )
     while alive.size:
         count = alive.size
@@ -130,8 +144,9 @@ def trace(
             to_bed = np.where(heading[:, 2] > 0, (depth - position[:, 2]) / heading[:, 2], np.inf)
             to_top = np.where(heading[:, 2] < 0, -position[:, 2] / heading[:, 2], np.inf)
             to_wall = np.where(heading[:, 0] < 0, -position[:, 0] / heading[:, 0], np.inf)
+            to_far = np.where(heading[:, 0] > 0, (far - position[:, 0]) / heading[:, 0], np.inf)
         free = rng.exponential(1.0 / b, count) if b > 0 else np.full(count, np.inf)
-        lengths = np.stack([free, to_bed, to_top, to_wall])
+        lengths = np.stack([free, to_bed, to_top, to_wall, to_far])
         event = lengths.argmin(axis=0)
         length = np.maximum(lengths.min(axis=0), 0.0)
         lost = ~np.isfinite(length)
@@ -150,7 +165,7 @@ def trace(
             if cosine > 0:
                 point = position[at].copy()
                 if axis == 0:
-                    point[:, 0] += _OFF_WALL_M
+                    point[:, 0] += normal[0] * _OFF_WALL_M
                 out[alive[at], 0] += weight[at] * direct(point) * cosine / math.pi
             radius = np.sqrt(rng.random(at.size))
             turn = 2.0 * math.pi * rng.random(at.size)

@@ -75,3 +75,15 @@ def test_wp89a_reference_wall_far_from_the_wall_is_level_water() -> None:
     other, other_error = runs.mean(axis=0), runs.std(axis=0, ddof=1) / math.sqrt(8)
     spread = np.hypot(error[:, 0], other_error)
     assert np.all(np.abs(mean[:, 0] - other) < 5 * spread)
+
+
+def test_wp89a_reference_wall_between_two_walls() -> None:
+    """The furnace holds with a second wall, and a second wall far off changes nothing."""
+    white = WallScene((0.0,), 1.5, 1.0, 1.0, b_per_m=0.3, far_wall_m=1.0)
+    mean, error = estimate(white, 40.0, 0.0, 0.6, 30.0, seed=896, walks=4000, batches=6)
+    assert abs(mean[1, 0] - through(30.0)) < 5 * error[1, 0] + 1e-3
+    one = WallScene((0.2,), 1.5, 0.4, 0.4)
+    two = WallScene((0.2,), 1.5, 0.4, 0.4, far_wall_m=1e6)
+    alone = estimate(one, 40.0, 0.0, 0.6, 30.0, seed=897, walks=2000, batches=2)[0]
+    with_far = estimate(two, 40.0, 0.0, 0.6, 30.0, seed=897, walks=2000, batches=2)[0]
+    assert with_far == pytest.approx(alone, rel=1e-3, abs=0)
