@@ -177,7 +177,9 @@ pixel alone over the limit is traced whole and `renderer.issues` says so. The li
 view, the seed and the settings alone, never on the machine, the workers or the order of tiles.
 A tile's highest memory is then known before anything is traced: the limit, the records waiting
 to be merged and the other fixed parts
-(`tile_bytes`, `scene_water_bytes`), and the tiles in flight follow from it.
+(`tile_bytes`, `scene_water_bytes`), and the tiles in flight follow from it. Each tile
+then counts for more than 1 GiB, so under the default budget one tile is traced at a time, and a
+live preview is not refined while tiles are.
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32

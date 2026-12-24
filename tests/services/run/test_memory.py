@@ -29,15 +29,15 @@ def test_the_estimate_counts_the_tile_budget_of_the_machine(
     write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The tiles in flight stay within a quarter of the machine's memory, 2 GiB at most, so
-    that is what is counted for them: 1 GiB less on a 4 GiB machine than on an 8 or 16 GiB
-    one."""
+    that is what is counted for them: 512 MiB less on a 6 GiB machine than on an 8 or 16 GiB
+    one. (On a smaller one still, one tile is more than the quarter.)"""
     bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=16)))
     found = {}
-    for gib in (4, 8, 16):
+    for gib in (6, 8, 16):
         _pretend(monkeypatch, gib)
         found[gib] = estimate_run(bundle).memory_bytes
     assert found[8] == found[16]
-    assert found[8] - found[4] == 2**30
+    assert found[8] - found[6] == 2**29
 
 
 def test_a_small_machine_is_told_of_one_tile_at_least(

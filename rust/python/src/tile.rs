@@ -108,8 +108,15 @@ impl Tile {
         let camera = camera_of(camera)?;
         let (spp, max_depth, roulette_from, roulette_survival, stratify_pixels, batch, ..) =
             settings;
-        let (.., noise_sub_nets, surface_shares, shadow_splits, sun, budget_bytes, history_limit_bytes) =
-            settings;
+        let (
+            ..,
+            noise_sub_nets,
+            surface_shares,
+            shadow_splits,
+            sun,
+            budget_bytes,
+            history_limit_bytes,
+        ) = settings;
         let settings = Settings {
             samples_per_pixel: spp,
             max_depth,

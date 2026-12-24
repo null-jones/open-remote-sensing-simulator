@@ -95,8 +95,9 @@ def test_a_cube_of_many_bands_is_not_refused_for_chunks_it_never_holds(
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
     outputs = ["radiance", "dn", "toa_reflectance", "surface_reflectance"]
     path = _document(write_run, 2000, 2000, 421, outputs=outputs, samples_per_pixel=8)
-    # 7.7 GB when a row of 256-pixel chunks of every layer was counted
-    assert estimate_run(load_run_bundle(path)).memory_bytes < 5.5e9
+    # 7.7 GB when a row of 256-pixel chunks of every layer was counted, before the tiles were
+    # allowed about 1 GB more each for their histories
+    assert estimate_run(load_run_bundle(path)).memory_bytes < 6.5e9
 
 
 def test_c5_the_blocks_in_work_are_counted(

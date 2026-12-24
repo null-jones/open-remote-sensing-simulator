@@ -123,12 +123,15 @@ def test_review_m3_water_counts_in_the_estimate_and_in_the_tiles_at_once() -> No
     each = tile_bytes(RenderSettings(tile_size=128), 960, 1280, 9, 95)
     more = water_tile_bytes(128 * 128, 9, 1, 95)
     assert more > 4e8
-    settings = RenderSettings(tile_size=128, workers=8, memory_budget_bytes=3 * (each + more))
+    fit = each // more + 2  # so many that as many and one more would fit without the water
+    settings = RenderSettings(
+        tile_size=128, workers=64, memory_budget_bytes=fit * (each + more)
+    )
     one = estimate_render(wet, camera, settings, 9, 95)
     none = estimate_render(dry, camera, settings, 9, 95)
-    assert one.tiles_in_flight == 3 < none.tiles_in_flight
+    assert one.tiles_in_flight == fit < none.tiles_in_flight
     # per tile in flight, what water takes (the scenes are otherwise the same)
-    assert one.peak_bytes - 3 * (each + more) == pytest.approx(
+    assert one.peak_bytes - fit * (each + more) == pytest.approx(
         none.peak_bytes - none.tiles_in_flight * each, abs=10_000
     )
     found = Renderer(wet, camera, 30.0, 180.0, settings=settings)
