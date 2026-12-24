@@ -2,9 +2,9 @@
 
 **At the end:** you have the roads and buildings of a real place as a scene, with the credit the map asks for.
 
-![A village seen at a slant: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
+![A village seen from above: brick houses with pitched roofs along two streets, parked cars and trees](../images/village.webp)
 
-*A made-up village (not a real place) in OpenStreetMap's format, simulated: about 12 cm pixels ([credits](../images/CREDITS.md)).*
+*A made-up village (not a real place) in OpenStreetMap's format, simulated: 17 cm pixels. Buildings are raised from their outlines ([credits](../images/CREDITS.md)).*
 
 You bring an extract of OpenStreetMap, a file cut from the free world map. ORSS builds its ground, roads, buildings, trees and car parks.
 

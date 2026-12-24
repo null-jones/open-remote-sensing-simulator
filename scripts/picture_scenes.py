@@ -106,28 +106,40 @@ def village_extract(seed: int = 4) -> str:
     for lane in lanes:
         osm.way(lane, highway="residential")
 
+    built: list[tuple[float, float, float]] = []
+
+    def free(x: float, y: float, radius: float) -> bool:
+        """Take the ground if no building stands there yet."""
+        if any(hypot(x - a, y - b) < radius + r for a, b, r in built):
+            return False
+        built.append((x, y, radius))
+        return True
+
     def house(x: float, y: float, turn: float, side: int) -> None:
         width, depth = float(rng.uniform(7.5, 11)), float(rng.uniform(6, 8.5))
+        if not free(x, y, 0.45 * hypot(width, depth)):
+            return
         osm.way(
             _box(x, y, width, depth, turn),
             True,
             building="house",
             building__levels=str(int(rng.choice([1, 2, 2]))),
             roof__shape=str(rng.choice(["gabled", "gabled", "hipped"])),
-            roof__material=str(rng.choice(["roof_tiles", "roof_tiles", "slate", "metal"])),
+            roof__material=str(rng.choice(["roof_tiles", "slate", "metal"], p=[0.62, 0.3, 0.08])),
         )
         c, s = cos(turn), sin(turn)
-        if rng.random() < 0.7:  # a shed or a garage behind
-            u, v = float(rng.uniform(-5, 5)), side * float(rng.uniform(9, 12))
+        u, v = float(rng.uniform(-5, 5)), side * float(rng.uniform(9, 12))
+        shed = (x + c * u - s * v, y + s * u + c * v)
+        if rng.random() < 0.7 and free(*shed, 2.4):  # a shed or a garage behind
             osm.way(
-                _box(x + c * u - s * v, y + s * u + c * v, 3.6, 4.2, turn),
+                _box(*shed, 3.6, 4.2, turn),
                 True,
                 building="garage",
                 building__levels="1",
                 roof__shape="flat",
             )
 
-    church = (-40.0, 32.0, 12.0, 52.0)  # west, east, south, north
+    green = (-40.0, 4.0, 14.0, 52.0)  # west, east, south, north: open, with trees
     park = (-134.0, -78.0, 18.0, 60.0)
     clear = [
         (0, 30, 30, 22),
@@ -189,32 +201,19 @@ def village_extract(seed: int = 4) -> str:
     osm.way(whole, True, landuse="grass")
     for _ in range(150):
         x, y = float(rng.uniform(-146, 146)), float(rng.uniform(-96, 96))
-        in_church = church[0] < x < church[1] and church[2] < y < church[3]
+        in_green = green[0] < x < green[1] and green[2] < y < green[3]
         in_park = park[0] < x < park[1] and park[2] < y < park[3]
-        if abs(y - main(x)) < 13 or in_church or in_park or (x > 55 and y < -55):
+        if abs(y - main(x)) < 13 or in_green or in_park or (x > 55 and y < -55):
             continue
         osm.node(x, y, _tree(rng))
-    osm.way(
-        _box(-8, 32, 26, 11, 0.05),
-        True,
-        building="church",
-        building__levels="3",
-        roof__shape="gabled",
-        roof__material="slate",
-    )
-    osm.way(
-        _box(-24, 32, 8, 8, 0.05),
-        True,
-        building="church",
-        height="19",
-        roof__shape="pyramidal",
-        roof__material="slate",
-    )
     square = [(8.0, 18.0), (30.0, 18.0), (30.0, 44.0), (8.0, 44.0)]
     osm.way(square, True, amenity="parking", parking="surface", surface="asphalt")
-    osm.way(_box(98, -42, 30, 16, -0.03), True, building="retail", building__levels="1")
     yard = [(80.0, -26.0), (122.0, -26.0), (122.0, -10.0), (80.0, -10.0)]
     osm.way(yard, True, amenity="parking", parking="surface", surface="asphalt")
+    for x in range(-140, 150, 24):
+        osm.node(float(x), main(x) + 3.9, [("highway", "street_lamp")])
+    for x, y in [(-33, 20), (-26, 47), (-12, 44), (-3, 19), (-20, 32)]:
+        osm.node(float(x), float(y), _tree(rng))
     osm.way([(-132, 20), (-80, 22), (-78, 56), (-128, 58)], True, leisure="park")
     pond = [
         (-112 + 14 * cos(t), 39 + 9 * sin(t) * (1 + 0.2 * sin(2 * t)))
@@ -380,11 +379,9 @@ def marina(folder: Path, seed: int = 6) -> None:
         ("boat_cabin_cruiser", -6.0, 4.4, 180),
         ("boat_runabout_wooden", 5.5, 4.3, 0),
         ("boat_fishing_small", -5.5, 11.5, 0),
-        ("boat_motor_yacht", 9.5, 19.5, 0),
-        ("boat_inflatable", 4.2, 11.3, 180),
+        ("boat_motor_yacht", 7.6, 11.4, 0),
         ("boat_runabout_wooden", -5.0, -2.0, 190),
         ("boat_cabin_cruiser", 6.0, -2.4, 5),
-        ("boat_inflatable", -12.0, -4.0, 35),
     ]
     for i, (boat, x, y, heading) in enumerate(boats):
         place.add(f"boat_{i}", boat, x, y, heading, "vehicle", z=-0.15)
@@ -416,13 +413,17 @@ def marina(folder: Path, seed: int = 6) -> None:
     for i, (car, x, paint) in enumerate(cars):
         place.add(f"car_{i}", car, x, 37, 90, "vehicle", z=0.28, paint=paint)
 
-    shore = [[-60.0, 21.0]]
-    shore += [
-        [float(x), round(float(22 + 1.6 * np.sin(x / 7.0) + 0.7 * np.sin(x / 2.9)), 2)]
+    edge = [(-60.0, 21.0)]
+    edge += [
+        (float(x), round(float(22 + 1.6 * np.sin(x / 7.0) + 0.7 * np.sin(x / 2.9)), 2))
         for x in range(-28, 29, 4)
     ]
-    shore += [[60.0, 21.0], [60.0, 60.0], [-60.0, 60.0]]
-    slab("land", shore, -0.2, 0.25, "meadow", "ground")
+    edge += [(60.0, 21.0)]
+    wide = [(x, round(y + 3.2 + 0.6 * float(np.sin(x / 5.0)), 2)) for x, y in edge]
+    beach = [list(p) for p in edge] + [list(p) for p in reversed(wide)]
+    slab("beach", beach, -0.2, 0.22, "sand", "ground")
+    land = [list(p) for p in wide] + [[60.0, 60.0], [-60.0, 60.0]]
+    slab("land", land, -0.2, 0.25, "meadow", "ground")
     place.objects["land"]["slots"] = {"walls": "pile"}  # walls cannot be layered
     slab("path", rect(-30, 34, 30, 40), 0.25, 0.28, "paving", "road")
 
@@ -448,7 +449,12 @@ def marina(folder: Path, seed: int = 6) -> None:
         area = {"outer_m": rings[i], "holes_m": [rings[i + 1]]}
         zones.append({"depth_m": depth, "material": "sand", "areas": [area]})
     zones.append({"depth_m": 0.3, "material": "sand", "areas": [{"outer_m": rings[count]}]})
-    verge = open_ground(place.use, "meadow", 0.7, season="summer", seed=seed, size_m=20.0)
+    verge = open_ground(place.use, "lawn", 0.2, season="summer", seed=seed, size_m=20.0)
+
+    def weathered(blue: float, red: float) -> dict[str, Any]:
+        table = {"type": "tabulated", "wavelength_nm": [350.0, 450.0, 650.0, 2600.0]}
+        return {"reflectance": table | {"values": [blue, blue, red, red]}}
+
     document = {
         "kind": "scene",
         "schema_version": 0,
@@ -460,9 +466,9 @@ def marina(folder: Path, seed: int = 6) -> None:
             "bottom": {"depth": 6.0, "material": "bed", "zones": zones},
         },
         "materials": {
-            "timber_0": {"reflectance": {"type": "class", "class": "vegetation.dry_litter"}},
-            "timber_1": {"reflectance": 0.24},
-            "timber_2": {"reflectance": 0.3},
+            "timber_0": weathered(0.13, 0.19),  # grey-brown boards
+            "timber_1": weathered(0.17, 0.23),
+            "timber_2": weathered(0.10, 0.17),
             "pile": {"reflectance": 0.08},
             "sand": {"reflectance": {"type": "class", "class": "sand.dry"}},
             "bed": {"reflectance": {"type": "class", "class": "soil.dry.loam"}},

@@ -181,9 +181,8 @@ RUNS: dict[str, Run | Example | Dataset] = {
     "dataset": Dataset(),
     "village": Run(
         "village",
-        Frame(1024, 768, 9.5, 3.75, 260.0),
+        Frame(1024, 768, 9.5, 3.75, 420.0),
         sun=(55.0, 240.0),
-        view=(35.0, 160.0),
         centre_m=(-12.0, 14.0),
         samples=16,
     ),
