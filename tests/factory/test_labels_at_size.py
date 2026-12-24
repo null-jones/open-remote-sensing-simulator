@@ -293,3 +293,34 @@ def test_wp211h_c1_the_checks_accept_run_lengths_written_another_way(tmp_path: P
     coco["annotations"][0]["segmentation"]["counts"] = [*counts, 0]
     (out / "annotations.json").write_text(json.dumps(coco))
     assert chip_problems(out) == []
+
+
+def test_wp211h_c2_scattered_copies_are_annotated_and_listed(tmp_path: Path) -> None:
+    scene = hand._scene().model_dump(mode="json", by_alias=True, exclude_unset=True)
+    scene["scatter"] = {
+        "vans": {
+            "count": 1,
+            "region": {"type": "rectangle", "center_m": [20, 20], "size_m": [4, 4]},
+            "choices": [
+                {
+                    "geometry": {"type": "box", "size_m": [1.0, 1.0, 1.0]},
+                    "material": "m",
+                    "semantic_class": "vehicle",
+                }
+            ],
+        }
+    }
+    run = hand._run(
+        tmp_path / "run",
+        instance_value=2,  # the copy: numbered after the scene's own car
+        labels={"instance_mask": {"0": "ground", "1": "car", "2": "vans-0001"}},
+    )
+    out = tmp_path / "out"
+    export_chip(
+        run, SceneSpec.model_validate(scene), hand.SENSOR, tmp_path, out, "00000",
+        {"split": "val"}, input_hash=HASH,
+    )  # fmt: skip
+    (annotation,) = _json(out / "annotations.json")["annotations"]
+    assert (annotation["name"], annotation["scene_instance_id"]) == ("vans-0001", 2)
+    assert (out / "instances.csv").read_text().splitlines()[1].startswith("1,2,vans-0001,vehicle,")
+    assert chip_problems(out) == []

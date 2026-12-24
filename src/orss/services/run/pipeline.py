@@ -614,8 +614,8 @@ def _write(
 
     names = tuple(layer.name for layer in layers)
     seen: set[int] = set()
-    if plan.bundle.scene.scatter and "instance_id" in made.truth:
-        seen = set(np.unique(made.truth["instance_id"]).tolist())
+    if plan.bundle.scene.scatter and "instance_mask" in made.truth:
+        seen = set(np.unique(made.truth["instance_mask"]).tolist())
     return _describe(
         plan, made, staging, output, clock, stretch, quicklook, names, None, split, write,
         seen_instances=seen,
