@@ -11,7 +11,7 @@ references and checked across documents. See [docs/guides/specs.md](../docs/guid
 | [`field_spectrometer.run.yaml`](field_spectrometer.run.yaml) | [`scenes/geolocated_field.yaml`](scenes/geolocated_field.yaml) | [`sensors/airborne_spectrometer.yaml`](sensors/airborne_spectrometer.yaml) | [`atmospheres/high_altitude_site.yaml`](atmospheres/high_altitude_site.yaml) |
 | [`orchard.run.yaml`](orchard.run.yaml) | [`scenes/orchard.yaml`](scenes/orchard.yaml) (trees in rows around a shed) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 | [`pool.run.yaml`](pool.run.yaml) | [`scenes/pool.yaml`](scenes/pool.yaml) (water over sand, 1, 3 and 10 m deep) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
-| [`car_park.run.yaml`](car_park.run.yaml) | [`scenes/car_park.yaml`](scenes/car_park.yaml) (200 cars parked in rows, class paints) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
+| [`car_park.run.yaml`](car_park.run.yaml) | [`scenes/car_park.yaml`](scenes/car_park.yaml) (200 cars parked in rows, painted-metal spectra for paint) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 | [`car_park_demo.run.yaml`](car_park_demo.run.yaml) | [`scenes/car_park_demo.yaml`](scenes/car_park_demo.yaml) (the car park with measured ground, wall and roof spectra; illustrative paints; needs `--pack`) | [`sensors/uav_multispectral.yaml`](sensors/uav_multispectral.yaml) | preset `midlatitude_summer_clear` |
 
 What each run needs (`orss run examples/<name>.run.yaml`; see [docs/guides/running.md](../docs/guides/running.md)):
@@ -19,9 +19,7 @@ What each run needs (`orss run examples/<name>.run.yaml`; see [docs/guides/runni
 | Run | Needs |
 |---|---|
 | `flat_site_sentinel2`, `vehicles_uav`, `pool` | nothing |
-| `car_park_demo`, `orchard` | a material pack (`--pack`, `ORSS_MATERIAL_PACK` or `ORSS_OPENSPECLIB_DIR`; [how to make one](../docs/guides/running.md#material-packs)) |
-| `car_park` | a pack with `paint.automotive.*` spectra; the starter pack has none, so it is refused |
-| `field_spectrometer` | a pack holding the two placeholder ids of its scene; no real pack does, so it is refused |
+| `car_park`, `car_park_demo`, `field_spectrometer`, `orchard` | the starter pack's spectra: `orss data get` fetches them ([or make a pack](../docs/guides/running.md#material-packs)) |
 
 Also: [`sensors/satellite_30m.yaml`](sensors/satellite_30m.yaml) (a camera given by GSD and swath,
 viewing off nadir), [`sensors/aerial_rgbn.yaml`](sensors/aerial_rgbn.yaml) (used by the
@@ -35,5 +33,5 @@ Paths in a run are relative to the run file; paths in a scene (mesh files) are r
 scene file. Paths may not contain `..`, so runs sit above the documents they reference.
 
 The tabulated reflectances in these scenes are smooth illustrative curves, not measurements.
-The spectral-library ids in `geolocated_field.yaml` are placeholders that a later stage resolves.
+The spectral-library ids in `geolocated_field.yaml` are two soils of the starter pack.
 The mesh `scenes/meshes/shed.obj` was written for these examples.

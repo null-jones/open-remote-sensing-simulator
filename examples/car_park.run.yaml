@@ -1,5 +1,5 @@
 # The 200-car park from a UAV camera, with every truth layer and one acquisition block.
-# `orss run` refuses it with the starter pack, which has no vehicle paint: see car_park_demo.
+# Runs with the starter pack (`orss data get`): the cars are painted metal, see the scene.
 kind: run
 schema_version: 0
 metadata:

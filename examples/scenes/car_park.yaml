@@ -1,4 +1,6 @@
-# 200 cars parked in rows, each with its own paint drawn from the automotive paint classes.
+# 200 cars parked in rows, each with its own paint.
+# No published pack has car paint yet. The nearest spectra of the starter pack are painted metal
+# (class metal.painted: three measured panels, none of them a car), and each car draws one.
 kind: scene
 schema_version: 0
 metadata:
@@ -8,7 +10,7 @@ ground: {material: asphalt, semantic_class: road}
 materials:
   asphalt: {reflectance: 0.08}
   car_paint:
-    reflectance: {type: class, class: "paint.automotive.*", draw: per_instance}
+    reflectance: {type: class, class: metal.painted, draw: per_instance}
 scatter:
   cars:
     count: 200
