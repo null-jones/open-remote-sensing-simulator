@@ -53,6 +53,16 @@ STUB_LIMIT_S = 60
 # ------------------------------------------------------- 1: the application and the image
 
 
+@pytest.fixture(autouse=True)
+def _nothing_left_running() -> Any:
+    """``launch.start`` leaves the Studio running and holds its process: end it here."""
+    yield
+    while launch._LEFT:
+        child = launch._LEFT.pop()
+        child.kill()
+        child.wait(timeout=30)
+
+
 def _licences(folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     for name in mac.LICENCE_FILES:
