@@ -540,6 +540,7 @@ class WaterTrace:
             np.full(len(go), MIRROR_DENSITY, np.float32),
             paths.stream[go],
             paths.diffused[go],
+            np.ones(len(go), bool),
             None if paths.split is None else paths.split[go],
             None if paths.extra is None else paths.extra[go],
         )
@@ -583,9 +584,8 @@ class WaterTrace:
         """Both angle nodes of the mirrored sky, and of the sun's disc."""
         if tracer.sky:
             tracer.count_edge(1, mirrored[open_sky], mirrored[open_sky])
-            sky = tracer.sky_values(mirrored[open_sky]) * (
-                paths.weight[open_sky][:, None] / tracer.settings.samples_per_pixel
-            )
+            seen = tracer.sky_values(mirrored[open_sky], np.ones(len(open_sky), bool))
+            sky = seen * (paths.weight[open_sky][:, None] / tracer.settings.samples_per_pixel)
             for step, share in ((0, 1.0 - t), (1, t)):
                 symbol = self.first_symbol + low[open_sky] + step
                 self._write(
@@ -894,6 +894,7 @@ def _fresh(pixel: IntArray) -> _Paths:
         np.zeros(count, np.int32),
         np.zeros(count, np.float32),
         np.zeros(count, np.uint64),
+        np.zeros(count, bool),
         np.zeros(count, bool),
     )
 

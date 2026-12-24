@@ -157,6 +157,12 @@ def _footprint_factor(
     return np.asarray(mean / mean.mean(), dtype=np.float64)
 
 
+def spread_peak(coverage: float, spread: float) -> float:
+    """The most that a :class:`NoiseCover` of this mean ``coverage`` and ``spread`` above 0
+    covers anywhere (at strength 1, without cluster, modulation or a raising ``amount``)."""
+    return float(_graded(np.ones(1), np.full(1, coverage), spread)[0])
+
+
 @dataclass(frozen=True)
 class Uniform:
     """The same coverage everywhere."""

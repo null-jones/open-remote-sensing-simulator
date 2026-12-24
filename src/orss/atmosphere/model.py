@@ -1310,7 +1310,7 @@ class AtmosphereTables:
         """Everything except the arrays and the grid, as JSON-serialisable values.
 
         Keys: ``metadata_version``, ``backend_name``, ``backend_version``, ``state`` (a dict
-        of the five state fields), ``geometry`` (a dict of the six geometry fields,
+        of the state fields), ``geometry`` (a dict of the six geometry fields,
         ``sensor_altitude_m`` null for a sensor above the atmosphere), ``sky_bases`` (a list
         of ``{"name", "spec"}``), ``two_way_resolved``, ``solar_label``,
         ``solar_is_synthetic`` and ``approximation``.
@@ -1485,7 +1485,7 @@ class AtmosphereTables:
            (text: ``json.dumps(spec, sort_keys=True, separators=(",", ":"))``) and its
            ``horizontal_irradiance_factor`` (float64);
         5. ``two_way_resolved`` and ``solar_is_synthetic`` (one byte each);
-        6. the five state fields (:meth:`AtmosphereState.canonical_bytes`);
+        6. the state fields (:meth:`AtmosphereState.canonical_bytes`);
         7. the geometry (:meth:`SunViewGeometry.canonical_bytes`: five float64, then the
            sensor altitude as a presence byte and, if present, a float64);
         8. ``backend_name``, ``backend_version``, ``solar_label`` and ``approximation`` (texts).

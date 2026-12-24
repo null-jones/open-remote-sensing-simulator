@@ -586,7 +586,17 @@ def _saturation_warning(model: StandardProfileAtmosphere, pressure_hpa: float) -
     if humidity <= 1.0:
         return None
     column = profile.water_vapour_cm()
-    largest = math.floor(100.0 * column / humidity) / 100.0
+    # Humidity is not quite proportional to the column: scale once more from the first answer.
+    nearer = column / humidity
+    nearer_humidity, _ = wettest_level(
+        profile_atmosphere(
+            model.profile,
+            surface_pressure_hpa=pressure_hpa,
+            water_vapour_cm=nearer,
+            ozone_du=model.ozone_du,
+        )
+    )
+    largest = math.floor(100.0 * nearer / nearer_humidity) / 100.0
     return _warning(
         "atmosphere",
         "/model/water_vapour_cm" if model.water_vapour_cm is not None else "/model/profile",

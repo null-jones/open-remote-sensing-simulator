@@ -73,6 +73,8 @@ class Node(Protocol):
     def spherical_albedo(self) -> float: ...
     @property
     def sky_bins(self) -> FloatArray: ...
+    @property
+    def sky_mirror(self) -> FloatArray: ...
 
 
 class Solver(Protocol):
@@ -287,7 +289,8 @@ def solve_points(
     skies = [n.sky_bins for n in nodes[::2]]
     ratio = np.where(anchors[:, 1] > _TINY, anchors[:, 0] / np.maximum(anchors[:, 1], _TINY), 1.0)
     candidates = [a for a, key in enumerate(keys) if key in _SKY_REFERENCES]
-    fit = SkyFit(np.stack(skies), anchors[:, 0, 1, 0], sky_shapes, candidates)
+    samples = np.stack([n.sky_mirror for n in nodes[::2]])
+    fit = SkyFit(np.stack(skies), anchors[:, 0, 1, 0], sky_shapes, candidates, samples)
 
     where = {key: a for a, key in enumerate(keys)}
     correction = np.zeros((n, *ratio.shape[1:]))
@@ -320,7 +323,10 @@ def solve_points(
         spherical_albedo=np.clip(values[:, 3, 0], 0.0, 1.0),
         sky_bases=(
             IsotropicSky(),
-            *(TabulatedSky(solar_azimuth_deg, shape.tolist()) for shape in fit.shapes),
+            *(
+                TabulatedSky(solar_azimuth_deg, shape.tolist(), mirror)
+                for shape, mirror in zip(fit.shapes, fit.mirror_shapes, strict=True)
+            ),
         ),
         sky_coeff=fit.coefficients(targets, diffuse),
     )

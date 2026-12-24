@@ -81,7 +81,8 @@ A ground mask names a table the same way: `{type: inside_areas, table: {path, sh
 Amendment 1 asks for.
 
 - **`on` with a density** thins: places are drawn over the whole region and dropped off the layer,
-  so the density holds without working out areas. It needs hard-edged layers.
+  so the density holds without working out areas. A soft-edged layer bounds where it covers at least
+  half; what of a copy stands on the ground (its lowest 0.5 m) is judged.
 - **Tables are never changed in place.** The file name holds the first 16 digits of its hash. An
   edit writes a new file and changes the document, so every old revision still finds its table, as
   with assets today. No change to the project store.

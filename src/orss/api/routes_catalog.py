@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query
 
 import orss
 from orss.api.context import ContextDep
-from orss.api.models import Info, RendererInfo, SchemaList
+from orss.api.models import Info, RendererInfo, SchemaList, WaterChoice
 from orss.services.catalog import (
     Example,
     ExampleSummary,
@@ -23,6 +23,12 @@ from orss.services.catalog import (
 from orss.services.renderer_state import renderer_state
 from orss.services.run.plan import materials_problem
 from orss.services.sunpath import SunPath, sun_path
+from orss.services.water import (
+    WaterDescription,
+    WaterKinds,
+    describe_water,
+    water_kinds,
+)
 
 __all__ = ["API_VERSION", "router"]
 
@@ -84,3 +90,16 @@ def path(
     longitude_deg: Annotated[float, Query(ge=-180, le=360)],
 ) -> SunPath:
     return sun_path(day, latitude_deg, longitude_deg)
+
+
+@router.get("/water/kinds", operation_id="listWaterKinds")
+def waters() -> WaterKinds:
+    """The waters a scene can have, each with a name and the colour of it deep."""
+    return water_kinds()
+
+
+@router.post("/water/describe", operation_id="describeWater")
+def water(choice: WaterChoice) -> WaterDescription:
+    """How far down you can see in a water, its amounts, and what the document would refuse of
+    them. Nothing is saved."""
+    return describe_water(**choice.model_dump())

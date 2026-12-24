@@ -298,7 +298,7 @@ With one measurement, add the Ångström exponent AERONET gives with it:
 ```
 
 - **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
-- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation.
+- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation. At 1610 and 2200 nm it can be 30 to 50 % too low with coarse particles (dust, sea salt) and too high with purely fine ones. This matters over dark ground: at a reflectance of 0.02 the result is 6 to 9 % too dark, at 0.1 less than 2 %.
 - **Albedo and asymmetry** are one number for every wavelength, or a list of values as AERONET's inversions give them (below).
 - **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
 
@@ -317,12 +317,12 @@ With one measurement, add the Ångström exponent AERONET gives with it:
     - {wavelength_nm: 1020, value: 0.69}
 ```
 
-Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers and an optical depth of about 0.4, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
+Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers, an optical depth of 0.4 at 550 nm and an Ångström exponent of 0.3, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
 
 | Wavelength, nm | 440 | 490 | 560 | 665 | 865 | 1610 | 2200 |
 |---|---|---|---|---|---|---|---|
-| Ground of reflectance 0.1 | +3.2 % | +2.0 % | -0.3 % | -4.0 % | -5.6 % | -4.9 % | -4.3 % |
-| Ground of reflectance 0.4 | +3.2 % | +1.7 % | -0.3 % | -2.9 % | -3.7 % | -3.3 % | -2.9 % |
+| Ground of reflectance 0.1 | +3.1 % | +1.9 % | -0.3 % | -3.9 % | -5.6 % | -5.1 % | -4.6 % |
+| Ground of reflectance 0.4 | +3.0 % | +1.6 % | -0.3 % | -2.8 % | -3.7 % | -3.4 % | -3.1 % |
 
 The light of the air alone, which matters over dark ground, is off by up to 21 %. Past 1020 nm the held values are a choice, not a measurement.
 
@@ -717,6 +717,7 @@ scatter:
 | `min_spacing_m` | Between copies; default the largest footprint; required for a mesh choice |
 | `rotation_deg`, `scale` | Ranges `[min, max]` |
 | `seed` | Default 0 |
+| `on`, `not_on` | [Ground layers](#trees-on-grass-not-on-paths-and-roofs) where copies may and may not stand |
 | `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `dirt` |
 | `layout` | `{type: random}` (default), `rows` or [`table`](#tables-of-places) |
 
@@ -739,6 +740,78 @@ scatter:
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
 Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+
+#### Trees on grass, not on paths and roofs
+
+`on` and `not_on` name [layers of the ground's material](#layered-surfaces). Roofs need nothing: copies keep off buildings and other solid objects anyway.
+
+<!-- file: park.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: park}
+materials:
+  grass: {reflectance: 0.3}
+  gravel: {reflectance: 0.25}
+  soil: {reflectance: 0.15}
+  brick: {reflectance: 0.2}
+  leaves: {reflectance: 0.25}
+  park:
+    type: layered
+    base: {material: soil}
+    layers:
+      - type: blend
+        name: lawn
+        blend: [{material: grass, share: 0.5}, {material: grass, share: 0.5}]
+        masks: [{type: inside_polygon, polygon_m: [[-30, -20], [30, -20], [30, 20], [-30, 20]]}]
+      - type: blend
+        name: paths
+        blend: [{material: gravel, share: 0.5}, {material: gravel, share: 0.5}]
+        masks: [{type: inside_areas, lines: [{points_m: [[-40, 0], [40, 0]], width_m: 3}]}]
+objects:
+  house: {geometry: {type: box, size_m: [10, 8, 6]}, transform: {translation_m: [12, 10, 3]},
+          material: brick, semantic_class: building, instance_id: 1}
+scatter:
+  trees:
+    density_per_ha: 150
+    region: {type: rectangle, center_m: [0, 0], size_m: [80, 50]}
+    on: [lawn]
+    not_on: [paths]
+    choices:
+      - {geometry: {type: sphere, radius_m: 2}, material: leaves, semantic_class: tree}
+```
+
+<!-- run -->
+```python
+from pathlib import Path
+
+from orss.scene.scatter import expand_scatter
+from orss.services.specs.documents import load_file
+
+objects = expand_scatter(load_file(Path("park.yaml"))).objects
+trees = [o.transform.translation_m for n, o in objects.items() if n.startswith("trees")]
+# every trunk is on the lawn and off the 3 m path; crowns may reach over it
+foot = 1.32  # half width of a 2 m sphere below 0.5 m above its lowest point
+print(
+    len(trees), all(abs(x) <= 30 - foot and 1.5 + foot <= abs(y) <= 20 - foot for x, y, z in trees)
+)
+print(any(abs(y) - 2 < 1.5 for x, y, z in trees))
+```
+
+<!-- output -->
+```text
+30 True
+True
+```
+
+- A copy stands where **what of it touches the ground** is allowed: the part below 0.5 m above its lowest point, after `scale`. A tree counts with its trunk, so its crown may reach over a path; a car or a container counts with nearly its whole outline. For a mesh it is the turned rectangle around the vertices that low, for a sphere the circle its lowest half metre covers. With `on`, every point of it must be on one of those layers; with `not_on`, none on any of them. Spacing between copies and keeping clear of objects still use the whole footprint.
+- A layer *shows* at a point where its coverage (strength, softness and fades included) is at least 0.5 and no higher `blend`, `noise`, `ramp`, `patches` or `paths` layer covers as much. Cracks, markings and spots can be named but hide nothing, so a copy on one is still refused if `not_on` names the ground under it. Where no layer shows is the base, which has no name: `on` leaves it out.
+- With `density_per_ha` the places are drawn over the whole `region` and those off the ground are dropped, so the density holds on the ground where a copy fits. With `count`, and in rows, other places are tried.
+- A layer that can never reach 0.5 is refused, naming the field and the most it covers: a `strength`, or a `blend` or `ramp` `coverage`, below 0.5, or a `noise` layer whose `spread` thins it too far. So is a named layer masked by the classes of scattered copies. A higher layer that is masked that way hides the ground around the listed objects only, and the entry gets a warning: scattered copies are not counted.
+- Only what the model draws counts: a tree's roots or a building's foundations keep nothing off a path unless the model has them in its lowest 0.5 m.
+- The outline is looked at in points 0.25 m apart (coarser above about 250 m²), so a narrower strip of other ground can pass between them. `orss check` does not open mesh files and judges a mesh copy at its origin; loading a run uses its real outline.
+- `orss check` places such a scene once and keeps the result for loading it (mesh files are read only then, so a scene with meshes is placed twice). 20,000 copies take a few seconds. A scene that would need more than about 40 s of looking at the ground (many layers, many or very large copies) is refused.
 
 #### Tables of places
 

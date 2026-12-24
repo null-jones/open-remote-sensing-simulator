@@ -23,6 +23,7 @@ __all__ = [
     "document_clarity",
     "fluorescence_note",
     "light_from_below",
+    "secchi_text",
     "water_brief",
     "water_credit",
     "water_record",
@@ -61,17 +62,18 @@ def document_clarity(water: WaterBody, sun_zenith_deg: float | None) -> Clarity:
     return water_clarity(document_optics(water), round(zenith, 1))
 
 
+def secchi_text(secchi_m: float) -> str:
+    """A Secchi depth, m, as it is said: two figures below 10 m, and "over 50" at the limit."""
+    if secchi_m >= SECCHI_LIMIT_M:
+        return f"over {SECCHI_LIMIT_M:.0f}"
+    return f"{secchi_m:.2g}" if secchi_m < 10 else f"{secchi_m:.0f}"
+
+
 def clarity_sentence(water: WaterBody, sun_zenith_deg: float | None) -> str:
     """One sentence with the two numbers a user can check."""
     found = document_clarity(water, sun_zenith_deg)
-    if found.secchi_m >= SECCHI_LIMIT_M:
-        secchi = f"over {SECCHI_LIMIT_M:.0f}"
-    elif found.secchi_m < 10:
-        secchi = f"{found.secchi_m:.2g}"
-    else:
-        secchi = f"{found.secchi_m:.0f}"
     return (
-        f"Secchi depth {secchi} m, Kd(490) {found.kd_490_per_m:.2g} 1/m "
+        f"Secchi depth {secchi_text(found.secchi_m)} m, Kd(490) {found.kd_490_per_m:.2g} 1/m "
         f"(sun {found.sun_zenith_deg:.0f} deg from the zenith)."
     )
 

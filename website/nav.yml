@@ -63,6 +63,7 @@
     - Instrument: instrument.md
     - Optics: optics.md
     - Water: physics/water.md
+    - Reference tracer of water: physics/water-reference.md
     - Spectral core: spectral.md
     - Materials: materials.md
     - Gap filling: gap-filling.md
