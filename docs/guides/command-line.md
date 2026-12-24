@@ -38,10 +38,9 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 5, centres 475 to 840 nm, FWHM 10 to 40 nm
   spectral grid: 400 to 1000 nm, step 1 nm (601 points)
   transfer grid: 400 to 1000 nm, step 5 nm (121 points)
-  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 3.5 cm (from the document), ozone 332 DU (of the profile)
+  air: profile midlatitude_summer; water vapour 3.5 cm (from the document), ozone 332 DU (of the profile)
   sun: zenith 50, azimuth 220; shadows fall towards azimuth 40, 1.192 m per metre of height
   outputs: radiance, dn, material_id, class_mask, instance_mask
-  size: 128 samples per pixel, 1.57e+08 camera rays (no cost estimate yet)
 Objects: 5 (5 in view, 0 partly, 0 out of view)
   extent: east -21 to 12.3986, north -20.5 to 16, up 0 to 4 m
   note: meshes are judged by their oriented bounding box, so approximately

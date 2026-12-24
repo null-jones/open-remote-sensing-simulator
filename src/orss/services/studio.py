@@ -13,6 +13,7 @@ browser is given its address as an argument it gets a private file that forwards
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import hmac
 import html
@@ -303,6 +304,28 @@ def _listened_to(port: int) -> bool:
     with socket.socket() as probe:
         probe.settimeout(0.5)
         return probe.connect_ex((HOST, port)) == 0
+
+
+def port_in_use(host: str, port: int) -> bool:
+    """Whether something already listens where a server is about to (``port`` 0: never).
+    Anything else that would stop it, such as a name that does not resolve, is left to the
+    server to say."""
+    if not port:
+        return False
+    try:
+        found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
+    except OSError:
+        return False
+    for family, kind, protocol, _, address in found:
+        with socket.socket(family, kind, protocol) as probe:
+            if os.name == "posix":  # as the server binds: a port just closed is free
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind(address)
+            except OSError as exc:
+                if exc.errno == errno.EADDRINUSE:
+                    return True
+    return False
 
 
 def listening_socket(preferred: int = PREFERRED_PORT) -> socket.socket:

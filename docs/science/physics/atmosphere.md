@@ -758,7 +758,9 @@ its own wavelength. Without a gas table the solves are at 32 nodes and interpola
 a kink at a listed wavelength is off by up to 0.3 % (dust example of the specs guide). The
 single-scattering preview takes one number only.
 The phase function is Henyey-Greenstein, without the coarse particles' backscatter peak. Past
-the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation.
+the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation. At 1610 and
+2200 nm it can be 30 to 50 % too low with coarse particles and too high with purely fine ones;
+over dark ground that makes the result 6 to 9 % too dark at reflectance 0.02, below 2 % at 0.1.
 
 **Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:
 
@@ -838,14 +840,32 @@ light from the whole sky must not use them). The Rust loop has none of these sur
 such scenes to Python. A sky without samples (built by hand, or by the analytic backend, which
 is uniform) is looked up as before.
 
-*Error of the mirrored radiance*, against the solver's own sky at random directions (AOD 0.1
-and 0.5, sun 20, 35 and 65 degrees from the zenith, 450 to 2200 nm; in brackets the bins):
+*Error of the mirrored radiance*, against the solver's own sky at random directions, **for
+tables solved without a gas table**, asymmetry 0.70 (AOD 0.1 and 0.5, sun 20, 35 and 65 degrees
+from the zenith, 450 to 2200 nm; in brackets the bins):
 
 | zenith of the direction | largest error |
 |---|---|
 | to 60 degrees | 3.2 % (33 to 64 %) |
 | 60 to 90 degrees | 5.6 % (7 to 73 %) |
 | straight up | 1.1 % (7 to 44 %) |
+
+*Where it does not hold.* These are the known exceptions, all to 60 degrees from the zenith:
+
+| case | largest error | cause |
+|---|---|---|
+| with a gas table (**the default of a run**), sun 35 degrees, AOD 0.1, against 32 streams: 450 / 560 / 670 / 865 nm | 10 / 2.7 / 5.7 / 1.9 % | the shapes are taken from solves at 518 and 896 nm only, so a sky far from those in the ratio of molecular to aerosol scattering is not among their combinations |
+| the same at 1240 / 1640 / 2200 nm | 27 / 42 / 48 % | the same; the sky is faint there and mostly aerosol |
+| without a gas table, sun at 70 degrees, 450 nm | 19.5 % | the eight shapes are chosen greedily by the worst misfit, and a wavelength whose misfit is just below the worst can be passed over |
+| asymmetry 0.85 (sun 35 degrees, AOD 0.3) | 6.2 % | the aerosol's forward peak is narrower than the spacing of the samples (interpolation alone gives 6 %) |
+
+The first three are errors of the shapes, not of the lookup; more shapes at more wavelengths
+are work package WP-1.4o.
+
+*The step at roughness 0.1.* A lobe below 0.1 looks up the samples and one from 0.1 up the
+bins, so the sky that a surface reflects jumps between roughness 0.0999 and 0.1: by -3.4 to
++1.9 % for bare metal and gloss and -2.4 to +0.2 % for a glass pane (sun 35 degrees, AOD 0.1,
+450 to 1640 nm, views to 65 degrees).
 
 What is left is the fit of eight shapes (at 1240 nm, where the error is largest, the fit alone is
 2.8 % off on the bins) and the interpolation (1.4 %). The sun's disc is not in the sky; the glow
@@ -903,7 +923,7 @@ wavelength.
 added there with the gas cross-sections of the end cell only; solar irradiance and scattering
 are the added cell's own. The absorption there is an extrapolation: the run names every band
 with more than 1 % of its response there, with the share. The table ends at 2529.5 nm
-([gas-table-build.md](gas-table-build.md), "Range"). The one exception is just below 399.5 nm.
+([building the gas table](gas-table-build.md), "Range"). The one exception is just below 399.5 nm.
 
 **Near ultraviolet, 384.5 to 399.5 nm.** Below a table that starts at or below 399.5 nm, added
 cells down to 384.5 nm hold ozone only (the end cell's cross-section), no warning is raised
@@ -967,7 +987,7 @@ products: `E T`, `E t_d`, the two-way terms, `t_d E` and the coupling terms
 coupling in `<K_sky,iso> - r0`, whose truncation error is below `(s / (1 - s r0))^3 |r - r0|^3`,
 under 0.1 % for `s <= 0.2`. Solar irradiance is constant within a cell. Gas pressures,
 temperatures and the heights of water vapour and ozone are those of the document's `profile`
-([gas-absorption.md](gas-absorption.md), "Profiles"), and the document's water vapour and ozone
+([the gas absorption notes](gas-absorption.md), "Profiles"), and the document's water vapour and ozone
 columns, where given, scale it. The adjacent ground's mean transfer is
 still a band value: line structure in the *surface* terms is not resolved (surfaces are
 smooth in wavelength).

@@ -6,7 +6,7 @@
 
 *The car park recipe's `roadside` layout, simulated: 7 cm pixels ([credits](../images/CREDITS.md)).*
 
-ORSS has an **[MCP](../learn/glossary.md#mcp) server**. MCP (Model Context Protocol) is how a language model uses a program on your computer. Once connected, type a sentence like this:
+ORSS has an **[MCP](../learn/glossary.md#mcp) server**. MCP (Model Context Protocol) is how a language model (an LLM) uses a program on your computer. Once connected, type a sentence like this:
 
 > Make a project called first-picture with a car park of 20 bays, take a quick picture of it as a drone would, and show me the picture.
 

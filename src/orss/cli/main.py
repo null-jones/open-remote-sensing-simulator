@@ -24,9 +24,11 @@ from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
     data_absence,
+    data_in_brief,
     doctor_report,
     in_checkout,
     use_data,
+    use_fetched_pack,
     use_found_data,
 )
 
@@ -105,9 +107,15 @@ def default_workspace() -> Path | None:
     return Path(given) if given else workspace_dir()
 
 
-def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: bool = True) -> None:
+def _take_data(
+    run_path: Path | None = None,
+    *,
+    say_spectra: bool = True,
+    say: bool = True,
+    verbose: bool = True,
+) -> None:
     """Use the data ``orss serve`` would (:func:`use_data`) and say which sun and gas table, and
-    which spectra if the run at ``run_path`` takes any."""
+    which spectra if the run at ``run_path`` takes any; in one short line unless ``verbose``."""
     lines = use_data()
     if not say:
         return
@@ -119,13 +127,12 @@ def _take_data(run_path: Path | None = None, *, say_spectra: bool = True, say: b
         from orss.services.run.plan import run_needs_spectra
 
         spectra = run_needs_spectra(run_path)
-    for line in lines:
-        if (
-            spectra
-            or line.startswith(("Data: measured sun", "Data: no measured sun"))
-            or (line.startswith(("Data: gas table", "Data: no gas table")))
-        ):
-            typer.echo(line, err=True)
+    of_run = ("Data: measured sun", "Data: no measured sun", "Data: gas table", "Data: no gas")
+    said = [line for line in lines if spectra or line.startswith(of_run)]
+    if not verbose and (brief := data_in_brief(said)) is not None:
+        said = [brief]
+    for line in said:
+        typer.echo(line, err=True)
     if gas_refused:
         typer.echo(_data_hint("gas", "rejected"), err=True)
 
@@ -154,22 +161,34 @@ def _spectra_hint(exc: Exception) -> None:
 
 def _run_models_hint(exc: Exception, run_path: Path) -> None:
     """How this command line gets the published models the run's scene is without."""
-    from orss.services.models import scene_of_run
+    from orss.services.models import scene_of_run, written_by_orss
     from orss.specs.codes import IssueCode
 
-    if not any(i.code is IssueCode.MISSING_MODELS for i in getattr(exc, "issues", ())):
+    lacking = [i for i in getattr(exc, "issues", ()) if i.code is IssueCode.MISSING_MODELS]
+    if not lacking:
         return
     if (scene := scene_of_run(run_path)) is not None:
-        typer.echo(
-            f"`orss data get models --scene {_os.command_line([str(scene)])}` gets them", err=True
-        )
-        typer.echo(_NO_NETWORK, err=True)
+        fetched = not any(i.value for i in lacking)  # the value is what is left to download
+        typer.echo(_get_models_clause(scene, fetched), err=True)
+        if not fetched and written_by_orss(scene):
+            typer.echo(_NO_NETWORK_SCENE, err=True)
+
+
+def _get_models_clause(scene: Path, fetched: bool) -> str:
+    """The command that puts a scene's models beside it, and what it does."""
+    command = f"`orss data get models --scene {_os.command_line([str(scene)])}`"
+    if fetched:
+        return f"{command} copies them beside it; nothing is downloaded"
+    return f"{command} gets them"
 
 
 def _models_command(ids: "Sequence[str]", fine: bool) -> str:
     return f"orss data get models {' '.join(ids)}" + (" --fine" if fine else "")
 
 
+_NO_NETWORK_SCENE = (
+    "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene again with it"
+)
 _NO_NETWORK = (
     "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene or build "
     "the dataset again with it"
@@ -180,10 +199,7 @@ def _missing_models_line(found: "SceneModels", scene: Path) -> str:
     """One line: what a written scene lacks, how large, and the command that gets it."""
     from orss.services.models import missing_sentence
 
-    return (
-        f"note: {missing_sentence(found)}; `orss data get models --scene "
-        f"{_os.command_line([str(scene)])}` gets them"
-    )
+    return f"note: {missing_sentence(found)}; {_get_models_clause(scene, not found.total_bytes)}"
 
 
 def _models_hint(exc: Exception) -> None:
@@ -274,6 +290,9 @@ def build_app(
         as_json: Annotated[
             bool, typer.Option("--json", help="Print the result as JSON for machines.")
         ] = False,
+        verbose: Annotated[
+            bool, typer.Option("--verbose", "-v", help="Also what is behind the figures.")
+        ] = False,
     ) -> None:
         """Say what a run will see and warn about layout mistakes, without rendering.
 
@@ -283,7 +302,7 @@ def build_app(
         from orss.errors import OrssError, SpecError
         from orss.services.geometry import check_run_file, render_check
 
-        _take_data(run, say_spectra=pack is None)
+        _take_data(run, say_spectra=pack is None, verbose=verbose)
         try:
             result = check_run_file(run, pack)
         except SpecError as exc:
@@ -298,7 +317,7 @@ def build_app(
         if as_json:
             typer.echo(json.dumps(result.to_dict(), indent=2))
         else:
-            _print_plain(console, render_check(result))
+            _print_plain(console, render_check(result, verbose=verbose))
         if plan is not None:
             try:
                 plan.write_bytes(result.plan_png())
@@ -377,7 +396,7 @@ def build_app(
             line.clear()
             _print_plain(console, f"Expect: {estimate.describe()}")
 
-        _take_data(run_file_path, say_spectra=pack is None, say=not quiet)
+        _take_data(run_file_path, say_spectra=pack is None, say=not quiet, verbose=verbose)
         try:
             with stop_on_sigterm():
                 report = run_file(
@@ -436,6 +455,32 @@ def build_app(
 
         try:
             written = export_geotiff(output_dir, layer, to, overwrite=overwrite)
+        except (OrssError, OSError, MemoryError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        _print_plain(Console(), f"wrote {written}")
+
+    @app.command()
+    def outlines(
+        output_dir: Annotated[
+            Path, typer.Argument(metavar="OUTPUT", help="The directory a run wrote.")
+        ],
+        to: Annotated[
+            Path | None,
+            typer.Option("--to", help="The file; default OUTPUT_outlines.geojson."),
+        ] = None,
+        overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace --to.")] = False,
+    ) -> None:
+        """Write the outlines of what a run shows as GeoJSON, in latitude and longitude.
+
+        Needs a run of a scene with an ``origin``, straight down, with instance_mask among its
+        outputs. Exits 2 if it cannot.
+        """
+        from orss.errors import OrssError
+        from orss.services.outlines import export_outlines
+
+        try:
+            written = export_outlines(output_dir, to, overwrite=overwrite)
         except (OrssError, OSError, MemoryError) as exc:
             typer.echo(f"error: {exc or type(exc).__name__}", err=True)
             raise typer.Exit(code=2) from None
@@ -595,7 +640,15 @@ def build_app(
         from orss.services.material_library import warm_material_library
         from orss.services.operations import register_user_operations
         from orss.services.renderer_state import start_renderer_check
+        from orss.services.studio import port_in_use
 
+        if port_in_use(host, port):
+            typer.echo(
+                f"error: port {port} on {host} is already in use, perhaps by an ORSS that is "
+                "still running; stop that program, or give another port with --port",
+                err=True,
+            )
+            raise typer.Exit(code=2)
         token = None
         if host not in LOOPBACK_HOSTS:
             token = secrets.token_urlsafe(32)
@@ -881,12 +934,18 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
             library = asset_library(assets)
-            found = plan_dataset(spec, library)
+            found = plan_dataset(spec, library, folder=document.parent)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
-            typer.echo(describe_build_time(*forecast_build(spec, library), spec.count))
+            forecast = forecast_build(spec, library, document.parent)
+            typer.echo(describe_build_time(*forecast, spec.count))
             typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
-            typer.echo("held out: " + ", ".join(found.held_out_assets))
+            if spec.recipe != "site":
+                typer.echo("held out: " + ", ".join(found.held_out_assets))
+            for line in found.site:
+                typer.echo(line)
+            for warning in found.site_warnings:
+                typer.echo(f"warning: {warning}", err=True)
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
@@ -972,6 +1031,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 cache=cache,
                 link=link,
                 progress=progress,
+                folder=document.parent,
             )
             typer.echo(
                 f"{report.chips} chips in {report.out} ({report.reused} from the cache, "
@@ -1025,6 +1085,11 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo("not for release: the inputs of every chip are limited")
                 if report["stopped"]:
                     typer.echo(f"the build stopped: {report['stopped']}")
+                both = list(report.get("objects_in_two_splits", {}).items())
+                for name, splits in both[:20]:
+                    typer.echo(f"{name} is seen in {' and '.join(splits)}")
+                if len(both) > 20:
+                    typer.echo(f"and {len(both) - 20} more objects (check.json)")
                 for text in report["fails"][:20]:
                     typer.echo(f"failed check: {text}", err=True)
             return bool(report["complete"]) and not report["fails"]
@@ -1053,6 +1118,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 out,
                 library=asset_library(assets),
                 pack=open_materials(pack),
+                folder=document.parent,
             )
             typer.echo(f"wrote {written}")
             return True
@@ -1339,7 +1405,7 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
         name: Annotated[str, _NAME] = "main",
         base_revision: Annotated[int | None, _BASE] = None,
     ) -> None:
-        """A pool over sand: clear water 1, 3 and 10 m deep, a deck and a few things."""
+        """A pool over sand, 1, 3 and 10 m deep, with a deck. Pure water; --set water=green_lake."""
         values = {"deep_m": deep_m, "deck_m": deck_m, "seed": seed}
         _new_scene("pool", values, settings, out, project, name, base_revision, None)
 
@@ -1398,6 +1464,7 @@ def _new_scene(
             except yaml.YAMLError:
                 raise InvalidRecipeParameterError(key[:40], "is not a YAML value") from None
         library = asset_library(assets)
+        use_fetched_pack()  # spectrum ids are looked up in it, as a run would
         if project is not None:
             if out is not None:
                 raise InvalidRecipeParameterError("out", "cannot be used with --project")

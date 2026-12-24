@@ -6,6 +6,7 @@ The oracle is the solver's own sky radiance, asked directly in the direction loo
 from __future__ import annotations
 
 import base64
+import hashlib
 import math
 
 import numpy as np
@@ -262,7 +263,9 @@ def test_wp82b_several_bases_looked_up_at_once_give_what_each_gives_alone() -> N
     rng = np.random.default_rng(np.random.SeedSequence(82))
     shape = (len(MIRROR_ZENITH_DEG), len(MIRROR_AZIMUTH_DEG))
     radiance = np.ones((13, 36)).tolist()
-    bases = [TabulatedSky(azimuth, radiance, rng.random(shape)) for azimuth in (180.0, 30.0, 180.0)]
+    bases = [
+        TabulatedSky(azimuth, radiance, 0.5 + rng.random(shape)) for azimuth in (180.0, 30.0, 180.0)
+    ]
     every = [IsotropicSky(), *bases, TabulatedSky(180.0, radiance)]
     lookup = MirrorLookup(every)
     zenith, azimuth = rng.random(40) * 90.0, rng.random(40) * 360.0
@@ -278,3 +281,50 @@ def test_wp82b_several_bases_looked_up_at_once_give_what_each_gives_alone() -> N
     assert np.all(out[:, [0, 4]] == -1.0)
     assert np.all(out[:5] == -1.0)
     assert np.all(out[45:] == -1.0)
+
+
+def test_wp82b_points_solved_for_a_gas_run_carry_the_samples_of_their_own_anchors() -> None:
+    """``solve_points``, the path of a run with a gas table. Without absorption, at the two
+    wavelengths the shapes are taken from (250 * 1.2^4 and 1.2^7 nm), the mirrored sky is the
+    solver's; elsewhere it need not be (docs/science/physics/atmosphere.md). 3 % as for the
+    grid path."""
+    backend = do.default_backend(SUN)
+    layers = backend.layer_boundaries_m(state(), view()).size - 1
+    wavelengths = np.array([250.0 * 1.2**4, 250.0 * 1.2**7])
+    found = backend.solve_points(state(), view(), wavelengths, np.zeros((2, layers)))
+
+    assert all(b.mirror_samples is not None for b in found.sky_bases[1:])
+    rng = np.random.default_rng(np.random.SeedSequence(8203))
+    zenith, azimuth = rng.uniform(0.0, 60.0, 100), rng.uniform(0.0, 360.0, 100)
+    values = np.stack(
+        [getattr(b, "evaluate_mirror", b.evaluate)(zenith, azimuth) for b in found.sky_bases]
+    )
+    radiance = np.einsum("jn,jw->nw", values, found.sky_coeff)
+    for i, wavelength in enumerate(wavelengths):
+        truth = _solver_sky(zenith, azimuth, 0.0, float(wavelength))
+        assert radiance[:, i] == pytest.approx(truth, rel=0.03, abs=0)
+
+
+def test_wp82b_a_record_holds_the_hash_of_the_samples_bytes() -> None:
+    sky = smooth()
+    assert isinstance(sky.mirror_samples, bytes)
+    digest = hashlib.sha256(sky.mirror_samples).hexdigest()
+    assert provenance_spec(sky)["mirror_samples"] == f"sha256:{digest}"
+
+
+def test_wp82b_complex_samples_are_refused() -> None:
+    with pytest.raises(InvalidSkyBasisSpecError, match="mirror_samples"):
+        TabulatedSky(0.0, FLAT, np.ones(SHAPE) + 0j)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("factor", [0.4, 1.7, 0.0])
+def test_wp82b_samples_of_another_scale_than_the_bins_are_refused(factor: float) -> None:
+    with pytest.raises(InvalidSkyBasisSpecError, match="horizontal irradiance"):
+        TabulatedSky(0.0, FLAT, np.full(SHAPE, factor))
+
+
+def test_wp82b_samples_near_the_bins_irradiance_are_taken() -> None:
+    """A level sky of 1 has the bins' factor, pi; one of 1.3 is within the tolerance, which
+    is wide because a sharp forward peak puts a solved sky's samples 18 % from its bins."""
+    for level in (1.0, 1.3):
+        assert TabulatedSky(0.0, FLAT, np.full(SHAPE, level)).mirror_samples

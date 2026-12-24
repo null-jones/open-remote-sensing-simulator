@@ -21,11 +21,13 @@ New here? [Install ORSS](guides/install.md), then make [your first image](guides
 - [Your own sensor](guides/own-sensor.md)
 - [Command line](guides/command-line.md)
 - [Very large images](guides/large-images.md)
-- [Read the results](guides/read-results.md): Python, GeoTIFF and ENVI
+- [Read the results](guides/read-results.md): Python and ENVI
 - [Training images](guides/training-images.md): labelled chips
 - [Language models](guides/language-model.md)
 - [Data](guides/data.md): spectra, sunlight, air and models
 - [Fix a problem](guides/troubleshooting.md): messages and the way out
+- [Remove ORSS or free disk space](guides/remove.md): what ORSS keeps and where
+- [Cite ORSS](guides/cite.md): a reference for your work
 
 ## Reference
 
@@ -53,6 +55,7 @@ New here? [Install ORSS](guides/install.md), then make [your first image](guides
 - [Water](science/physics/water.md)
 - [Spectral core](science/physics/spectral.md), [materials](science/physics/materials.md), [gap filling](science/physics/gap-filling.md)
 - [Geodesy](science/physics/geodesy.md): places and elevation
+- [Can I trust the numbers?](science/trust.md): what was compared with what
 - [Validation report](science/validation/l1-report.md): tests with known answers
 - Research notes: [gas and sun](science/research/gas-absorption-and-solar.md), [surface variation](science/research/surface-variation.md)
 

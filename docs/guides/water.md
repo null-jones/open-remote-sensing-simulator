@@ -16,6 +16,67 @@ sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera.
 
 *Boats over a sandy bed 0.3 to 4.5 m deep, simulated from straight above: 5 cm pixels ([credits](../images/CREDITS.md)).*
 
+## A green pool, 2 m deep
+
+`--deep-m` is the depth of the deepest third, from 2 to 40 m. `--set water=green_lake` puts a lake
+rich in algae in it; the other [kinds of water](#what-is-in-the-water) work the same way.
+
+```bash
+orss scene new pool --deep-m 2 --set water=green_lake --out green-pool.yaml
+```
+
+Save this as `green.yaml` in the folder of ORSS, beside the scene, and run it with
+`orss run green.yaml --preview`:
+
+```yaml
+kind: run
+schema_version: 0
+seed: 5
+scene: {path: green-pool.yaml}
+sensor: {path: examples/sensors/uav_multispectral.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+acquisition: {sensor_altitude_m: 30}
+```
+
+The west third is 1 m deep, the rest 2 m.
+
+## How far to trust it
+
+Two limits matter most.
+
+- **A pool has no walls here.** Compared with a second simulation of a pool that has walls, the
+  sunlight in the middle of the water comes out 1 to 14 % too bright, and next to a wall up to
+  twice the true value.
+- **Polarisation is ignored.** The reflected sky can be wrong by tens of per cent.
+
+A run says both, with the others, under its warnings.
+
+<details markdown="1">
+<summary>The other limits of the water, with figures</summary>
+
+What the whole simulator does not model is in [Can I trust the numbers?](../science/trust.md#what-is-not-modelled). For
+water: it is solved as level layers without end, so:
+
+- **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
+  deep, comes out about 6 to 28 % too dark in the picture. In the light from the bottom alone,
+  which is what mapping a bottom uses, it is 1 to 62 %: least in pure water, most in coastal
+  water. Edges and depth steps are too sharp. This matters for
+  mapping a patchy bottom at pixels of 1 to 5 m and for depth near a step; an even bottom is not
+  affected.
+- **The sky lights the water as an even sky would.** At most about 5 % of the light from below
+  off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
+- **The sky's reflection** can be well off the sky it mirrors in some colours. With a gas
+  table, which a run uses unless told otherwise, the error to 60° from straight up is about 2 to
+  10 % from 450 to 900 nm and 25 to 50 % from 1240 to 2200 nm, where the sky is faint (measured
+  with the sun 35° from straight up in clear air). Without a gas table it is within about 3 %
+  for a sun up to 65°, but it was 20 % at 450 nm with the sun at 70°.
+- **Shadows** on the light scattered in the water are tested at the surface only: all of it or
+  none. In truth a narrow shadow dims turbid water less.
+
+[The physics notes](../science/physics/water.md) give the figures.
+
+</details>
+
 ## Writing water
 
 ```yaml
@@ -124,29 +185,6 @@ shadow on the bottom (on the side the sun comes from, wider the deeper it is) an
 without a wall.
 
 <details markdown="1">
-<summary>How far to trust the values</summary>
-
-## How far to trust it
-
-The water is solved as level layers without end, so:
-
-- **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
-  deep, comes out 1 to 62 % too dark (1 % in pure water, 26 to 35 % in clear water 5 to 10 m
-  deep, 49 to 62 % in coastal water). Edges and depth steps are too sharp. This matters for
-  mapping a patchy bottom at pixels of 1 to 5 m and for depth near a step; an even bottom is not
-  affected.
-- **The sky lights the water as an even sky would.** At most about 5 % of the light from below
-  off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
-- **The sky's reflection** is within about 3 % of the sky it mirrors down to 60° from straight
-  up, and 6 % nearer the horizon.
-- **Shadows** on the light scattered in the water are tested at the surface only: all of it or
-  none. In truth a narrow shadow dims turbid water less.
-
-[The physics notes](../science/physics/water.md) give the figures.
-
-</details>
-
-<details markdown="1">
 <summary>A pool has no walls yet</summary>
 
 ## A pool has no walls yet
@@ -205,6 +243,9 @@ see the physics notes.)
 
 </details>
 
+<details markdown="1">
+<summary>In the Studio</summary>
+
 ## In the Studio
 
 The 3D view draws the water at its level inside the outline, over its bottom, one colour per part
@@ -228,6 +269,8 @@ In **Set up**, the Water group starts with what is in the water:
   Salinity, phycocyanin and the minerals' backscatter share are set in the document.
 
 Below are the depth of each part of the bottom and the bottom's material.
+
+</details>
 
 <details markdown="1">
 <summary>The true values a run can write</summary>

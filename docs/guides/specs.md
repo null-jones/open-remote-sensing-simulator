@@ -65,10 +65,9 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
-  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
+  air: profile midlatitude_summer; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
-  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east -6 to 6, north -4 to 4, up 0 to 5 m
 No geometry problems.
@@ -298,7 +297,7 @@ With one measurement, add the Ångström exponent AERONET gives with it:
 ```
 
 - **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
-- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation.
+- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation. At 1610 and 2200 nm it can be 30 to 50 % too low with coarse particles (dust, sea salt) and too high with purely fine ones. This matters over dark ground: at a reflectance of 0.02 the result is 6 to 9 % too dark, at 0.1 less than 2 %.
 - **Albedo and asymmetry** are one number for every wavelength, or a list of values as AERONET's inversions give them (below).
 - **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
 
@@ -317,12 +316,12 @@ With one measurement, add the Ångström exponent AERONET gives with it:
     - {wavelength_nm: 1020, value: 0.69}
 ```
 
-Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers and an optical depth of about 0.4, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
+Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers, an optical depth of 0.4 at 550 nm and an Ångström exponent of 0.3, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
 
 | Wavelength, nm | 440 | 490 | 560 | 665 | 865 | 1610 | 2200 |
 |---|---|---|---|---|---|---|---|
-| Ground of reflectance 0.1 | +3.2 % | +2.0 % | -0.3 % | -4.0 % | -5.6 % | -4.9 % | -4.3 % |
-| Ground of reflectance 0.4 | +3.2 % | +1.7 % | -0.3 % | -2.9 % | -3.7 % | -3.3 % | -2.9 % |
+| Ground of reflectance 0.1 | +3.1 % | +1.9 % | -0.3 % | -3.9 % | -5.6 % | -5.1 % | -4.6 % |
+| Ground of reflectance 0.4 | +3.0 % | +1.6 % | -0.3 % | -2.8 % | -3.7 % | -3.4 % | -3.1 % |
 
 The light of the air alone, which matters over dark ground, is off by up to 21 %. Past 1020 nm the held values are a choice, not a measurement.
 
@@ -409,6 +408,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 
 | Field | Meaning |
 |---|---|
+| `kind`, `schema_version` | `scene` and `0` |
 | `metadata` | `name` (one line, up to 200 characters), `description` (up to 4000), `references` (up to 50) |
 | `origin` | `latitude_deg`, `longitude_deg`, `height_m` (of the ground above the WGS 84 ellipsoid, default 0). Required for a `time` sun and for terrain |
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
@@ -416,10 +416,12 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
 | `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
+| `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
+| `water` | A level body of water over a bottom, pure or with things in it ([water](water.md)). Without it there is no water |
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
-An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `detail` (maps over the surfaces of a mesh with texture coordinates, or the name of a set in the scene's `details`), `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
 
 **Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
 
@@ -525,7 +527,7 @@ In a run:
 - The `height` output is above the ground under each point, with a `ground_elevation` layer.
 - Ground towards the sun is read as far as it can shade the image, at most 5 km.
 - `summary.json` has `terrain` and `georeference`. The image is not orthorectified; over gentle relief it has a map transform, else corners only ([QGIS](products.md#open-the-image-in-qgis)).
-- The 3D view refuses terrain (`terrain_unsupported`).
+- The 3D view draws the relief from at most 500,000 ground triangles and states the largest height error of any reduction.
 
 Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
 
@@ -596,7 +598,7 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 |---|---|---|
 | `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
-| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `areas` | Materials in an order: grass, thin, dry, soil |
+| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `warp`, `areas` | Materials in an order: grass, thin, dry, soil |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
 | `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
@@ -604,6 +606,8 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 | `spots` | `centers_m` or `density_per_m2`, `diameter_m`, `share`, `factor` | Oil, litter, weeds |
 
 `factor` (above 0, below 1) draws the material that much darker: a seam or a damp patch made from the surface's own spectrum.
+
+A ramp's own `brightness` is one light and shade over all its stops, so that the hue stays (give it on the ramp or on the stops, not both).
 
 A **ramp** orders 2 to 8 `stops` (`material` or `class`, `share`, optionally `brightness` and `semantic_class`), so that soil lies inside dry grass and dry inside thin:
 
@@ -624,6 +628,8 @@ base:
 
 The shares hold over ground several times the largest of `scales_m`; on a smaller surface one seed can differ much from them, so give a small place smaller scales. The default levels off at about 20 m; on large ground use a largest scale of 100 m or more.
 
+On a `terrain` ground, `follow: {type: terrain, quantity: wetness, strength: 0.45}` draws the pattern towards the shape of the ground: `wetness` makes hollows greener, `slope` and `height` make steep and high ground barer. The shares you ask for are those of the whole elevation file (or `elevation.extent_m`), not of the part in the picture. See [cover that follows terrain](../science/physics/terrain-cover.md).
+
 Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 
 **Masks** limit where a layer may be. A layer may have up to 8, all of which must hold; `invert` flips one.
@@ -633,6 +639,7 @@ Strokes: `segment`, `polyline`, `arc`, `rectangle`, `arrow`, `crossing`, `bays`.
 | `inside_polygon` | Inside `polygon_m` |
 | `near_edge`, `near_polyline` | Within `distance_m` of a polygon's edge or of lines |
 | `near_footprints`, `near_objects` | Around rectangles, or around objects of `semantic_classes` (not meshes or extruded polygons) |
+| `terrain` | Where the scene's terrain is steep, high or wet (`quantity`, and `from_deg`/`to_deg`, `from_m`/`to_m` or `from_rank`/`to_rank`); terrain ground only |
 | `inside_areas` | Many outlines (`areas`, with holes) and lines with a width (`lines`); at most 20 000 points |
 | `of_layer` | The same region as an earlier layer's masks (`layer`), which may not use `of_layer` |
 
@@ -644,6 +651,10 @@ Further options, all off by default:
 | `strength` | noise, patches | Below 1, the ground shows through |
 | `grain_m`, `edge_m` | noise; patches, spots | Soft edges that break into grain |
 | `spread`, `modulation` | noise | Cover that varies smoothly, not on or off |
+| `stretch`, `direction_deg` | noise | Streaks: longer along the direction than across |
+| `offset_m` | noise | The pattern moved, for a lit and a shaded side from one seed |
+| `factor` | noise | The same material, darker |
+| `warp` | noise, ramp | Ragged shapes; in a ramp, a direction that drifts |
 | `fade_m`, `vary`, `wander_m` | paths | Fading ends, uneven width, a curved track |
 | `semantic_class` | any layer | Labels what the layer covers, for example `road_marking` |
 | `name`, `seed` | any layer | Keeps the random pattern while you tune or insert layers. Changing density or size still moves patches, spots and cracks |
@@ -927,7 +938,7 @@ Both take `bands: {id: {...}}` to set one band (`null`: no optical blur) and `mt
 
 #### Preset sources
 
-Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoints, both with order-8 super-Gaussians. These are nominal shapes, not the measured responses. Preset cameras cover a 256-pixel chip, not the full swath. The details and the files are in [`sensors.md`](sensors.md) and in each preset's own description.
+Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoints, both with order-8 super-Gaussians. These are nominal shapes, not the measured responses. Preset cameras cover a 256-pixel chip, not the full swath. The details and the files are in [Sensor presets](sensors.md) and in each preset's own description.
 
 | Preset | Source |
 |---|---|
@@ -977,7 +988,7 @@ With neither, the surface is at the scene origin's height, else sea level, and i
 
 `shadow_splits` follows a camera hit that gets no direct sun (it faces away, or something is in the
 way) that many times, each with its share of the weight
-([rendering.md](../science/physics/rendering.md#shadow-split)). It buys less noise in shadow for
+([the rendering notes](../science/physics/rendering.md#shadow-split)). It buys less noise in shadow for
 more rays there and changes nothing in pixels that are wholly sunlit; 1 turns it off. Like
 `strict_spectra`, it is left out of the input hash at the value that means "as before it existed",
 which here is 1, not the default.
@@ -1033,7 +1044,7 @@ Choosing a backend can add `not_honoured`, `approximated` and `unsupported_by_ba
 
 ### Checking a run before rendering
 
-`orss check <run.yaml>` prints the camera, footprint, pixel size, bands, grids, sun and number of camera rays, and these warnings:
+`orss check <run.yaml>` prints the camera, footprint, pixel size, bands, grids and sun, and these warnings:
 
 | Code | Reported when |
 |---|---|

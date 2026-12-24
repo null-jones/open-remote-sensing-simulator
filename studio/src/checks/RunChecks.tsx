@@ -19,7 +19,8 @@ export function RunChecks(props: {
   const { slug, name } = props;
   const report = useRunReport(slug, name, props.stamp);
   const refused = report.error instanceof ApiFailure ? report.error.info.issues : [];
-  const problem = report.data?.materials_problem;
+  // ``null`` once the check says there is no problem; ``undefined`` if it could not be made
+  const problem = report.data && (report.data.materials_problem ?? null);
   const needed = useNeeded(slug, useRunScene(slug, name));
   const lacking = needed.lacking;
 
@@ -32,7 +33,11 @@ export function RunChecks(props: {
           Check again
         </button>
       </div>
-      <SceneNotice problem={problem} needed={needed} />
+      <SceneNotice
+        problem={problem}
+        checking={report.isPending || report.isPlaceholderData}
+        needed={needed}
+      />
       {report.data?.simple_shapes && <SimpleShapesNotice />}
       {!problem && !lacking && report.data && <CannotRun qualities={report.data.qualities} />}
       <p className="muted" role="status">

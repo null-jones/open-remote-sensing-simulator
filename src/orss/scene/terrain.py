@@ -2,7 +2,10 @@
 
 import math
 import stat
+from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -11,11 +14,13 @@ from orss import _os
 from orss.errors import (
     ElevationFileError,
     ElevationLimitError,
+    OrssError,
     TerrainBankError,
     TerrainError,
     TerrainUnsupportedError,
 )
 from orss.geo import (
+    HeightGrid,
     LocalFrame,
     TerrainSurface,
     build_terrain,
@@ -23,12 +28,16 @@ from orss.geo import (
     mesh_spacing_m,
     read_elevation,
     refine_terrain,
+    regular_heights,
 )
-from orss.geo.terrain import MAX_SUBDIVISION, MAX_TRIANGLES
+from orss.geo.elevation import ElevationLimits, elevation_shape
+from orss.geo.heights import MAX_FOLLOW_CELLS
+from orss.geo.terrain import MAX_POSTS, MAX_SUBDIVISION, MAX_TRIANGLES
 from orss.scene.grading import SHOULDER_M, grade_terrain, graded_extent
 from orss.scene.placement import objects_extent
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
+from orss.scene.spec.surfaces import LayeredMaterial, terrain_uses
 
 __all__ = [
     "COVER_MARGIN_M",
@@ -42,6 +51,9 @@ __all__ = [
 ]
 
 COVER_MARGIN_M = 30.0
+#: What the grid of cover that follows terrain holds round ``extent_m``, so that water comes to
+#: it from uphill, as far as the file reaches (``orss scene new terrain`` keeps as much).
+FOLLOW_MARGIN_M = 500.0
 """Ground read beyond what has to be covered, so that nothing stands on the last post."""
 # how much farther is read when the bank of a graded area leaves what was read: at first, at most
 _FIRST_GROW_M, _MOST_GROW_M = 100.0, 6400.0
@@ -59,6 +71,19 @@ def refuse_terrain(scene: SceneSpec, what: str) -> None:
             f"'terrain' is not handled by {what} yet. The scene document is valid and can be "
             "checked and drawn as a plan; support here is still to come",
         )
+
+
+def _elevation_path(name: str, directory: Path) -> Path:
+    path = directory
+    for part in name.split("/"):
+        path = path / part
+        if _os.is_link_path(path):
+            raise TerrainError("ground.elevation.path", "goes through a symbolic link")
+    if not path.exists() or not stat.S_ISREG(path.stat().st_mode):
+        raise TerrainError(
+            "ground.elevation.path", f"names no file: there is no {name!r} beside the scene"
+        )
+    return path
 
 
 def load_terrain(
@@ -91,16 +116,7 @@ def load_terrain(
     if not isinstance(ground, TerrainGround) or origin is None:
         raise TerrainError("ground.type", "must be 'terrain' for there to be an elevation file")
     elevation = ground.elevation
-    path = directory
-    for part in elevation.path.split("/"):
-        path = path / part
-        if _os.is_link_path(path):
-            raise TerrainError("ground.elevation.path", "goes through a symbolic link")
-    if not path.exists() or not stat.S_ISREG(path.stat().st_mode):
-        raise TerrainError(
-            "ground.elevation.path",
-            f"names no file: there is no {elevation.path!r} beside the scene",
-        )
+    path = _elevation_path(elevation.path, directory)
 
     boxes = [(0.0, 0.0, 0.0, 0.0)]
     wanted = (cover_m, elevation.extent_m, objects_extent(scene, mesh_bounds))
@@ -153,11 +169,20 @@ def load_terrain(
             surface = refine_terrain(surface, parts)
         return surface
 
+    heights = None
+    material = scene.materials.get(ground.material)
+    if isinstance(material, LayeredMaterial) and terrain_uses(material):
+        extent = elevation.extent_m
+        heights = _heights(
+            str(path), elevation.sha256, elevation.unit, elevation.vertical_datum,
+            elevation.nodata, (origin.latitude_deg, origin.longitude_deg), extent,
+        )  # fmt: skip
+
     surface = read(0.0)
     grow = 0.0
     while True:
         try:
-            return grade_terrain(surface, ground.graded, scene.seed)
+            return replace(grade_terrain(surface, ground.graded, scene.seed), heights=heights)
         except TerrainBankError as bank:
             # a bank may be longer than what was read for the rest: read farther, to the
             # file's edge at most
@@ -173,6 +198,122 @@ def load_terrain(
             ):
                 raise
             surface = wider
+
+
+@lru_cache(maxsize=1)
+def _heights(
+    path: str,
+    sha256: str,
+    unit: Literal["m"] | None,
+    vertical_datum: str | None,
+    nodata: float | None,
+    origin_deg: tuple[float, float],
+    extent_m: tuple[float, float, float, float] | None,
+) -> HeightGrid:
+    """What ``follow`` and ``terrain`` masks are worked out from: the whole file, or
+    ``extent_m`` of it with :data:`FOLLOW_MARGIN_M` round it for the water's sake (the values
+    are ranked over ``extent_m`` alone). It does not depend on the camera or the pixel, so
+    that the cover stays where it is from run to run."""
+    frame = LocalFrame(*origin_deg)
+    crop = None
+    if extent_m is not None:
+        x0, y0, x1, y1 = extent_m
+        crop = geographic_box(
+            frame, x0 - FOLLOW_MARGIN_M, y0 - FOLLOW_MARGIN_M, x1 + FOLLOW_MARGIN_M,
+            y1 + FOLLOW_MARGIN_M,
+        )  # fmt: skip
+    try:
+        grid = read_elevation(
+            Path(path),
+            crop=crop,
+            require_cover=False,
+            expected_sha256=sha256,
+            elevation_unit=unit,
+            vertical_datum=vertical_datum,
+            nodata=nodata,
+            limits=ElevationLimits(max_grid_bytes=4 * MAX_POSTS),
+        )
+    except ElevationLimitError as exc:
+        raise ElevationLimitError(
+            "ground.elevation.extent_m",
+            "is needed (or a smaller one): cover that follows terrain is worked out from the "
+            f"whole area, and {exc}",
+        ) from exc
+    return replace(regular_heights(grid, frame), rank_box_m=extent_m)
+
+
+#: What working out the wetness grid takes at its peak: a part that does not depend on the
+#: file, and bytes for each cell (the heights read, the flow between the cells and the sample
+#: that ranks them). Measured as resident memory on files of 0.1 to 4 million posts.
+_WETNESS_FIXED_BYTES, _WETNESS_BYTES_PER_CELL = 120_000_000, 230
+
+
+def scatter_heights(scene: SceneSpec, directory: Path) -> HeightGrid | None:
+    """The elevation grid that expanding ``scene``'s scatter needs: where an entry has ``on``
+    or ``not_on`` and the ground's layers use the terrain; else ``None`` and nothing is read.
+
+    Raises:
+        As :func:`load_terrain` of the elevation file.
+    """
+    ground, origin = scene.ground, scene.origin
+    if not isinstance(ground, TerrainGround) or origin is None:
+        return None
+    if all(e.on is None and e.not_on is None for e in scene.scatter.values()):
+        return None
+    material = scene.materials.get(ground.material)
+    if not isinstance(material, LayeredMaterial) or not terrain_uses(material):
+        return None
+    elevation = ground.elevation
+    path = _elevation_path(elevation.path, directory)
+    return _heights(
+        str(path), elevation.sha256, elevation.unit, elevation.vertical_datum,
+        elevation.nodata, (origin.latitude_deg, origin.longitude_deg), elevation.extent_m,
+    )  # fmt: skip
+
+
+def _uses_wetness(scene: SceneSpec) -> bool:
+    material = scene.materials.get(scene.ground.material)
+    if not isinstance(material, LayeredMaterial):
+        return False
+    for path in terrain_uses(material):
+        found: Any = material
+        for part in path:
+            found = found[part] if isinstance(part, int) else getattr(found, part)
+        if found.quantity == "wetness":
+            return True
+    return False
+
+
+def _follow_cells(ground: TerrainGround, latitude_deg: float, scene_dir: Path) -> int:
+    """About how many cells the grid of :func:`_heights` has, from the file's header."""
+    try:
+        rows, cols, x_step, y_step, geographic = elevation_shape(scene_dir / ground.elevation.path)
+    except OrssError:
+        return MAX_FOLLOW_CELLS  # the run reports what is wrong with the file
+    cells = rows * cols
+    extent = ground.elevation.extent_m
+    if extent is not None:
+        if geographic:
+            # metres of a degree of latitude, and of longitude at the scene's origin
+            x_step *= 111_320.0 * math.cos(math.radians(latitude_deg))
+            y_step *= 111_320.0
+        x0, y0, x1, y1 = extent
+        area = (x1 - x0 + 2 * FOLLOW_MARGIN_M) * (y1 - y0 + 2 * FOLLOW_MARGIN_M)
+        cells = min(cells, math.ceil(area / abs(x_step * y_step)))
+    return min(cells, MAX_FOLLOW_CELLS)
+
+
+def follow_memory_bytes(scene: SceneSpec, scene_dir: Path | None) -> int:
+    """Memory that working out the wetness grid takes at its peak, bytes; 0 for a scene whose
+    ground does not ask for wetness. Without ``scene_dir``, or where the file's header cannot
+    be read, the grid is taken at its limit of 4 million cells."""
+    ground = scene.ground
+    if not isinstance(ground, TerrainGround) or not _uses_wetness(scene):
+        return 0
+    cells = MAX_FOLLOW_CELLS
+    if scene_dir is not None and scene.origin is not None:
+        cells = _follow_cells(ground, scene.origin.latitude_deg, scene_dir)
+    return _WETNESS_FIXED_BYTES + cells * _WETNESS_BYTES_PER_CELL
 
 
 def post_spacing_m(surface: TerrainSurface) -> float:

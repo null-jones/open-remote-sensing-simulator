@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -20,7 +21,13 @@ from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.spec.models import StandardProfileAtmosphere
 from orss.core import BandSet, SpectralGrid
-from orss.errors import OrssError, RenderError, SpecValidationError, StarterPackDataError
+from orss.errors import (
+    FrameOutsideTerrainError,
+    OrssError,
+    RenderError,
+    SpecValidationError,
+    StarterPackDataError,
+)
 from orss.instrument import (
     SensorBlur,
     band_radiance,
@@ -39,6 +46,7 @@ from orss.render.view_geometry import slant_range_m
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.models import TerrainGround
+from orss.scene.terrain import follow_memory_bytes
 from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
@@ -82,6 +90,8 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "refuse_atmosphere",
+    "run_blur",
     "run_needs_spectra",
     "spectra_issues",
 ]
@@ -395,7 +405,16 @@ def load_run(
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
     """
     path = Path(run_path)
-    bundle = load_run_bundle(path)
+    try:
+        bundle = load_run_bundle(path)
+    except SpecValidationError as exc:
+        # with a pack here, "cannot be checked without one" is not so: it is checked below,
+        # once the other problems are gone
+        kept = [i for i in exc.issues if i.code is not IssueCode.UNVERIFIED_REFERENCE]
+        named = materials or os.environ.get(MATERIAL_PACK_VARIABLE)
+        if not named or len(kept) == len(exc.issues):
+            raise
+        raise SpecValidationError(kept) from None
     surroundings = bundle.run.surroundings
     if not needs_pack(
         bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
@@ -719,6 +738,35 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
     return key, *found[key]
 
 
+def refuse_atmosphere(bundle: RunBundle, base_dir: str | os.PathLike[str]) -> None:
+    """Refuse, in the words of a run, a sun, air or site the atmosphere cannot compute, such as
+    a sun more than 70 degrees from the zenith. Nothing is rendered or computed.
+
+    Args:
+        bundle: from :func:`load_run_bundle`.
+        base_dir: the run document's directory (a terrain file is read from there).
+
+    Raises:
+        SpecValidationError: as :func:`plan_run` for its atmosphere.
+    """
+    seen = bundle
+    if isinstance(bundle.expanded_scene.ground, TerrainGround):
+        camera = Camera.of(bundle.sensor, bundle.acquisition)
+        margin = run_blur(bundle, camera).margin(camera.rows, camera.columns)
+        scene_dir = bundle.run.scene.path.rpartition("/")[0]
+        # A frame past the file is the geometry report's to say, with the rest of what it finds;
+        # the sun and the air are then looked at for the ground at the scene's origin.
+        with contextlib.suppress(FrameOutsideTerrainError):
+            if ground := _ground(bundle, Path(base_dir), scene_dir, camera, margin):
+                seen = _over_terrain(bundle, ground)
+    resolve_atmosphere(
+        seen.atmosphere,
+        acquisition=seen.acquisition,
+        solar_1au=open_solar().spectrum,
+        grid=SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm())),
+    )
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -838,7 +886,10 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + estimate.beside_bytes,
+        memory_bytes=traced
+        + estimate.beside_bytes
+        + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
+        follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

@@ -128,6 +128,10 @@ class TimeEstimate(_Model):
     low_s: float
     high_s: float
     measured_here: bool = Field(description="Whether this computer's own images were timed.")
+    basis: Literal["guess", "preview", "images"] = Field(
+        default="guess",
+        description="What the figures rest on: no timing, preview images, or images of builds.",
+    )
 
 
 class ClassForecast(_Model):
@@ -345,7 +349,7 @@ _KIND_PATCH: dict[str, dict[str, Any]] = {
     "lawns": _LAWNS_PATCH,
     "terminals": _TERMINALS_PATCH,
 }
-_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None}
+_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None, "site": None}
 
 _TERMINAL_CONTROLS = (
     _control(
@@ -423,6 +427,8 @@ def _sensor(kind: str) -> SensorChoice:
 
 def kind_of(spec: DatasetSpec) -> str:
     """The kind a dataset document belongs to."""
+    if spec.recipe == "site":
+        return "site"  # not one a person starts from here: it needs a saved scene
     if spec.lawn.share >= 1 and spec.splits.test_assets == 0:
         return "lawns"
     return "terminals" if spec.terminal.share >= 0.5 else "car-parks"

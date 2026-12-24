@@ -48,6 +48,7 @@ __all__ = [
     "DataSpaceError",
     "DataVerificationError",
     "DatasetExistsError",
+    "DiskSpaceError",
     "DocumentEditedError",
     "DocumentNotFoundError",
     "DraftNotFoundError",
@@ -146,6 +147,7 @@ __all__ = [
     "PatchPathError",
     "PatchTestFailedError",
     "PickleRefusedError",
+    "PlaceMapError",
     "PreviewNotAvailableError",
     "ProductAccessError",
     "ProductClosedError",
@@ -305,6 +307,13 @@ class SceneBuildError(OrssError, ValueError):
     something a scene cannot hold, or the builder is wrong."""
 
     code = "osm_scene_invalid"
+
+
+class PlaceMapError(OrssError, ValueError):
+    """A map file that a scene of a place was to be made from cannot be used: not there, not a
+    regular file, too large or changed since it was kept."""
+
+    code = "place_map"
 
 
 class SpectralError(OrssError, ValueError):
@@ -1839,6 +1848,12 @@ class DataSpaceError(DataError):
     reason = "disk_full"
 
 
+class DiskSpaceError(OrssError):
+    """There is not enough free disk space for what was asked."""
+
+    code = "disk_full"
+
+
 class DataBusyError(DataError):
     """Another process is working on the same data set."""
 
@@ -1864,3 +1879,7 @@ class ModelArchiveError(DataVerificationError):
     out of the folder, a different size or content, or more files. Nothing of it is used."""
 
     code = "model_archive_refused"
+
+
+class SiteChangedError(OrssError):
+    """A file of a site's scene changed while chips were being made from it."""

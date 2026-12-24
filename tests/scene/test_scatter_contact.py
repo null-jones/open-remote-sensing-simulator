@@ -200,7 +200,16 @@ def lawn_layers() -> list[str]:
 
 @pytest.mark.parametrize("name", lawn_layers())
 def test_wp_2_11c_3_every_layer_of_the_lawn_recipe_can_be_named(name: str) -> None:
-    assert scatter_problems(lawn_with({"count": 1, "not_on": [name]})) == []
+    assert "wear" in lawn_layers()
+    problems = scatter_problems(lawn_with({"count": 1, "not_on": [name]}))
+    if name == "wear_soil":
+        # The earth in the worn patch lets grass through everywhere (strength 0.45), so it never
+        # "shows"; that is refused with the reason. The whole patch is the layer `wear`.
+        (problem,) = problems
+        assert problem.path == ("scatter", "tufts", "not_on", 0)
+        assert "covers at most 0.45, never 0.5" in problem.message
+    else:
+        assert problems == []
 
 
 @pytest.mark.parametrize(

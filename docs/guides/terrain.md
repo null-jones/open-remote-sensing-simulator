@@ -116,10 +116,9 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 4, centres 475 to 840 nm, FWHM 30 to 40 nm
   spectral grid: 430 to 900 nm, step 1 nm (471 points)
   transfer grid: 430 to 900 nm, step 5 nm (95 points)
-  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile) above sea level, less over high ground
+  air: profile midlatitude_summer; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile) above sea level, less over high ground
   sun: zenith 60, azimuth 250; shadows fall towards azimuth 70, 1.732 m per metre of height
   outputs: radiance
-  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east 69 to 81, north -44 to -36, up 0 to 5 m
   Terrain on the plan, heights above EGM2008: highest 145.0 m at east -30, north 10; lowest 100.0 m at east 108, north 193. Contour lines every 2 m, relief shaded as lit from the north-west.
@@ -146,7 +145,7 @@ A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the pict
 
 - Copernicus GLO-30 is a surface model: buildings and trees are already in it, so do not add them again (`check` warns).
 - The atmosphere is computed for one height, the mean ground in view.
-- The 3D view does not draw terrain yet; `check`, `run` and the plan picture do.
+- The 3D view draws the relief with what stands on it, from at most 500,000 ground triangles. A larger model is drawn from every Nth point of the grid; the view says how far the drawn ground can then be from the simulated one, and objects may float or sink by that much. A scene's view does not smooth the ground between elevation points; the view of a run with fine pixels does, as its simulation does.
 - Adding terrain again with `--into` keeps the ground's graded areas, `surface`, `max_triangles`, `fill_holes_m` and `credit` unless you give others. The old terrain file stays beside the scene: delete it when no scene or revision reads it.
 - `check` warns of objects that float above or sink into a slope by more than 0.5 m.
 - Water on terrain is not supported yet: a scene with both is refused.

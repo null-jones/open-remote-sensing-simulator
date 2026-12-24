@@ -25,12 +25,29 @@ or wrong field is refused with its path and what would be valid.
 | Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1 |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
 | Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
-| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 4 cm or 0.4 to 1.4 cm; continental, urban, maritime |
+| Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 3.8 cm or 0.4 to 1.1 cm; continental, urban, maritime |
 | View | ground pixel 0.10 to 0.15 m, up to 20° off nadir from any azimuth, any image heading, centre moved by up to a quarter of the paved area |
 | Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2 |
 
 None of these distributions is a measurement of real car parks or weather, and the look of a
 car park near condition 0.9 is not checked against photographs.
+
+## Licence and credit
+
+ORSS itself sets no licence for a training set; the set's `README.md` asks you not to publish it
+until the project's owner has chosen one. What you must do with credits today:
+
+* Keep each chip's `ATTRIBUTION.md` with the chip. It names who to credit for the chip's 3D
+  models and spectra, and what cites the sun and the gas table.
+* Read **Licence** and **Credits** in the set's `README.md`: they list the sources used in the
+  whole set and what each licence asks.
+* Follow those terms in whatever you publish that is made from the set. CC-BY (and EcoSIS's):
+  credit the author, link the licence, say what was changed. ODC-By: credit the source wherever
+  the data, or works made from it, are used publicly. ECOSTRESS terms: cite its publications
+  wherever the spectra, or results derived from them, are published. CC0 and USGS public domain
+  ask nothing (USGS asks to be credited).
+
+This is not legal advice.
 
 ## Splits
 
@@ -57,6 +74,7 @@ car park near condition 0.9 is not checked against photographs.
   appear. Compare its scores with those of the US car parks in `test`, not with all of `test`.
   Trucks are never on UK bays in any split.
 * Spectra, building and tree models are shared between splits.
+* Chips of [one scene of your own](training-images.md#chips-of-one-scene-of-your-own) (`recipe: site`) are split by ground instead: the site is cut into blocks, one split each.
 
 ## What the chips do not show
 
@@ -96,14 +114,15 @@ and `json` read them.
 | `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing (and ground outside a terminal's scene) |
 | `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other, 8 water, 9 container (the paint of a container's shell); 255 nothing |
 | `abundance.npy` | float32 `(rows, columns, 10)`: the share of each surface |
-| `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
+| `mask_instance.png` | uint16: the object in each pixel, numbered from 1 among those the chip shows; 0 the ground or nothing |
+| `instances.csv` | `number` (as in the mask), `instance_id` (the scene's), `name`, `class`, `pixels`: every instance the chip shows |
 | `shadow.tif` | float32: the shaded share of each pixel |
 | `annotations.json` | COCO: `images`, `annotations`, `categories` (`vehicle`, `container`, `ship`, `crane`, `truck`) |
 | `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, the camera's blur (`blur`, null for none), saturated share, the run's input hash, seed, versions, core, pack hashes and assets, and a SHA-256 of the values in each image |
 | `ATTRIBUTION.md` | the run's credits, and what cites the sun and the gas table: keep it with the chip |
 
 `mask_class.png` and `mask_instance.png` agree on ties (a pixel half a car is a car in both,
-[running.md](running.md)). Where another class is strictly more abundant than the vehicle's, a
+[Running a simulation](running.md)). Where another class is strictly more abundant than the vehicle's, a
 vehicle's pixel keeps that class; `chip.json` counts them
 (`vehicle_pixels_of_another_class`).
 
@@ -122,8 +141,14 @@ a car park `vehicle`; they stay valid and still pass `orss dataset check`, but d
 old and new car parks together without renaming. The same sets have eight surface layers (water
 was among `other`, and containers' paint among `other` too).
 
-**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
-`category_id` 1, the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
+**Instance numbers.** `chip.json` says `format_version: 2`. In chips made before (no such field,
+no `instances.csv`) `mask_instance.png` holds the scene's instance ids; they still pass
+`orss dataset check`. In both, an annotation's `instance_id` is the value of its pixels in the
+mask; since version 2 `scene_instance_id` is the object's id in the scene.
+
+**Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`: it depends on
+the chip alone, so it does not change when a set grows), `image_id`,
+`category_id` (1 vehicle, 2 container, 3 ship, 4 crane, 5 truck), the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
 RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
 amodal boxes). `visible_fraction` is the visible pixels over the vehicle's whole silhouette as
@@ -174,8 +199,7 @@ they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share
 ## Building a dataset
 
 ```sh
-export ORSS_ASSET_LIBRARY=...   ORSS_OPENSPECLIB_DIR=...
-export ORSS_SOLAR_SPECTRUM=...  ORSS_GAS_TABLE=...
+orss data get                              # once: spectra, sun and gas table; then found by themselves
 orss dataset plan  dataset.yaml                 # chips by split and recipe, disk
 orss dataset build dataset.yaml --out mini      # one chip at a time
 orss dataset check mini                         # again, later
@@ -190,9 +214,9 @@ that are not on this computer, with their size and the command that fetches them
 The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
 fails a check, 130 or 143 when stopped.
 
-**Sun and gas.** Without `ORSS_SOLAR_SPECTRUM` the sun is a synthetic black body (unless the
-measured spectrum lies under the working directory's `data/solar/`), and without
-`ORSS_GAS_TABLE` there is no gas absorption: no water vapour or oxygen bands. The build still
+**Sun and gas.** `orss data get` fetches the measured sun and the gas table, and they are then
+found by themselves ([data](data.md)). Without the sun a run uses a synthetic black body, and
+without the gas table there is no gas absorption: no water vapour or oxygen bands. The build still
 runs, and says so in its first lines and at the head of the card; such a set is not for release.
 
 **Resume.** Each finished chip stays in a cache (`--cache`, `$ORSS_DATASET_CACHE`, or the user's
@@ -437,15 +461,6 @@ quotes are in `orss/factory/noise.py`; measure them again, there and here, when 
 noise changes. A trap when doing so: **the run's seed also draws the lawn's grass**, so renders
 that differ only in it differ by much more than noise; build the scene with one seed and vary
 only that of the light paths.
-
-## Licence
-
-**The licence of a set has not been decided. Do not publish one before the owner has chosen one.**
-The card lists what the terms of the sources in the set ask: CC0 and the USGS public-domain
-spectra ask nothing (USGS asks to be credited); CC-BY and EcoSIS's CC-BY ask for credit, a link to
-the licence and a note of changes; ODC-By asks for credit wherever the data or works made from it
-are used publicly; the ECOSTRESS terms ask that its publications be cited wherever the spectra, or
-results derived from them, are published. This is not legal advice.
 
 ## Through the server (HTTP and MCP)
 

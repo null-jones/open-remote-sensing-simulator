@@ -6,20 +6,20 @@ ORSS must be open in your browser ([Install ORSS](install.md)). You need no othe
 
 ## 1. Make the example
 
-Press **Car park example**. The larger button beside it, **Flat site example**, is a different and simpler scene.
+Press **Car park example**, the green button. **Flat site example**, beside it, is a different and simpler scene.
 
 The page changes to **Set up**. After a short wait you see the car park in 3D. This is a quick drawing, not yet the simulation. On the right are the sun (**Light**), the **Air** and the sensor's **Bands**. A *sensor* is the camera. Here it is a drone camera.
 
 ## 2. Get the data
 
-Above the **Simulate** button it says **This scene needs data.** Press **Get data**. The button also shows the size, about 143 MB. You need this once. The data are the measured colours of the materials, the sunlight, the air and the 3D models of the cars and trees.
+Above the **Simulate** button is a button **Get data and models**, with a warning mark beside it. Press the button. The button also shows the size, about 143 MB. You need this once. The data are the measured colours of the materials, the sunlight, the air and the 3D models of the cars and trees.
 
 Wait until the note has gone and **Simulate** turns green.
 
 <details markdown="1">
 <summary>The note says something else</summary>
 
-If you pressed **Get data** on the first page, the note says **Some 3D models are not here** and the button says **Get models**. Press that.
+If you pressed **Get data** on the first page, the button says **Get models**. Press that.
 
 If the download fails, press it again: it goes on where it stopped. **Use simple shapes** appears if the models cannot be reached; it draws cars as boxes and leaves out the trees.
 
@@ -37,13 +37,15 @@ You see the picture appear in pieces. When it says **Finished**, press **Look**.
 
 ## 4. Read the grass
 
-Under the picture are a chart and a table. Three pixels are already chosen and marked 1, 2 and 3. Find the row "Lush grass" in the table.
+Under the picture are a chart and a table. Three pixels are already chosen and marked 1, 2 and 3. Find the row marked **1**. It is the grass round the car park. Its name is the kind of grass, such as "Dry grass".
 
 The numbers at the top, 475 to 840, are *wavelengths* in nanometres (nm), which say which colour of light. Each column is one *band*, one slice of light that the camera measures. The numbers in the row are *reflectance*: the share of the arriving light that comes back to the camera, in percent. For the grass you should see about:
 
+<!-- first-image: written by scripts/first_image.py -->
 | Band | 475 (blue) | 560 (green) | 670 (red) | 720 | 840 (infrared) |
 |---|---|---|---|---|---|
-| Reflectance, % | 3.5 | 8.6 | 6.4 | 22 | 36 |
+| Reflectance, % | 3.5 | 7.9 | 4.9 | 20 | 42 |
+<!-- /first-image -->
 
 Grass absorbs red light for its growth and sends back much of the infrared, which your eye cannot see. That jump is how satellites find plants.
 

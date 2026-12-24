@@ -24,7 +24,7 @@ A tick or a percentage beside a stage says how far you are. **failed** means the
 
 ## 1. Set up
 
-Start with **Car park example** or **Flat site example** on the first screen. The car park needs data and 3D models: press **Get data** when the Studio asks. Without them, the flat site works.
+Start with **Car park example** or **Flat site example** on the first screen. The car park needs data and 3D models: press **Get data and models** when the Studio asks. Without them, the flat site works.
 
 The large view shows the scene in 3D. It is a drawing, not a simulation.
 
@@ -56,13 +56,27 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **Labels** | colour the pixels by object, class or material |
 | **Display** | choose the picture, the layer, the bands and the brightness. **Reset contrast** puts it back |
 | **Caveats** | what to keep in mind about this picture |
-| **CSV** | save the chosen spectra as a table |
+| **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
+
+### The CSV file
+
+The file is plain text that a spreadsheet opens: one row for each wavelength, one column for each pixel or area. Reflectance is written as 0 to 1, marked `[1]` in the first line: 0.35 is the 35 % on the screen.
 
 ## Datasets
 
 **Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
+
+While a set is built, its images appear on the page, with how long is left. The page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a second one waits and says for which.
+
+- **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
+- A build that stops says why (a full disk, failed images); the icon beside it says what to do.
+- Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
+- A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it.
+- **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
+
+The time is a guess (`≈`) until a preview or a build has been timed on this computer.
 
 ## 4. Documents
 

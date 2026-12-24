@@ -39,6 +39,8 @@
     - Use ORSS from a language model: "?guides/language-model.md"
     - Get data and 3D models: data.md
     - Fix a problem: "?guides/troubleshooting.md"
+    - Remove ORSS or free disk space: guides/remove.md
+    - Cite ORSS: guides/cite.md
 - Reference:
     - Command line, environment and limits: running.md
     - Scene, sensor, atmosphere and run files: specs.md
@@ -62,6 +64,7 @@
     - Building the gas table: gas-table-build.md
     - Instrument: instrument.md
     - Optics: optics.md
+    - Cover that follows terrain: physics/terrain-cover.md
     - Water: physics/water.md
     - Reference tracer of water: physics/water-reference.md
     - Spectral core: spectral.md

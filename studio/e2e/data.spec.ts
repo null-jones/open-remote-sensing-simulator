@@ -22,8 +22,10 @@ base('first start: one button, one bar, in every tab, across a reload', async ({
     await page.goto(server.url);
     await expect(line(page)).toContainText('Some data is not here yet.');
     await expect(getData(page)).toHaveText(/Get data · 7\.\d MB/);
-    // The one thing that needs none stays the next step.
-    await expect(page.getByRole('button', { name: 'Flat site example' })).toHaveAttribute(
+    // WP-2.17f: the getting-started guide's example is the next step, and first.
+    const examples = page.locator('.start-actions button');
+    await expect(examples.first()).toHaveText('Car park example');
+    await expect(page.getByRole('button', { name: 'Car park example' })).toHaveAttribute(
       'data-kind',
       'main',
     );
@@ -131,7 +133,7 @@ base('what is missing has the button where it is missing', async ({ page }) => {
     await page.getByRole('button', { name: 'Car park example' }).click();
     await expect(spectraNote(page)).toContainText('This scene needs material spectra.');
     await expect(
-      spectraNote(page).getByRole('button', { name: /^Get data · [\d.]+ MB$/ }),
+      spectraNote(page).getByRole('button', { name: /^Get spectra · [\d.]+ MB$/ }),
     ).toBeVisible({ timeout: 15_000 });
     const models = page.getByRole('note', { name: 'Vehicle models' });
     await expect(models).toHaveText('Cars here are simple shapes.');
@@ -140,22 +142,31 @@ base('what is missing has the button where it is missing', async ({ page }) => {
     await expect(view.getByText('Colours missing')).toBeVisible({ timeout: 60_000 });
     for (const width of [390, 1280]) {
       await page.setViewportSize({ width, height: 844 });
-      await expect(getData(page).filter({ visible: true })).toHaveCount(1);
+      await expect(
+        page.getByRole('button', { name: /^Get (data|spectra) · / }).filter({ visible: true }),
+      ).toHaveCount(1);
       await expect(view.getByRole('button', { name: 'About the missing colours' })).toBeVisible();
+    }
+    // WP-2.17f: with their longer names both buttons stay inside the panel.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const box = (await spectraNote(page).boundingBox())!;
+    for (const button of await spectraNote(page).locator('button').all()) {
+      const at = (await button.boundingBox())!;
+      expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width);
     }
     await looks(page, 'd2-setup');
     await spectraNote(page).getByRole('button', { name: 'About Data' }).click();
     await looks(page, 'd2-setup-info');
     await page.keyboard.press('Escape');
     await page.goto(`${server.url}/p/example/documents/run/car_park`);
-    await expect(spectraNote(page).getByRole('button', { name: /^Get data · / })).toBeVisible();
+    await expect(spectraNote(page).getByRole('button', { name: /^Get spectra · / })).toBeVisible();
     await looks(page, 'd2-run-check');
 
     // With the spectra there, the sun is what is left.
     await page.goto(`${server.url}/p/example/view3d/run/car_park`);
     server.control = { '*': { rate: 4_000_000 } };
     await spectraNote(page)
-      .getByRole('button', { name: /^Get data · / })
+      .getByRole('button', { name: /^Get spectra · / })
       .click();
     await expect(spectraNote(page)).toContainText('Getting data…');
     // The page updates by itself.
@@ -261,9 +272,9 @@ base('a picture made without them offers them for the next one', async ({ page }
     await page.getByRole('button', { name: /caveats?, worst/ }).click();
     await page.locator('summary', { hasText: 'Synthetic sun' }).click();
     const inside = page.locator('details[open]');
-    await expect(inside.getByRole('button', { name: /^Get data · / })).toBeVisible();
+    await expect(inside.getByRole('button', { name: /^Get sun · / })).toBeVisible();
     await looks(page, 'd2-look-caveat');
-    await inside.getByRole('button', { name: /^Get data · / }).click();
+    await inside.getByRole('button', { name: /^Get sun · / }).click();
     await expect(ready(page)).toBeVisible({ timeout: 60_000 });
   });
 });
@@ -318,7 +329,7 @@ base('everything came with the application: nothing to get, and it is said', asy
     await expect(extra).toHaveCount(2);
     for (const entry of await extra.all()) {
       await expect(entry).toContainText('· not here');
-      await expect(entry.getByRole('button', { name: /^Get data · / })).toBeVisible();
+      await expect(entry.getByRole('button', { name: /^Get · / })).toBeVisible();
     }
     await looks(page, 'd7-included-extras');
     expect(server.requests).toEqual([]);

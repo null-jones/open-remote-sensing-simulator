@@ -41,7 +41,7 @@ from pathlib import Path, PurePosixPath
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.errors import RenderError, SpecError, SpecLoadError, SpecValidationError
+from orss.errors import OrssError, RenderError, SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
@@ -69,6 +69,7 @@ from orss.scene.spec.models import (
     slot_maps,
 )
 from orss.scene.spec.water import LOWEST_WAVELENGTH_NM as WATER_FROM_NM
+from orss.scene.terrain import scatter_heights
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -111,9 +112,11 @@ __all__ = [
     "MAX_MESH_BYTES",
     "RunBundle",
     "check_mesh_slots",
+    "effective_acquisition",
     "effective_grid",
     "expand_scene",
     "load_run_bundle",
+    "map_pixels_of",
     "read_mesh_extents",
     "validate_run_documents",
 ]
@@ -561,7 +564,7 @@ class RunBundle:
     """Pixels of the distinct maps (``detail``) of the scene to render, from their headers."""
 
 
-def _map_pixels(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
+def map_pixels_of(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
     """The pixels of the distinct maps the scene's objects name (files already checked)."""
     from orss.render.detail import png_shape  # imports NumPy: only a scene with maps pays
 
@@ -777,7 +780,12 @@ def _expand(
     if issues or wrong:
         return None, [*issues, *wrong]
     try:
-        return expand_scatter(scene, bounds, tables), []
+        heights = scatter_heights(scene, base_dir / scene_dir)
+    except OrssError as exc:
+        pointer = "/ground/elevation"
+        return None, [Issue("scene", pointer, IssueCode.INVALID_VALUE, str(exc), None)]
+    try:
+        return expand_scatter(scene, bounds, tables, heights), []
     except SpecValidationError as exc:
         return None, list(exc.issues)
 
@@ -917,7 +925,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
                 effective_acquisition(run.acquisition, scene, sensor),
                 expanded,
                 tuple(_sorted(issues)),
-                _map_pixels(expanded, base_dir, scene_dir),
+                map_pixels_of(expanded, base_dir, scene_dir),
             )
     if isinstance(scene, SceneSpec):
         folder = base_dir / run.scene.path.rpartition("/")[0]
