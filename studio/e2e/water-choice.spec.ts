@@ -118,6 +118,13 @@ test('WP-8.5b wp85b: adjust the sediment, set back, and a wrong value is refused
   const field = page.locator('.ui-number', { has: sediment });
   await expect(field.getByRole('alert')).toHaveText('must be between 0 and 1000; got 5000');
   await expect(sediment).toHaveAttribute('aria-invalid', 'true');
+  // The whole sentence is inside the side panel.
+  const side = await page
+    .getByRole('complementary', { name: 'Light, air and bands' })
+    .boundingBox();
+  const said = await field.getByRole('alert').boundingBox();
+  expect(said!.x).toBeGreaterThanOrEqual(side!.x);
+  expect(said!.x + said!.width).toBeLessThanOrEqual(side!.x + side!.width);
   await expect(sediment).toHaveValue('5000.0');
   expect((await water(page, wet.url, 'wc-adjust')).content!.minerals_mg_l).toBe(20);
 
@@ -125,7 +132,7 @@ test('WP-8.5b wp85b: adjust the sediment, set back, and a wrong value is refused
   await expect(seeing(page)).toHaveText('Visibility 6.7 m');
   await expect(sediment).toHaveValue('1.0');
   await expect(select(page).locator('option:checked')).toHaveText('Coastal');
-  await expect(field.getByRole('alert')).toBeEmpty();
+  await expect(field.getByRole('alert')).toHaveCount(0);
   await expect
     .poll(async () => (await water(page, wet.url, 'wc-adjust')).content?.minerals_mg_l)
     .toBe(1);
@@ -185,7 +192,15 @@ test('WP-8.5b wp85b: screenshots, closed and adjusted', async ({ page, wet }) =>
         if (state === 'adjusted' && (await adjust.getAttribute('aria-expanded')) === 'false')
           await adjust.click();
       }
-      await kind(page, 'Coastal').scrollIntoViewIfNeeded();
+      // On a phone the section scrolls in what is left below the picture.
+      await (
+        width === 390 && state === 'adjusted'
+          ? page.getByRole('textbox', { name: 'Algae' })
+          : kind(page, 'Coastal')
+      ).evaluate(
+        (e, block) => e.scrollIntoView({ block }),
+        state === 'closed' ? 'start' : 'center',
+      );
       await page.waitForTimeout(600);
       await shot(page, `wc-${state}-${theme}-${width}`);
     }

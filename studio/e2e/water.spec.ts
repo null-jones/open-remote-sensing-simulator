@@ -256,7 +256,7 @@ test('WP-8.5a: the Water group works with sediment and algae in the water', asyn
   const zone = page.getByRole('textbox', { name: 'Zone 1' });
   await expect(zone).toHaveValue('1');
   await page.getByRole('button', { name: 'About Water' }).click();
-  await expect(page.locator('.ui-popup')).toContainText('set in the scene document');
+  await expect(page.locator('.ui-popup')).toContainText('Parts of its optics are illustrative');
   await shot(page, 'w16-setup-lake');
   await page.keyboard.press('Escape');
   await zone.fill('2');

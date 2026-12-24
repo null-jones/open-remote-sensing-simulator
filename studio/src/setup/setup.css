@@ -112,6 +112,15 @@ main > .setup {
     & input {
       width: 7ch;
     }
+    /* A refusal is a sentence: on a line of its own under its field, never over the next. */
+    & .ui-number {
+      flex-wrap: wrap;
+    }
+    & .ui-problem {
+      position: static;
+      flex-basis: 100%;
+      white-space: normal;
+    }
   }
   & .setup-angle {
     display: inline-flex;
