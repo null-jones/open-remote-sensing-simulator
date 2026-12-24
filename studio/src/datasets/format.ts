@@ -68,3 +68,6 @@ export const forPage = (text: string) =>
     .split(/(?<=[.;])\s+/)
     .filter((part) => !/`|\borss /.test(part))
     .join(' ');
+
+/** A job's error as the page says it: without the name of the exception. */
+export const why = (message: string) => forPage(message.replace(/^\w+(Error|Exception): /, ''));

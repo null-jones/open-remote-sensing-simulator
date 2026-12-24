@@ -1,0 +1,326 @@
+/** A set that is being built, was stopped or is done: its images, a line on where it stands and
+ * what can be done about it. */
+import { useQuery } from '@tanstack/react-query';
+import { useRef, useState, type KeyboardEvent } from 'react';
+
+import { api, unwrap, type Schema } from '../api/client';
+import { Button, Dialog, Info, Progress, Segmented } from '../ui';
+import { duration, forPage, size, why } from './format';
+import { pictureUrl } from './Frames';
+import { useBuildChips, useReport, type Kind } from './queries';
+
+type Summary = Schema<'DatasetSummary'>;
+type Chip = Schema<'ChipSummary'>;
+
+/** More pictures than these would slow the page: a cell then stands for several images. */
+const MOST_CELLS = 400;
+
+const sum = (counts: Record<string, number> | null | undefined) =>
+  Object.values(counts ?? {}).reduce((a, b) => a + b, 0);
+
+type Cell = {
+  from: number;
+  to: number;
+  chip?: Chip;
+  state: 'made' | 'failed' | 'next' | 'to-come';
+};
+
+export function cellsOf(count: number, chips: readonly Chip[], working: boolean): Cell[] {
+  const each = Math.max(1, Math.ceil(count / MOST_CELLS));
+  const found = new Map(chips.map((c) => [Number(c.id), c]));
+  let next = 0;
+  while (found.has(next)) next += 1;
+  const cells: Cell[] = [];
+  for (let from = 0; from < count; from += each) {
+    const to = Math.min(count, from + each) - 1;
+    let latest: Chip | undefined;
+    let failed: Chip | undefined;
+    for (let i = to; i >= from && !latest; i -= 1) {
+      const chip = found.get(i);
+      if (chip?.state === 'failed') failed = chip;
+      else latest = chip;
+    }
+    const state = latest
+      ? 'made'
+      : failed
+        ? 'failed'
+        : working && next >= from && next <= to
+          ? 'next'
+          : 'to-come';
+    cells.push({ from, to, chip: latest ?? failed, state });
+  }
+  return cells;
+}
+
+const SAID = { made: '', failed: ', failed', next: ', being made', 'to-come': ', to come' };
+
+function Grid(props: {
+  job: string;
+  cells: readonly Cell[];
+  layer: string;
+  onOpen: (chip: Chip) => void;
+}) {
+  const { cells } = props;
+  const ref = useRef<HTMLUListElement>(null);
+  const [at, setAt] = useState(0);
+  const focused = Math.min(at, cells.length - 1);
+  const onKey = (e: KeyboardEvent) => {
+    const list = ref.current!;
+    const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[e.key];
+    const to =
+      e.key === 'Home'
+        ? 0
+        : e.key === 'End'
+          ? cells.length - 1
+          : step === undefined
+            ? undefined
+            : focused + step;
+    if (to === undefined) return;
+    e.preventDefault();
+    if (to < 0 || to >= cells.length) return;
+    setAt(to);
+    list.querySelectorAll('button')[to]?.focus();
+  };
+  return (
+    <ul
+      className="datasets-grid"
+      ref={ref}
+      aria-label="Images"
+      data-many={cells.length > 100 || undefined}
+      onKeyDown={onKey}
+    >
+      {cells.map((cell, i) => {
+        const name =
+          cell.from === cell.to
+            ? `Image ${cell.from + 1}`
+            : `Images ${cell.from + 1} to ${cell.to + 1}`;
+        return (
+          <li key={cell.from}>
+            <button
+              type="button"
+              data-state={cell.state}
+              aria-label={name + SAID[cell.state]}
+              aria-disabled={!cell.chip || undefined}
+              tabIndex={i === focused ? 0 : -1}
+              onFocus={() => setAt(i)}
+              onClick={() => cell.chip && props.onOpen(cell.chip)}
+            >
+              {cell.state === 'made' && (
+                <img
+                  src={pictureUrl(props.job, cell.chip!.id, props.layer, 128)}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                />
+              )}
+              {cell.state === 'failed' && <span aria-hidden="true">!</span>}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** A drawn value as it is read: shares in per cent, times to the minute. */
+export function drawn(value: unknown, unit?: string | null) {
+  if (typeof value === 'number') {
+    if (unit === 'fraction') return `${Math.round(100 * value)} %`;
+    return `${Number(value.toFixed(2))}${unit === 'deg' ? '°' : unit ? ` ${unit}` : ''}`;
+  }
+  const time = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/.exec(String(value));
+  return time ? `${time[1]} ${time[2]}${unit ? ` ${unit}` : ''}` : String(value);
+}
+
+/** One image, large, with what was drawn for it. */
+function Image(props: { job: string; chip: Chip; layer: string; onClose: () => void }) {
+  const { job, chip } = props;
+  const detail = useQuery({
+    queryKey: ['dataset-chip', job, chip.id],
+    staleTime: Infinity,
+    enabled: chip.state !== 'failed',
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/jobs/{job_id}/dataset/chips/{chip}', {
+          params: { path: { job_id: job, chip: chip.id } },
+        }),
+      ),
+  });
+  const objects = sum(chip.objects);
+  return (
+    <Dialog title={`Image ${Number(chip.id) + 1}`} onClose={props.onClose}>
+      {chip.state === 'failed' ? (
+        <p className="datasets-problem">{why(chip.error ?? '')}</p>
+      ) : (
+        <div className="datasets-large">
+          <img src={pictureUrl(job, chip.id, props.layer, 512)} alt="" />
+          <dl>
+            <div>
+              <dt>Objects</dt>
+              <dd>{objects}</dd>
+            </div>
+            {detail.data?.draw?.map((d) => (
+              <div key={d.title}>
+                <dt>{d.title}</dt>
+                <dd>{drawn(d.value, d.unit)}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+export function Build(props: {
+  set: Summary;
+  kind: Kind;
+  /** The button that gets missing data, shown in place of going on. */
+  data?: React.ReactNode;
+  busy: boolean;
+  problem?: React.ReactNode;
+  waitsFor?: string;
+  /** Said with a full disk: what is needed and what is free. */
+  disk?: string;
+  onPause: () => void;
+  onResume: () => void;
+  onFinish: () => void;
+  onChoices: () => void;
+  onSets?: () => void;
+}) {
+  const { set, kind } = props;
+  const job = set.job_id!;
+  const working = set.state === 'queued' || set.state === 'running';
+  const chips = useBuildChips(job, set.state, working);
+  const report = useReport(job, set.state, working);
+  const [layer, setLayer] = useState('none');
+  const [open, setOpen] = useState<Chip>();
+  const cells = cellsOf(set.count, chips.data ?? [], set.state === 'running');
+
+  const main = kind.classes.find((c) => c.id === kind.main_class);
+  const found = report.data?.classes?.find((c) => c.id === main?.id);
+  const objects = found ? sum(found.objects) : undefined;
+  const failed = report.data?.failed ?? set.problem?.failed ?? 0;
+  const stopped = set.state === 'paused' || set.state === 'failed';
+  const finish = stopped && set.finishable > 0 && set.finishable < set.count;
+  const cause = set.problem?.cause;
+
+  return (
+    <div className="ui datasets-build">
+      <div className="datasets-bar">
+        {props.onSets && (
+          <Button kind="quiet" onClick={props.onSets}>
+            Sets
+          </Button>
+        )}
+        <h2>{set.title}</h2>
+        {set.state === 'ready' && (
+          <Segmented
+            label="Labels shown"
+            value={layer}
+            onChange={setLayer}
+            options={[{ id: 'none', title: 'None' }, ...kind.layers].map((l) => ({
+              value: l.id,
+              label: l.title,
+            }))}
+          />
+        )}
+      </div>
+      <div className="datasets-field">
+        <Grid job={job} cells={cells} layer={layer} onOpen={setOpen} />
+      </div>
+      <div className="datasets-strip">
+        <div className="datasets-line-of" role="status">
+          {set.state === 'failed' ? (
+            <span className="datasets-cause">
+              <strong>
+                {cause === 'disk_full'
+                  ? 'Disk full'
+                  : cause === 'images_failed'
+                    ? `${failed} image${failed === 1 ? '' : 's'} failed`
+                    : 'The build failed'}
+              </strong>
+              <Info title="The cause" severity="caution">
+                <p>{forPage(set.problem?.detail ?? '')}</p>
+                {cause === 'disk_full' && (
+                  <p>
+                    Free some space, then resume. {props.disk} Images already made are kept and not
+                    made again.
+                  </p>
+                )}
+              </Info>
+            </span>
+          ) : (
+            <strong>
+              {set.state === 'queued'
+                ? 'Waiting'
+                : set.state === 'paused'
+                  ? 'Paused'
+                  : set.state === 'ready'
+                    ? 'Ready'
+                    : set.left_s != null
+                      ? `${duration(set.left_s)} left`
+                      : 'Making'}
+            </strong>
+          )}
+          {set.state === 'queued' && props.waitsFor && <span>after {props.waitsFor}</span>}
+          <span className="datasets-made">
+            {set.state === 'ready' ? (
+              `${set.made} images`
+            ) : (
+              <>
+                {set.made} of {set.count}
+              </>
+            )}
+          </span>
+          {objects !== undefined && main && set.state !== 'failed' && (
+            <span>
+              {objects} {main.title.toLowerCase()}
+              {objects === 1 ? '' : 's'}
+            </span>
+          )}
+          {failed > 0 && cause !== 'images_failed' && <span>{failed} failed</span>}
+          {set.state === 'ready' && <span>{size(set.bytes)}</span>}
+          {set.changed && <strong className="datasets-changed">changed</strong>}
+        </div>
+        {set.state !== 'ready' && (
+          <div className="datasets-bar-progress datasets-progress">
+            <Progress
+              label="Images made"
+              stages={['Images']}
+              stage={0}
+              done={set.count ? set.made / set.count : 0}
+            />
+            <span className="ui-sr">
+              {set.made} of {set.count}
+            </span>
+          </div>
+        )}
+        <div className="datasets-actions">
+          <Button kind="quiet" onClick={props.onChoices}>
+            Choices
+          </Button>
+          {finish && (
+            <Button disabled={props.busy} onClick={props.onFinish}>
+              Finish with {set.finishable}
+            </Button>
+          )}
+          {working && (
+            <Button disabled={props.busy} onClick={props.onPause}>
+              Pause
+            </Button>
+          )}
+          {stopped &&
+            (props.data ?? (
+              <Button kind="main" disabled={props.busy} onClick={props.onResume}>
+                Resume
+              </Button>
+            ))}
+        </div>
+        {props.problem}
+      </div>
+      {open && <Image job={job} chip={open} layer={layer} onClose={() => setOpen(undefined)} />}
+    </div>
+  );
+}

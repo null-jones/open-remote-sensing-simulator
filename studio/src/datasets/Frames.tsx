@@ -15,6 +15,13 @@ const SPLITS: Record<string, string> = {
   test_assets: 'New',
 };
 
+const pictures = import.meta.glob<string>('./pictures/*.webp', {
+  eager: true,
+  import: 'default',
+});
+/** The picture of a kind of scene. */
+export const pictureOf = (kind: string) => pictures[`./pictures/${kind}.webp`];
+
 export const pictureUrl = (job: string, chip: string, layer: string, size: number) =>
   `/api/v1/jobs/${job}/dataset/chips/${chip}/picture.png?layer=${layer}&size=${size}`;
 
@@ -78,6 +85,8 @@ export function Frames(props: {
   layer: string;
   /** A preview is being rendered. */
   working: boolean;
+  /** The kind's picture, shown dimmed where the first image will come. */
+  ghost?: string;
 }) {
   return (
     <div className="datasets-room">
@@ -92,7 +101,11 @@ export function Frames(props: {
                 <span
                   className="datasets-frame datasets-blank"
                   data-working={(props.working && i === props.chips.length) || undefined}
-                />
+                >
+                  {i === 0 && !props.chips.length && !props.working && props.ghost && (
+                    <img className="datasets-ghost" src={props.ghost} alt="" />
+                  )}
+                </span>
               )}
             </li>
           );

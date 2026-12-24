@@ -105,6 +105,10 @@ main > .datasets {
       animation: datasets-in var(--ui-move) var(--ui-ease);
     }
   }
+  & .datasets-ghost {
+    opacity: 0.3;
+    image-rendering: auto;
+  }
   & .datasets-blank {
     background: none;
     box-shadow: inset 0 0 0 1px #3c3c3c;
@@ -331,6 +335,229 @@ main > .datasets {
     }
     & .datasets-choices .ui-cards label {
       width: 108px;
+    }
+  }
+}
+
+/* A set with a build: its images, and one line about it. The list of sets. */
+.datasets-build:is(.ui, #ui),
+.datasets-sets:is(.ui, #ui) {
+  & h2 {
+    margin: 0;
+    font-size: inherit;
+  }
+  & p {
+    margin: 0;
+  }
+  & ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+}
+main > :is(.datasets-build, .datasets-sets) {
+  flex: 1;
+}
+main:has(> :is(.datasets-build, .datasets-sets)) {
+  display: flex;
+  flex-direction: column;
+}
+.datasets-build:is(.ui, #ui) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  & .datasets-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-3);
+    padding: var(--ui-2) var(--ui-4);
+    min-height: calc(var(--ui-control) + 2 * var(--ui-2));
+  }
+  & .datasets-field {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--ui-3) var(--ui-4);
+    background: var(--ui-stage);
+  }
+  & .datasets-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: var(--ui-2);
+    &[data-many] {
+      grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
+      gap: 2px;
+    }
+    & button {
+      display: grid;
+      place-items: center;
+      width: 100%;
+      aspect-ratio: 1;
+      padding: 0;
+      overflow: hidden;
+      border: 0;
+      border-radius: var(--ui-radius);
+      /* to come */
+      background: #1c1c1c;
+      color: #fff;
+      font: inherit;
+      cursor: pointer;
+      &[aria-disabled] {
+        cursor: default;
+      }
+      &[data-state='next'] {
+        box-shadow: inset 0 0 0 2px var(--ui-accent);
+      }
+      &[data-state='failed'] {
+        border-radius: 50%;
+        background: none;
+        box-shadow: inset 0 0 0 2px var(--ui-bad);
+        color: var(--ui-bad);
+        font-size: 1.6em;
+        font-weight: 700;
+      }
+    }
+    & img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      animation: datasets-in var(--ui-move) var(--ui-ease);
+    }
+  }
+  & .datasets-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2) var(--ui-5);
+    padding: var(--ui-3) var(--ui-4);
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+  }
+  & .datasets-line-of {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-1) var(--ui-4);
+    font-variant-numeric: tabular-nums;
+  }
+  & .datasets-cause {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-1);
+    color: var(--ui-bad);
+  }
+  & .datasets-changed {
+    color: var(--ui-caution);
+  }
+  & .datasets-bar-progress {
+    flex: 1 1 120px;
+  }
+  /* the line says what the bar counts */
+  & .datasets-bar-progress .ui-progress > :not(.ui-progress-bar) {
+    display: none;
+  }
+  & .datasets-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-2);
+    margin-left: auto;
+  }
+  & .datasets-problem {
+    color: var(--ui-bad);
+    flex-basis: 100%;
+  }
+}
+.datasets-large {
+  display: grid;
+  gap: var(--ui-3);
+  & img {
+    justify-self: center;
+    width: min(100%, 60vh);
+    aspect-ratio: 1;
+    image-rendering: pixelated;
+    border-radius: var(--ui-radius);
+  }
+  & dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: var(--ui-2);
+    margin: 0;
+    font-size: var(--ui-text-s);
+  }
+  & dt {
+    color: var(--ui-muted);
+  }
+  & dd {
+    margin: 0;
+  }
+}
+.datasets-sets:is(.ui, #ui) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ui-3);
+  padding: var(--ui-4);
+  overflow: auto;
+  & > ul {
+    display: grid;
+    width: 100%;
+    max-width: 720px;
+    gap: var(--ui-2);
+  }
+  & li {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-2);
+    padding: var(--ui-2);
+    border: 1px solid var(--ui-line);
+    border-radius: var(--ui-radius);
+    background: var(--ui-panel);
+  }
+  & a {
+    display: grid;
+    flex: 1;
+    grid-template-columns: auto minmax(0, 1fr) 6.5em 4em 3.5em;
+    align-items: center;
+    gap: var(--ui-3);
+    color: inherit;
+    text-decoration: none;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  & .datasets-cover {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: start;
+    gap: 2px;
+    width: 50px;
+    height: 50px;
+    overflow: hidden;
+    background: var(--ui-stage);
+    & img {
+      display: block;
+      width: 24px;
+      height: 24px;
+      object-fit: cover;
+    }
+    & .datasets-ghost {
+      width: 100%;
+      height: 100%;
+      opacity: 0.4;
+    }
+  }
+  & .datasets-name {
+    font-weight: 600;
+  }
+  @media (max-width: 520px) {
+    & a {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: var(--ui-2);
+    }
+    & .datasets-bytes,
+    & a > span:nth-child(3) {
+      display: none;
     }
   }
 }
