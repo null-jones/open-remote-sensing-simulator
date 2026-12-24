@@ -227,7 +227,9 @@ def _labels_of(product: ZarrProduct, step: int) -> tuple[str | None, NDArray[np.
 
 
 def _search(product: ZarrProduct) -> PixelPicks:
-    spectral = next((n for n in _SPECTRA_LAYERS if n in product), None)
+    # water has no surface reflectance: there the radiance says what a pixel is
+    layers = ("radiance",) if "water_body" in product.provenance.extra else _SPECTRA_LAYERS
+    spectral = next((n for n in layers if n in product), None)
     if spectral is None:
         return PixelPicks(label_layer=None, names={}, picks=())
     cube = product[spectral]

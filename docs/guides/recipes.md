@@ -1,6 +1,6 @@
-# Recipes: a car park or a lawn from a few numbers
+# Recipes: a car park, a lawn or a pool from a few numbers
 
-`orss.scene.recipes.car_park` and `lawn` write an ordinary scene document: the same thing a
+`orss.scene.recipes.car_park`, `lawn` and `pool` ([water over sand](water.md)) write an ordinary scene document: the same thing a
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
@@ -10,6 +10,7 @@ simple shapes: cars are boxes and trees are spheres.
 ```bash
 orss scene new car-park --bays 60 --condition 0.6 --seed 3 --out car_park.yaml
 orss scene new lawn --width-m 30 --depth-m 22 --set bare_soil=0.15 --project demo --name turf
+orss scene new pool --out pool.yaml
 ```
 
 The MCP tool `new_scene` does the same ([mcp.md](mcp.md)). From Python:
@@ -424,6 +425,13 @@ gate with a queue, a warehouse, offices, staff parking and a fence. About 2,200 
 ```bash
 orss scene new container-terminal --seed 1 --set pixel_m=0.1 --out terminal.yaml
 ```
+
+By default the plan is fixed (`layout=standard`). `--set layout=varied` draws it from the seed:
+block columns and lengths, aisles, the ship (container, general cargo or tanker, where the library
+has it), its place and heading, the cranes and the side of the warehouse and car park. `site`
+(0 to 71) fixes the grid of blocks alone, so that a dataset can give each split its own. `sea_m`
+(0 to 20000) extends the water south and sideways beyond the usual sea. With a library, only the
+vehicle models it has are placed.
 
 `--fill` is the share of bays in use, `--max-tiers` the highest stack and `--traffic` the number
 of vehicles. With a library that has the models, containers, cranes, vehicles and

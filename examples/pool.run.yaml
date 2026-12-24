@@ -1,0 +1,11 @@
+# The pool over sand from a drone camera. True colour fades with depth; near infrared is black.
+kind: run
+schema_version: 0
+metadata:
+  name: Pool over sand, UAV camera
+scene: {path: scenes/pool.yaml}
+sensor: {path: sensors/uav_multispectral.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+acquisition: {sensor_altitude_m: 30}
+seed: 5
+outputs: [radiance, abundance, shadow_fraction, height, instance_id, class_mask, water_depth, water_depth_below]

@@ -66,6 +66,8 @@ def product_layers(
         "abundance": ((*image, materials), 4),
         "shadow_fraction": (image, 4),
         "height": (image, 4),
+        "water_depth": (image, 4),
+        "water_depth_below": (image, 4),
         **dict.fromkeys(VIEW_LAYERS, (image, 4)),
     }
     # on terrain the height layer is above the ground, so the ground's own goes with it

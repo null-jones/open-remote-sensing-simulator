@@ -54,3 +54,11 @@ def test_a_broken_library_shows_no_path_and_breaks_only_saving(
     said = str(refused.data) + str(refused.blocks)
     assert "asset library" in said
     assert "secret_place" not in said
+
+
+def test_new_scene_writes_a_pool(call: Any) -> None:
+    """WP-8.3a: the example of water through MCP, from the shared recipe."""
+    reply = call("new_scene", recipe="pool", max_chars=100_000)
+    assert recipe_document("pool", {}).text in reply.blocks[0]
+    call("create_project", project="demo", name="Demo")
+    assert call("new_scene", recipe="pool", project="demo").data["saved"]

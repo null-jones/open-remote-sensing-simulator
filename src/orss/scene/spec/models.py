@@ -72,6 +72,8 @@ from orss.scene.spec.terrain import (
     Seat,
     TerrainGround,
 )
+from orss.scene.spec.water import WaterBody
+from orss.scene.spec.water_checks import water_errors, water_warnings
 from orss.specs.base import (
     FiniteFloat,
     Id,
@@ -1836,6 +1838,17 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     ground = data.get("ground")
     if isinstance(ground, Mapping):
         check_material(("ground", "material"), ground.get("material"))
+    water = data.get("water")
+    bottom = water.get("bottom") if isinstance(water, Mapping) else None
+    if isinstance(bottom, Mapping):
+        if bottom.get("material") is not None:
+            check_material(("water", "bottom", "material"), bottom.get("material"))
+        zones = bottom.get("zones")
+        for number, zone in enumerate(zones if isinstance(zones, list | tuple) else ()):
+            if len(problems) <= limit and isinstance(zone, Mapping) and zone.get("material"):
+                check_material(
+                    ("water", "bottom", "zones", number, "material"), zone.get("material")
+                )
     instances: list[tuple[tuple[str | int, ...], object]] = []
     groups: dict[str, Mapping[str, Any]] = {}
     entries = dict(_items(data.get("objects")))
@@ -1969,6 +1982,11 @@ class SceneSpec(SpecModel):
         "model; or 'none' to draw the whole scene without maps.",
         json_schema_extra=_table_schema,
     )
+    water: Annotated[WaterBody | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="A level body of clear water over a bottom (ADR-0009). Without it there "
+        "is no water.",
+    )
     materials: dict[Id, AnyMaterial] = Field(
         min_length=1,
         max_length=MAX_MATERIALS,
@@ -2013,6 +2031,7 @@ class SceneSpec(SpecModel):
         problems = scene_problems(self.model_dump(by_alias=True))
         raise_problems(problems)
         raise_problems(surface_errors(self))
+        raise_problems(water_errors(self))
         return self
 
     @classmethod
@@ -2023,7 +2042,7 @@ class SceneSpec(SpecModel):
     def spec_warnings(self) -> list[Problem]:
         """A sun more than 80 degrees from the zenith, doubtful layered surfaces, and terrain
         without a credit or with objects on a surface model."""
-        return [*self._terrain_warnings(), *self._other_warnings()]
+        return [*self._terrain_warnings(), *self._other_warnings(), *water_warnings(self)]
 
     def _terrain_warnings(self) -> list[Problem]:
         if not isinstance(self.ground, TerrainGround):
