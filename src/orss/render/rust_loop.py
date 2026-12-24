@@ -245,13 +245,14 @@ def would_trace(
 ) -> bool:
     """Whether a render of such a scene, under a sky of isotropic and tabulated bases, is traced
     by the core's loop: for the memory estimate, before there is a renderer."""
-    return (
-        rust_core.module() is not None
-        and rust_core.choice() in LOOP_CHOICES
-        and not any(
-            _needed(table, _has_ramp(layered), has_terrain, True, samples_per_pixel, has_water)
-        )
+    return chosen() and not any(
+        _needed(table, _has_ramp(layered), has_terrain, True, samples_per_pixel, has_water)
     )
+
+
+def chosen() -> bool:
+    """Whether the core's loop traces what it can: ``ORSS_CORE`` asks for it and it is there."""
+    return rust_core.module() is not None and rust_core.choice() in LOOP_CHOICES
 
 
 def scene_copy_bytes(geometry: Geometry, textures: Sequence[Texture]) -> int:

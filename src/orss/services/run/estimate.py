@@ -22,8 +22,9 @@ from orss.instrument import SensorBlur, blur_from_sensor
 from orss.instrument.spec.models import FramingCamera
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
+from orss.render import rust_loop
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.render.renderer import RenderSettings, memory_budget, tile_figures
+from orss.render.renderer import Rays, RenderSettings, memory_budget, tile_figures
 from orss.render.water_document import bottom_materials
 from orss.render.water_trace import water_tile_bytes
 from orss.scene.placement import SEATING_BYTES
@@ -538,7 +539,27 @@ def estimate_run(
         unfinished = _unfinished_chunk_bytes(arrays, camera.rows, camera.columns, height)
         beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
         beside += first_pass_bytes
-    # the tiles in flight, as when the run is planned: the budget of this machine
+    # the tiles in flight, as when the run is planned: the budget of this machine. What the
+    # scene is made of says which loop will trace it, and what its rays can leave
+    made_of = bundle.expanded_scene.materials.values()
+    glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
+    wet = bundle.scene.water
+    core_traces = rust_loop.chosen() and not (
+        # what the core leaves to the Python tracer; a layered surface may hold a gloss or a
+        # ramp, which only the compiled scene would show, so it is counted the dearer way
+        glass_or_metal
+        or surfaces
+        or wet is not None
+        or isinstance(bundle.expanded_scene.ground, TerrainGround)
+    )
+    rays = Rays.of(
+        glass_or_metal=glass_or_metal,
+        gloss=bool(surfaces),  # which only layered surfaces have
+        water_spectra=0 if wet is None else len(set(bottom_materials(bundle.expanded_scene))),
+        scatters=True,
+        spectra_per_hit=2 * materials if surfaces else 0,
+        waiting=not core_traces,
+    )
     figures = tile_figures(
         RenderSettings(
             samples_per_pixel=samples,
@@ -550,6 +571,7 @@ def estimate_run(
         camera.columns,
         bases,
         int((grid[-1] - grid[0]) // step) + 2,  # the transfer's wavelengths
+        rays=rays,
     )
     memory = _PROCESS_BYTES + figures.total_bytes + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)

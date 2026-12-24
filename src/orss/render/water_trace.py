@@ -139,6 +139,14 @@ def scene_water_bytes(scene: RenderScene, pixels: int, n_sky_bases: int, n_wavel
     water = scene.water
     if water is None:
         return 0
+    spectra = bottom_spectra(scene)
+    return water_tile_bytes(pixels, n_sky_bases, spectra, n_wavelengths, water.optics.scatters)
+
+
+def bottom_spectra(scene: RenderScene) -> int:
+    """The most spectra a pixel of the scene's water can see on its bottom."""
+    water = scene.water
+    assert water is not None  # noqa: S101
     spectra = 1
     for material in {zone.material for zone in water.bottom}:
         rows = [material]
@@ -149,7 +157,7 @@ def scene_water_bytes(scene: RenderScene, pixels: int, n_sky_bases: int, n_wavel
         symbols = {int(scene.materials.first[r]) for r in rows}
         symbols |= {int(scene.materials.second[r]) for r in rows if scene.materials.mix[r] > 0}
         spectra = max(spectra, len(symbols))
-    return water_tile_bytes(pixels, n_sky_bases, spectra, n_wavelengths, water.optics.scatters)
+    return spectra
 
 
 @dataclass(frozen=True, eq=False)

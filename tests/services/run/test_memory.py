@@ -57,7 +57,7 @@ def test_a_small_machine_is_told_of_one_tile_at_least(
         samples_per_pixel=bundle.run.samples_per_pixel, tile_size=128
     )
     one = renderer.tile_bytes(settings, 128, 128, SKY_BASES, 10)
-    one += renderer.history_bytes(settings, 128 * 128)[0]
+    one += renderer.history_bytes(settings, 128 * 128, SKY_BASES, renderer.Rays())[0]
     assert one > 256 * 2**20
     # beside the process, what the run holds and the atmosphere's tables, the tile is there
     assert estimate.memory_bytes - estimate.beside_bytes - estimate_module._PROCESS_BYTES >= one

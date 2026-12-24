@@ -188,8 +188,12 @@ between bounces. So the sum stays at or below B (or L), one tile can always go o
 changes only the time. Histories that a caller keeps (`trace_tile` without wavelengths) are no
 longer counted.
 
-The planned figure is the fixed parts and, at most, B; less for a small run, by its samples
-(`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
+L is the limit's working copies, or less where the tile's rays cannot fill them: a way of a
+sample (`shadow_splits` of them) begins at most one history for each term of a surface at each of
+`max_depth + 1` vertices (`history_bytes`). The records waiting to be merged are counted for the
+Python tracer only; the plan asks which loop will run (`ORSS_CORE`, the core present), and takes
+the Python tracer where the scene's documents do not show what the core can trace. The planned
+figure is the fixed parts and, at most, B; less for a small run, by its samples (`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
 all of an image (macOS arm64; not checked on Linux).
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:

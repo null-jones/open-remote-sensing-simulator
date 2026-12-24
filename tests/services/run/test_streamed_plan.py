@@ -90,12 +90,23 @@ def test_chunks_are_counted_only_where_a_block_leaves_them_unfinished() -> None:
     assert unfinished([noise], 100, 2000, 100) == 0
 
 
+@pytest.mark.parametrize(
+    ("core", "limit_bytes"),
+    [
+        ("rust", 5.5e9),  # 7.7 GB when a row of 256-pixel chunks of every layer was counted
+        # the Python tracer holds up to 2 M records of 270 B beside them, waiting to be
+        # merged, which the core's loop does not: half a GB more
+        ("python", 6.0e9),
+    ],
+)
 def test_a_cube_of_many_bands_is_not_refused_for_chunks_it_never_holds(
-    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, core: str, limit_bytes: float
 ) -> None:
+    if core == "rust":
+        pytest.importorskip("orss_core")
+    monkeypatch.setenv("ORSS_CORE", core)
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
     outputs = ["radiance", "dn", "toa_reflectance", "surface_reflectance"]
     path = _document(write_run, 2000, 2000, 421, outputs=outputs, samples_per_pixel=8)
-    # 7.7 GB when a row of 256-pixel chunks of every layer was counted. Of the 5.9 GB now,
-    # 1.4 GB is the most one tile's histories may take, half a GB of it records waiting
-    assert estimate_run(load_run_bundle(path)).memory_bytes < 6.0e9
+    found = estimate_run(load_run_bundle(path)).memory_bytes
+    assert found < limit_bytes

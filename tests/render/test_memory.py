@@ -4,6 +4,8 @@ limit is traced as quarters, to the same picture on every machine."""
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -21,9 +23,9 @@ from orss.render import rust_loop
 from orss.render.camera import Camera
 from orss.render.geometry import box_mesh, plane_mesh, transform_matrix
 from orss.render.histories import Histories
-from orss.render.ledger import LEDGER
-from orss.render.materials import BiLambertian, Lambertian
-from orss.render.renderer import Renderer, estimate_render, history_bytes, tile_bytes
+from orss.render.ledger import LEDGER, Share
+from orss.render.materials import BiLambertian, Lambertian, Mixture
+from orss.render.renderer import Rays, Renderer, estimate_render, history_bytes, tile_bytes
 from orss.render.scene import RenderScene
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -300,16 +302,16 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     noisy = settings(samples_per_pixel=64, tile_size=32, noise_wavelength_nm=(450.0, 550.0))
     without = tile_bytes(plain, 32, 32, 2, 10)
     assert tile_bytes(noisy, 32, 32, 2, 10) - without == 32 * 32 * 2 * 8 * 4 * 3 * 2
-    most, likely = history_bytes(plain, 32 * 32)
+    most, likely = history_bytes(plain, 32 * 32, 2, Rays())
     monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 1000)
-    assert history_bytes(plain, 32 * 32)[0] == most - renderer_module._HISTORY_COPIES * (
+    assert history_bytes(plain, 32 * 32, 2, Rays())[0] == most - renderer_module._HISTORY_COPIES * (
         288 * 2**20 - 1000
     )
     monkeypatch.undo()
     assert 0 < likely < most
     # a small tile cannot have more histories than its samples make
     few = settings(samples_per_pixel=1, tile_size=8, max_depth=2)
-    assert history_bytes(few, 8 * 8)[0] < 16 * 2**20
+    assert history_bytes(few, 8 * 8, 2, Rays())[0] < 16 * 2**20
     made = _renderer(_leaves(), workers=8)
     estimate = estimate_render(made.scene, made.camera, made.settings, 2, 100)
     figures = made.tile_figures(100)
@@ -454,6 +456,7 @@ def test_the_estimate_counts_the_cores_copy_of_the_scene(
     """With the Rust loop chosen the estimate is larger by :func:`rust_loop.scene_copy_bytes`."""
     if rust_core.module() is None:
         pytest.skip("the Rust core is not built")
+    monkeypatch.setattr(renderer_module, "_RECORD_BYTES", 0)  # only the Python loop's records
     scene, camera = _leaves(), Camera(32, 32, 0.2)
     monkeypatch.setenv("ORSS_CORE", "python")
     without = estimate_render(scene, camera, settings(), 1, 3).peak_bytes
@@ -462,6 +465,60 @@ def test_the_estimate_counts_the_cores_copy_of_the_scene(
     copy = rust_loop.scene_copy_bytes(scene.geometry(np.zeros(3)), scene.materials.textures)
     assert copy > 0
     assert found - without == (copy if loop == "rust" else 0)
+
+
+def _mixed_ground() -> RenderScene:
+    from tests.render.render_helpers import parts_scene
+
+    both = Mixture(curve("a", 0.3, 0.4, 0.5), curve("b", 0.6, 0.5, 0.4), 0.5)
+    return parts_scene([], [], both)
+
+
+def _glass() -> RenderScene:
+    case = tile_memory.CASES["glass"]
+    return tile_memory.build(case, tile_memory.settings_of(case)).scene
+
+
+def _wet() -> RenderScene:
+    from tests.render import test_water_review as review
+
+    return review.compiled(review.document(review.shelf()))
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+@pytest.mark.parametrize("build", [_leaves, _layered, _mixed_ground, _glass, _wet])
+def test_c1_no_tile_counts_more_than_its_rays_can_give(
+    build: Callable[[], RenderScene], loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What a tile holds of the shared budget is bounded by its rays where that is below the
+    limit, and no tile counts more. A tile of camera hits alone on a mixed ground comes near
+    it: two histories a sample of the five allowed."""
+    _loop(loop, monkeypatch)
+    near = build is _mixed_ground
+    renderer = _renderer(
+        build(),
+        8,
+        8,
+        samples_per_pixel=1 if near else 4,
+        shadow_splits=1,
+        max_depth=1 if near else 3,
+        noise_wavelength_nm=(),
+        surface_reflectance=False,
+    )
+    rays = renderer_module.scene_rays(renderer.scene, waiting=renderer._compiled is None)
+    bound = history_bytes(renderer.settings, 64, len(renderer.sky_bases), rays)[0]
+    assert bound < 3 * renderer_module.TABLE_LIMIT_BYTES
+    assert renderer.tile_figures(WL.size).history_bytes == bound
+    seen: list[int] = []
+    monkeypatch.setattr(Share, "hold", lambda self, n_bytes: seen.append(n_bytes))
+    huge = 10**10  # so that nothing is cut to the reservation before it is compared with it
+    renderer.history_figures = replace(
+        renderer.tile_figures(WL.size), history_bytes=huge, most_bytes=huge
+    )
+    renderer.trace_tile((0, 0, 8, 8), WL)
+    assert 0 < max(seen) <= bound, (max(seen), bound)
+    if near:
+        assert max(seen) > bound / 6, (max(seen), bound)
 
 
 def test_c5_the_count_of_a_table_has_its_pairs_and_its_histories() -> None:

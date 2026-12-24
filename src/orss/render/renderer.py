@@ -38,7 +38,7 @@ from orss.render.geometry import Geometry
 from orss.render.histories import Histories, HistoryLimitError
 from orss.render.intersect import make_intersector, plan_storage
 from orss.render.ledger import LEDGER, Share
-from orss.render.materials import SPECULAR, Specular
+from orss.render.materials import GLOSS, LEAF, SPECULAR, Specular
 from orss.render.scene import RenderScene, SceneLabels
 from orss.render.specular import CAUSTIC_ALPHA
 from orss.render.split import spectra_per_hit
@@ -55,7 +55,12 @@ from orss.render.tracer import (
 from orss.render.transfer import TransferBlock
 from orss.render.water import water_shape_sha256
 from orss.render.water_column import DEEPEST_NODE_M
-from orss.render.water_trace import WaterTrace, scene_water_bytes
+from orss.render.water_trace import (
+    WaterTrace,
+    bottom_spectra,
+    scene_water_bytes,
+    water_records_per_pixel,
+)
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
 
@@ -217,9 +222,8 @@ TABLE_LIMIT_BYTES = 288 * 2**20
 #: takes more where a pixel has many samples (6.8 measured at 1024), so it splits those sooner
 _HISTORY_COPIES, _PYTHON_COPIES = 3, 7
 _PYTHON_MANY_SAMPLES = 256
-#: the merged table of a camera sample, bytes: the most a record of one can take, and what the
-#: median tile of the example scenes takes
-_RECORD_TABLE_BYTES, _LIKELY_SAMPLE_BYTES = 200, 64
+#: the merged table of a camera sample, bytes, as the median tile of the example scenes takes it
+_LIKELY_SAMPLE_BYTES = 64
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -355,19 +359,70 @@ def tile_bytes(
     return pixels * (trace + sampler + split + values + noise + seen)
 
 
+@dataclass(frozen=True)
+class Rays:
+    """What one way of a camera sample can leave in a tile's histories.
+
+    ``terms``: the most histories one vertex can begin (its BSDF's terms); ``spectra_per_hit``
+    what a camera hit of a layered surface is split into; ``per_pixel`` the records of level
+    water, which are a pixel's and not a sample's; ``symbols_per_term`` the most spectra one
+    term appends; ``waiting``: whether records wait to be merged, as they do in the Python
+    tracer and not in the core.
+    """
+
+    terms: int = 2
+    spectra_per_hit: int = 0
+    per_pixel: int = 0
+    symbols_per_term: int = 1
+    waiting: bool = True
+
+    @classmethod
+    def of(
+        cls,
+        *,
+        glass_or_metal: bool,
+        gloss: bool,
+        two_spectra: bool = True,
+        water_spectra: int = 0,
+        scatters: bool = False,
+        spectra_per_hit: int = 0,
+        waiting: bool = True,
+    ) -> Rays:
+        """For a scene with these kinds of surface; ``two_spectra``: a surface mixes two, or is
+        a leaf; ``water_spectra``: the bottom spectra a pixel of its water can see, 0 without
+        water."""
+        # a pane's seven terms and its mirror's two; a gloss two more than its substrate
+        terms = 9 if glass_or_metal else 4 if gloss else 1 + two_spectra
+        per_pixel = 0
+        if water_spectra:
+            terms = max(terms, 6)  # under water, sun and sky by two ways, and its mirror
+            # twice: a pixel across a step of the bottom
+            per_pixel = 2 * water_records_per_pixel(water_spectra, scatters)
+        width = 3 if glass_or_metal else 2 if water_spectra else 1
+        return cls(terms, spectra_per_hit, per_pixel, width, waiting)
+
+
 def history_bytes(
-    settings: RenderSettings, pixels: int, spectra_per_hit: int = 0
+    settings: RenderSettings, pixels: int, n_sky_bases: int, rays: Rays
 ) -> tuple[int, int]:
-    """``(most, likely)``: what the path histories of a tile of ``pixels`` take, bytes. Most is
-    bounded by :data:`TABLE_LIMIT_BYTES`, and for a very small tile by the records its samples
-    can make: a sun and a sky record at every vertex of every way of a split path."""
+    """``(most, likely)``: what the path histories of a tile of ``pixels`` take, bytes.
+
+    Most is the tile's limit, or less where its rays cannot fill that: each way of a sample
+    begins at most ``terms`` histories at each of its ``max_depth + 1`` vertices, one as it
+    leaves the scene, and one for each spectrum of a split camera hit.
+    """
     samples = pixels * settings.samples_per_pixel
-    ways = settings.shadow_splits * 2 * (settings.max_depth + 1) * max(spectra_per_hit, 1)
-    records = samples * ways
-    waiting = _RECORD_BYTES * min(settings.buffer_limit, records)
-    most = _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, _RECORD_TABLE_BYTES * records) + waiting
-    likely = _HISTORY_COPIES * _LIKELY_SAMPLE_BYTES * samples
-    likely += _RECORD_BYTES * min(settings.buffer_limit, 8 * samples)
+    path = (settings.max_depth + 1) * rays.terms + 1 + rays.spectra_per_hit
+    pairs = samples * settings.shadow_splits * path + pixels * rays.per_pixel
+    # Histories.table_bytes, with a history of its own for every pair
+    width = (settings.max_depth + 1) * rays.symbols_per_term
+    table = pairs * (36 + 8 * (1 + n_sky_bases) + 2 * width)
+    waiting, likely_waiting = 0, 0
+    if rays.waiting:  # each vertex records the sun and the sky apart
+        waiting = _RECORD_BYTES * min(settings.buffer_limit, 2 * pairs)
+        likely_waiting = _RECORD_BYTES * min(settings.buffer_limit, 8 * samples)
+    most = _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, table) + waiting
+    likely = _HISTORY_COPIES * _LIKELY_SAMPLE_BYTES * samples + likely_waiting
     return most, min(most, likely)
 
 
@@ -396,6 +451,7 @@ def tile_figures(
     spectra_per_hit: int = 0,
     specular: bool = False,
     water_bytes: int = 0,
+    rays: Rays | None = None,
 ) -> TileFigures:
     """The tiles of a ``rows`` by ``cols`` image traced at once and their memory.
 
@@ -410,7 +466,9 @@ def tile_figures(
     tiles = -(-rows // size) * -(-cols // size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // fixed))
-    most, likely = history_bytes(settings, min(size, rows) * min(size, cols), spectra_per_hit)
+    rays = rays or Rays(spectra_per_hit=spectra_per_hit)
+    pixels = min(size, rows) * min(size, cols)
+    most, likely = history_bytes(settings, pixels, n_sky_bases, rays)
     # the oldest may take the most; what the others are granted is counted with what it holds,
     # so the budget beside its limit is what all of them are likely to take
     held = most
@@ -431,6 +489,21 @@ class RenderEstimate:
 def _split_spectra(scene: RenderScene) -> int:
     layered = scene.layered
     return 0 if layered is None else spectra_per_hit(scene.materials, layered)
+
+
+def scene_rays(scene: RenderScene, *, waiting: bool) -> Rays:
+    """:class:`Rays` of a compiled scene; ``waiting``: whether the Python tracer traces it."""
+    table, water = scene.materials, scene.water
+    leaves = bool((table.kind == LEAF).any())
+    return Rays.of(
+        glass_or_metal=table.has_specular,
+        gloss=bool((table.kind == GLOSS).any()),
+        two_spectra=leaves or bool((table.mix > 0).any() or (table.mix_texture >= 0).any()),
+        water_spectra=0 if water is None else bottom_spectra(scene),
+        scatters=water is not None and water.optics.scatters,
+        spectra_per_hit=_split_spectra(scene),
+        waiting=waiting,
+    )
 
 
 def _water_bytes(
@@ -458,6 +531,14 @@ def estimate_render(
     ``peak_bytes`` covers the process, the scene, the tiles in flight and the truth layers. It
     does not cover what the caller keeps of the finished blocks.
     """
+    terrain = terrain or scene.terrain
+    core_traces = rust_loop.would_trace(
+        scene.materials,
+        scene.layered,
+        terrain is not None,
+        settings.samples_per_pixel,
+        scene.water is not None,
+    )
     figures = tile_figures(
         settings,
         camera.rows,
@@ -467,6 +548,7 @@ def estimate_render(
         _split_spectra(scene),
         scene.materials.has_specular,
         _water_bytes(scene, settings, camera, n_sky_bases, n_wavelengths),
+        scene_rays(scene, waiting=not core_traces),
     )
     in_flight = figures.in_flight
     plan = plan_storage(
@@ -483,20 +565,13 @@ def estimate_render(
             i.mesh for i, one in zip(scene.instances, plan.instanced, strict=True) if not one
         }
     read = sum(len(scene.meshes[m].faces) for m in written)
-    terrain = terrain or scene.terrain
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
     peak = _PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
     peak += read * _MESH_TRIANGLE_BYTES
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)
-    if rust_loop.would_trace(
-        scene.materials,
-        scene.layered,
-        terrain is not None,
-        settings.samples_per_pixel,
-        scene.water is not None,
-    ):
+    if core_traces:
         peak += rust_loop.scene_copy_bytes_of(
             sum(len(m.faces) for m in scene.meshes),
             len(scene.meshes),
@@ -1306,6 +1381,7 @@ class Renderer:
                 len(self.sky_bases),
                 n_wavelengths,
             ),
+            scene_rays(self.scene, waiting=self._compiled is None),
         )
 
     def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
@@ -1338,8 +1414,8 @@ class Renderer:
         )
         camera = replace(self.camera, rows=rows, cols=cols)
         water = _water_bytes(self.scene, settings, camera, bases, n_wavelengths)
-        split = _split_spectra(self.scene)
-        return each + water + history_bytes(settings, rows * cols, split)[0]
+        rays = scene_rays(self.scene, waiting=self._compiled is None)
+        return each + water + history_bytes(settings, rows * cols, bases, rays)[0]
 
     def tiles(self, wavelength_nm: ArrayLike | None = None) -> Iterator[Tile]:
         """Trace the image tile by tile, in row order, holding few tiles at a time; see
