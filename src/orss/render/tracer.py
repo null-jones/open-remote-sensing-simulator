@@ -334,6 +334,9 @@ class _Tracer:
         self.keys = symbol_keys(max(scene.materials.n_symbols + n_water, 1))
         self.sky_importance = SkyImportance(sky) if sky and settings.sky_sampling else None
         self.edge_rays = np.zeros((2, 2), np.int64)
+        every = np.arange(len(scene.materials.kind))
+        #: whether any surface can ask the sky for its unbinned radiance
+        self.mirrors = scene.water is not None or bool(_narrow_lobes(scene.materials, every).any())
 
     def count_edge(self, kind: int, origin: Float32, direction: Float32) -> None:
         """Count rays that hit nothing: kind 0 towards the sun, 1 towards the sky."""
@@ -424,6 +427,8 @@ class _Tracer:
         Where ``mirror`` ``(n,)`` is true the direction is one a narrow lobe or a mirror shows,
         and a basis that has ``evaluate_mirror`` answers with it (:mod:`orss.atmosphere.sky`).
         """
+        if mirror is not None and not mirror.any():
+            mirror = None
         d = direction.astype(np.float64)
         up = d[:, 2] > 0
         out = np.zeros((len(d), len(self.sky)), np.float32)
@@ -432,13 +437,13 @@ class _Tracer:
             zenith = np.degrees(np.arctan2(np.hypot(z[:, 0], z[:, 1]), z[:, 2]))
             zenith = np.minimum(zenith, 90.0)
             azimuth = np.degrees(np.arctan2(z[:, 0], z[:, 1])) % 360.0
-            sharp = np.zeros(len(z), bool) if mirror is None else mirror[up]
-            values = np.empty(len(z))
+            sharp = None if mirror is None else mirror[up]
             for j, basis in enumerate(self.sky):
                 unbinned = getattr(basis, "evaluate_mirror", None)
-                if unbinned is None or not sharp.any():
+                if sharp is None or unbinned is None:
                     out[up, j] = basis.evaluate(zenith, azimuth)
                     continue
+                values = np.empty(len(z))
                 values[sharp] = unbinned(zenith[sharp], azimuth[sharp])
                 values[~sharp] = basis.evaluate(zenith[~sharp], azimuth[~sharp])
                 out[up, j] = values
@@ -547,7 +552,8 @@ def trace_block(
                     truth.miss(gone.pixel // groups)
                 elif sky:
                     tracer.count_edge(1, gone.origin, gone.direction)
-                    weight = tracer.sky_values(gone.direction, gone.narrow) * (
+                    mirrored_sky = gone.narrow if tracer.mirrors else None
+                    weight = tracer.sky_values(gone.direction, mirrored_sky) * (
                         gone.weight[:, None] / spp
                     )
                     if tracer.sky_importance is not None:
@@ -813,9 +819,10 @@ def _scatter(
             below = (density[index] + other)[:, None] * settings.samples_per_pixel
             share = tracer.sky_values(wi) / below
             lobe_share = None
-            narrow = _narrow_lobes(table, material[index])
-            if narrow.any():  # their lobes see the sky as a mirror does
-                lobe_share = (tracer.sky_values(wi, narrow) / below).astype(np.float32)
+            if tracer.mirrors:  # their lobes see the sky as a mirror does
+                narrow = _narrow_lobes(table, material[index])
+                if narrow.any():
+                    lobe_share = (tracer.sky_values(wi, narrow) / below).astype(np.float32)
             _light_records(
                 tracer,
                 histories,
