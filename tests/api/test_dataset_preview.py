@@ -166,3 +166,17 @@ def test_wp24g4_m2_a_preview_is_timed_as_one(api: httpx.Client, tmp_path: Path) 
     assert wait(api, preview(api, 2))["state"] == "succeeded"
     lines = (tmp_path / "timings.jsonl").read_text("utf-8").splitlines()
     assert [(json.loads(x)["preview"], json.loads(x)["spp"]) for x in lines] == [(True, 16)] * 2
+
+
+def test_wp24g4_l3_a_changed_choice_marks_the_preview_as_old(api: httpx.Client) -> None:
+    save(api, "cars", document(4))
+    assert summary(api)["preview_changed"] is False
+    assert wait(api, preview(api, 1))["state"] == "succeeded"
+    assert summary(api)["preview_changed"] is False
+    # the number of images leaves the pictures as they are
+    save(api, "cars", document(6))
+    assert summary(api)["preview_changed"] is False
+    save(api, "cars", document(6, seed=2))
+    assert (summary(api)["preview_changed"], summary(api)["changed"]) == (True, False)
+    assert wait(api, preview(api, 1))["state"] == "succeeded"
+    assert summary(api)["preview_changed"] is False

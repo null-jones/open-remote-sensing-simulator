@@ -81,6 +81,22 @@ a line says so; its mark holds the command that installs it. The Studio notices 
 when you come back to the window. **Simulate** on Set up is also off while the server cannot be
 reached.
 
+## Datasets
+
+**Datasets**, above **Documents** in the rail, makes a training set; the start page's **New
+dataset** opens it in a project of its own.
+
+1. **Scene**: car parks, lawns or container terminals.
+2. **Images** and **Varies**: how many, and the ranges each image is drawn from. A change is saved
+   in the dataset document; **Undo** (or Ctrl+Z) takes it back. **Objects** says how many to
+   expect, and offers a larger set when there are too few of the main class to test on.
+3. **Preview**: four images of the set, with more noise, and their label layers.
+4. **Make**: builds the set. **Pause** and **Resume** keep what is made.
+
+Without the data a set needs, one button gets it. The times are a guess (`≈`) until images have
+been made on this computer. The documents, jobs and files are those of
+[the dataset guide](datasets.md), so the terminal and MCP can continue a set begun here.
+
 ## Set up
 
 The picture is the 3D view of the run shown. Beside it: **Light** (time, date and place, or the
