@@ -152,7 +152,7 @@ def test_ids_without_a_scene_and_one_at_a_time(
     done = _wait(client, started.json()["job_id"])
     assert done["state"] == "succeeded", done
     result = client.get(f"/jobs/{done['job_id']}/result").json()["result"]
-    assert result == {"fetched": ["suv_compact"], "files_installed": 0}
+    assert result == {"fetched": ["suv_compact"], "files_installed": 0, "unknown_paths": []}
     assert (wired / "models-v1/vehicles/suv_compact/third_party/l1.glb").is_file()
     monkeypatch.setattr(model_jobs, "running_model_fetch", lambda _: object())
     busy = client.post("/models/fetch", json=body)

@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, useEffect, useState } from 'react';
 
-import { useRunReport } from '../checks/report';
+import { onlyModels, useRunReport } from '../checks/report';
 import { Failure, Link, projectHref } from '../components/ui';
 import { useDraftList } from '../editor/drafts';
 import { documentsQuery } from '../lib/documents';
@@ -198,7 +198,8 @@ function Controls(props: {
           slug={slug}
           run={run}
           report={report.data}
-          broken={!!report.error}
+          scene={sceneName}
+          broken={!!report.error && !onlyModels(report.error)}
           times={times.data}
           quality={quality}
           onQuality={setQuality}

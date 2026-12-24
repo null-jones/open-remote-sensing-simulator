@@ -39,7 +39,7 @@
 }
 /* One button for one thing: where the notice that the way is blocked has it, the 3D view's own
    goes. */
-:root:has(.materials-notice) .view3d-get {
+:root:has(.materials-notice, .models-notice) .view3d-get {
   display: none;
 }
 /* About: the version, the data and the licences, each a group. */

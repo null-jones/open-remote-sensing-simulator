@@ -155,14 +155,23 @@ orss scene new car-park --bays 40 --set pixel_m=0.1 --out site/car_park.yaml
 ORSS carries the index of the 118 third-party models of the release `models-v1` (their
 manifests, credits, sizes and SHA-256 sums, and no model's geometry but the roof triangles of
 buildings). With
-`ORSS_PUBLISHED_MODELS=on` the recipes choose from it, together with your own libraries, whether
+`ORSS_PUBLISHED_MODELS=on` (or `true`, `yes`; `off`, `false`, `no`; anything else is refused)
+the recipes choose from it, together with your own libraries, whether
 a model has been fetched or not: **the same seed gives the same scene before and after**, and a
 complete local library gives the same scene and the same hashes as before. It is off by default
-until the release exists and the Studio can fetch from it.
+until the Studio can fetch from it.
+
+A scene drawn with published models that are not here yet can be saved, checked and changed, but
+not simulated: the run is refused when it is submitted, with the ids and the size
+(`missing_models`). That holds for the car park example too. A model counts as there only when
+its meshes, its manifest, its credit and its maps are all beside the scene. A dataset build is
+refused before it writes anything, and stops, rather than leaving chips out, if a model goes
+missing while it runs. A fetch reads every file already on the computer and replaces a damaged
+one. `orss data get models --scene FILE` does the same as the API, after asking.
 
 * Saving a scene into a project copies the models that are on your computer and says how many
   still have to be fetched. `GET /api/v1/models/needed?project=P&scene=S` lists them with their
-  size and licence; `POST /api/v1/models/fetch` with `{"project": "P", "scene": "S"}` (or
+  size and licence (and, as `unknown_paths`, mesh files that no fetch can bring); `POST /api/v1/models/fetch` with `{"project": "P", "scene": "S"}` (or
   `{"models": [...]}`) fetches them as a job and copies them beside the scene. Only published
   models are listed, never yours.
 * The finer level of a model (L1) is fetched where the scene names it: at a `pixel_m` of 0.15 or
@@ -178,10 +187,16 @@ until the release exists and the Studio can fetch from it.
 The four calibration targets of our own are in the asset repository only; no recipe uses them,
 and a local library that holds them works as before.
 
+Against a model of the same id in a library of yours, yours is drawn; a scene written without
+that library still gets the published one. Answers of the HTTP API and the MCP server name no
+folder of your computer.
+
 The release is made by `scripts/build_models_release.py LIBRARY --out FOLDER --index-out
-src/orss/scene/recipes/models_index.json.gz`, which refuses a model without author, links,
-licence (CC0 or CC BY 4.0) or credit, with a file its manifest's SHA-256 does not match, or with
-private data in a text, a glTF string or an image's metadata. The same input gives the same
+src/orss/scene/recipes/models_index.json.gz`, which publishes only the categories it
+lists (a new one is added in the script) and refuses a model marked with `publish: false` or a
+`DO_NOT_PUBLISH` file, one without author, links, licence (CC0 or CC BY 4.0, with that licence's
+link) or credit, with a file its manifest's SHA-256 does not match, or with private data in a
+text, a glTF or an image. The same input gives the same
 bytes. A published release never changes: a correction is `models-v2`.
 
 ## Pictures without the renderer

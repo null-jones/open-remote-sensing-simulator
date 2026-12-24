@@ -253,7 +253,7 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         recipes,
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
-        tuple(noise_outlook(recipe, getattr(spec.samples_per_pixel, recipe)) for recipe in recipes),
+        tuple(noise_outlook(r, getattr(spec.samples_per_pixel, r)) for r in recipes),
         missing,
         min(spec.count, _PLAN_SCENES),
     )

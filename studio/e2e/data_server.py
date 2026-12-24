@@ -8,6 +8,8 @@ own tests do it (tests/api/test_data.py): no setting of the shipped application 
 
 `shipped@` takes the shipped catalogue with every address moved there. With
 ORSS_TEST_INCLUDED=FOLDER the application "came with" the data-v1 files of that folder.
+ORSS_TEST_MODELS_DIR=FOLDER takes the published models from the made-up release in that folder
+(e2e/models_files.py), downloaded from ORSS_TEST_MODELS_URL.
 """
 
 import os
@@ -19,7 +21,7 @@ from pathlib import Path
 from orss import _folders
 from orss._folders import data_dir
 from orss.cli.main import app
-from orss.services import data, data_jobs, data_setup, find_data
+from orss.services import data, data_jobs, data_setup, find_data, model_jobs
 from orss.services.data import Catalogue
 from orss.services.jobs.models import OperationSpec
 
@@ -68,5 +70,18 @@ data_jobs._SPEC = OperationSpec(
     result="orss.services.data_jobs:FetchResult",
     description="Fetch and build the data ORSS uses.",
 )
+if release := os.environ.get("ORSS_TEST_MODELS_DIR"):
+    from tests.services.models_job import wire
+
+    os.environ["ORSS_TEST_MODELS_INDEX"] = f"{release}/models-index.json"
+    os.environ["ORSS_TEST_MODELS_CACHE"] = str(data_dir() / "models")
+    wire()
+    model_jobs._SPEC = OperationSpec(
+        name="models.fetch",
+        function="tests.services.models_job:fetch_job",
+        parameters="orss.services.model_jobs:ModelFetchParameters",
+        result="orss.services.model_jobs:ModelFetchResult",
+        description="Fetch published 3D models a scene needs.",
+    )
 sys.argv = ["orss", *sys.argv[2:]]
 app()
