@@ -75,6 +75,7 @@ from orss.services.projects import Workspace, get_document, resolve_in_project
 
 if TYPE_CHECKING:
     from orss.factory.spec import DatasetSpec
+    from orss.scene.recipes.assets import AssetLibrary
     from orss.services.datasets import Journal as ChipJournal
     from orss.services.datasets import Renderer
 
@@ -295,13 +296,19 @@ def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dic
 
 def _made(root: str | Path, spec: DatasetSpec) -> set[str]:
     """The images of this document that a build started now would reuse."""
-    from orss.services.datasets import current_build_key
     from orss.services.recipes import asset_library
 
-    key = current_build_key(spec, asset_library(None))
+    return _made_in(Path(root) / "cache" / "datasets", spec, asset_library(None))
+
+
+def _made_in(cache: Path, spec: DatasetSpec, library: AssetLibrary | None) -> set[str]:
+    """The images of this document that ``cache`` holds for a build started now."""
+    from orss.services.datasets import current_build_key
+
+    key = current_build_key(spec, library)
     if key is None:
         return set()
-    folder = Path(root) / "cache" / "datasets" / key
+    folder = cache / key
     return {f"{i:05d}" for i in range(spec.count) if (folder / f"{i:05d}" / "chip.json").is_file()}
 
 
@@ -316,6 +323,37 @@ def _cost(root: str | Path, spec: DatasetSpec) -> tuple[Estimate, int, set[str]]
     total = plan_dataset(spec).bytes
     disk = total + total * len(missing) // spec.count
     return estimate_time(spec, missing, read_timings()), disk, made
+
+
+def forecast_build(spec: DatasetSpec, library: AssetLibrary | None) -> tuple[Estimate, int]:
+    """For a build outside a project (``orss dataset build``): the time of the images its
+    default cache does not hold yet, and how many it holds."""
+    from orss.services.datasets import default_cache
+
+    made = _made_in(default_cache(), spec, library)
+    missing = [i for i in range(spec.count) if f"{i:05d}" not in made]
+    return estimate_time(spec, missing, read_timings()), len(made)
+
+
+def describe_build_time(time: Estimate, made: int, count: int) -> str:
+    """One line for a person."""
+
+    def said(seconds: float) -> str:
+        if seconds < 5400:
+            return f"{max(1, round(seconds / 60))} min"
+        return f"{seconds / 3600:.1f} h"
+
+    if made >= count:
+        return f"nothing left to make: all {count} images are in the cache"
+    low, high = said(time.low_s), said(time.high_s)
+    length = f"about {low}" if low == high else f"{low} to {high}"
+    basis = (
+        "from images this computer has made"
+        if time.measured_here
+        else "a guess: not measured on this computer"
+    )
+    left = f"; {made} already made and left out" if made else ""
+    return f"{length} to make {'the rest' if made else 'them'} ({basis}{left})"
 
 
 def _document(root: str, name: str, revision: str | None = None) -> DatasetSpec:
