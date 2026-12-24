@@ -37,7 +37,7 @@ from orss.services.geometry import (
 )
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.model_jobs import ModelFetchParameters, ModelId, start_model_fetch
-from orss.services.models import SceneModels, missing_in_scene, needed_models
+from orss.services.models import SceneModels, missing_in_scene, needed_models, written_by_orss
 from orss.services.projects import (
     IssueInfo,
     SaveResult,
@@ -976,14 +976,25 @@ def _missing(found: SceneModels) -> dict[str, Any]:
 
 _FETCH_HINT = (
     "These published 3D models are not here yet, so a run of the scene fails. Tell the user the "
-    "size, then call fetch_models. If the download cannot reach the site, the server can be "
-    "restarted with ORSS_PUBLISHED_MODELS=off and the scene written again, with simple shapes."
+    "size, then call fetch_models."
+)
+
+
+_SHAPES_HINT = (
+    " If the download cannot reach the site, the server can be restarted with "
+    "ORSS_PUBLISHED_MODELS=off and the scene written again, with simple shapes."
 )
 
 
 _UNKNOWN_HINT = (
-    "These mesh files are not here and no model ORSS knows has them: write the scene again, or "
-    "tell the user to configure the asset library it was made with."
+    "These mesh files are not here and no model ORSS knows has them: correct their paths in the "
+    "scene, or tell the user to configure the asset library it was made with."
+)
+
+
+_COPY_HINT = (
+    "These models are on this computer and only have to be copied beside the scene: call "
+    "fetch_models, which downloads nothing."
 )
 
 
@@ -995,7 +1006,12 @@ def _scene_missing(root: Path, scene: str) -> dict[str, Any]:
         raise path_free(exc) from None
     if not found.models and not found.unknown_paths:
         return {}
-    hint = _FETCH_HINT if found.models else _UNKNOWN_HINT
+    hint = _UNKNOWN_HINT
+    if found.models:
+        hint = _COPY_HINT
+        if found.total_bytes:
+            scene_file = root / "documents" / "scenes" / f"{scene}.yaml"
+            hint = _FETCH_HINT + (_SHAPES_HINT if written_by_orss(scene_file) else "")
     return {"missing_models": {**_missing(found), "next": hint}}
 
 

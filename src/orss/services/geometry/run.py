@@ -235,6 +235,9 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    # a scene that loads can still lack models: the run refuses that, so the check does too
+    if models := missing_models_of(check):
+        raise SpecValidationError(list(models))
     if spectra := spectra_issues(check.bundle, pack=pack):
         raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))

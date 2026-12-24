@@ -154,16 +154,25 @@ def _spectra_hint(exc: Exception) -> None:
 
 def _run_models_hint(exc: Exception, run_path: Path) -> None:
     """How this command line gets the published models the run's scene is without."""
-    from orss.services.models import scene_of_run
+    from orss.services.models import scene_of_run, written_by_orss
     from orss.specs.codes import IssueCode
 
-    if not any(i.code is IssueCode.MISSING_MODELS for i in getattr(exc, "issues", ())):
+    lacking = [i for i in getattr(exc, "issues", ()) if i.code is IssueCode.MISSING_MODELS]
+    if not lacking:
         return
     if (scene := scene_of_run(run_path)) is not None:
-        typer.echo(
-            f"`orss data get models --scene {_os.command_line([str(scene)])}` gets them", err=True
-        )
-        typer.echo(_NO_NETWORK, err=True)
+        fetched = not any(i.value for i in lacking)  # the value is what is left to download
+        typer.echo(_get_models_clause(scene, fetched), err=True)
+        if not fetched and written_by_orss(scene):
+            typer.echo(_NO_NETWORK, err=True)
+
+
+def _get_models_clause(scene: Path, fetched: bool) -> str:
+    """The command that puts a scene's models beside it, and what it does."""
+    command = f"`orss data get models --scene {_os.command_line([str(scene)])}`"
+    if fetched:
+        return f"{command} copies them beside it; nothing is downloaded"
+    return f"{command} gets them"
 
 
 def _models_command(ids: "Sequence[str]", fine: bool) -> str:
@@ -180,10 +189,7 @@ def _missing_models_line(found: "SceneModels", scene: Path) -> str:
     """One line: what a written scene lacks, how large, and the command that gets it."""
     from orss.services.models import missing_sentence
 
-    return (
-        f"note: {missing_sentence(found)}; `orss data get models --scene "
-        f"{_os.command_line([str(scene)])}` gets them"
-    )
+    return f"note: {missing_sentence(found)}; {_get_models_clause(scene, not found.total_bytes)}"
 
 
 def _models_hint(exc: Exception) -> None:
