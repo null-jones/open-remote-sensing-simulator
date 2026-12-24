@@ -364,8 +364,10 @@ def input_warnings() -> tuple[str, ...]:
 def _code_fingerprint() -> str:
     package = Path(__file__).resolve().parents[1]
     digest = hashlib.sha256()
-    # the YAML too: catalogues and presets feed recorded values
-    for source in sorted([*package.rglob("*.py"), *package.rglob("*.yaml")]):
+    # data files too (as for the pack cache): tables and presets feed recorded values
+    for source in sorted(package.rglob("*")):
+        if not source.is_file() or source.suffix == ".pyc":
+            continue
         digest.update(source.relative_to(package).as_posix().encode())
         digest.update(source.read_bytes())
     digest.update(f"{sys.version_info[:2]}".encode())

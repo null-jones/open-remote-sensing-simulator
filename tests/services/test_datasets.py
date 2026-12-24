@@ -877,6 +877,23 @@ def test_wp27_the_code_fingerprint_reads_the_package_s_yaml(
     assert found[0] != found[1]
 
 
+@pytest.mark.parametrize("name", ["render/water_data/a.csv", "optical_data/soil/a.yml", "a.bin"])
+def test_wp217i_a_corrected_data_file_of_the_package_changes_the_fingerprint(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "services").mkdir()
+    monkeypatch.setattr(datasets, "__file__", str(tmp_path / "services" / "datasets.py"))
+    data = tmp_path / name
+    data.parent.mkdir(parents=True, exist_ok=True)
+    found = []
+    for text in ("1", "2"):
+        data.write_text(text)
+        found.append(datasets._code_fingerprint.__wrapped__())
+    (tmp_path / "services" / "datasets.cpython-312.pyc").write_text("compiled")
+    found.append(datasets._code_fingerprint.__wrapped__())
+    assert found[0] != found[1] == found[2]
+
+
 def test_wp27_noise_alone_keeps_a_built_set_from_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

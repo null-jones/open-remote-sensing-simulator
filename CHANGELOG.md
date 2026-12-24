@@ -54,6 +54,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - `orss serve` on a taken port says so and names `--port`.
 - The `air:` line of `orss check` is short; `--verbose` adds what the profile does.
 - `orss check` refuses a run whose scene names models that are not there, as `orss run` does.
+- Cached dataset images are made again once: the cache now notices a corrected data table inside ORSS, which it did not before.
 
 ### Added
 
