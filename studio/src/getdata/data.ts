@@ -30,8 +30,10 @@ export function nameOf(items: readonly Item[], chosen: readonly Item[], models: 
       ? 'data'
       : ALL.filter((kind) => parts.some((i) => i.provides === kind))
           .map((kind) => WORDS[kind])
-          .join(' and ');
-  return [data, models && 'models'].filter(Boolean).join(' and ');
+          .join(', ');
+  const parted = [...data.split(', '), models ? 'models' : ''].filter(Boolean);
+  const last = parted.pop() ?? '';
+  return parted.length > 0 ? `${parted.join(', ')} and ${last}` : last;
 }
 
 /** What is still to download for them, bytes. */

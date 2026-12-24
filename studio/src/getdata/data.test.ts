@@ -18,6 +18,7 @@ describe('WP-2.17f: what a button that fetches is called', () => {
   it('names a part, whose size differs', () => {
     expect(nameOf(all, [spectra], false)).toBe('spectra');
     expect(nameOf(all, [sun, gas], false)).toBe('sun and gas table');
+    expect(nameOf(all, [sun, gas], true)).toBe('sun, gas table and models');
     expect(nameOf(all, [sun], true)).toBe('sun and models');
     expect(nameOf(all, [], true)).toBe('models');
   });
