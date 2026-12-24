@@ -25,7 +25,12 @@ from pathlib import Path
 
 from orss import _os
 from orss._fsutil import WINDOWS_DEVICE_NAMES
-from orss.errors import InvalidDocumentNameError, InvalidProjectError, UnsafePathError
+from orss.errors import (
+    InvalidArgumentError,
+    InvalidDocumentNameError,
+    InvalidProjectError,
+    UnsafePathError,
+)
 
 __all__ = [
     "DOCUMENT_NAME_MAX",
@@ -33,6 +38,7 @@ __all__ = [
     "check_document_name",
     "check_real_directory",
     "resolve_in_project",
+    "resolve_input_file",
 ]
 
 DOCUMENT_NAME_MAX = 64
@@ -223,3 +229,44 @@ def _resolve(root: str | os.PathLike[str], area: str, relative: str) -> Path:
                 "or pipe), which a project must not contain"
             )
     return layout.root / area / Path(*parts)
+
+
+def resolve_input_file(root: str | os.PathLike[str], relative: str) -> Path:
+    """The file a caller names inside the project folder, such as ``elevation/dem.tif``, to
+    be read. Nothing outside the folder can be named: no absolute path, no ``..``, and no
+    part of it may be a link.
+
+    Raises:
+        UnsafePathError: the path is not one inside the project, or not a plain file.
+        InvalidArgumentError: there is no such file.
+    """
+    how = (
+        "source: is a path inside the project folder with '/' between its parts, such as "
+        "'elevation/dem.tif'; copy the file there first"
+    )
+    parts = relative.split("/") if isinstance(relative, str) else []
+    if (
+        not parts
+        or len(relative) > _MAX_RELATIVE_CHARS
+        or len(parts) > _MAX_COMPONENTS
+        or not all(_COMPONENT.fullmatch(p) and not p.endswith(".") for p in parts)
+    ):
+        raise UnsafePathError(f"{how}; got {_shown(relative)}")
+    path = Path(root)
+    for index, part in enumerate(parts):
+        path = path / part
+        try:
+            info = os.lstat(path)
+        except OSError:
+            raise InvalidArgumentError(
+                f"source: the project has no file {_shown(relative)}; copy the elevation file "
+                "into the project folder"
+            ) from None
+        last = index == len(parts) - 1
+        if _os.is_link(info):
+            raise UnsafePathError(f"source: {_shown(relative)} goes through a symbolic link")
+        if not (stat.S_ISREG if last else stat.S_ISDIR)(info.st_mode):
+            raise UnsafePathError(f"source: {_shown(relative)} is not a plain file in a folder")
+        if last and info.st_nlink > 1:
+            raise UnsafePathError(f"source: {_shown(relative)} is a hard link to another file")
+    return path

@@ -400,6 +400,7 @@ def build_app(
     scene_app.add_typer(new_app)
     _add_recipe_commands(new_app)
     _add_osm_command(new_app)
+    _add_terrain_command(new_app)
 
     @scene_app.command("import-table")
     def import_table_command(
@@ -1046,6 +1047,135 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             _print_plain(console, f"-v lists all {len(made.report)} lines")
         _print_plain(console, made.credit)
         typer.echo(f"wrote {made.path}", err=True)
+
+
+def _numbers(text: str, field: str, counts: tuple[int, ...], words: str) -> list[float]:
+    from orss.errors import InvalidArgumentError
+
+    try:
+        found = [float(part) for part in text.replace("x", ",").split(",")]
+        if len(found) not in counts:
+            raise ValueError
+    except ValueError:
+        raise InvalidArgumentError(f"{field}: takes {words}; got {text[:60]!r}") from None
+    return found
+
+
+def _add_terrain_command(new_app: typer.Typer) -> None:
+    @new_app.command("terrain")
+    def terrain_command(
+        elevation: Annotated[
+            Path, typer.Argument(help="An elevation GeoTIFF you have. Nothing is downloaded.")
+        ],
+        centre: Annotated[
+            str | None,
+            typer.Option("--centre", help="Middle of the ground: latitude,longitude in degrees."),
+        ] = None,
+        size_m: Annotated[
+            str | None,
+            typer.Option("--size-m", help="Metres: 2000, or 2000x1500 (east-west by north-south)."),
+        ] = None,
+        box: Annotated[
+            str | None,
+            typer.Option("--box", help="Instead of both: south,west,north,east in degrees."),
+        ] = None,
+        out: Annotated[
+            Path | None, typer.Option("--out", "-o", help="The new scene: .yaml or .json.")
+        ] = None,
+        into: Annotated[
+            Path | None,
+            typer.Option("--into", help="Instead of -o: a scene to add the terrain to."),
+        ] = None,
+        unit: Annotated[
+            str | None, typer.Option(help="m, for a file that does not name its height unit.")
+        ] = None,
+        vertical_datum: Annotated[
+            str | None,
+            typer.Option(help="What heights are from, if the file does not say: NAVD88, EGM2008."),
+        ] = None,
+        nodata: Annotated[
+            float | None, typer.Option(help="Value of missing posts, if the file declares none.")
+        ] = None,
+        fill_holes_m: Annotated[
+            float | None, typer.Option(help="Fill holes of missing posts up to this width, m.")
+        ] = None,
+        margin_m: Annotated[
+            float | None,
+            typer.Option(help="Ground kept beyond the area for views and shadows; default 500."),
+        ] = None,
+        credit: Annotated[
+            str | None,
+            typer.Option(help="copernicus-glo-30, usgs-3dep, or the words to show."),
+        ] = None,
+        ground_class: Annotated[
+            str | None,
+            typer.Option(help="Material class of a new ground, e.g. surface.lawn (needs spectra)."),
+        ] = None,
+        overwrite: Annotated[
+            bool, typer.Option("--overwrite", help="Replace --out if it exists.")
+        ] = False,
+    ) -> None:
+        """Real terrain from an elevation file: writes a terrain file and a scene that uses it.
+
+        Heights are metres above the file's vertical datum; the scene's x is east, y north.
+        Exits 0 on success, 1 when something asked for or the file is not usable, and 2 when
+        a file cannot be read or written.
+        """
+        from pydantic import ValidationError
+
+        from orss.errors import InvalidArgumentError, OrssError, SpecValidationError
+        from orss.services.terrain_import import TerrainImport, write_terrain_scene
+
+        try:
+            values: dict[str, object] = {}
+            if centre is not None:
+                values["centre"] = _numbers(centre, "centre", (2,), "latitude,longitude")
+            if size_m is not None:
+                sides = _numbers(size_m, "size_m", (1, 2), "metres: 2000 or 2000x1500")
+                values["size_m"] = (sides[0], sides[-1])
+            if box is not None:
+                values["box"] = _numbers(box, "box", (4,), "south,west,north,east")
+            given = {
+                "unit": unit,
+                "vertical_datum": vertical_datum,
+                "nodata": nodata,
+                "fill_holes_m": fill_holes_m,
+                "margin_m": margin_m,
+                "credit": credit,
+            }
+            values |= {key: value for key, value in given.items() if value is not None}
+            try:
+                request = TerrainImport.model_validate(values)
+            except ValidationError as exc:
+                raise InvalidArgumentError(
+                    "; ".join(
+                        ".".join(str(p) for p in e["loc"])
+                        + (": " if e["loc"] else "")
+                        + e["msg"].removeprefix("Value error, ")
+                        for e in exc.errors()
+                    )
+                ) from None
+            report = write_terrain_scene(
+                elevation,
+                request,
+                out=out,
+                into=into,
+                ground_class=ground_class,
+                overwrite=overwrite,
+            )
+        except SpecValidationError as exc:
+            for found in exc.issues:
+                typer.echo(f"error: {found}", err=True)
+            raise typer.Exit(code=1) from None
+        except OrssError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        except OSError as exc:
+            typer.echo(f"error: cannot write {out or into}: {exc.strerror}", err=True)
+            raise typer.Exit(code=2) from None
+        console = Console()
+        for line in report.lines():
+            _print_plain(console, line)
 
 
 def _add_recipe_commands(new_app: typer.Typer) -> None:
