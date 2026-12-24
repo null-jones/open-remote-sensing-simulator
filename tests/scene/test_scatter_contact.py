@@ -199,23 +199,13 @@ def lawn_layers() -> list[str]:
 
 
 @pytest.mark.parametrize("name", lawn_layers())
-def test_wp_2_11c_3_the_lawn_recipes_layers_can_be_named_or_say_why(name: str) -> None:
-    spec = lawn_with({"count": 1, "not_on": [name]})
-    problems = scatter_problems(spec)
-    # At the default condition these are too faint ever to cover half a point: mowing and
-    # desire_margin by their strength, the others by so little coverage spread so wide.
-    faint = {"mowing": "strength", "desire_margin": "strength"}
-    faint |= dict.fromkeys(("dry_areas", "bare_straw", "bare_patches"), "spread")
-    if name in faint:
-        [problem] = problems
-        assert f"layers.{lawn_layers().index(name)}.{faint[name]} is" in problem.message
-    else:
-        assert problems == []
+def test_wp_2_11c_3_every_layer_of_the_lawn_recipe_can_be_named(name: str) -> None:
+    assert scatter_problems(lawn_with({"count": 1, "not_on": [name]})) == []
 
 
 @pytest.mark.parametrize(
     ("name", "params"),
-    [(n, {"condition": 1.0}) for n in ("trampled", "bare_patches", "dry_areas", "desire_lines")],
+    [(n, {"condition": 1.0}) for n in ("trampled", "overgrowth", "walks", "desire_lines")],
 )
 def test_wp_2_11c_3_a_soft_layer_holds_its_copies_where_it_covers_half(
     name: str, params: dict[str, Any]
