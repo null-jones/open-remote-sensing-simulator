@@ -551,7 +551,7 @@ def test_wp210d_terrain_relief_decides_whether_a_transform_is_written(
     assert (block["transform"] is not None) == written
     if written:
         assert block["error_m"]["camera_and_relief"] < 0.01
-        crs, matrix, _ = read_geotiff(out / "quicklook.tif")
+        _, matrix, _ = read_geotiff(out / "quicklook.tif")
         assert matrix[0, 0] == pytest.approx(0.5)
     else:
         assert "terrain's relief" in block["reason"]
