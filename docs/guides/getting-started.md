@@ -43,7 +43,7 @@ The numbers at the top, 475 to 840, are *wavelengths* in nanometres (nm), which 
 
 | Band | 475 (blue) | 560 (green) | 670 (red) | 720 | 840 (infrared) |
 |---|---|---|---|---|---|
-| Reflectance, % | 3.5 | 7.9 | 4.9 | 20 | 42 |
+| Reflectance, % | 3.5 | 8.6 | 6.4 | 22 | 36 |
 
 Grass absorbs red light for its growth and sends back much of the infrared, which your eye cannot see. That jump is how satellites find plants.
 

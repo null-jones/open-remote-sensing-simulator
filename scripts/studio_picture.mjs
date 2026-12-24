@@ -1,6 +1,7 @@
 // The screenshots of the Web Studio, of the car park example simulated as
 // docs/guides/getting-started.md says: Car park example, Simulate (Quick), Look.  The first is what
-// the reader then sees (light theme); the second has three pixels of its own, in the dark theme.
+// the reader then sees (light theme); the second is the dark theme with
+// the picture in colour infrared.
 // Run by scripts/pictures.py against its own `orss serve`:
 //   node scripts/studio_picture.mjs <server URL> <first-run.png> <look.png>
 import { createRequire } from 'node:module';
@@ -25,16 +26,9 @@ await page.screenshot({ path: firstRun });
 
 await page.emulateMedia({ colorScheme: 'dark' });
 await page.waitForTimeout(1500);
-// three pixels: a car, the asphalt and the grass, as shares of the picture's width and height
-const box = await image.boundingBox();
-for (const [x, y] of [
-  [0.34, 0.22],
-  [0.2, 0.62],
-  [0.06, 0.8],
-]) {
-  await image.click({ position: { x: x * box.width, y: y * box.height } });
-  await page.waitForTimeout(1500);
-}
+// the same three pixels, with the picture in colour infrared
+await page.locator('input[value="cir"]').check({ force: true, timeout: 30_000 });
+await page.waitForTimeout(3000);
 await page.mouse.move(0, 0);
 await page.waitForTimeout(1500);
 await page.screenshot({ path: look });
