@@ -35,6 +35,7 @@ from orss.scene.spec.surfaces import (
     SegmentStroke,
     SpotsLayer,
     Stroke,
+    terrain_uses,
 )
 from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
@@ -560,7 +561,60 @@ def _marking_problems(
             )
 
 
+def _terrain_users(scene: "SceneSpec") -> dict[str, str]:
+    """Each material that something other than the ground wears, with who wears it."""
+    found: dict[str, str] = {}
+
+    def add(material: str | None, who: str) -> None:
+        if material is not None:
+            found.setdefault(material, who)
+
+    for key, obj in scene.objects.items():
+        for material in (obj.material, obj.plinth_material, *(obj.slots or {}).values()):
+            add(material, f"object {key!r}")
+    for key, entry in scene.scatter.items():
+        for choice in entry.choices:
+            for material in (choice.material, *(choice.slots or {}).values()):
+                add(material, f"scatter entry {key!r}")
+    if scene.water is not None:
+        for material in (
+            scene.water.bottom.material,
+            *(z.material for z in scene.water.bottom.zones),
+        ):
+            if material != scene.ground.material:
+                add(material, "the water's bottom")
+    return found
+
+
+def _terrain_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    """``follow`` and ``terrain`` masks need ground that is terrain, and only the ground has
+    the terrain's shape under it."""
+    from orss.scene.spec.terrain import TerrainGround
+
+    wearers = _terrain_users(scene)
+    flat = not isinstance(scene.ground, TerrainGround)
+    for name, surface in surfaces_of(scene):
+        for path in terrain_uses(surface):
+            where = ("materials", name, *path)
+            if flat:
+                yield Problem(
+                    where,
+                    IssueCode.CONFLICTING_FIELDS,
+                    "needs ground with a shape: ground.type is 'flat'. Give ground.type "
+                    "'terrain' with an elevation file, or remove this "
+                    f"{'follow' if path[-1] == 'follow' else 'mask'}",
+                )
+            elif name in wearers:
+                yield Problem(
+                    where,
+                    IssueCode.CONFLICTING_FIELDS,
+                    f"works on the ground only, but {wearers[name]} wears this material too: "
+                    "give it a copy without follow and terrain masks",
+                )
+
+
 def _surface_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    yield from _terrain_problems(scene)
     for name, surface in surfaces_of(scene):
         top = max((i for i, layer in enumerate(surface.layers) if _total(layer)), default=0)
         for index in range(top):

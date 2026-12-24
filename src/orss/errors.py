@@ -176,6 +176,7 @@ __all__ = [
     "SceneEmptyError",
     "SceneTooLargeError",
     "SchemaExportError",
+    "SiteChangedError",
     "SkyBasisRegistryError",
     "SolarPositionError",
     "SolarSpectrumFileError",
@@ -1879,3 +1880,9 @@ class ModelArchiveError(DataVerificationError):
     out of the folder, a different size or content, or more files. Nothing of it is used."""
 
     code = "model_archive_refused"
+
+
+class SiteChangedError(OrssError):
+    """A file of a site's scene changed while chips were being made from it."""
+
+    code = "site_changed"

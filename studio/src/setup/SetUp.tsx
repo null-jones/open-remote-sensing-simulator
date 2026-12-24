@@ -224,6 +224,7 @@ function Controls(props: {
           report={report.data}
           scene={sceneName}
           broken={!!report.error && !onlyModels(report.error)}
+          checking={report.isPending || report.isPlaceholderData}
           times={times.data}
           quality={quality}
           onQuality={setQuality}

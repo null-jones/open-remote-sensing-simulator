@@ -46,6 +46,7 @@ _CONFLICT = (
     "hand_edit_not_discardable",
     "run_output",
     "run_resources",
+    "site_changed",
 )
 _INVALID = (
     "render_error",

@@ -165,6 +165,38 @@ The first three chips are not made again.
 
 Before you train and score a model, read [how the splits are drawn](datasets.md#splits). All car parks share one layout, so test scores are not scores on unseen layouts.
 
+## Chips of one scene of your own
+
+A dataset can also draw many chips from one scene that you saved, such as a yard or a farm you [made](make-a-scene.md). This example uses a large car park:
+
+```sh
+orss scene new car-park --bays 300 --out scenes/yard.yaml
+orss data get models --scene scenes/yard.yaml
+```
+
+and this `dataset.yaml` beside the `scenes` folder:
+
+```yaml
+kind: dataset
+schema_version: 0
+seed: 2027
+count: 20
+recipe: site
+site:
+  scene: scenes/yard.yaml
+sensor: {chip_px: 128}
+```
+
+`orss dataset plan dataset.yaml`, `build` and `check` are as above. In a project, or with a language model, the scene is the saved scene of that name.
+
+Of each chip the camera's place, turn and tilt are drawn (`view`), the date and hour of the sun, the air, and new places for the scene's `scatter` entries. Objects you placed by hand or by table stay where they are. `vary_sun`, `vary_scatter` and `vary_air` under `site` set to `false` keep one sun, one scatter or one air. `manifest.jsonl` says what each chip drew.
+
+**The splits.** The site's ground is cut into blocks and each block belongs to train, val or test. A chip sees ground of one block only, and blocks of different splits are `site.buffer_m` apart (5 m; 0 allowed). Ground near a block's edge is seen less often than ground in its middle. `plan` shows what each split holds and warns when a class is missing from one; `check` lists hand-placed objects seen in two splits.
+
+**What the splits do not separate.** Large objects and their shade can reach over the buffer. The same car models occur in all splits. Chips within a split may overlap: in this example, ground that is seen is in 1.8 of 20 chips on average, and in 9.5 of 200. Scores say nothing about other places.
+
+**Size.** No chip sees beyond the site's ground: the bounds of the objects and scatter regions, or `site: {area_m: [west, south, east, north]}`. A site that is too small is refused, with a `chip_px` or ground pixel that would fit. The ground must be flat (not terrain).
+
 ## Ask a language model instead
 
 With [the MCP server connected](language-model.md), type:
@@ -175,6 +207,6 @@ The model saves the dataset, plans it, fetches the models, starts the build and 
 
 ## Or use the Studio
 
-Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. If data is missing, one **Get data** button fetches it. Times marked **≈** are a guess until you have made images on this computer.
+Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. If anything is missing, one button fetches it: **Get data and models**, or **Get data** or **Get models** alone. Times marked **≈** are a guess until you have made images on this computer.
 
 **Next:** [Let a language model do it](language-model.md)

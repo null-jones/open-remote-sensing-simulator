@@ -24,6 +24,8 @@ export function Simulate(props: {
   stamp: string;
   /** The check could not be made: the documents have errors. */
   broken: boolean;
+  /** The check of the documents as they are has not arrived. */
+  checking: boolean;
   times: ReturnType<typeof useTimes>['data'];
   quality: Quality;
   onQuality: (quality: Quality) => void;
@@ -49,7 +51,8 @@ export function Simulate(props: {
     quality === 'quick' ? 'preview' : 'full',
     before,
   );
-  const problem = report?.materials_problem;
+  // ``null`` once the check says there is no problem; ``undefined`` if it could not be made
+  const problem = report && (report.materials_problem ?? null);
   const needed = useNeeded(slug, props.scene);
   const lacking = needed.lacking;
   const state = simulateState(report, quality, props.broken, props.blocked);
@@ -59,7 +62,7 @@ export function Simulate(props: {
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
   return (
     <div className="setup-next">
-      <SceneNotice problem={problem} needed={needed} />
+      <SceneNotice problem={problem} checking={props.checking} needed={needed} />
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
       {state.why && (

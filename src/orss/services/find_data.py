@@ -47,7 +47,7 @@ import subprocess
 import sys
 import threading
 import tomllib
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
 from pathlib import Path
@@ -67,6 +67,7 @@ __all__ = [
     "Findings",
     "components",
     "data_absence",
+    "data_in_brief",
     "data_in_use",
     "doctor_report",
     "find_data",
@@ -77,6 +78,7 @@ __all__ = [
     "refresh_data",
     "sun_problem",
     "use_data",
+    "use_fetched_pack",
     "use_found_data",
     "use_spectra",
 ]
@@ -542,6 +544,34 @@ def use_data(
     return tuple(lines)
 
 
+#: the names of :func:`use_data`'s lines, and the one each is said by in a brief line
+_BRIEF_NAMES = {
+    "material pack": "spectra",
+    "leaf pack": "spectra",
+    "spectra": "spectra",
+    "measured sun": "measured sun",
+    "gas table": "gas table",
+}
+
+
+def data_in_brief(lines: Sequence[str]) -> str | None:
+    """:func:`use_data`'s lines as one short line without folders: what there is none of,
+    else what is used; ``None`` if ``lines`` is empty."""
+    used: dict[str, None] = {}
+    lacking: dict[str, None] = {}
+    for line in lines:
+        said = line.removeprefix("Data: ")
+        none = said.startswith("no ")
+        said = said.removeprefix("no ")
+        for name, short in _BRIEF_NAMES.items():
+            if said.startswith(name):
+                (lacking if none else used)[short] = None
+    if lacking:
+        get = "`orss data get`; " if any("`orss data get" in line for line in lines) else ""
+        return f"Data: {', '.join(f'no {n}' for n in lacking)} ({get}--verbose says more)"
+    return f"Data: {', '.join(used)} (--verbose shows where)" if used else None
+
+
 def library_loads(path: Path) -> bool:
     """Whether the asset library at ``path`` opens, tried in another process."""
     try:
@@ -841,6 +871,19 @@ def use_spectra(
             _set(environ, finding, mark)
             lines.append(_line(name, finding))
     return tuple(lines)
+
+
+def use_fetched_pack(
+    environ: MutableMapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+) -> None:
+    """For a command that only writes a scene: put into ``environ`` the material pack that
+    ``orss data get`` fetched, if a run would take it, so that spectrum ids are looked up in it.
+    Nothing is built."""
+    environ = os.environ if environ is None else environ
+    findings = find_data(_theirs(environ), package_file, load=False)
+    if findings is not None and findings.pack is not None and findings.pack.path is not None:
+        _set(environ, findings.pack, False)
 
 
 def data_in_use(

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiFailure, Unreachable, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, projectHref } from '../components/ui';
 import { useData } from '../getdata/DataContext';
-import { dataQuery, megabytes, remaining, wanted } from '../getdata/data';
+import { dataQuery, megabytes, nameOf, remaining, wanted } from '../getdata/data';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
 import {
@@ -379,7 +379,7 @@ function Page(props: {
     ) : (
       <div className="datasets-buttons">
         <Button kind="main" wide disabled={getData.isPending} onClick={() => getData.mutate()}>
-          Get data · {megabytes(needBytes)}
+          {`Get ${nameOf(data.items, wanted(data.items), !!known?.needs.some((n) => n.what === 'models'))} · ${megabytes(needBytes)}`}
         </Button>
         <Info title="Data">
           {known?.needs.map((n) => (

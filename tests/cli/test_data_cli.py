@@ -246,7 +246,7 @@ def test_the_line_is_said_only_when_the_run_takes_spectra(
     release = _fetched(unset)
     monkeypatch.setattr(find_data, "_checkout", lambda _: None)  # as an installed ORSS
     monkeypatch.setattr(plan, "run_needs_spectra", lambda _: scene_takes_spectra)
-    result = CliRunner().invoke(build_app(), [command, str(tmp_path / "none.yaml")])
+    result = CliRunner().invoke(build_app(), [command, str(tmp_path / "none.yaml"), "--verbose"])
     assert (f"Data: spectra {release}" in result.stderr) is scene_takes_spectra
     assert os.environ["ORSS_OPENSPECLIB_DIR"] == str(release)
 

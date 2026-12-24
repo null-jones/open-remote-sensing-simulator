@@ -449,7 +449,8 @@ def compile_scene(
         raise RenderError(problem, pointer="/objects")
     loaded: dict[str, TriangleMesh] = {}
     notes: list[str] = []
-    layering = compile_surfaces(scene) if _has_layers(scene) else None
+    heights = None if terrain is None else terrain.heights
+    layering = compile_surfaces(scene, heights=heights) if _has_layers(scene) else None
     found = {o.semantic_class for o in scene.objects.values()} | {scene.ground.semantic_class}
     for compiled_surface in layering.surfaces if layering else ():
         found.update(c for c in compiled_surface.row_classes if c is not None)

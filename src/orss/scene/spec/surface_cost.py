@@ -71,6 +71,9 @@ PER_RAMP_EDGE = 0.067
 mask does (40 octagons one on another: 20 s measured)."""
 FREE_RAMP_EDGES = 24
 PER_MASK = 0.1
+PER_FOLLOW = 0.5
+"""A ``follow``: a lookup on the terrain's grid and the rank of the value (measured 0.55 s per
+million points on 4 million cells, one core of a busy laptop)."""
 PER_ITEM = {NearPolylineMask: 0.15, NearFootprintsMask: 0.1}
 """Each line piece or outline that lies about a point, on average over the mask's extent."""
 PER_AREAS_MASK = 0.4
@@ -128,6 +131,8 @@ def _paths(layer: PathsLayer) -> float:
 def _ramp(layer: "RampBase | RampLayer") -> float:
     seconds = 0.13 * len(layer.scales_m) + PER_STOP * len(layer.stops)
     seconds += sum(_brightened(stop) for stop in layer.stops)
+    if layer.follow is not None:
+        seconds += PER_FOLLOW
     seconds += PER_WARP * bool(layer.warp)
     if layer.areas:
         tests = checks._edge_tests(checks._as_mask(layer.areas))

@@ -26,6 +26,7 @@ from PIL import Image
 from orss.factory.chip import INSTANCES_NAME, value_digest
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, NO_LABEL, SURFACES
 from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
+from orss.factory.site import overlaps
 from orss.factory.spec import DatasetSpec, bay_sites
 from orss.truth.instances import Instances, instance_statistics
 
@@ -417,6 +418,8 @@ def _read_chip(folder: Path) -> dict[str, Any]:
     image = tifffile.imread(folder / "image.tif")
     return {
         "id": chip["id"],
+        "seen_m": chip["parameters"].get("seen_m"),
+        "placed_seen": chip["parameters"].get("placed_seen", []),
         "image_id": chip["image_id"],
         "split": str(chip["split"]),
         "recipe": str(chip["recipe"]),
@@ -441,6 +444,34 @@ def _read_chip(folder: Path) -> dict[str, Any]:
         },
         "thumbnail": thumbnail(folder),
     }
+
+
+def _shared_ground(chips: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Site chips of different splits that see the same ground."""
+    seen = sorted(
+        (min(p[0] for p in c["seen_m"]), max(p[0] for p in c["seen_m"]), key, c)
+        for key, c in chips.items()
+        if c.get("seen_m")
+    )
+    fails = []
+    for i, (_, east, key, chip) in enumerate(seen):
+        for west, _, other, found in seen[i + 1 :]:
+            if west >= east:
+                break
+            if chip["split"] != found["split"] and overlaps(chip["seen_m"], found["seen_m"]):
+                fails.append(
+                    f"{key} ({chip['split']}) and {other} ({found['split']}) see the same ground"
+                )
+    return fails
+
+
+def _placed_in_two_splits(chips: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
+    """The hand-placed objects of a site that chips of more than one split see."""
+    seen: dict[str, set[str]] = {}
+    for chip in chips.values():
+        for name in chip["placed_seen"]:
+            seen.setdefault(str(name), set()).add(chip["split"])
+    return {name: sorted(splits) for name, splits in sorted(seen.items()) if len(splits) > 1}
 
 
 def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -491,7 +522,7 @@ def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -
         if len(found) > 1
     ]
     fails += [f"{', '.join(keys)} are the same scene" for keys in scenes.values() if len(keys) > 1]
-    return fails
+    return fails + _shared_ground(chips)
 
 
 def is_for_release(report: Mapping[str, Any]) -> bool:
@@ -518,12 +549,15 @@ def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:
         except _DAMAGE as exc:
             fails.append(f"{key}: left out of the statistics: {type(exc).__name__}: {exc}")
     fails += _split_problems(spec, read)
-    pictures = _same_pictures({k: c["thumbnail"] for k, c in read.items()})
+    # chips of one site may look alike (plain ground): their ground is checked instead
+    pictures = _same_pictures({k: c["thumbnail"] for k, c in read.items() if c["recipe"] != "site"})
     fails += [f"{a} and {b} are the same picture" for a, b in pictures]
+    site = {"objects_in_two_splits": _placed_in_two_splits(read)} if spec.recipe == "site" else {}
     noise = {k: c["noise"] for k, c in read.items()}
     judged = {band for n in noise.values() for band in n.judged}
     unjudged = {band for n in noise.values() for band in n.unjudged} - judged
     return {
+        **site,
         "chips": len(chips),
         "fails": fails,
         "release": [f"{key}: {line}" for key, n in noise.items() for line in n.lines],

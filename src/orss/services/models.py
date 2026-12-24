@@ -503,7 +503,7 @@ def dataset_requests(
     Raises:
         AssetLibraryError: as :func:`~orss.factory.documents.scene_documents`.
     """
-    if library is None:
+    if library is None or spec.recipe == "site":  # a site's models are its scene's
         return {}
     unfetched = {
         asset.id: "L1" in asset.levels
