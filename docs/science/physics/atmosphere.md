@@ -758,7 +758,9 @@ its own wavelength. Without a gas table the solves are at 32 nodes and interpola
 a kink at a listed wavelength is off by up to 0.3 % (dust example of the specs guide). The
 single-scattering preview takes one number only.
 The phase function is Henyey-Greenstein, without the coarse particles' backscatter peak. Past
-the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation.
+the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation. At 1610 and
+2200 nm it can be 30 to 50 % too low with coarse particles and too high with purely fine ones;
+over dark ground that makes the result 6 to 9 % too dark at reflectance 0.02, below 2 % at 0.1.
 
 **Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:
 
