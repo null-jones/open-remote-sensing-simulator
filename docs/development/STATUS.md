@@ -186,7 +186,7 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-1.13p-2b, p-3 | Structure of open ground; ground cover that follows the terrain | **Merged** 2026-12-24 | `integrate/sixth` | Reviewed. Close up, grass still looks too even (WP-1.13p-6) |
 | WP-2.11c, h, k | Scatter on named layers; labels at size; training sets of one's own scene | **Merged** 2026-12-24 | `integrate/sixth` | Reviewed |
 | WP-2.17b, d, f to j | How-to pages, more Learn pages, and the stumbling blocks two newcomers met | **Merged** 2026-12-24 | `integrate/sixth` | Two reviewers followed the pages as new users |
-| WP-2.9d design | Realistic buildings in map scenes | **Merged** 2026-12-24 | `integrate/sixth` | First part (WP-2.10e) in its fix round |
+| WP-2.9d design | Realistic buildings in map scenes | **Merged** 2026-12-24 | `integrate/sixth` | First part (WP-2.10e, walls and roofs) merged into the next batch |
 | Windows | The standard tests on GitHub's Windows machine | **Merged** 2026-12-24 | integrate/sixth | About 16,500 passed; 27 failures explained and fixed or skipped with a reason |
 
 ## Unverified or deferred
