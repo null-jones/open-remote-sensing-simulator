@@ -53,7 +53,7 @@ A **≈** before a number means that the material's colour was typed into the sc
 
 ## 5. Read the doubts
 
-On the right, press the number beside **Caveats**. It lists what to keep in mind about this picture. No ORSS picture has been compared with a real measurement, so do not use the numbers as measurements.
+On the right, press the number beside **Caveats**. It lists what to keep in mind about this picture. No ORSS picture of a scene like this has been compared with a real one, so do not use the numbers as measurements.
 
 To stop, press the ⓘ button at the top right, then **Quit ORSS**.
 

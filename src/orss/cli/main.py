@@ -1151,6 +1151,22 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             bool,
             typer.Option("--verbose", "-v", help="Every line of what was assumed and left out."),
         ] = False,
+        buildings: Annotated[
+            str,
+            typer.Option(
+                "--buildings",
+                help="detailed: houses with pitched roofs, windows, doors and chimneys. plain: "
+                "flat or gabled boxes.",
+            ),
+        ] = "detailed",
+        glass_windows: Annotated[
+            bool,
+            typer.Option(
+                "--glass-windows",
+                help="Panes of glass that mirror sun and sky: needs more samples (rare bright "
+                "specks at 64) and renders in Python, which is slower.",
+            ),
+        ] = False,
         assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
@@ -1180,6 +1196,8 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 overwrite=overwrite,
                 allow_empty=allow_empty,
                 library=asset_library(assets),
+                buildings=buildings,
+                glass_windows=glass_windows,
             )
         except OsmFileError as exc:
             typer.echo(f"error: {exc}", err=True)

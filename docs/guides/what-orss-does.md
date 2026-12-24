@@ -26,7 +26,7 @@ You can choose all four in the **Studio**, the part of ORSS that you use in a we
 
 ## What it cannot do
 
-- **It is not a measurement.** No ORSS picture has been compared with a real satellite or field measurement. It is in an early stage (pre-alpha).
+- **It is not a measurement.** It was compared with a satellite only once, at [one flat desert site on one day](../science/trust.md#one-real-place-seen-by-a-satellite). It is in an early stage (pre-alpha).
 - Not yet: cameras that scan line by line, heat images (thermal infrared), LiDAR, radar, clouds, and rendering on a graphics card (GPU): ORSS uses the processor.
 - Water is flat: no waves. It may be pure or hold mud, algae or brown matter. The light on a pool's walls is approximate ([Water](water.md)).
 

@@ -39,6 +39,7 @@ from orss.services.osm_scene import BuiltScene, scene_from_extract
 from orss.services.osm_scene.builder import select_features
 from orss.services.place_camera import Camera, camera_for, run_document, summer_sun
 from orss.services.place_commit import commit
+from orss.services.place_crop import near_box
 from orss.services.place_map import MAPS_FOLDER, check_box_load, extension_of, load_map
 from orss.services.place_request import (
     AUTHOR,
@@ -227,9 +228,10 @@ def make_place_scene(
     check()
     report(0.2, "Looking at what is in the box")
     bbox = parameters.box.bbox()
+    extract = near_box(loaded.extract, bbox)  # or the areas of a whole town are counted
     try:
         selection = select_features(
-            loaded.extract, bbox, options, max_area_edges=osm_limits.MAX_BOX_AREA_EDGES
+            extract, bbox, options, max_area_edges=osm_limits.MAX_BOX_AREA_EDGES
         )
     except SceneEmptyError as exc:
         raise SceneEmptyError(f"{exc}. Move the box to where the map holds data") from None
@@ -250,15 +252,11 @@ def make_place_scene(
     if library is None:
         options = options.model_copy(update={"occupancy": 0.0})
     try:
-        built = scene_from_extract(
-            loaded.extract, bbox, parameters.seed, options, library, step=step
-        )
+        built = scene_from_extract(extract, bbox, parameters.seed, options, library, step=step)
         if _box_cars(built):  # a library without vehicle models: no cars rather than boxes
             options = options.model_copy(update={"occupancy": 0.0})
             check()
-            built = scene_from_extract(
-                loaded.extract, bbox, parameters.seed, options, library, step=step
-            )
+            built = scene_from_extract(extract, bbox, parameters.seed, options, library, step=step)
     except SceneTooLargeError as exc:
         width, height = parameters.box.shrunk().size_m()
         raise SceneTooLargeError(

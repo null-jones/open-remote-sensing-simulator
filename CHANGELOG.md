@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for users of ORSS. ORSS is pre-alpha: no image has been compared with field or satellite measurements.
+What changed for users of ORSS. ORSS is pre-alpha. It has been compared with a satellite measurement only once, at one flat desert site on one day.
 
 ## Unreleased
 
@@ -11,6 +11,8 @@ No version has been released yet. This is what ORSS does so far.
 - Scenes of shapes and models with worn and patched surfaces, glass and metal, on flat ground or real terrain; car park and lawn recipes; scenes from OpenStreetMap extracts.
 - On terrain, ground cover can follow wetness, slope or height from the elevation file: lusher hollows, barer ridges, scree on steep faces, and scattered trees can keep to such layers. Level water is left out of the ranking.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
+- A first comparison with a satellite: at one flat desert site on one day, ORSS was 0 to 4 % brighter than Sentinel-2B in the ten bands that were judged ([how, and what it does not show](docs/science/trust.md#one-real-place-seen-by-a-satellite)).
+- Scenes with up to 250,000 scattered copies (20,000 before); checking them takes less than half the time and memory.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
@@ -21,6 +23,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- A scene built from a map again, without options, is a new scene: houses now have gabled or hipped roofs, eaves, chimneys, roof windows, windows (dark matt panes; `glass_windows` makes them glass), doors and several wall colours. `buildings: plain` (`--buildings plain`) builds what was built before. Scene documents you already have keep their hashes and pictures.
 - Water has walls: at its outline and at every step between bottom zones. A slanted view stops on them where before it passed under a step to the deepest bottom, or under the bank, so pixels near steps and edges, their `water_depth` and their radiance, and the shadows on the bottom beside steps, differ. A level pool away from its edges and steps gives the same bytes; a scene document's hash is unchanged. The light on walls is approximate: against Monte Carlo, walls to 20 m, the mean error is 15 % under a clear sky (from 97 % too dark to 69 % too bright) and 11 % under an overcast one (79 % too dark to 34 % too bright).
 - `acquisition.map_grid` with a tilted view now puts each pixel's ground exactly on its grid square. Before, pixels were off by an amount that grew with the tilt and the image (at 10 degrees off nadir, 0.23 pixel at the corners of a 420 m image of 10 m pixels and 1.4 pixels for 2.5 km). Those runs give other images, have new input hashes, so old cached results are not reused, and now get a map transform whatever the tilt. Runs at nadir, and runs without `map_grid`, are unchanged bit for bit.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
@@ -60,6 +63,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
+- `extruded_polygon` takes an optional `roof` (flat, gabled or hipped, with overhangs, chimneys and roof windows) and `facade` (flush windows, doors and blank walls, `glass` panes); a scene is limited to 200 000 windows and doors.
+- Scenes from a map honour a mapped `roof:shape=hipped` (it was built flat) and `roof:material=slate` (it was replaced by an assumed one).
 - A sloping bottom of water: `bottom.depth: {type: slope, depth_m, at_m, slope_deg, down_toward_deg}`, and `bottom.wall_material` for the walls.
 - Labels at size: boxes, areas and masks of all objects come from one pass over the image (20,000 objects in 2000 x 2000 pixels: 0.3 s instead of 150). A chip's masks number only the objects seen, and `instances.csv` names them (chip format 2; older chips can still be checked). COCO ids stay the same when a set grows. `orss outlines` writes the objects' outlines of a nadir run as GeoJSON.
 - The Studio's 3D view shows terrain: the ground's relief, objects seated on it as a run seats them, and the sensor's footprint and pixels along the slope. Very large elevation files are thinned for the view to at most 500,000 triangles, and the view says so.
@@ -68,7 +73,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - A run of a scene with an `origin` knows where it is on the map: the product and `summary.json` hold the coordinate system and pixel transform, `quicklook.tif` is a GeoTIFF of the picture, `orss geotiff OUTPUT LAYER` writes any layer as one, ENVI bundles carry `map info`, and the summary prints the place. A tilted view or strong terrain gives corners and the reason instead ([open it in QGIS](docs/guides/products.md#open-the-image-in-qgis)).
 - `acquisition.map_grid` in a run puts the image exactly on a UTM grid, so its pixels coincide with an existing raster's.
 - What is in the water: `water.content` (suspended minerals, algae, cyanobacteria with their phycocyanin, dissolved matter), `water.salinity` and six presets beside `pure_water` (`clear_sea`, `coastal`, `river_mouth`, `green_lake`, `cyanobacteria_bloom`, `bog_lake`). The pool recipe takes `water`. A run, `orss check` and the 3D view say the Secchi depth and `Kd(490)`. Parts of the optics are illustrative, and the run says which. The cyanobacteria are a bright surface bloom of vacuolate ones, with the absorption of a species without vacuoles standing in.
-- The scene of a place from a map file in a project, as a job (`scene.from_map`): a box of 100 to 600 m, a scene and a drone run, the same bytes for the same input, and nothing left behind if it fails, is cancelled or is killed ([guide](docs/guides/osm.md#the-scene-of-a-place-in-a-project)). No Studio button or command yet.
+- The scene of a place from a map file in a project, as a job (`scene.from_map`): a box of 100 to 600 m, a scene and a drone run, the same bytes for the same input, and nothing left behind if it fails, is cancelled or is killed ([guide](docs/guides/osm.md#the-scene-of-a-place-in-a-project)). In the Studio, a new project can start from your own OpenStreetMap file: look at the map, move the box, make the scene. Very large or very dense files are refused before they fill the memory.
 - The OpenStreetMap readers refuse more files that ask too much work: PBF fields that carry nothing and very many primitive groups, areas with very many rings or corners.
 - `orss check` and the check of a saved run warn when the run's place is not the scene's origin.
 - An atmosphere document may give measured aerosol optics, as a sun photometer reports them: `aod_measured` at one or several wavelengths, `angstrom_exponent`, `single_scattering_albedo` and `asymmetry_parameter` (`examples/atmospheres/measured_aerosol.yaml`, with invented numbers). The albedo and the asymmetry may each be one number or a list of values per wavelength.

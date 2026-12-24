@@ -33,6 +33,7 @@ from orss.factory.site import (
     overlaps,
 )
 from orss.factory.spec import DatasetSpec, Sun
+from orss.scene.copies import Expansion
 from orss.scene.placement import footprint
 from orss.scene.scatter import MeshBounds, expand_scatter, tallest_m
 from orss.scene.spec.models import (
@@ -449,7 +450,7 @@ def site_bundle(documents: "SceneDocuments") -> RunBundle:
         atmosphere,
         effective_grid(run, sensor),
         effective_acquisition(run.acquisition, site.scene, sensor),
-        site.expanded,
+        Expansion.of(site.expanded),
         tuple(issues),
         map_pixels_of(site.expanded, site.folder, ""),
     )

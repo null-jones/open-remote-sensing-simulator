@@ -18,7 +18,7 @@ class Note:
 
 #: what a pass does not mean, said up front
 NOT_SHOWN = (
-    "No simulated image has been compared with field or satellite measurements. A pass means "
+    "These tests compare nothing with field or satellite measurements. A pass means "
     "the renderer solves the mathematics of these scenes correctly, not that its images match "
     "reality.",
     "Full image runs use a synthetic sunlight spectrum unless the user has fetched the measured "
