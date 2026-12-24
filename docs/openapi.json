@@ -995,6 +995,21 @@
             "description": "The class whose objects the set is mainly for.",
             "title": "Main Class"
           },
+          "quality": {
+            "$ref": "#/components/schemas/orss__services__dataset_kinds__Qualities",
+            "default": {
+              "full": {
+                "car_park": 192,
+                "lawn": 32,
+                "terminal": 32
+              },
+              "quick": {
+                "car_park": 32,
+                "lawn": 8,
+                "terminal": 8
+              }
+            }
+          },
           "sensors": {
             "items": {
               "$ref": "#/components/schemas/SensorChoice"
@@ -1323,6 +1338,18 @@
             "title": "Finishable",
             "type": "integer"
           },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where a finished set is on this computer.",
+            "title": "Folder"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -1374,6 +1401,18 @@
             ],
             "title": "Preview Job Id"
           },
+          "preview_left_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "About the seconds a preview at work still needs; None when none is.",
+            "title": "Preview Left S"
+          },
           "problem": {
             "anyOf": [
               {
@@ -1383,6 +1422,22 @@
                 "type": "null"
               }
             ]
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "enum": [
+                  "quick",
+                  "full"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Quick or full, by the samples of the build shown, else of the document; None for other numbers.",
+            "title": "Quality"
           },
           "state": {
             "enum": [
@@ -4294,6 +4349,22 @@
             ],
             "description": "Else a free one.",
             "title": "Name"
+          },
+          "quality": {
+            "anyOf": [
+              {
+                "enum": [
+                  "quick",
+                  "full"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Samples of a set of this kind; without it, a document's default.",
+            "title": "Quality"
           }
         },
         "title": "NewDataset",
@@ -5833,24 +5904,6 @@
         "title": "Proof",
         "type": "object"
       },
-      "Qualities": {
-        "additionalProperties": false,
-        "description": "A run at each quality it can be asked for.",
-        "properties": {
-          "full": {
-            "$ref": "#/components/schemas/QualityCheck"
-          },
-          "preview": {
-            "$ref": "#/components/schemas/QualityCheck"
-          }
-        },
-        "required": [
-          "preview",
-          "full"
-        ],
-        "title": "Qualities",
-        "type": "object"
-      },
       "QualityCheck": {
         "additionalProperties": false,
         "description": "Whether a run can be simulated at one quality.",
@@ -6287,7 +6340,7 @@
             "type": "array"
           },
           "qualities": {
-            "$ref": "#/components/schemas/Qualities"
+            "$ref": "#/components/schemas/orss__services__geometry__models__Qualities"
           },
           "revision": {
             "title": "Revision",
@@ -6445,6 +6498,31 @@
           "full_gsd_m"
         ],
         "title": "RunTimes",
+        "type": "object"
+      },
+      "Samples": {
+        "additionalProperties": false,
+        "description": "``samples_per_pixel`` of a dataset document.",
+        "properties": {
+          "car_park": {
+            "title": "Car Park",
+            "type": "integer"
+          },
+          "lawn": {
+            "title": "Lawn",
+            "type": "integer"
+          },
+          "terminal": {
+            "title": "Terminal",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "car_park",
+          "lawn",
+          "terminal"
+        ],
+        "title": "Samples",
         "type": "object"
       },
       "SaveResult": {
@@ -8296,6 +8374,42 @@
         ],
         "title": "WaterProblem",
         "type": "object"
+      },
+      "orss__services__dataset_kinds__Qualities": {
+        "additionalProperties": false,
+        "description": "The samples of the two choices of quality. ``full`` meets the noise rule of a release in\nmost images; ``quick`` takes about a quarter of the time and is for trying.",
+        "properties": {
+          "full": {
+            "$ref": "#/components/schemas/Samples"
+          },
+          "quick": {
+            "$ref": "#/components/schemas/Samples"
+          }
+        },
+        "required": [
+          "quick",
+          "full"
+        ],
+        "title": "Qualities",
+        "type": "object"
+      },
+      "orss__services__geometry__models__Qualities": {
+        "additionalProperties": false,
+        "description": "A run at each quality it can be asked for.",
+        "properties": {
+          "full": {
+            "$ref": "#/components/schemas/QualityCheck"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/QualityCheck"
+          }
+        },
+        "required": [
+          "preview",
+          "full"
+        ],
+        "title": "Qualities",
+        "type": "object"
       }
     }
   },
@@ -8439,6 +8553,63 @@
           }
         },
         "summary": "Kinds",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/api/v1/dataset-kinds/{kind}/needs": {
+      "get": {
+        "description": "What a new set of this kind lacks: what getting its data would download.",
+        "operationId": "listDatasetKindNeeds",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Need"
+                  },
+                  "title": "Response Listdatasetkindneeds",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Needs",
         "tags": [
           "datasets"
         ]

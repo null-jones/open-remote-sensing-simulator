@@ -1,19 +1,25 @@
 """WP-8.3 review: a water scene of a document, pixel by pixel against a closed form.
 
 The oracle below shares no geometry and no radiometry with the renderer: it has its own Snell
-and Fresnel laws, its own zone lookup (rectangles and a triangle) and its own rule for the bank
-(beyond the outline the bottom goes on as at the nearest point of the outline). It takes from
+and Fresnel laws, its own zone lookup (rectangles and a triangle) and its own search for where a
+ray meets the bed or a wall (stretch by stretch between the edges, WP-8.9a). It takes from
 the renderer only the camera's rays (the pixel grid) and the optical constants ``a`` and ``n``
 of pure water.
 
 Water that only absorbs, lit by the sun alone (no sky), over a matt bottom of reflectance ``rho``
 at depth ``d``; radiance per unit irradiance normal to the sun:
 
-    L = (1 - F(view)) / n^2 * exp(-a d (1/mu_v + 1/mu_0)) * cos(sun) (1 - F(sun)) rho / pi
-        / (1 - s rho)
+    L = A(d) rho / (1 - s(d) rho),
+    A(d) = (1 - F(view)) / n^2 * exp(-a d (1/mu_v + 1/mu_0)) * cos(sun) (1 - F(sun)) / pi
 
 with ``mu`` the cosines in water (index 1.34), ``F`` Fresnel's law at ``n(lambda)`` and ``s``
-the share of the bottom's light that the surface and the water send back down to it.
+the share of the bottom's light that the surface and the water send back down to it. A wall of
+reflectance ``rho_w`` over a floor ``rho`` at depth ``D`` gets (ADR-0009, section 1.4)
+
+    L = [m_x A(d) + (1 - w) q rho g A(D) / ...] rho_w / (1 - s rho)
+
+``m_x`` its side towards the sun, ``q = s(D)/s(0)`` with ``s`` and the denominator of the second
+part at ``D``, ``g`` the share of the floor in front that is sunlit and ``w`` the sky's share.
 """
 
 from dataclasses import replace
@@ -91,9 +97,12 @@ def fresnel(cos_air: np.ndarray, n: np.ndarray) -> np.ndarray:
     return 0.5 * (across**2 + along**2)
 
 
+QUADRATURE = np.polynomial.legendre.leggauss(100)
+
+
 def returned(depth: float, a: np.ndarray, n: np.ndarray) -> np.ndarray:
     """``s = 2 int R(mu) exp(-2 a d / mu) mu dmu``: total reflection below the critical cosine."""
-    x, w = np.polynomial.legendre.leggauss(100)
+    x, w = QUADRATURE
     x, w = (x[:, None] + 1) / 2, w[:, None] / 2
     critical = np.sqrt(1 - 1 / n**2)
     low = x * critical
@@ -115,6 +124,14 @@ def radiance(view_deg: float, depth: float, rho: float) -> np.ndarray:
     return out / (1 - returned(depth, a, n) * rho)
 
 
+def from_above() -> float:
+    """``w`` of an upright face under level water, by the midpoint rule."""
+    critical = np.arcsin(1 / INDEX)
+    t = (np.arange(20_000) + 0.5) * critical / 20_000
+    light = 1 - fresnel(np.sqrt(1 - (INDEX * np.sin(t)) ** 2), np.float64(INDEX))
+    return float(np.sum(light * np.sin(t) ** 2) / (np.pi * np.sum(light * np.sin(t) * np.cos(t))))
+
+
 def in_box(p: np.ndarray, box: tuple[float, ...]) -> np.ndarray:
     return (p[:, 0] >= box[0]) & (p[:, 0] < box[2]) & (p[:, 1] >= box[1]) & (p[:, 1] < box[3])
 
@@ -132,21 +149,24 @@ def in_water(p: np.ndarray) -> np.ndarray:
     return in_box(p, OUTLINE) & ~in_box(p, HOLE)
 
 
-def at_the_bank(p: np.ndarray) -> np.ndarray:
-    """``p``, or the nearest point of the outline (just inside it) for those beyond."""
-    out = p.copy()
-    low, high = np.array(OUTLINE[:2]), np.array(OUTLINE[2:])
-    beyond = ~in_box(p, OUTLINE)
-    out[beyond] = np.clip(p[beyond], low + NUDGE_M, high - NUDGE_M)
-    island = np.flatnonzero(in_box(p, HOLE))
-    x, y = p[island, 0], p[island, 1]
-    sides = np.stack([x - HOLE[0], HOLE[2] - x, y - HOLE[1], HOLE[3] - y])
-    nearest = np.argmin(sides, axis=0)
-    for side, (axis, value) in enumerate(
-        ((0, HOLE[0] - NUDGE_M), (0, HOLE[2] + NUDGE_M), (1, HOLE[1]), (1, HOLE[3] + NUDGE_M))
-    ):
-        out[island[nearest == side], axis] = value - (NUDGE_M if side == 2 else 0)
-    return out
+def floor_at(p: np.ndarray, outline: bool) -> np.ndarray:
+    """The depth of the bed at ``p``, m: 0 beside the water."""
+    depth = np.full(len(p), 5.0)
+    depth[in_triangle(p)] = 1.2
+    depth[in_box(p, (-1, -3, 0.5, 0))] = 2.0
+    depth[in_box(p, (-3, -3, -1, 3))] = 0.6
+    if outline:
+        depth[~in_water(p)] = 0.0
+    return depth
+
+
+def rho_at(part: np.ndarray, place: np.ndarray) -> np.ndarray:
+    """The reflectance of the material of the part of the bed at ``part``, taken at ``place``
+    (layers are those of the place itself, as on the ground)."""
+    rho = np.full(len(part), RHO["floor"])
+    patched = np.where(in_box(place, (0, 0, PATCH_X, 3)), RHO["sand"], RHO["dark"])
+    rho = np.where(in_triangle(part), patched, rho)
+    return np.where(in_box(part, (-1, -3, 0.5, 0)), RHO["dark"], rho)
 
 
 def slope_of(zenith_deg: float, azimuth_deg: float) -> np.ndarray:
@@ -154,6 +174,52 @@ def slope_of(zenith_deg: float, azimuth_deg: float) -> np.ndarray:
     sin = np.sin(np.radians(zenith_deg)) / INDEX
     azimuth = np.radians(azimuth_deg)
     return sin / np.sqrt(1 - sin**2) * np.array([np.sin(azimuth), np.cos(azimuth)])
+
+
+def edges() -> np.ndarray:
+    """``(e, 2, 2)``: every straight edge at which the depth of the bed may change."""
+    rings = [ring(*OUTLINE), ring(*HOLE), TRIANGLE, ring(-3, -3, -1, 3), ring(-1, -3, 0.5, 0)]
+    return np.array([(r[i], r[(i + 1) % len(r)]) for r in rings for i in range(len(r))], float)
+
+
+def stretches(point: np.ndarray, step: np.ndarray, length: np.ndarray) -> np.ndarray:
+    """``(n, k)``, sorted: 0, every ``t`` below ``length`` at which ``point + step t`` crosses
+    an edge, and ``length`` (repeated to fill). The bed is one depth between two of them."""
+    cuts = [np.zeros(len(point)), length]
+    for a, b in edges():
+        along = b - a
+        denom = step[0] * along[1] - step[1] * along[0]
+        if denom == 0:
+            continue
+        to = a - point
+        t = (to[:, 0] * along[1] - to[:, 1] * along[0]) / denom
+        u = (to[:, 0] * step[1] - to[:, 1] * step[0]) / denom
+        cuts.append(np.where((u >= 0) & (u <= 1) & (t > 0) & (t < length), t, length))
+    return np.sort(np.stack(cuts, axis=1), axis=1)
+
+
+def first_solid(point: np.ndarray, step: np.ndarray, outline: bool) -> np.ndarray:
+    """The depth at which ``point + step t`` is first as deep as the bed."""
+    cuts = stretches(point, step, np.full(len(point), 6.0))
+    found = np.full(len(point), np.nan)
+    for low, high in zip(cuts.T[:-1], cuts.T[1:], strict=True):
+        floor = floor_at(point + step * ((low + high) / 2)[:, None], outline)
+        here = np.isnan(found) & (high - low > 1e-9) & (floor <= high)
+        found[here] = np.maximum(low, floor)[here]
+    return found
+
+
+def clear_to_the_surface(
+    start: np.ndarray, step: np.ndarray, depth: np.ndarray, outline: bool
+) -> np.ndarray:
+    """Whether a ray rising from ``depth`` at ``start``, ``step`` along the ground for each
+    metre risen, stays above the bed up to the surface."""
+    cuts = stretches(start, step, depth)
+    clear = np.ones(len(start), bool)
+    for low, high in zip(cuts.T[:-1], cuts.T[1:], strict=True):
+        floor = floor_at(start + step * ((low + high) / 2)[:, None], outline)
+        clear &= (high - low <= 1e-9) | (depth - low <= floor + 1e-6)
+    return clear
 
 
 def model(
@@ -164,38 +230,77 @@ def model(
     wet = in_water(point) if outline else np.ones(len(point), bool)
     under = -slope_of(view_deg, view_from_deg)  # away from the viewer
     towards_sun = slope_of(SUN_ZENITH_DEG, SUN_AZIMUTH_DEG)
+    depth = np.zeros(len(point))
+    depth[wet] = first_solid(point[wet], under, outline)
+    below = floor_at(point, outline)
+    end = point + under * depth[:, None]
+    past = point + under * (depth + 1e-7)[:, None]
+    before = point + under * (depth - 1e-7)[:, None]
+    wall = wet & (floor_at(past, outline) < depth - 1e-5)
+    # a wall belongs to the part behind it, the shallower; beside the water, to the one before
+    behind = floor_at(past, outline) > 0
+    part = np.where(wall[:, None], np.where(behind[:, None], past, before), end)
+    rho = rho_at(part, end)
 
-    def bottom(slope: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        depth, rho = np.full(len(point), 5.0), np.full(len(point), RHO["floor"])
-        free = np.ones(len(point), bool)
-        for zone_depth in (0.6, 1.2, 2.0):
-            p = point + slope * zone_depth
-            q = at_the_bank(p) if outline else p
-            if zone_depth == 0.6:
-                hit = free & in_box(q, (-3, -3, -1, 3))
-                value = np.full(len(point), RHO["floor"])
-            elif zone_depth == 2.0:
-                hit = free & in_box(q, (-1, -3, 0.5, 0))
-                value = np.full(len(point), RHO["dark"])
-            else:
-                hit = free & in_triangle(q)
-                # layers are those of the place itself, as on the ground
-                patched = in_box(p, (0, 0, PATCH_X, 3))
-                value = np.where(patched, RHO["sand"], RHO["dark"])
-            depth[hit], rho[hit], free = zone_depth, value[hit], free & ~hit
-        return depth, rho
+    # the sun: up the refracted ray it must stay in the water, then cross the surface in it
+    facing = np.where(wall, 0.0, 1.0)
+    normal = np.zeros((len(point), 2))
+    at = np.flatnonzero(wall)
+    first, along = edges()[:, 0], edges()[:, 1] - edges()[:, 0]
+    to = end[at][:, None] - first[None]
+    t = np.clip(np.sum(to * along, 2) / np.sum(along**2, 1), 0, 1)
+    nearest = np.argmin(np.linalg.norm(to - t[..., None] * along, axis=2), axis=1)
+    across = np.stack([-along[:, 1], along[:, 0]], axis=1) / np.linalg.norm(along, axis=1)[:, None]
+    n = across[nearest]
+    normal[at] = np.where((n @ under > 0)[:, None], -n, n)
+    sun = np.array([np.sin(np.radians(SUN_AZIMUTH_DEG)), np.cos(np.radians(SUN_AZIMUTH_DEG))])
+    sin = np.sin(np.radians(SUN_ZENITH_DEG)) / INDEX
+    tangent = sin / np.sqrt(1 - sin**2)
+    facing[wall] = np.maximum(normal[wall] @ sun, 0.0) * tangent
+    lit = facing > 0
+    start = end + 1e-6 * normal
+    lit &= clear_to_the_surface(start, towards_sun, depth, outline)
 
-    depth, rho = bottom(under)
-    below, _ = bottom(np.zeros(2))
-    leaves = point + (under + towards_sun) * depth[:, None]
-    lit = in_water(leaves) if outline else np.ones(len(point), bool)
+    # the floor in front of each wall, at one place
+    floor = floor_at(end[at] + 1e-6 * normal[at], outline)
+    top = floor_at(end[at] - 1e-6 * normal[at], outline)
+    height = np.maximum(floor - depth[at], 0.0)
+    shadow = (floor - top) * np.maximum(-(normal[at] @ towards_sun), 0.0)
+    reach = np.hypot(height, shadow)
+    share = np.divide(height, reach, out=np.zeros(len(at)), where=reach > 0)
+    away = np.maximum(reach, 1e-6)
+    for _ in range(8):
+        away = np.where(floor_at(end[at] + away[:, None] * normal[at], outline) < depth[at],
+                        away / 2, away)  # fmt: skip
+    place = end[at] + away[:, None] * normal[at]
+    place_m = floor_at(place, outline)
+    share *= clear_to_the_surface(place, towards_sun, place_m, outline)
+    beside = rho_at(place, place)
+
     dry = np.cos(np.radians(SUN_ZENITH_DEG)) * RHO["g"] / np.pi
     out = np.full((len(point), len(WAVELENGTH_NM)), dry)
-    for d in np.unique(depth):
-        for value in np.unique(rho):
-            chosen = wet & (depth == d) & (rho == value)
-            if chosen.any():
-                out[chosen] = radiance(view_deg, d, value) * lit[chosen, None]
+    bed = wet & ~wall
+    for d in np.unique(depth[bed]):
+        for value in np.unique(rho[bed]):
+            chosen = bed & (depth == d) & (rho == value)
+            out[chosen] = radiance(view_deg, d, value) * lit[chosen, None]
+    # walls are at any depth: A and s in a table, 5 mm a step (1e-5 of the value)
+    a, n_water, _ = pure_water().evaluate(WAVELENGTH_NM)
+    levels = np.linspace(0.0, 5.0, 1001)
+    light = np.array([radiance(view_deg, d, 1.0) for d in levels])
+    back = np.array([returned(d, a, n_water) for d in levels])
+    light *= 1 - back
+
+    def read(table: np.ndarray, d: np.ndarray) -> np.ndarray:
+        return np.stack([np.interp(d, levels, column) for column in table.T], axis=1)
+
+    rho_b = beside[:, None]
+    direct = read(light, depth[at]) / (1 - read(back, depth[at]) * rho_b)
+    direct *= (facing[at] * lit[at])[:, None]
+    q = read(back, place_m) / back[0]
+    floor_light = read(light, place_m) / (1 - read(back, place_m) * rho_b)
+    bounced = (1 - from_above()) * q * rho_b * share[:, None] * floor_light
+    out[at] = (direct + bounced) * rho[at, None]
     return out, depth, below, wet
 
 
@@ -297,7 +402,7 @@ def test_review_h2_radiance_and_depths_of_a_document_agree_with_a_closed_form(
     assert np.abs(edge).max() < 0.08
     assert np.sqrt(np.mean(edge**2)) < 0.01
 
-    # depths: the oracle on the same 4 x 4 rays that the truth uses, so they agree exactly
+    # depths: the oracle on the same 4 x 4 rays that the truth uses
     point = surface_points(found.camera, level_m, 4).reshape(-1, 2)
     _, depth, below, wet = model(point, view_deg, view_from_deg, outline)
     count = wet.reshape(PIXELS, 4, PIXELS, 4).sum((1, 3))
@@ -308,31 +413,23 @@ def test_review_h2_radiance_and_depths_of_a_document_agree_with_a_closed_form(
         assert got[count > 0] == pytest.approx((total / np.maximum(count, 1))[count > 0], abs=1e-5)
 
 
-def test_review_h2_the_depth_step_is_where_snells_law_puts_it_in_the_image() -> None:
-    """Seen from the east at 40 degrees, the step at x = -1 m (0.6 m deep west of it) shows
-    where the surface is 0.6 tan(refracted angle) = 0.33 m further east. The refraction moves
-    it 1.4 pixels from where a straight ray would put it, and the displacement 3 pixels from
-    the step's own place; both are far more than the 0.3 pixel allowed."""
+def test_wp89a_the_step_and_its_wall_are_where_snells_law_puts_them_in_the_image() -> None:
+    """Seen from the east at 40 degrees, the step at x = -1 m (0.6 m deep west of it, 5 m east)
+    shows its wall: a ray from x east of the step is ``(x + 1) / k`` deep, between 0.6 and 5 m,
+    ``k`` the tangent of the refracted angle; straight below, the step stays at x = -1."""
     found, _, (depth, below) = render(document(), 40.0, 90.0)
-    point = surface_points(found.camera, 0.0, 1)[:, 0, :, 0]
-    row = int(np.argmin(np.abs(point[:, 0, 1] - 0.5)))  # north of the dark zone
-    x = point[row, :, 0]  # at the pixel centres, rising to the east
-    step = np.diff(x).mean()
-    assert step == pytest.approx(GSD_M / np.cos(np.radians(40.0)), rel=1e-9, abs=0)
-    window = np.flatnonzero((x > -2.0) & (x < 0.0))
-
-    def column_of(edge_x: float) -> float:
-        return float(window[0] + (edge_x - (x[window[0]] - step / 2)) / step)
-
-    refracted = -1.0 + 0.6 * slope_of(40.0, 90.0)[0]
-    straight = -1.0 + 0.6 * np.tan(np.radians(40.0))
-    assert abs(column_of(refracted) - column_of(straight)) > 1.2
-    for layer, edge in ((depth, refracted), (below, -1.0)):
-        shallow = (5.0 - layer[row, window]) / (5.0 - 0.6)
-        assert np.all((shallow > -1e-5) & (shallow < 1 + 1e-5))
-        measured = window[0] + shallow.sum()
-        # the four rays of a pixel place an edge to an eighth of a pixel
-        assert measured == pytest.approx(column_of(edge), abs=0.3)
+    rays = surface_points(found.camera, 0.0, 4)[:, :, :, :, 0]  # the truth's own
+    north = surface_points(found.camera, 0.0, 1)[:, 0, 0, 0, 1]
+    row = int(np.argmin(np.abs(north - 0.5)))  # north of the dark zone
+    x = rays[row].transpose(1, 0, 2).reshape(PIXELS, -1)
+    window = np.flatnonzero((x.min(axis=1) > -2.0) & (x.max(axis=1) < -0.4))
+    assert len(window) > 8
+    k = slope_of(40.0, 90.0)[0]
+    want = np.where(x < -1.0, 0.6, np.clip((x + 1.0) / k, 0.6, 5.0)).mean(axis=1)
+    assert depth[row, window] == pytest.approx(want[window], abs=1e-3)
+    assert below[row, window] == pytest.approx(
+        np.where(x < -1.0, 0.6, 5.0).mean(axis=1)[window], abs=1e-3
+    )
 
 
 @pytest.mark.parametrize("view_deg", [0.0, 40.0])

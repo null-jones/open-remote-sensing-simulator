@@ -64,7 +64,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 - One quantum efficiency (the share of photons counted) is used for all bands.
 - Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot be written.
 - One reflectance for the land around the picture.
-- Water has no waves; a pool has no walls yet ([water](../guides/water.md)).
+- Water has no waves; the light on a pool's walls is approximate ([water](../guides/water.md)).
 
 ## What limits your picture most
 

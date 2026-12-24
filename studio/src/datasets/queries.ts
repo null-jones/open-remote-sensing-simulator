@@ -23,7 +23,9 @@ export const useSets = (slug: string) =>
     queryFn: () =>
       unwrap(api.GET('/api/v1/projects/{slug}/datasets', { params: { path: { slug } } })),
     refetchInterval: (query) =>
-      query.state.data?.datasets.some((s) => s.state === 'queued' || s.state === 'running')
+      query.state.data?.datasets.some(
+        (s) => s.state === 'queued' || s.state === 'running' || s.preview_left_s != null,
+      )
         ? AT_WORK_MS
         : false,
   });
@@ -132,4 +134,15 @@ export const useReport = (job: string | undefined, state: string, working: boole
     refetchInterval: working ? 3 * AT_WORK_MS : false,
     queryFn: () =>
       unwrap(api.GET('/api/v1/jobs/{job_id}/dataset', { params: { path: { job_id: job! } } })),
+  });
+
+/** What a new set of a kind lacks, before one is written; `changes` asks again when the data
+ * on the computer does. */
+export const useKindNeeds = (kind: string, enabled: boolean, changes: string) =>
+  useQuery({
+    queryKey: ['dataset-kind-needs', kind, changes],
+    enabled,
+    placeholderData: keepPreviousData,
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/dataset-kinds/{kind}/needs', { params: { path: { kind } } })),
   });

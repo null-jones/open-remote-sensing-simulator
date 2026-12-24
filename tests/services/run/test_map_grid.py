@@ -478,9 +478,7 @@ def test_wp210d_tilted_view_has_corners_and_no_transform(
         write_envi(product, "radiance", tmp_path, "c.envi")
 
 
-def test_wp210d_a_slight_tilt_on_a_grid_is_written_with_its_error(
-    write_run: RunWriter, tmp_path: Path
-) -> None:
+def test_wp210m_a_tilted_grid_is_written_exactly(write_run: RunWriter, tmp_path: Path) -> None:
     """The first user's view: 8 degrees off nadir over a 420 m tile of 10 m pixels."""
     latitude, longitude, code = PLACES["utrecht"]
     run = write_run(
@@ -492,7 +490,8 @@ def test_wp210d_a_slight_tilt_on_a_grid_is_written_with_its_error(
     )
     record = position_of(run)["map"]
     assert record["transform"] is not None
-    assert 0.5 < record["error_m"]["camera_and_relief"] < 1.6
+    # WP-2.10m: every pixel's ground is its grid cell (before, some 1.4 m off at the corners)
+    assert record["error_m"]["camera_and_relief"] <= 0.01
     seen = camera_ground(run, [0, 42, 42, 0], [0, 0, 42, 42])
     x0, a, _, y0, _, e = record["transform"]
     said = move(code, LONLAT, x0 + a * np.array([0, 42, 42, 0]), y0 + e * np.array([0, 0, 42, 42]))

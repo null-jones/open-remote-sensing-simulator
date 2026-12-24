@@ -28,6 +28,7 @@ from orss.services.dataset_kinds import (
     FEW_TRAIN_IMAGES,
     ClassForecast,
     Need,
+    dataset_document,
     dataset_kinds,
     few_of,
     kind_of,
@@ -38,6 +39,7 @@ __all__ = [
     "cached_forecast",
     "class_forecast",
     "data_needs",
+    "kind_needs",
     "model_needs",
 ]
 
@@ -200,6 +202,21 @@ def data_needs() -> tuple[tuple[Need, str], ...]:
             )
             out.append((need, item.name))
     return tuple(out)
+
+
+def kind_needs(kind: str) -> tuple[Need, ...]:
+    """What a new set of ``kind`` lacks before one is written: exactly what getting its data
+    would download, the data of the catalogue and the models its scenes name.
+
+    Raises:
+        UnknownDatasetKindError: no such kind.
+    """
+    from orss.services.models import dataset_requests, needed_models
+    from orss.services.recipes import asset_library
+
+    requests = dataset_requests(dataset_document(kind, 1), asset_library(None))
+    models = model_needs(needed_models(requests).models if requests else ())
+    return tuple(need for need, _ in data_needs()) + (() if models is None else (models,))
 
 
 def model_needs(found: Sequence[NeededModel]) -> Need | None:
