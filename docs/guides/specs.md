@@ -626,6 +626,7 @@ scatter:
 | `min_spacing_m` | Between copies; default the largest footprint; required for a mesh choice |
 | `rotation_deg`, `scale` | Ranges `[min, max]` |
 | `seed` | Default 0 |
+| `on`, `not_on` | [Ground layers](#trees-on-grass-not-on-paths-and-roofs) where copies may and may not stand |
 | `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `dirt` |
 | `layout` | `{type: random}` (default), `rows` or [`table`](#tables-of-places) |
 
@@ -648,6 +649,71 @@ scatter:
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
 Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+
+#### Trees on grass, not on paths and roofs
+
+`on` and `not_on` name [layers of the ground's material](#layered-surfaces). Roofs need nothing: copies keep off buildings and other solid objects anyway.
+
+<!-- file: park.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: park}
+materials:
+  grass: {reflectance: 0.3}
+  gravel: {reflectance: 0.25}
+  soil: {reflectance: 0.15}
+  brick: {reflectance: 0.2}
+  leaves: {reflectance: 0.25}
+  park:
+    type: layered
+    base: {material: soil}
+    layers:
+      - type: blend
+        name: lawn
+        blend: [{material: grass, share: 0.5}, {material: grass, share: 0.5}]
+        masks: [{type: inside_polygon, polygon_m: [[-30, -20], [30, -20], [30, 20], [-30, 20]]}]
+      - type: blend
+        name: paths
+        blend: [{material: gravel, share: 0.5}, {material: gravel, share: 0.5}]
+        masks: [{type: inside_areas, lines: [{points_m: [[-40, 0], [40, 0]], width_m: 3}]}]
+objects:
+  house: {geometry: {type: box, size_m: [10, 8, 6]}, transform: {translation_m: [12, 10, 3]},
+          material: brick, semantic_class: building, instance_id: 1}
+scatter:
+  trees:
+    density_per_ha: 150
+    region: {type: rectangle, center_m: [0, 0], size_m: [80, 50]}
+    on: [lawn]
+    not_on: [paths]
+    choices:
+      - {geometry: {type: sphere, radius_m: 2}, material: leaves, semantic_class: tree}
+```
+
+<!-- run -->
+```python
+from pathlib import Path
+
+from orss.scene.scatter import expand_scatter
+from orss.services.specs.documents import load_file
+
+objects = expand_scatter(load_file(Path("park.yaml"))).objects
+trees = [o.transform.translation_m for n, o in objects.items() if n.startswith("trees")]
+# every whole crown is inside the lawn and clear of the 3 m path
+print(len(trees), all(abs(x) <= 28 and 3.5 <= abs(y) <= 18 for x, y, z in trees))
+```
+
+<!-- output -->
+```text
+21 True
+```
+
+- A copy stands only where its **whole footprint** (a tree's crown, not its trunk) is on allowed ground. With `on`, every point of it must be on one of those layers; with `not_on`, none on any of them.
+- A layer *shows* where no higher hard `blend`, `noise`, `patches` or `paths` layer covers it. Cracks, markings, spots and soft layers (wear, stains) hide nothing. Where no layer shows is the base, which has no name: `on` leaves it out.
+- With `density_per_ha` the places are drawn over the whole `region` and those off the ground are dropped, so the density holds on the ground where a copy fits. With `count`, and in rows, other places are tried.
+- A named layer needs hard edges, for example `softness: 0` for noise (or `coverage: 1`), `coverage: 1` for a blend, `softness_m: 0`, `strength: 1` and `patchiness: 0` for paths, and `fade_m: 0` for a mask with a distance. A soft one is refused, naming the field.
+- The footprint is looked at in points 0.25 m apart (coarser above about 250 m²), so a narrower strip of other ground can pass between them. `orss check` does not open mesh files and judges a mesh copy at its origin; loading a run uses its real footprint.
 
 #### Tables of places
 
