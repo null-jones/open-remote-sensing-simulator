@@ -1853,6 +1853,12 @@ export interface components {
             made: number;
             /** Name */
             name: string;
+            /**
+             * Preview Changed
+             * @description The preview shows older choices: the document has changed since, in more than its number of images and its description.
+             * @default false
+             */
+            preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
             /**
@@ -2260,6 +2266,13 @@ export interface components {
             /** Count */
             count: number;
             time: components["schemas"]["TimeEstimate"];
+            /**
+             * Values
+             * @description Where each control of the kind stands, by its id.
+             */
+            values?: {
+                [key: string]: number | components["schemas"]["NumberRange"];
+            };
         };
         /**
          * Footprint

@@ -459,8 +459,8 @@ path, and cannot link chips to the cache.
 | report and contact sheet | `GET /jobs/{id}/dataset`, `.../contact-sheet.png` | `get_dataset_report` |
 | chips | `.../chips`, `.../chips/{chip}/overlay.png` | `view_dataset_chip` |
 
-**Sets** (what the Studio's Datasets page is made of). `GET /dataset-kinds` gives the kinds (car
-parks, lawns) with their sensors, controls (a JSON Pointer of the document each), label layers and
+**Sets** (what [the Studio's Datasets page](studio.md#datasets) is made of). `GET /dataset-kinds` gives the kinds (car
+parks, lawns, container terminals) with their sensors, controls (a JSON Pointer of the document each), label layers and
 classes. `GET /projects/{slug}/datasets` lists the sets with their state; `POST` it with
 `{"kind": "car-parks"}` or `{"copy_of": "<name>"}` (and optionally `name`) for a new one: the
 service picks a free name and a seed above the highest in the project, so two sets never show the
