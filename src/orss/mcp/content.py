@@ -135,6 +135,11 @@ Scatter choices can draw materials: [{material, weight}] and dirt: {material, am
   object the same group (a name, such as boat_1), instance_id and semantic_class. Parts of a
   group may overlap without a warning, and are counted, named and labelled as one.
 
+## Real terrain
+Ask the user to copy an elevation GeoTIFF into the project folder, then import_terrain (place
+and size in metres). Read its summary back to the user, credit line included. ORSS downloads no
+elevation data. view_plan shows the relief with contour lines and says it in words.
+
 ## Making images
 start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and
 labels. It returns a job_id and an estimate at once; watch_job shows progress and, when done,

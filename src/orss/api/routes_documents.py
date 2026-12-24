@@ -2,7 +2,7 @@
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Query, Request, Response
 
 from orss.api.context import ContextDep
 from orss.api.errors import error_response
@@ -35,6 +35,11 @@ from orss.services import (
 from orss.services.errors_info import ServiceErrorInfo
 from orss.services.jobs import delete_project
 from orss.services.projects import IssueInfo
+from orss.services.terrain_import import (
+    ProjectTerrain,
+    ProjectTerrainRequest,
+    import_project_terrain,
+)
 
 __all__ = ["router"]
 
@@ -86,6 +91,16 @@ def get_project(slug: str, context: ContextDep) -> ProjectDescription:
 @router.delete("/projects/{slug}", operation_id="deleteProject")
 def remove_project(slug: str, context: ContextDep, force: bool = False) -> DeleteResult:
     return delete_project(context.workspace, context.runner, slug, force=force)
+
+
+@router.post("/projects/{slug}/terrain", operation_id="importTerrain")
+async def import_terrain(
+    slug: str, body: ProjectTerrainRequest, request: Request, context: ContextDep
+) -> ProjectTerrain:
+    """A scene on real terrain, from an elevation file in the project's folder."""
+    return await context.heavy.run(
+        request, lambda: import_project_terrain(context.project(slug), body, author="api")
+    )
 
 
 @router.get("/projects/{slug}/documents", operation_id="listDocuments")
