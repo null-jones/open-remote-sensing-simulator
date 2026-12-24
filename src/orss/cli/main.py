@@ -6,7 +6,6 @@ Commands only parse arguments, call a service function and format its result.
 import json
 import os
 import secrets
-import shlex
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -160,7 +159,9 @@ def _run_models_hint(exc: Exception, run_path: Path) -> None:
     if not any(i.code is IssueCode.MISSING_MODELS for i in getattr(exc, "issues", ())):
         return
     if (scene := scene_of_run(run_path)) is not None:
-        typer.echo(f"`orss data get models --scene {shlex.quote(str(scene))}` gets them", err=True)
+        typer.echo(
+            f"`orss data get models --scene {_os.command_line([str(scene)])}` gets them", err=True
+        )
         typer.echo(_NO_NETWORK, err=True)
 
 
@@ -180,7 +181,7 @@ def _missing_models_line(found: "SceneModels", scene: Path) -> str:
 
     return (
         f"note: {missing_sentence(found)}; `orss data get models --scene "
-        f"{shlex.quote(str(scene))}` gets them"
+        f"{_os.command_line([str(scene)])}` gets them"
     )
 
 
@@ -823,7 +824,7 @@ def _supervise(command: list[str], again: list[str]) -> int:
     typer.echo(
         f"error: the build process was ended by {name} (a crash in the renderer, too little "
         "memory, or a kill); the finished chips are kept. Resume with:\n  orss "
-        + shlex.join(again),
+        + _os.command_line(again),
         err=True,
     )
     return 2

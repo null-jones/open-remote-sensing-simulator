@@ -93,7 +93,8 @@ def test_a_scene_in_a_project_and_a_scene_on_the_screen(fresh: Path) -> None:
     Workspace(fresh / "ws", create=True)
     create_project(fresh / "ws" / "p", "p")
     said = orss("scene", "new", "car-park", "--project", "ws/p", "--name", "park")
-    assert [m[1] for m in LINE.findall(said)] == ["ws/p/documents/scenes/park.yaml"]
+    (line,) = LINE.findall(said)
+    assert line[1].replace("\\", "/") == "ws/p/documents/scenes/park.yaml"
     assert "have to be fetched before" not in said  # once, with the size and the command
     shown = orss("scene", "new", "lawn")
     assert "not here" in shown
