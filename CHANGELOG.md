@@ -22,4 +22,5 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
+- What is in the water: `water.content` (suspended minerals, algae, cyanobacteria with their phycocyanin, dissolved matter), `water.salinity` and six presets beside `pure_water` (`clear_sea`, `coastal`, `river_mouth`, `green_lake`, `cyanobacteria_bloom`, `bog_lake`). The pool recipe takes `water`. A run, `orss check` and the 3D view say the Secchi depth and `Kd(490)`. Parts of the optics are illustrative, and the run says which.
 - `detector.pattern_seed` in a sensor document: which specimen of the sensor, so which fixed pattern.
