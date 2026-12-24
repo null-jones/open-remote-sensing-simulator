@@ -7,6 +7,14 @@ web page showing it. A later change is marked "after seeing the image".
 The map is © OpenStreetMap contributors (ODbL 1.0), as of 2025-06-12T10:46Z. Angles and band
 responses are from the metadata of the product, "contains modified Copernicus Sentinel data 2025".
 
+## Known beforehand, from step A (nothing is corrected for it)
+
+Added before any tile of the picture was rendered, after `wp/2.16ab-desert` finished:
+
+- At the Gobabeb desert site ORSS is 1 to 6 % brighter than the satellite in every judged band.
+  The prediction for Utrecht stays as ORSS makes it.
+- The real dark water was brighter than the range ORSS predicted from black to grass surroundings.
+
 ## Scene
 
 | Choice | Value | Reason |
