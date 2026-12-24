@@ -378,7 +378,8 @@ class Column:
                 lit = normal[1] * self.b_z[channel, d, k] + normal[0] * self.b_x[channel, d, k]
                 weight = depth_weight[:, i] * direction_weight[:, j]
                 out += weight[:, None] * (lit * bounce * ~deeper[:, None])
-        return out
+        # cubic weights can leave a signal that is all but gone a little below 0
+        return np.maximum(out, 0.0)
 
 
 def direction_weights(

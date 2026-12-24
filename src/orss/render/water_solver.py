@@ -18,6 +18,7 @@ import hashlib
 import math
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -60,6 +61,12 @@ _PHASE_GRID = 201
 _AZIMUTHS = 360
 #: wavelengths solved at a time, so that the solver's memory does not grow with their number
 _WAVELENGTHS = 64
+#: Wavelengths are solved in classes of extinction ``a + b``, each a factor of
+#: ``2**_CLASS`` wide, and doubled as often as the class's upper end needs: a block that held
+#: clear and opaque water would start the clear ones from a layer so thin that digits are lost
+_CLASS = 4
+#: most threads that solve blocks at a time
+_THREADS = 4
 
 
 @dataclass(frozen=True)
@@ -459,9 +466,10 @@ def _solve(
     wavelength: FloatArray,
     sun_zenith_deg: float,
     settings: SolverSettings,
+    opaque_per_m: float,
 ) -> tuple[NDArray[np.float32], FloatArray, FloatArray, FloatArray, FloatArray]:
     """``(p_sun (D, along x across, W) float32, p_sky, b_z, b_x, s)`` at wavelengths that
-    scatter."""
+    scatter, whose extinction is at most ``opaque_per_m`` (m^-1)."""
     water = _Water(optics, wavelength, sun_zenith_deg, settings)
     solver = _Solver(water, RADIAL_NODES, settings)
     depths, radial, size = len(DEPTH_NODES_M), len(RADIAL_NODES), wavelength.size
@@ -472,7 +480,6 @@ def _solve(
     mu_node = np.sqrt(np.maximum(1.0 - (u / REFRACTION_INDEX) ** 2, 1e-6))
     phase, azimuth = _exact_single(water, along, across, mu_node)
     node, weight = mirrored_weights(RADIAL_NODES, u)
-    below_zero = _below_zero(RADIAL_NODES, u)  # an odd mode is odd in |u| through 0
 
     p_sun = np.zeros((depths, len(u), size), np.float32)
     p_sky = np.zeros((depths, radial, size))
@@ -491,8 +498,7 @@ def _solve(
         s[i] = got.returned
         multiple = np.zeros((size, len(u)))
         for m in range(settings.modes):
-            sign = np.where(below_zero, (-1.0) ** m, 1.0)
-            values = np.einsum("wij,ij->wi", got.path[m][:, node], weight * sign)
+            values = np.einsum("wij,ij->wi", got.path[m][:, node], weight)
             multiple += (1 if m == 0 else 2) * values * np.cos(m * azimuth)
         tau = water.extinction * depth
         once = (
@@ -508,7 +514,9 @@ def _solve(
     record(0, solver.thin(0.0), 0.0)
     for chain in range(3):
         nodes = range(1 + chain, depths, 3)
-        slab, _ = solver.slab(float(DEPTH_NODES_M[nodes[0]]))
+        first = float(DEPTH_NODES_M[nodes[0]])
+        most = opaque_per_m * first / settings.thin_tau
+        slab, _ = solver.slab(first, max(0, math.ceil(math.log2(most))))
         for i in nodes:
             if i != nodes[0]:
                 slab = slab.double()
@@ -516,20 +524,12 @@ def _solve(
     return p_sun, p_sky, b_z, b_x, s
 
 
-def _below_zero(nodes: FloatArray, x: FloatArray) -> NDArray[np.bool_]:
-    """``(len(x), 4)``: which of the nodes of :func:`mirrored_weights` are mirror images."""
-    step = nodes[1] - nodes[0]
-    extended = np.concatenate([[-step], nodes])
-    first = np.clip(np.searchsorted(extended, x, side="right") - 2, 0, len(extended) - 4)
-    out: NDArray[np.bool_] = first[:, None] + np.arange(4) == 0
-    return out
-
-
 def scattering_column(
     optics: WaterOptics,
     wavelength_nm: ArrayLike,
     sun_zenith_deg: float,
     settings: SolverSettings | None = None,
+    threads: int = 1,
 ) -> Column:
     """The column of water that scatters, solved anew (:func:`water_column` caches it).
 
@@ -543,6 +543,8 @@ def scattering_column(
         wavelength_nm: ``(W,)``, nm.
         sun_zenith_deg: of the sun in air.
         settings: resolution of the solver.
+        threads: blocks of wavelengths solved at a time, at most 4; the result is the same
+            bytes for any number.
     """
     wavelength = np.atleast_1d(np.asarray(wavelength_nm, np.float64))
     base = absorbing_column(optics, wavelength, sun_zenith_deg)
@@ -557,10 +559,28 @@ def scattering_column(
     p_sky = np.zeros((depths, len(RADIAL_NODES), size))
     b_z, b_x, s = base.b_z.copy(), base.b_x.copy(), base.s.copy()
     at = np.flatnonzero(scatters)
-    for start in range(0, at.size, _WAVELENGTHS):
-        part = at[start : start + _WAVELENGTHS]
-        solved = _solve(optics, wavelength[part], sun_zenith_deg, settings or SolverSettings())
+    kinds = np.floor(np.log2((a + b)[at]) / _CLASS).astype(int)
+    blocks = []
+    for kind in np.unique(kinds):
+        alike = at[kinds == kind]
+        opaque = 2.0 ** (_CLASS * (int(kind) + 1))
+        for start in range(0, alike.size, _WAVELENGTHS):
+            blocks.append((alike[start : start + _WAVELENGTHS], opaque))
+
+    def solve(block: tuple[NDArray[np.intp], float]) -> None:
+        part, opaque = block
+        solved = _solve(
+            optics, wavelength[part], sun_zenith_deg, settings or SolverSettings(), opaque
+        )
         p_sun[:, :, part], p_sky[:, :, part], b_z[..., part], b_x[..., part], s[:, part] = solved
+
+    workers = min(threads, _THREADS, len(blocks))
+    if workers > 1:
+        with ThreadPoolExecutor(workers) as pool:
+            list(pool.map(solve, blocks))
+    else:
+        for block in blocks:
+            solve(block)
     unknown = np.flatnonzero(np.isnan(base.transmission_nadir))
     p_sun[:, :, unknown], p_sky[:, :, unknown] = np.nan, np.nan
     return replace(
@@ -585,6 +605,7 @@ def water_column(
     wavelength_nm: ArrayLike,
     sun_zenith_deg: float,
     settings: SolverSettings | None = None,
+    threads: int = 1,
 ) -> Column:
     """The column of ``optics``: the closed form where nothing scatters, else the solver's,
     solved once for the same optics, wavelengths, sun and settings (held in memory, the last
@@ -601,7 +622,7 @@ def water_column(
     with _LOCK:  # tiles are shaded in threads: solve once
         column = _CACHED.get(digest)
         if column is None:
-            column = scattering_column(optics, wavelength, sun_zenith_deg, settings)
+            column = scattering_column(optics, wavelength, sun_zenith_deg, settings, threads)
             _CACHED[digest] = column
             while len(_CACHED) > _CACHE_SIZE:
                 _CACHED.popitem(last=False)

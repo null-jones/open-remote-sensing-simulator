@@ -110,12 +110,15 @@ PhaseFunction = MolecularPhase | FournierForandPhase
 def legendre_moments(phase: PhaseFunction, count: int) -> FloatArray:
     """``chi_l = 1/2 int p(x) P_l(x) dx`` for ``l`` in ``0 .. count - 1``; ``chi_0`` is 1.
 
-    Gauss quadrature in ``s`` with ``psi = pi s^4``, which resolves the forward peak of
-    Fournier and Forand's function; the moments are divided by ``chi_0`` so that no light is
-    made or lost by the quadrature.
+    Gauss quadrature of 50 points on each of 30 panels of ``s`` with ``psi = pi s^4``, which
+    resolves the forward peak of Fournier and Forand's function; the moments are divided by
+    ``chi_0`` so that no light is made or lost by the quadrature.
     """
-    s, w = np.polynomial.legendre.leggauss(1500)
-    s, w = (s + 1) / 2, w / 2
+    x0, w0 = np.polynomial.legendre.leggauss(50)
+    edges = np.linspace(0.0, 1.0, 31)
+    half = np.diff(edges)[:, None] / 2
+    s = (edges[:-1, None] + half * (x0 + 1)).ravel()
+    w = (half * w0).ravel()
     psi = math.pi * s**4
     weight = 0.5 * w * 4 * math.pi * s**3 * np.sin(psi)
     x = np.cos(psi)
