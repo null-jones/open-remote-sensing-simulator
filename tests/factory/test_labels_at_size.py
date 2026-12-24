@@ -151,6 +151,15 @@ def test_wp211h_c2_the_table_is_hashed_and_checked(tmp_path: Path) -> None:
     assert any("cannot be read" in p for p in chip_problems(out))
 
 
+def test_wp217i_a_table_the_csv_reader_refuses_is_reported(tmp_path: Path) -> None:
+    out, _ = _export(tmp_path)
+    assert chip_problems(out) == []
+    table = out / "instances.csv"
+    table.write_text(table.read_text().replace(",car,", "," + "x" * 200_000 + ","))
+    (said,) = chip_problems(out)
+    assert said.startswith("a file cannot be read: Error:")
+
+
 def _as_before(out: Path, scene_ids: Mapping[int, int]) -> None:
     """The chip as the code before wrote it: the scene's ids in the mask, no table."""
     mask = np.asarray(Image.open(out / "mask_instance.png"))
