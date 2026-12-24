@@ -31,6 +31,8 @@
 
 | To | Start with |
 |---|---|
+| Know what it does, and cannot | [What ORSS does](docs/guides/what-orss-does.md) |
+| Install it | [Install ORSS](docs/guides/install.md) |
 | Make a first image | [First image](docs/guides/getting-started.md) |
 | Learn the ideas: bands, pixels, atmosphere, noise | [All documentation](docs/README.md) |
 | Imitate a satellite: Sentinel-2, Landsat 8, WorldView Legion, Wyvern Dragonette | [Sensor presets](docs/guides/sensors.md) |

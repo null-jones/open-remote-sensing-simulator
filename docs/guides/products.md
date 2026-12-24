@@ -35,7 +35,7 @@ It prints:
 (560.0, 840.0) by-hand
 ```
 
-For your own run, `read_zarr("out/product.zarr")`; `cube["radiance"][row, column]` is one pixel's spectrum, as in [getting started](getting-started.md#4-the-same-from-the-command-line).
+For your own run, `read_zarr("out/product.zarr")`; `cube["radiance"][row, column]` is one pixel's spectrum, as in [reading the products](running.md#reading-the-products).
 
 ## 1. What is in a product
 
