@@ -2,8 +2,7 @@
 
 import csv
 import json
-import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -261,10 +260,41 @@ def test_wp211h_c3_a_built_set_keeps_its_ids_when_enlarged(
 # -- criterion 6: the scene outside the image ------------------------------------------
 
 
-def test_wp211h_c6_objects_outside_the_image_cost_next_to_nothing(tmp_path: Path) -> None:
+def test_wp211h_c6_objects_outside_the_image_cost_next_to_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # work is counted, not timed (wp217i): a busy computer cannot fail it
     flat = {"type": "plane", "size_m": [1.0, 1.0]}
 
-    def scene(outside: int) -> SceneSpec:
+    class Counted(dict[str, Any]):
+        visits = 0
+
+        def _walk(self, things: Iterable[Any]) -> Iterator[Any]:
+            for thing in things:
+                Counted.visits += 1
+                yield thing
+
+        def items(self) -> Any:
+            return self._walk(super().items())
+
+        def values(self) -> Any:
+            return self._walk(super().values())
+
+        def __iter__(self) -> Iterator[str]:
+            return self._walk(super().__iter__())
+
+    meshed: list[str] = []
+    real = labels._mesh
+
+    def mesh(scene: SceneSpec, name: str, *rest: Any) -> Any:
+        meshed.append(name)
+        return real(scene, name, *rest)
+
+    monkeypatch.setattr(labels, "_mesh", mesh)
+    mask = np.zeros((64, 64), np.int32)
+    mask[:20, :20] = np.arange(400).reshape(20, 20) % 20 + 1
+    camera = Camera(64, 64, 0.2, 100.0)
+    for outside in (0, 4_900):
         base = hand._scene().model_dump(mode="json", by_alias=True, exclude_unset=True)
         base["objects"] = {
             f"o{i}": {
@@ -276,23 +306,14 @@ def test_wp211h_c6_objects_outside_the_image_cost_next_to_nothing(tmp_path: Path
             }
             for i in range(1, 21 + outside)
         }
-        return SceneSpec.model_validate(base)
-
-    mask = np.zeros((64, 64), np.int32)
-    mask[:20, :20] = np.arange(400).reshape(20, 20) % 20 + 1
-    camera = Camera(64, 64, 0.2, 100.0)
-    seconds = []
-    for outside in (0, 4_900):
-        one = scene(outside)
-        taken = []
-        for _ in range(5):
-            started = time.perf_counter()
-            found = labels.vehicle_labels(mask, one, tmp_path, camera)
-            taken.append(time.perf_counter() - started)
-        assert len(found) == 20
-        seconds.append(min(taken))
-    # one look at each object's name, under 2 microseconds; no work per object beyond it
-    assert seconds[1] - seconds[0] < 4_900 * 4e-6
+        one = SceneSpec.model_validate(base)
+        one = one.model_copy(update={"objects": Counted(one.objects)})
+        meshed.clear()
+        Counted.visits = 0
+        assert len(labels.vehicle_labels(mask, one, tmp_path, camera)) == 20
+        assert sorted(meshed) == sorted(f"o{i}" for i in range(1, 21))  # the seen ones only
+        # one pass for the names and one in silhouettes, not one for each object seen
+        assert 0 < Counted.visits <= 2 * len(one.objects)
 
 
 def test_wp211h_c1_the_checks_accept_run_lengths_written_another_way(tmp_path: Path) -> None:
