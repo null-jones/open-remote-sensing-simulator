@@ -17,32 +17,32 @@
 
 <p align="center"><b>There is no release yet.</b> Today ORSS <a href="#run-it-from-source">runs from source</a>. The buttons lead to a page that holds only data files so far.</p>
 
-![A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows](docs/images/terminal-hero.webp)
+<img src="docs/images/terminal-hero.webp" alt="A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows">
 
-*A made-up container terminal, simulated: four bands, 12 cm pixels at the centre.*
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/terminal-nir.webp" alt="The same terminal and ship in near infrared false colour, with the grass corner in red"><br><em>Near infrared false colour, simulated.</em></td>
-    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey"><br><em>The class label of each pixel.</em></td>
-  </tr>
-</table>
-
-The same ground from high up, three ways:
+*A made-up container terminal, simulated, 12 cm pixels.*
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/terminal-aerial.webp" alt="The quay and ship seen at a slight slant, with sharp containers, cranes and lorries"><br><em>Aerial camera, 28 cm pixels, simulated.</em></td>
-    <td width="33%"><img src="docs/images/terminal-legion.webp" alt="The same ground with softer detail: the ship, the stacks and the cranes are still told apart"><br><em>WorldView Legion, 0.34 m pan and 1.36 m colour, simulated.</em></td>
-    <td width="33%"><img src="docs/images/terminal-sentinel2.webp" alt="The same ground as a few large blocks of colour: water dark, quay and stacks mottled"><br><em>Sentinel-2A, 10 m pixels, simulated.</em></td>
+    <td width="50%"><img src="docs/images/terminal-nir.webp" alt="The same terminal and ship in near infrared false colour, with the grass corner in red"><br><em>Near infrared, simulated.</em></td>
+    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey"><br><em>Class labels.</em></td>
   </tr>
 </table>
 
-![Mean spectra of red and blue containers, the quay and the water in eight WorldView Legion bands; red rises above 600 nm](docs/images/terminal-spectra.svg)
+From higher up:
 
-*Mean spectra as WorldView Legion's bands record them, simulated.*
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/terminal-aerial.webp" alt="The quay and ship seen at a slight slant, with sharp containers, cranes and lorries"><br><em>Aerial, 28 cm, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-legion.webp" alt="The same ground with softer detail: the ship, the stacks and the cranes are still told apart"><br><em>WorldView Legion, 1.36 m colour, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-sentinel2.webp" alt="The same ground as a few large blocks of colour: water dark, quay and stacks mottled"><br><em>Sentinel-2A, 10 m, simulated.</em></td>
+  </tr>
+</table>
 
-Every picture here and in the guides is what ORSS computes, from published 3D models ([credits](docs/images/CREDITS.md)), stretched for display only: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2. Nothing is retouched or sharpened. [`scripts/pictures.py`](scripts/pictures.py) makes them again.
+<img src="docs/images/terminal-spectra.svg" alt="Mean spectra of red and blue containers, the quay and the water in eight WorldView Legion bands; red rises above 600 nm">
+
+*Spectra in Legion's bands, simulated.*
+
+Pictures are simulated from published 3D models ([credits](docs/images/CREDITS.md)) and only stretched: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2. [`scripts/pictures.py`](scripts/pictures.py) makes them.
 
 **Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 

@@ -4,7 +4,7 @@
 
 ![A village seen at a slant: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
 
-*A made-up village (not a real place) in OpenStreetMap's format, simulated: 10 cm pixels ([credits](../images/CREDITS.md)).*
+*A made-up village (not a real place) in OpenStreetMap's format, simulated: about 12 cm pixels ([credits](../images/CREDITS.md)).*
 
 You bring an extract of OpenStreetMap, a file cut from the free world map. ORSS builds its ground, roads, buildings, trees and car parks.
 
