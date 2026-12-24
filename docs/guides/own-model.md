@@ -38,12 +38,12 @@ sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
 ground: {material: asphalt}
 materials:
   asphalt: {reflectance: 0.08}
-  red_paint: {reflectance: 0.3}
+  paint: {reflectance: 0.3}
 objects:
   shed:
     geometry: {type: mesh, path: meshes/shed.obj}
     transform: {translation_m: [0, 0, 0], scale: [6, 6, 4], rotation_deg: [0, 0, 30]}
-    material: red_paint
+    material: paint
     semantic_class: building
     instance_id: 1
 ```
