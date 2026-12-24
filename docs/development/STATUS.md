@@ -186,6 +186,7 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-1.13p-2b, p-3 | Structure of open ground; ground cover that follows the terrain | **Merged** 2026-12-24 | `integrate/sixth` | Reviewed. Close up, grass still looks too even (WP-1.13p-6) |
 | WP-2.11c, h, k | Scatter on named layers; labels at size; training sets of one's own scene | **Merged** 2026-12-24 | `integrate/sixth` | Reviewed |
 | WP-2.17b, d, f to j | How-to pages, more Learn pages, and the stumbling blocks two newcomers met | **Merged** 2026-12-24 | `integrate/sixth` | Two reviewers followed the pages as new users |
+| WP-2.10c7a | A place from the user's own map file, on a page of the Studio | **Merged** 2026-12-24 | wp/2.10c7a-place-page | Combined review with real use: 7 findings, all fixed. The orchestrator repeated the two attacks: 575 MB instead of 2.3 GB, 0.5 s instead of 20 s |
 | WP-2.9d design | Realistic buildings in map scenes | **Merged** 2026-12-24 | `integrate/sixth` | First part (WP-2.10e, walls and roofs) merged into the next batch |
 | WP-2.11f part 1 | Scattered copies as arrays; up to 250,000 objects | **Merged** 2026-12-24 | wp/2.11f1-arrays | Checked by the orchestrator: 149 random scenes identical to before; 200,000 spheres rendered in 41 s with 2.2 GB. Plan, notes, views and renderer still build an object per copy (part 2) |
 | WP-1.13r | Ground cover by example: experiment | **Done** 2026-12-24 | wp/1.13r-ground-by-example | [Result](../../spikes/ground-by-example/RESULT.md); seven packages planned, none started |
