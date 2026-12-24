@@ -1645,15 +1645,18 @@ def _faces_at(mesh: SimpleMesh, z_m: float) -> NDArray[np.bool_]:
 
 
 def _bottom_plates(
-    water: WaterBody, extent: tuple[float, float, float, float]
+    water: WaterBody,
+    extent: tuple[float, float, float, float],
+    everywhere: tuple[float, float, float, float],
 ) -> list[list[tuple[float, float, float, float]]]:
     """Where each zone's bottom is drawn, as rectangles ``(west, south, east, north)``, the
-    deepest first. The deepest lies everywhere, under the others. A zone lies where its areas
+    deepest first. The deepest lies under all of ``everywhere``, so that no look through the
+    surface goes past it. A zone lies, within ``extent``, where its areas
     are in the water, and under the bank where the nearest point of the water is in it, as the
     renderer has it (:class:`~orss.render.water_bank.Bank`). There are no sides to draw: walls
     are not simulated."""
     west, south, east, north = extent
-    plates: list[list[tuple[float, float, float, float]]] = [[extent]]
+    plates: list[list[tuple[float, float, float, float]]] = [[everywhere]]
     if not water.bottom.zones:
         return plates
     x_edges = np.linspace(west, east, _PLATE_CELLS + 1)
@@ -1871,8 +1874,14 @@ def _water(
         margin = 1.2 * deepest
         w, s, e, n = rects[0]
         extent = (w - margin, s - margin, e + margin, n + margin)
+    everywhere_m = (
+        min(view[0], extent[0]),
+        min(view[1], extent[1]),
+        max(view[2], extent[2]),
+        max(view[3], extent[3]),
+    )
     for number, (plates, depth) in enumerate(
-        zip(_bottom_plates(water, extent), depths, strict=True)
+        zip(_bottom_plates(water, extent, everywhere_m), depths, strict=True)
     ):
         if plates:
             material = writer.material(under[number], double_sided=True)

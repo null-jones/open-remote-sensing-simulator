@@ -295,4 +295,9 @@ test('WP-8.3b: from the card to the finished picture, and its depths in Look', a
   await expect(panel).toContainText(/Depth[\s\S]*(1|3|10)\.0\s*m/);
   await expect(page.locator('.look-pins, .look-curves').first()).toBeVisible();
   await shots(page, 'w13-look-pick');
+  // Back on the radiance picture the same spot says both: its depth and its spectrum.
+  await page.getByRole('combobox', { name: 'Layer', exact: true }).selectOption('radiance');
+  await expect(panel).toContainText(/Depth[\s\S]*(1|3|10)\.0\s*m/);
+  await expect(page.getByRole('heading', { name: 'Radiance', exact: true })).toBeVisible();
+  await shots(page, 'w15-look-radiance');
 });
