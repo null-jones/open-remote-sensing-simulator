@@ -167,7 +167,8 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-2.14g | ORSS.app and its disk image for macOS | **Merged** 2026-12-24 | wp/2.14g-fixes | Review; built and tried on GitHub's Mac without a network. Not signed by Apple; not yet tried by hand with a downloaded copy |
 | WP-1.4m | The atmosphere's profile sets temperatures, pressures, gas heights and columns | **Merged** 2026-12-24 | wp/1.4m-profiles | Follows Beer-Lambert within 1e-3. Scientific review running; not compared with another radiative transfer program |
 | WP-2.4g1 to g4 | Datasets as documents, plan, preview and data, as services | **Merged** 2026-12-24 | wp/2.4g4-preview | Combined review, findings done; the page itself is WP-2.4g5 to g10 |
-| WP-2.16 design | Comparison with real Sentinel-2 images: design and pass criteria | **Merged** 2026-12-24 | wp/2.16-sentinel2-design | Downloads approved by the owner on 2026-12-24; the comparison itself is in progress |
+| WP-2.16 design | Comparison with real Sentinel-2 images: design and pass criteria | **Merged** 2026-12-24 | wp/2.16-sentinel2-design | Downloads approved by the owner on 2026-12-24 |
+| WP-2.16a, b | Sentinel-2B against ORSS at a desert site, and a dark lake | **Merged** 2026-12-24 | wp/2.16ab-desert | 0 to 4 % brighter in ten bands, inside the limits; scientific review done; one site and one day only. The town (WP-2.16c) is in progress |
 | WP-2.17 design | Documentation: audit, structure, README, first three concept plots | **Merged** 2026-12-24 | wp/2.17-docs | Writers at work on the pages (WP-2.17a to d) and on what stumbles in the program (e) |
 | WP-2.17a, c, e | Install and First image pages, Learn pages with seven figures and a glossary, seven stumbling blocks in the program | **Merged** 2026-12-24 | `integrate/sixth` | b and d are done as well |
 | WP-1.13p-2 | Lawns, meadows and verges on one ramp | **Merged** 2026-12-24 | `integrate/sixth` | Lawns close to photographs; meadows continued in p-2b and p-6 |
@@ -243,3 +244,4 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | 2026-12-23 | The Datasets page (WP-2.4g) starts with 100 images, has its own place in the rail, and writes YOLO beside COCO; decided by the orchestrator, the owner may change it |
 | 2026-12-23 | Owner: every picture and example in the README and the documentation shows actual models, not simple primitives, and is visually interesting. WP-2.13g part 1 |
 | 2026-12-23 | Owner: compare ORSS with a real Sentinel-2 image (WP-2.16), and bring the README and documentation up to date, easier to follow and find, with plots that explain concepts (WP-2.17) |
+| 2026-12-24 | Owner: publish the desert comparison (WP-2.16a, b) with credit: results in whole percent and the air measurements; the mast's own values stay out of the repository because its two licences disagree |

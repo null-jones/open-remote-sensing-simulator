@@ -12,8 +12,8 @@ checksum of every file that fetch and this make), ``gobabeb_scene.json`` (angles
 responses), ``air.json`` (AERONET) and ``utrecht_scene.json``.
 
 The mast's band reflectances and uncertainties, ``gobabeb_ground.json``, are **not** committed:
-the Zenodo record says CC BY 4.0 and the NetCDF files' own attribute says CC BY-NC-ND, and until
-the owner decides, the stricter one counts. They go to the folder ``--derived`` (by default
+the Zenodo record says CC BY 4.0 and the NetCDF files' own attribute says CC BY-NC-ND, so
+the stricter one counts. They go to the folder ``--derived`` (by default
 ``<data>/derived``), with their checksum in ``crops.json``.
 """
 

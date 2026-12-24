@@ -158,7 +158,7 @@ mise exec -- uv run python -m validation.l5.figure                        # the 
 mise exec -- uv run python -m validation.l5.lake --data data/sentinel2    # the dark water
 ```
 
-The mast's values are not committed while the two licences of the HYPERNETS files disagree, so `compare` and `figure` need the local file that `prepare` writes (`ORSS_L5_DERIVED` names another folder). The tests of the arithmetic run without it; the real result is tested by the `external` tests. The Utrecht study window stays sealed until the synthetic image is committed.
+The mast's values are not committed, because the two licences of the HYPERNETS files disagree (credits: `l5/stored/NOTICE.md`), so `compare` and `figure` need the local file that `prepare` writes (`ORSS_L5_DERIVED` names another folder). The tests of the arithmetic run without it; the real result is tested by the `external` tests. The Utrecht study window stays sealed until the synthetic image is committed.
 
 **How the air is given to ORSS.** An atmosphere document takes measured depths (`aod_measured`, [specs](../docs/guides/specs.md#air-that-was-measured)). The script uses the Python interface to the same fields: every AERONET depth of the hour, the Ångström exponent fitted to them, the AERONET water vapour and ozone, and ORSS's desert single-scattering albedo and asymmetry, which are assumed, not measured.
 

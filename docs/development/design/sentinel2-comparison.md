@@ -175,13 +175,13 @@ Sentinel-2 base: `https://storage.googleapis.com/gcp-public-data-sentinel-2/tile
 | OpenStreetMap, `https://overpass-api.de/api/interpreter`, box 52.1036, 5.1100, 52.1315, 5.1554, `[date:"2025-06-12T10:46:00Z"]` | 10 to 27 MB (scaled from the local extract) | ODbL 1.0 |
 | The same for the water of the Maarsseveense Plassen | under 1 MB | ODbL 1.0 |
 
-The HYPERNETS licences disagree (the record says CC BY 4.0, both files say CC BY-NC-ND), so values derived from them are not committed until that is settled.
+The HYPERNETS licences disagree (the record says CC BY 4.0, both files say CC BY-NC-ND), so values derived from them are not committed. The owner decided on 2026-12-24 to publish the desert result in whole percent, with the air measurements and credit to both sources.
 
 The newer version 2.1 of the HYPERNETS data is one archive of 4.67 GB, so version 1.0 is used.
 RadCalNet, the usual network for this, needs a login.
 
 **What may enter the repository.** The Sentinel-2 crops (about 0.7 MB for Utrecht), with
-"contains modified Copernicus Sentinel data" and the year; the HYPERNETS band values (not while their licences disagree, see above), with their
+"contains modified Copernicus Sentinel data" and the year; the HYPERNETS band values (not committed, see above), with their
 citation; the few AERONET numbers used, with thanks to the investigators. **Not** the map extract, the scenes or a
 raster of the labels, which may count as a derived database under the ODbL. The synthetic picture
 may be shown with "© OpenStreetMap contributors".
