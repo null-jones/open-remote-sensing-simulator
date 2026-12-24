@@ -70,3 +70,13 @@ def test_wp210c2_a_flat_outline_is_no_trouble() -> None:
     area = _Area("ground", flat, ())
     assert area.covers((4.0, 1.2), 0.5)
     assert not area.covers((4.0, 3.0), 0.5)
+
+
+def test_wp210c2_long_edges_do_not_fill_every_band() -> None:
+    # 4000 teeth, each edge spanning the whole height: in 256 bands, a million entries
+    teeth = [(i * 0.1, 100.0 if i % 2 else 0.0) for i in range(4000)]
+    outline = [*teeth, (400.0, -1.0), (0.0, -1.0)]
+    area = _Area("water", outline, ())
+    assert sum(map(len, area._edges)) <= 10 * len(outline)
+    assert sum(len(band) for ring in area._sides for band in ring) <= 10 * len(outline)
+    assert area.covers((200.05, 1.0), 0.0) is geometry.inside((200.05, 1.0), outline)
