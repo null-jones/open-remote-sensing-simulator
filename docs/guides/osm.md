@@ -138,7 +138,8 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **From the map**
 
 - The flat ground, painted: land use, parks, paved and green areas, water, pavements, paths and roads.
-- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
+- Buildings, as below. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
+- A mapped `roof:shape` of `gabled`, `hipped` or `flat` on a house, `roof:material` (`slate` included), `building:material` and `building:levels`.
 - Hedges, mapped trees, tree rows and street lamps.
 - Parking areas, with bays limited by `capacity` and turned by `orientation`.
 
@@ -146,9 +147,23 @@ Everything the map does not say is assumed, and the report names it (`services/o
 
 - Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
 - Trees in woods and gardens.
+- Of houses: the roof shape, windows, doors, chimneys, roof windows and wall colours the map does not give (see [Buildings](#buildings)).
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
 - Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
+
+### Buildings
+
+The option `buildings` is `detailed` (the default) or `plain`: `orss scene new osm --buildings plain`, or `options: {buildings: plain}` in Python and the job.
+
+`detailed` builds a house (a house value, or `building=yes` of 40 to 1000 m²) as one object with a [roof and facade](specs.md#roofs-and-facades):
+
+- **Roof:** where the map says nothing, 70 % gabled, 25 % hipped and 5 % flat (guesses); a row of joined houses draws once. A roof fits an outline that fills 95 % of its rectangle and is 4.5 to 14 m deep. Else the house is flat, and the report says why.
+- **Walls:** three colours of brick (measured), painted render (`illustrative_render`, hand drawn) and some timber. Garages and sheds get one door and no windows. Party walls are blank, and the door faces the nearest mapped road.
+- **Chimneys and roof windows** on about half and a third of houses; left out at a `pixel_m` of 5 m or more.
+- **Slate** is drawn with a slate-grey concrete tile: the material pack has no slate yet.
+
+`plain` builds flat or gabled boxes. Other buildings are the same in both. A scene over its limits gives up chimneys and roof windows, then windows and doors, then pitched roofs. Glass keeps a render on the Python tracer.
 
 **Not built yet**
 

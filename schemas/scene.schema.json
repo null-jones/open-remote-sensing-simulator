@@ -884,6 +884,74 @@
       "title": "BuildRecord",
       "type": "object"
     },
+    "Chimney": {
+      "additionalProperties": false,
+      "description": "A chimney: an upright block on a roof.",
+      "properties": {
+        "type": {
+          "const": "chimney",
+          "description": "Selects a chimney.",
+          "title": "Type",
+          "type": "string"
+        },
+        "at_m": {
+          "description": "Its centre [x, y] in the object's frame, metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "At (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "default": [
+            0.6,
+            0.45
+          ],
+          "description": "Plan size [along the ridge, across it], metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        },
+        "height_m": {
+          "default": 0.7,
+          "description": "Height above the highest point of the roof under it, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 20,
+          "title": "Height (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "at_m"
+      ],
+      "title": "Chimney",
+      "type": "object"
+    },
     "ClassSpectrum": {
       "additionalProperties": false,
       "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
@@ -1758,7 +1826,7 @@
     },
     "ExtrudedPolygon": {
       "additionalProperties": false,
-      "description": "A solid with vertical walls and a flat roof over an outline, such as a building.",
+      "description": "A solid with vertical walls over an outline, such as a building: a flat top, or a\n``roof`` and a ``facade``.",
       "properties": {
         "type": {
           "const": "extruded_polygon",
@@ -1828,11 +1896,37 @@
           "type": "number"
         },
         "top_m": {
-          "description": "Height of the flat roof above the object's origin, metres; at least 0.01 above base_m.",
+          "description": "Height of the flat roof, or of the eaves of 'roof', above the object's origin, metres; at least 0.01 above base_m.",
           "maximum": 1000000.0,
           "minimum": -1000000.0,
           "title": "Top (m)",
           "type": "number"
+        },
+        "roof": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Roof"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The roof; left out, a flat top.",
+          "title": "Roof"
+        },
+        "facade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Facade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Windows and doors; left out, plain walls.",
+          "title": "Facade"
         }
       },
       "required": [
@@ -1841,6 +1935,118 @@
         "top_m"
       ],
       "title": "ExtrudedPolygon",
+      "type": "object"
+    },
+    "Facade": {
+      "additionalProperties": false,
+      "description": "Windows and doors, flush in the walls. Edges are numbered as in ``outer_m``.",
+      "properties": {
+        "storeys": {
+          "default": 1,
+          "description": "Rows of windows, equal shares of the wall's height.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Storeys",
+          "type": "integer"
+        },
+        "window_m": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000.0,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Size [width, height] of a window, metres; left out, none.",
+          "title": "Window (m)"
+        },
+        "sill_m": {
+          "default": 0.9,
+          "description": "Height of a window's sill above its storey's floor, metres.",
+          "maximum": 10,
+          "minimum": 0.05,
+          "title": "Sill (m)",
+          "type": "number"
+        },
+        "spacing_m": {
+          "default": 2.8,
+          "description": "A wall gets one window a storey for every whole spacing_m of its length less 0.8 m.",
+          "maximum": 50,
+          "minimum": 0.5,
+          "title": "Spacing (m)",
+          "type": "number"
+        },
+        "doors": {
+          "default": [],
+          "description": "Each door as [edge of outer_m, distance of its centre along that edge from its start, metres].",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 16,
+          "title": "Doors",
+          "type": "array"
+        },
+        "door_m": {
+          "default": [
+            1.0,
+            2.1
+          ],
+          "description": "Size [width, height] of the doors.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Door (m)",
+          "type": "array"
+        },
+        "blank": {
+          "default": [],
+          "description": "Edges of outer_m without openings or overhang, such as party walls.",
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 2000,
+          "title": "Blank",
+          "type": "array"
+        }
+      },
+      "title": "Facade",
       "type": "object"
     },
     "FlatGround": {
@@ -4832,6 +5038,143 @@
         "size_m"
       ],
       "title": "RectangleStroke",
+      "type": "object"
+    },
+    "Roof": {
+      "additionalProperties": false,
+      "description": "The roof of an extruded polygon, over the smallest rectangle along ``ridge_deg`` that\nholds its outline. ``top_m`` of the polygon is the eaves, the ridge ``rise_m`` above.",
+      "properties": {
+        "form": {
+          "description": "The shape of the roof.",
+          "enum": [
+            "flat",
+            "gabled",
+            "hipped"
+          ],
+          "title": "Form",
+          "type": "string"
+        },
+        "ridge_deg": {
+          "default": 0.0,
+          "description": "Direction of the ridge, degrees counter-clockwise from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Ridge (degrees)",
+          "type": "number"
+        },
+        "rise_m": {
+          "default": 0.0,
+          "description": "Height of the ridge above the eaves, metres: above 0 for gabled and hipped, left out for flat.",
+          "maximum": 50,
+          "minimum": 0,
+          "title": "Rise (m)",
+          "type": "number"
+        },
+        "eave_m": {
+          "default": 0.0,
+          "description": "Overhang of the roof past the walls at the eaves (and hipped ends), metres. Walls named in facade.blank get none.",
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Eave (m)",
+          "type": "number"
+        },
+        "verge_m": {
+          "default": 0.0,
+          "description": "Overhang past the walls at gable ends, metres.",
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Verge (m)",
+          "type": "number"
+        },
+        "parts": {
+          "default": [],
+          "description": "Chimneys and roof windows, each at its place.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "chimney": "#/$defs/Chimney",
+                "roof_window": "#/$defs/RoofWindow"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Chimney"
+              },
+              {
+                "$ref": "#/$defs/RoofWindow"
+              }
+            ]
+          },
+          "maxItems": 32,
+          "title": "Parts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "title": "Roof",
+      "type": "object"
+    },
+    "RoofWindow": {
+      "additionalProperties": false,
+      "description": "A pane of the ``windows`` material standing 4 cm proud of one slope.",
+      "properties": {
+        "type": {
+          "const": "roof_window",
+          "description": "Selects a roof window.",
+          "title": "Type",
+          "type": "string"
+        },
+        "at_m": {
+          "description": "Its centre [x, y] in the object's frame, metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "At (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "default": [
+            0.8,
+            0.9
+          ],
+          "description": "Plan size [along the ridge, across it], metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "at_m"
+      ],
+      "title": "RoofWindow",
       "type": "object"
     },
     "RowsLayout": {

@@ -21,6 +21,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- A scene built from a map again, without options, is a new scene: houses now have gabled or hipped roofs, eaves, chimneys, roof windows, windows, doors and several wall colours. `buildings: plain` (`--buildings plain`) builds what was built before. Scene documents you already have keep their hashes and pictures.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere, and, where the document gave no column, 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change.
@@ -57,6 +58,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
+- `extruded_polygon` takes an optional `roof` (flat, gabled or hipped, with overhangs, chimneys and roof windows) and `facade` (flush windows, doors and blank walls).
+- Scenes from a map honour a mapped `roof:shape=hipped` (it was built flat) and `roof:material=slate` (it was replaced by an assumed one).
 - Labels at size: boxes, areas and masks of all objects come from one pass over the image (20,000 objects in 2000 x 2000 pixels: 0.3 s instead of 150). A chip's masks number only the objects seen, and `instances.csv` names them (chip format 2; older chips can still be checked). COCO ids stay the same when a set grows. `orss outlines` writes the objects' outlines of a nadir run as GeoJSON.
 - The Studio's 3D view shows terrain: the ground's relief, objects seated on it as a run seats them, and the sensor's footprint and pixels along the slope. Very large elevation files are thinned for the view to at most 500,000 triangles, and the view says so.
 - Terrain from an elevation file you have: `orss scene new terrain` (also `import_terrain` over MCP and `POST /api/v1/projects/{slug}/terrain`) cuts the area out and writes a scene on it, or adds it to one. A check and a run say which elevation was used and its resolution against the pixel, and warn of objects that float over or sink into a slope. New OpenStreetMap imports give buildings `seat: plinth`, and the parts of one building one level, so they stand level on a slope; scenes on flat ground look as before. The plan view shades the relief and draws contour lines. An object with `level_with` may now be in a `group`.

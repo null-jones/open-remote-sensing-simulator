@@ -455,7 +455,7 @@ Primitives are centred on the object's origin. Sizes are above 0 and at most 1 0
 | `sphere` | `radius_m` | Sphere |
 | `cylinder` | `radius_m`, `height_m` | Closed cylinder along z |
 | `mesh` | `path` | `.obj`, `.ply`, `.gltf` or `.glb`, in metres |
-| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m` | [Building](#extruded-polygons). Objects only, not scatter choices |
+| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m`, `roof`, `facade` | [Building](#extruded-polygons). Objects only, not scatter choices |
 
 A box on flat ground has `z` = half its height.
 
@@ -683,8 +683,48 @@ block:
 | Corners | `[x, y]` in the object's frame, either winding; edges may not cross or touch; 1 mm apart at least |
 | Height | `top_m` at least 1 cm above `base_m` |
 | Limits | 2 000 corners and 100 holes and 10 km wide per object; 60 000 corners per scene (a document holds at most 200 000 values, a corner being three) |
-| Layered surfaces | On the roof only. The walls need a `reflectance` material |
+| Layered surfaces | On the roof only. Every other slot needs a `reflectance` material, or glass or metal |
 | Overlap check | Judged by footprint: more than 5 cm of shared height and more than 0.5 m² of shared ground (or 10 % of the smaller footprint if less). Tilted polygons are judged by their boxes |
+
+#### Roofs and facades
+
+`roof` and `facade` are optional. With either, the polygon has more material slots: `windows`, `doors`, `trim` (the eaves' edge and underside) and `chimneys`, each only if the solid has that part.
+
+```yaml
+house:
+  geometry:
+    type: extruded_polygon
+    outer_m: [[0, 0], [9, 0], [9, 7], [0, 7]]
+    top_m: 5.6                      # the eaves
+    roof:
+      form: hipped                  # flat, gabled or hipped
+      ridge_deg: 0                  # counter-clockwise from east
+      rise_m: 3.1                   # ridge above the eaves
+      eave_m: 0.4
+      verge_m: 0.2                  # overhang at gable ends
+      parts:
+        - {type: chimney, at_m: [3, 3.6], height_m: 0.7}
+        - {type: roof_window, at_m: [5, 1.7]}
+    facade:
+      storeys: 2
+      window_m: [1.2, 1.3]          # left out: no windows
+      sill_m: 0.9
+      spacing_m: 2.8
+      doors: [[0, 3.1]]             # [edge of outer_m, metres along it]
+      blank: [1]                    # edges without openings or overhang: party walls
+  material: brick
+  slots: {roof: tiles, windows: glass, doors: paint, trim: paint, chimneys: brick}
+  semantic_class: building
+  instance_id: 1
+```
+
+| | Rule |
+|---|---|
+| Roof | Covers the smallest rectangle along `ridge_deg` that holds the outline, plus the overhangs, at one pitch; it is a slab 0.12 m thick. `gabled` and `hipped` need an outline without courtyards |
+| Edges | Numbered as in `outer_m`: edge `i` runs from point `i` to the next |
+| Windows | A wall of length `l` has `floor((l - 0.8) / spacing_m)` a storey, spread equally. One too high for its storey is made lower, or left out under 0.3 m. At most 5 000 openings |
+| Panes | Flush in the wall: no recess and no frame |
+| Seats | Not `drape` |
 
 ### Material slots of a mesh
 

@@ -46,6 +46,7 @@ from orss.render.materials import (
 from orss.render.meshio import load_mesh
 from orss.render.water import Water, with_water
 from orss.render.water_document import bottom_materials, check_above_water, compile_water
+from orss.scene.building import building_mesh
 from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, CompiledSurface, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
@@ -392,7 +393,17 @@ def _map_uses(scene: SceneSpec) -> Iterator[tuple[str, str, str]]:
 
 
 def prism_mesh(geometry: ExtrudedPolygon) -> TriangleMesh:
-    """The mesh of an extruded polygon in its own frame, slots ``walls`` and ``roof``."""
+    """The mesh of an extruded polygon in its own frame, slots ``walls`` and ``roof``, and
+    those its roof and facade add (:mod:`orss.scene.building`)."""
+    if geometry.roof is not None or geometry.facade is not None:
+        built = building_mesh(geometry)
+        return TriangleMesh(
+            built.vertices,
+            built.faces,
+            uvs=built.uvs_m,
+            face_slot=built.face_slot,
+            slots=built.slots,
+        )
     prism = extrude(
         make_polygon(geometry.outer_m, geometry.holes_m), geometry.base_m, geometry.top_m
     )
