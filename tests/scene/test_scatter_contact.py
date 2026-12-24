@@ -272,7 +272,7 @@ def test_wp_2_11c_3_looking_at_the_ground_has_a_budget_of_its_own(
     spec = document({"count": 20, "not_on": ["path"], "choices": [ball]}, LAYERS)
     monkeypatch.setattr("orss.scene.scatter.MAX_CHECKS", 10_000)  # ground does not use these
     assert len(expand_scatter(spec).objects) == 20
-    monkeypatch.setattr("orss.scene.scatter.MAX_GROUND_CHECKS", 1000)
+    monkeypatch.setattr("orss.scene.scatter.MAX_GROUND_NS", 1000)
     with pytest.raises(SpecValidationError, match="looking at the ground"):
         expand_scatter(spec)
 
@@ -332,8 +332,8 @@ def test_wp_2_11c_3_results_do_not_depend_on_how_many_places_are_looked_at_toget
     found = []
     for block, rounds, viable in ((1024, 32, 2), (1, 32, 2), (7, 3, 1), (64, 1, 5)):
         monkeypatch.setattr("orss.scene.scatter.GROUND_BLOCK", block)
-        monkeypatch.setattr("orss.scene.scatter._ROUNDS", rounds)
-        monkeypatch.setattr("orss.scene.scatter._VIABLE", viable)
+        monkeypatch.setattr("orss.scene.scatter_blocks._ROUNDS", rounds)
+        monkeypatch.setattr("orss.scene.scatter_blocks._VIABLE", viable)
         monkeypatch.setattr("orss.scene.scatter._PLACEMENTS_KEPT", 0)
         found.append(expand_scatter(spec).model_dump_json())
     assert len(json.loads(found[0])["objects"]) > 10

@@ -406,7 +406,7 @@ def test_wp_2_11c_3_ground_that_allows_nothing_is_a_warning_or_an_error() -> Non
     rows = {"type": "rows", "spacing_along_m": 5.0, "spacing_between_m": 5.0}
     [(_, code, message)] = problems_of(scene({"layout": rows, "on": ["island"]}, layers))
     assert code == "too_many"
-    assert "off the allowed ground" in message
+    assert "no allowed ground found" in message
 
 
 @pytest.mark.parametrize(

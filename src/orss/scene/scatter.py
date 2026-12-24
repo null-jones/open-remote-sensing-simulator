@@ -21,13 +21,12 @@ Obstacles are the explicit boxes, spheres, cylinders and meshes (their bounding
 box on the ground). Planes, and meshes flatter than 1 cm, are painted patches
 and not obstacles. They are found through :mod:`orss.scene.obstacle_index`.
 
-``on`` and ``not_on`` name hard-edged layers of the ground's material
-(:mod:`orss.scene.scatter_ground`): a copy stands only where what of it touches the ground
+``on`` and ``not_on`` name layers of the ground's material (:mod:`orss.scene.scatter_ground`; a
+layer shows where it covers at least half): a copy stands only where what of it touches the ground
 (:mod:`orss.scene.contact`) is on allowed ground. Spacing and keeping clear of objects use the
 whole footprint. With ``density_per_ha`` the places are drawn over the whole region and those off
-the
-allowed ground are dropped, so the density on that ground is the one asked for; with ``count``
-and in rows other places are tried instead.
+the allowed ground are dropped, so the density on that ground is the one asked for; with
+``count`` and in rows other places are tried instead.
 
 Mesh extents come from the files: pass ``mesh_bounds`` (see
 :func:`orss.services.specs.crosscheck.expand_scene`).
@@ -39,8 +38,11 @@ Entries are placed in id order. Positions, angles and scales are rounded to
 entry where they were (in both layouts).
 
 Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
-:data:`MAX_CHECKS` distance comparisons per scene. Looking at the ground has a budget of its own,
-:data:`MAX_GROUND_CHECKS`: it costs far more than a comparison and grows with the copies.
+:data:`MAX_CHECKS` distance comparisons per scene, and :data:`MAX_GROUND_NS` of estimated time
+looking at the ground (points times the estimated cost of each layer evaluated there). With
+``on`` or ``not_on`` places are looked at before their turn comes, and that is charged too
+(:mod:`orss.scene.scatter_blocks`): a scene at the very edge of a limit would be refused with
+another block size (a constant here), but results never depend on it.
 """
 
 import dataclasses
@@ -104,9 +106,10 @@ MAX_ATTEMPTS = 600_000
 """Most placement attempts for one scene."""
 MAX_CHECKS = 20_000_000
 """Most distance comparisons for one scene (a few seconds of work)."""
-MAX_GROUND_CHECKS = 100_000_000
-"""Most points of footprints looked at on the ground for one scene: many times what 20 000
-trees need (well under a minute of work at worst)."""
+MAX_GROUND_NS = 40_000_000_000
+"""Most estimated time of looking at the ground for one scene, nanoseconds (40 s on the machine
+the estimates were measured on, which is at the high side): many times what 20 000 trees
+need."""
 GROUND_BLOCK = 1024
 """Copies whose first places are looked at together. It changes speed only, never results."""
 _PLACEMENTS_KEPT = 2
@@ -454,13 +457,13 @@ class _Placer:
     obstacles: list[_Shape]
     checks: int = 0
     """Distance comparisons left to make, counted down from :data:`MAX_CHECKS`."""
-    ground_checks: int = dataclasses.field(default_factory=lambda: MAX_GROUND_CHECKS)
-    """Looking at the ground left, counted down from :data:`MAX_GROUND_CHECKS`."""
+    ground_ns: int = dataclasses.field(default_factory=lambda: MAX_GROUND_NS)
+    """Estimated time left for looking at the ground, from :data:`MAX_GROUND_NS`."""
     index: ObstacleIndex = dataclasses.field(init=False)
 
     def spent(self) -> bool:
         """Whether either budget is used up."""
-        return self.checks <= 0 or self.ground_checks <= 0
+        return self.checks <= 0 or self.ground_ns < 0
 
     def __post_init__(self) -> None:
         boxes = [(o.x, o.y, _reach(o)) for o in self.obstacles]
@@ -591,29 +594,40 @@ def _spacings(scene: SceneSpec) -> tuple[dict[str, float], list[Problem]]:
     return spacings, problems
 
 
-def _too_full(
-    name: str,
-    placed: int,
-    wanted: int,
-    area: _Area,
-    spacing: float,
-    ground: "GroundRule | None" = None,
-) -> Problem:
-    advice = (
-        f"ask for at most about {max(placed, _estimate(area, spacing))} copies, enlarge the "
-        "region or reduce min_spacing_m"
-    )
-    where = "less any explicit objects"
-    if ground is not None:
-        where = "less explicit objects and the ground that on/not_on leave out"
-        advice = "ask for fewer copies, or for a region with more allowed ground"
+def _too_full(name: str, placed: int, wanted: int, area: _Area, spacing: float) -> Problem:
     return Problem(
         ("scatter", name),
         IssueCode.TOO_MANY,
         f"the region is too full: placed {placed} of {wanted} copies with at least "
-        f"{spacing:.6g} m between them in {area.area:.6g} m^2 ({where}); {advice}",
+        f"{spacing:.6g} m between them in {area.area:.6g} m^2 (less any explicit objects); ask "
+        f"for at most about {max(placed, _estimate(area, spacing))} copies, enlarge the region "
+        "or reduce min_spacing_m",
         wanted,
     )
+
+
+def _ground_full(
+    name: str, entry: Scatter, placed: int, wanted: int, due: int, spacing: float, allowed: bool
+) -> Problem:
+    """Why an entry with ``on`` or ``not_on`` did not get its copies. ``due`` is how many were to
+    stand on allowed ground, and ``allowed`` whether any place looked at was."""
+    thin = entry.density_per_ha is not None
+    if not allowed:
+        why = (
+            "no allowed ground found: none of the places looked at had the whole footprint on "
+            "it; check that the region reaches that ground and that it is wider than a copy"
+        )
+    elif thin:
+        why = (
+            f"the allowed ground is too full: placed {placed} of about {due} copies due on it "
+            f"with at least {spacing:.6g} m between them; lower density_per_ha or min_spacing_m"
+        )
+    else:
+        why = (
+            f"the allowed ground is too full: placed {placed} of {wanted} copies with at least "
+            f"{spacing:.6g} m between them; lower count or min_spacing_m, or allow more ground"
+        )
+    return Problem(("scatter", name), IssueCode.TOO_MANY, why, wanted)
 
 
 def _grown_area(area: _Area, spacing: float) -> float:
@@ -659,6 +673,8 @@ class _Job:
     meshes: MeshBounds
     scene_seed: int
     ground: "GroundRule | None" = None
+    looked_at: int = 0
+    """Places of rows whose ground was looked at."""
 
     def foot(self, geometry: Geometry, heading: float, scale: float) -> tuple[float, ...]:
         """What of a copy at the origin stands on the ground: centre, half sides, radius,
@@ -683,13 +699,25 @@ def _numbered(job: _Job, choice: ScatterChoice, number: int, copy: SceneObject) 
     return _drawn(job.scene_seed, job.entry.seed, f"{job.name}-{number:04d}", choice, copy)
 
 
-def _random(
-    job: _Job, placer: _Placer, count: int, attempts: int
-) -> tuple[list[SceneObject], int, int]:
-    """Up to ``count`` copies at random points, the number dropped because their ground does
-    not allow them (with ``density_per_ha``), and the attempts left over."""
+@dataclass(slots=True)
+class _Placed:
+    """What placing the copies of one entry came to."""
+
+    copies: list[SceneObject]
+    dropped: int
+    """Copies left out because their ground does not allow them (with ``density_per_ha``)."""
+    attempts: int
+    """Attempts left over."""
+    allowed: bool = True
+    """Whether any place looked at was allowed by the ground (with ``on`` or ``not_on``)."""
+
+
+def _random(job: _Job, placer: _Placer, count: int, attempts: int, room: int) -> _Placed:
+    """Up to ``count`` copies at random points, stopping after ``room`` + 1."""
     if job.ground is not None:
-        return _random_on_ground(job, job.ground, placer, count, attempts)
+        from orss.scene.scatter_blocks import random_on_ground
+
+        return random_on_ground(job, job.ground, placer, count, attempts, room)
     copies: list[SceneObject] = []
     weights = [c.weight for c in job.entry.choices]
     headings = job.entry.rotation_deg or (0.0, 360.0)
@@ -714,170 +742,7 @@ def _random(
         placer.add(*point, job.spacing)
         copy = _copy(choice, *point, heading, scale, 1)
         copies.append(_numbered(job, choice, len(copies) + 1, copy))
-    return copies, 0, attempts
-
-
-type _Place = tuple[float, float, bool, int] | None
-"""A place drawn for a copy: ``x``, ``y``, whether the ground allows the copy there and what
-looking cost (both unset where its spacing already rules it out), or ``None`` outside a
-polygon region."""
-_VIABLE = 2
-"""Places found for each copy of a block before any copy of the block is placed."""
-_ROUNDS = 32
-"""Most places drawn for each copy of a block at once, and for one copy afterwards."""
-
-
-class _Proposals:
-    """The places drawn for the copies of one entry, looked at on the ground many at once.
-
-    Place ``r`` of copy ``k`` is made from numbers ``2k`` and ``2k + 1`` of part ``r`` of one
-    stream, so it does not depend on which other places are drawn or looked at, or when. A
-    place that keeps no distance from the copies placed so far never will, so it is not looked
-    at: speculation changes neither results nor what is charged.
-    """
-
-    def __init__(self, job: _Job, ground: "GroundRule", placer: _Placer, thin: bool) -> None:
-        import numpy as np
-
-        self.job, self.ground, self.placer, self.thin = job, ground, placer, thin
-        key = [job.entry.seed, *job.name.encode("ascii"), 256]
-        self.attributes = np.random.default_rng(np.random.SeedSequence([*key, 0]))
-        self.bits = np.random.PCG64(np.random.SeedSequence([*key, 1]))
-        self.origin = self.bits.state
-        self.rng = np.random.Generator(self.bits)
-
-    def uniform(self, round_: int, first: int, count: int) -> "NDArray[np.float64]":
-        self.bits.state = self.origin
-        self.bits.advance((round_ << 40) + 2 * first)
-        return self.rng.random((count, 2))
-
-    def block(self, start: int, size: int) -> None:
-        """Draw the attributes of copies ``start`` to ``start + size`` and their first places."""
-        import numpy as np
-
-        entry = self.job.entry
-        weights = [c.weight for c in entry.choices]
-        headings = entry.rotation_deg or (0.0, 360.0)
-        self.start = start
-        self.drawn: list[tuple[ScatterChoice, float, float]] = []
-        for u in self.attributes.random((size, 3)).tolist():
-            choice = _choose(entry.choices, weights, u[0])
-            self.drawn.append((choice, _between(headings, u[1]), _between(entry.scale, u[2])))
-        self.feet = np.array([self.job.foot(c.geometry, h, s) for c, h, s in self.drawn])
-        self.clearances = [self.job.clearance(c, s) for c, _, s in self.drawn]
-        self.places: list[list[_Place]] = [[] for _ in range(size)]
-        self.seen = [False] * size  # a place inside the region has been drawn
-        self.gone = [False] * size  # thinned away: its first place is off the ground
-        viable = [0] * size
-        need = list(range(size))
-        for round_ in range(_ROUNDS):
-            if not need or (round_ and len(need) <= 16):
-                break
-            points, inside = self.job.area.points(self.uniform(round_, start, size))
-            found = self.look([(k, points[k], bool(inside[k])) for k in need])
-            for k, ok in zip(need, found, strict=True):
-                viable[k] += ok
-            need = [k for k in need if viable[k] < _VIABLE and not self.gone[k]]
-
-    def more(self, k: int) -> None:
-        """Draw further places for one copy of the block."""
-        done = len(self.places[k])
-        rows = []
-        # more at a time the longer a copy has looked
-        for round_ in range(done, done + min(max(done, _ROUNDS), 16 * _ROUNDS)):
-            points, inside = self.job.area.points(self.uniform(round_, self.start + k, 1))
-            rows.append((k, points[0], bool(inside[0])))
-        self.look(rows)
-
-    def look(self, rows: "list[tuple[int, NDArray[np.float64], bool]]") -> list[bool]:
-        """Add a place to the copy of each row, and return which of them would do now."""
-        import numpy as np
-
-        looked: list[tuple[int, int, int, float, float, bool]] = []
-        firsts: list[bool] = []
-        for row, (k, point, inside) in enumerate(rows):
-            if not inside:
-                self.places[k].append(None)
-                continue
-            x, y = float(point[0]), float(point[1])
-            # a thinned copy's first place decides by its ground, wherever the others are
-            first, self.seen[k] = self.thin and not self.seen[k], True
-            free = self.free(x, y, self.clearances[k])
-            if free or first:
-                looked.append((row, k, len(self.places[k]), x, y, free))
-                firsts.append(first)
-            self.places[k].append((x, y, False, 0))
-        would = [False] * len(rows)
-        if looked:
-            feet = self.feet[[one[1] for one in looked]].copy()
-            feet[:, :2] += np.array([one[3:5] for one in looked])
-            ok, cost = self.ground.allows(feet)
-            for (row, k, at, x, y, free), allowed, spent, first in zip(
-                looked, ok.tolist(), cost.tolist(), firsts, strict=True
-            ):
-                self.gone[k] |= first and not allowed
-                self.places[k][at] = (x, y, allowed, spent)
-                would[row] = free and allowed
-        return would
-
-    def free(self, x: float, y: float, clearance: float) -> bool:
-        """Spacing and objects, not charged: the look ahead."""
-        checks = self.placer.checks
-        free = self.placer.apart(x, y, self.job.spacing) and self.placer.outside(x, y, clearance)
-        self.placer.checks = checks
-        return free
-
-
-def _random_on_ground(
-    job: _Job, ground: "GroundRule", placer: _Placer, count: int, attempts: int
-) -> tuple[list[SceneObject], int, int]:
-    """:func:`_random` for an entry with ``on`` or ``not_on``, looking at the ground for many
-    places at once. Each copy's choice, heading and scale, and each of its places, come from
-    streams of their own, so that results do not depend on how many are looked at together."""
-    thin = job.entry.density_per_ha is not None
-    proposals = _Proposals(job, ground, placer, thin)
-    copies: list[SceneObject] = []
-    dropped = 0
-    for start in range(0, count, GROUND_BLOCK):
-        if attempts <= 0 or placer.spent():
-            break
-        size = min(GROUND_BLOCK, count - start)
-        proposals.block(start, size)
-        for k, (choice, heading, scale) in enumerate(proposals.drawn):
-            places, clearance = proposals.places[k], proposals.clearances[k]
-            # When thinning, the first place in the region decides by its ground alone whether
-            # the copy exists; spacing and obstacles only move it about the allowed ground.
-            first, drop, point, tried = thin, False, None, 0
-            while point is None and not drop:
-                if attempts <= 0 or placer.spent():
-                    return copies, dropped, attempts
-                if tried == len(places):
-                    proposals.more(k)
-                attempts -= 1
-                place = places[tried]
-                tried += 1
-                if place is None:
-                    continue
-                x, y, allowed, cost = place
-                decides, first = first, False
-                if decides:
-                    placer.ground_checks -= cost
-                    drop = not allowed
-                    if drop:
-                        continue
-                if placer.apart(x, y, job.spacing) and placer.outside(x, y, clearance):
-                    if not decides:
-                        placer.ground_checks -= cost
-                    if allowed:
-                        point = (x, y)
-            if drop:
-                dropped += 1
-                continue
-            assert point is not None  # noqa: S101 - the loop ends with a place or a drop
-            placer.add(*point, job.spacing)
-            copy = _copy(choice, *point, heading, scale, 1)
-            copies.append(_numbered(job, choice, len(copies) + 1, copy))
-    return copies, dropped, attempts
+    return _Placed(copies, 0, attempts)
 
 
 def _places(area: _Area, rows: RowsLayout) -> list[tuple[float, float]] | None:
@@ -913,7 +778,8 @@ def _rows(
     placer: _Placer,
     limit: int,
 ) -> list[SceneObject]:
-    """Copies in the free places, at most ``limit``."""
+    """Copies in the free places, at most ``limit``. The ground is looked at only for places
+    free of objects and of the copies of earlier entries."""
     copies: list[SceneObject] = []
     taken: list[tuple[float, float]] = []
     weights = [c.weight for c in job.entry.choices]
@@ -922,11 +788,12 @@ def _rows(
             break
         block = places[start : start + GROUND_BLOCK]
         # Every place draws the same numbers, so changing one setting moves nothing else.
-        drawn: list[tuple[ScatterChoice, float, float, float, float] | None] = []
+        free: list[tuple[ScatterChoice, float, float, float, float]] = []
         for (px, py), u in zip(block, job.rng.random((len(block), 7)).tolist(), strict=True):
+            if job.ground is None and (len(copies) + len(free) >= limit or placer.spent()):
+                break
             empty, which, turn, size, jx, jy, jr = u
             if empty < rows.empty_fraction:
-                drawn.append(None)
                 continue
             choice = _choose(job.entry.choices, weights, which)
             base = rows.headings_deg[
@@ -936,14 +803,6 @@ def _rows(
             scale = _between(job.entry.scale, size)
             x = round(px + (2 * jx - 1) * rows.jitter_m, 6)
             y = round(py + (2 * jy - 1) * rows.jitter_m, 6)
-            drawn.append((choice, heading, scale, x, y))
-        allowed, cost = _rows_on_ground(job, drawn)
-        for k, one in enumerate(drawn):
-            if len(copies) >= limit or placer.spent():
-                break
-            if one is None:
-                continue
-            choice, heading, scale, x, y = one
             shape = _copy_shape(choice.geometry, job.meshes, x, y, heading, scale)
             if shape is None:  # a mesh of unknown size: keep its place in the row clear
                 shape = _placed_shape(
@@ -953,11 +812,12 @@ def _rows(
                     y,
                     rows.direction_deg,
                 )
-            if not (placer.apart(x, y, job.spacing) and placer.clear(shape)):
-                continue
-            placer.ground_checks -= cost[k]
-            if not allowed[k]:
-                continue
+            if placer.apart(x, y, job.spacing) and placer.clear(shape):
+                free.append((choice, heading, scale, x, y))
+        if job.ground is not None and free and not placer.spent():
+            job.looked_at += len(free)
+            free = _allowed_in_rows(job, job.ground, placer, free)
+        for choice, heading, scale, x, y in free[: max(limit - len(copies), 0)]:
             taken.append((x, y))
             copy = _copy(choice, x, y, heading, scale, 1)
             copies.append(_numbered(job, choice, len(copies) + 1, copy))
@@ -967,24 +827,24 @@ def _rows(
     return copies
 
 
-def _rows_on_ground(
-    job: _Job, drawn: Sequence[tuple[ScatterChoice, float, float, float, float] | None]
-) -> tuple[list[bool], list[int]]:
-    """Whether the ground allows each drawn copy of a row, and what looking cost."""
-    allowed, cost = [True] * len(drawn), [0] * len(drawn)
-    if job.ground is None:
-        return allowed, cost
+def _allowed_in_rows(
+    job: _Job,
+    ground: "GroundRule",
+    placer: _Placer,
+    drawn: list[tuple[ScatterChoice, float, float, float, float]],
+) -> list[tuple[ScatterChoice, float, float, float, float]]:
+    """The drawn places of a row whose ground allows the copy; none once the budget is spent."""
     import numpy as np
 
-    used = [(k, one) for k, one in enumerate(drawn) if one is not None]
-    if not used:
-        return allowed, cost
-    feet = np.array([job.foot(c.geometry, h, size) for _, (c, h, size, _, _) in used])
-    feet[:, :2] += [(x, y) for _, (_, _, _, x, y) in used]
-    ok, looked = job.ground.allows(feet)
-    for (k, _), a, b in zip(used, ok.tolist(), looked.tolist(), strict=True):
-        allowed[k], cost[k] = a, b
-    return allowed, cost
+    from orss.scene.scatter_ground import BudgetSpentError
+
+    feet = np.array([job.foot(c.geometry, h, size) for c, h, size, _, _ in drawn])
+    feet[:, :2] += [(x, y) for _, _, _, x, y in drawn]
+    try:
+        allowed = ground.allows(feet, placer)
+    except BudgetSpentError:
+        return []
+    return [one for one, ok in zip(drawn, allowed.tolist(), strict=True) if ok]
 
 
 def _over_limit(total: int) -> Problem:
@@ -1027,7 +887,7 @@ def _placement_key(scene: SceneSpec, meshes: MeshBounds, tables: Tables | None) 
     rows = None
     if from_tables and tables is not None:
         rows = sorted((name, repr(list(found))) for name, found in tables.items())
-    limits = (MAX_ATTEMPTS, MAX_CHECKS, MAX_GROUND_CHECKS, GROUND_BLOCK)
+    limits = (MAX_ATTEMPTS, MAX_CHECKS, MAX_GROUND_NS, GROUND_BLOCK)
     text = scene.model_dump_json(exclude={"sun"}) + repr((outlines, rows, limits))
     return hashlib.sha256(text.encode()).hexdigest()
 
@@ -1066,15 +926,18 @@ def _placement(
         from orss.scene.scatter_ground import ground_rules
 
         grounds, wrong = ground_rules(scene)
-        if wrong:
-            return {}, problems + wrong
+        problems += wrong
+        if any(p.severity is Severity.ERROR for p in wrong):
+            return {}, problems
     rules = {
         name: entry
         for name, entry in scene.scatter.items()
         if not isinstance(entry.layout, TableLayout)
     }
     areas = {name: _Area(entry.region) for name, entry in rules.items() if entry.region}
-    counts: dict[str, int] = {}  # entries whose number of copies is known in advance
+    # entries that draw places over the whole region and keep those on allowed ground
+    thinned = {name for name in grounds if scene.scatter[name].density_per_ha is not None}
+    counts: dict[str, int] = {}  # entries whose number of places or copies is known in advance
     row_places: dict[str, list[tuple[float, float]]] = {}
     for name, entry in rules.items():
         if isinstance(entry.layout, RowsLayout):
@@ -1104,12 +967,14 @@ def _placement(
                     "density or give 'count'",
                 )
             )
+        if name in thinned:  # most of its places may be off the allowed ground
+            continue
         disc = math.pi * (spacings[name] / 2) ** 2
         if count * disc > _MAX_DISC_PACKING * _grown_area(areas[name], spacings[name]):
             problems.append(_too_full(name, 0, count, areas[name], spacings[name]))
     explicit = len(scene.objects)
     listed = 0 if tables is None else sum(len(tables.get(n, ())) for n in scene.scatter)
-    total = explicit + listed + sum(counts.values())
+    total = explicit + listed + sum(n for name, n in counts.items() if name not in thinned)
     if total > MAX_SCENE_OBJECTS:
         problems.append(_over_limit(total))
     if any(p.severity is Severity.ERROR for p in problems):
@@ -1150,17 +1015,22 @@ def _placement(
             scene.seed,
             grounds.get(name),
         )
-        room = MAX_SCENE_OBJECTS - explicit - listed - of_rules
+        room = max(MAX_SCENE_OBJECTS - explicit - listed - of_rules, 0)
         layout = entry.layout
         if isinstance(layout, RowsLayout):
             wanted = entry.count
             copies = _rows(job, layout, row_places[name], placer, wanted or room + 1)
             if placer.spent() or len(copies) < (wanted or 1):
                 problems.append(
-                    _ground_spent(name)
-                    if placer.ground_checks <= 0
+                    _ground_spent(name, entry)
+                    if placer.ground_ns < 0
                     else _rows_full(
-                        name, len(copies), wanted, len(row_places[name]), placer, job.ground
+                        name,
+                        len(copies),
+                        wanted,
+                        len(row_places[name]),
+                        placer,
+                        job.ground if job.looked_at else None,
                     )
                 )
                 return {}, problems
@@ -1170,16 +1040,31 @@ def _placement(
         else:
             attempts = min(budget, _ATTEMPTS_PER_COPY * counts[name] + _ATTEMPTS_FLOOR)
             budget -= attempts
-            copies, dropped, left = _random(job, placer, counts[name], attempts)
-            budget += left  # unused attempts go to later entries
+            done = _random(job, placer, counts[name], attempts, room)
+            copies, dropped = done.copies, done.dropped
+            budget += done.attempts  # unused attempts go to later entries
+            if len(copies) > room:
+                problems.append(_over_limit(explicit + listed + of_rules + len(copies)))
+                return {}, problems
             if len(copies) + dropped < counts[name]:
-                problems.append(
-                    _ground_spent(name)
-                    if placer.ground_checks <= 0
-                    else _too_full(
-                        name, len(copies), counts[name], areas[name], spacings[name], job.ground
+                if placer.ground_ns < 0:
+                    problem = _ground_spent(name, entry)
+                elif job.ground is None:
+                    problem = _too_full(
+                        name, len(copies), counts[name], areas[name], spacings[name]
                     )
-                )
+                else:
+                    share = (len(copies) + 1) / (len(copies) + dropped + 1)
+                    problem = _ground_full(
+                        name,
+                        entry,
+                        len(copies),
+                        counts[name],
+                        max(len(copies) + 1, round(counts[name] * share)),
+                        spacings[name],
+                        done.allowed,
+                    )
+                problems.append(problem)
                 return {}, problems
             if dropped and not copies:
                 problems.append(_none_on_ground(name, entry, counts[name]))
@@ -1223,12 +1108,13 @@ def _none_on_ground(name: str, entry: Scatter, wanted: int) -> Problem:
     )
 
 
-def _ground_spent(name: str) -> Problem:
+def _ground_spent(name: str, entry: Scatter) -> Problem:
     return Problem(
-        ("scatter", name),
+        ("scatter", name, "on" if entry.not_on is None else "not_on"),
         IssueCode.TOO_MANY,
-        "looking at the ground for this many copies is too much work; use fewer copies, a "
-        "smaller region or fewer layers in on/not_on",
+        f"looking at the ground for these copies is more than about "
+        f"{MAX_GROUND_NS / 1e9:.0f} s of work; name fewer layers in on/not_on, ask for fewer "
+        "copies (count or density_per_ha) or copies with a smaller footprint",
     )
 
 
@@ -1242,6 +1128,12 @@ def _rows_full(
 ) -> Problem:
     if placer.checks <= 0:
         why = "too much work to place against so many objects; use fewer places or objects"
+    elif ground is not None and filled == 0:
+        why = (
+            f"no allowed ground found: none of the {places} places is free of objects and on "
+            "allowed ground; check that the rows reach that ground and that it is wider than a "
+            "copy"
+        )
     elif wanted is None:
         why = (
             f"every one of the {places} places is empty or blocked by an object"
