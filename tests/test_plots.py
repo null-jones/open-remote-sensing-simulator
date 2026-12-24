@@ -202,38 +202,34 @@ def test_the_water_over_sand_follows_beer_and_lambert_with_published_absorption(
     assert data["grass"][infrared] > 4 * data["grass"][red]  # the red edge of vegetation
 
 
-def test_the_blur_is_what_the_integral_of_a_gaussian_gives() -> None:
-    """A square pixel and a Gaussian of sigma pixels have the MTF (2/pi) exp(-pi^2 sigma^2 / 2)
-    at Nyquist (Boreman 2001, chapter 2), which gives sigma. A line one pixel wide, averaged
-    over a square pixel, is a triangle one pixel to each side; blurred, its value at pixel k is
-    the integral of triangle(k - t) times the Gaussian. 0.06 of the line's light: a kernel of
-    non-negative taps on whole pixels only comes this close for a blur narrower than a pixel."""
+def test_the_blur_keeps_the_finest_stripes_about_as_the_stated_mtf_says() -> None:
+    """A square pixel passes 2 / pi of the finest stripes (Boreman 2001, chapter 2); the optics'
+    share is what the line's shares, with alternating signs, give. Their product is the system
+    MTF at Nyquist: ESA's measured 0.32 for Sentinel-2A band 4 across the line. Whole pixel
+    taps only approach a blur narrower than a pixel, at most 0.077 off (the limit
+    blur_kernel states), and here always on the sharp side."""
     data = _numbers("blur")
     rows = {row["name"]: row["share"] for row in data["rows"]}
     middle = len(rows["No blur"]) // 2
     assert rows["No blur"] == [1.0 if i == middle else 0.0 for i in range(2 * middle + 1)]
-    step = 0.001
     for name, mtf in (
-        ("Sentinel-2A, as measured", 0.32),  # ESA's figure for band 4 across track
+        ("Sentinel-2A, as measured", 0.32),
         ("A softer camera (made up)", data["softer_mtf"]),
     ):
-        sigma = math.sqrt(2 * math.log(2 / (math.pi * mtf))) / math.pi
-        for i, share in enumerate(rows[name]):
-            k = i - middle
-            expected = sum(
-                max(0.0, 1 - abs(k - t)) * math.exp(-0.5 * (t / sigma) ** 2) * step
-                for t in (j * step for j in range(-8000, 8001))
-            ) / (sigma * math.sqrt(2 * math.pi))
-            assert share == pytest.approx(expected, abs=0.06), (name, k)
+        stripes = sum(share * (-1) ** (i - middle) for i, share in enumerate(rows[name]))
+        assert mtf <= stripes * 2 / math.pi <= mtf + 0.077, name
+        assert rows[name] == pytest.approx(rows[name][::-1], abs=1e-3)
     for row in rows.values():
         assert sum(row) == pytest.approx(1.0, abs=0.01)  # blur moves light, it loses none
+    assert rows["A softer camera (made up)"][middle] < rows["Sentinel-2A, as measured"][middle]
 
 
 def test_the_sun_heights_and_the_light_on_the_ground_follow_published_rules() -> None:
     """Spherical astronomy for the sun's height (declination 23.44 degrees on 21 June, hour
     angle 15 degrees an hour from noon), and Haurwitz's (1945) clear-sky global irradiance,
-    1098 cos z exp(-0.059 / cos z) W m-2, for the light on flat ground. 1 degree for the
-    equation of time and longitude; 12 % for the light, about the scatter of clear-sky models."""
+    1098 cos z exp(-0.059 / cos z) W m-2, for the light on flat ground, of which the 375 to
+    2500 nm drawn hold about 90 % (ASTM E490: 7 % of sunlight lies below, 3 % above). 1 degree
+    for the equation of time and longitude; 12 % for the light, about the scatter of models."""
     data = _numbers("sun-height")
     latitude, declination = math.radians(51.5), math.radians(23.44)
     for hour, height in zip((7, 9, 12), data["heights_deg"], strict=True):
@@ -244,7 +240,7 @@ def test_the_sun_heights_and_the_light_on_the_ground_follow_published_rules() ->
     for zenith, light in zip(data["zenith_deg"], data["light_w_m2"], strict=True):
         cosine = math.cos(math.radians(zenith))
         haurwitz = 1098 * cosine * math.exp(-0.059 / cosine)
-        assert light == pytest.approx(haurwitz, rel=0.12, abs=0), zenith
+        assert light == pytest.approx(0.9 * haurwitz, rel=0.12, abs=0), zenith
 
 
 def test_the_cameras_noise_is_what_counting_statistics_give() -> None:

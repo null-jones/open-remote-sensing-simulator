@@ -17,13 +17,15 @@ Above, how long things are. Below, the side of one pixel of each ready-made sate
 
 To recognise a thing, give it several pixels along its length. With one pixel or two you can tell that something is there, but not what. This is a rule of thumb, not a test result. [Pixel size](../learn/pixels.md) shows why.
 
-| To see | Sensor to pick | Side of a pixel | Quality | Minutes, Quick / Full |
-|---|---|---|---|---|
-| a car | `worldview_legion` | 1.36 m in colour, 0.34 m in grey | Full | 0.9 / 1.7 |
-| a tree | `worldview_legion` | the same | Full | 0.3 / 1.2 |
-| a field | `sentinel2a_msi` | 10 to 60 m | Quick is often enough | 1.0 / 1.2 |
-| a ship | `sentinel2a_msi` | 10 to 60 m | Full | 0.6 / 1.2 |
-| a swimming pool | `worldview_legion` | 1.36 m | Full | 0.2 / 0.6 |
+| To see | Sensor and pixel size | Minutes: Quick, Full |
+|---|---|---|
+| a car | `worldview_legion`: 1.36 m in colour, 0.34 m in grey | 0.9, 1.7 |
+| a tree | `worldview_legion`: the same | 0.3, 1.2 |
+| a field | `sentinel2a_msi`: 10 to 60 m | 1.0, 1.2 |
+| a ship | `sentinel2a_msi`: 10 to 60 m | 0.6, 1.2 |
+| a swimming pool | `worldview_legion`: 1.36 m | 0.2, 0.6 |
+
+Use Full quality for any of them. For a field, Quick is often enough.
 
 For a painted line you need pixels of about 0.1 m or less: the drone camera of the examples.
 

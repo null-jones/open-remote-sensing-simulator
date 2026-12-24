@@ -38,6 +38,8 @@ A white line one pixel wide on asphalt. Each square is a pixel; the numbers are 
 
 Without blur, the middle pixel gets 100 percent of the line. With the blur of Sentinel-2A it gets 79 percent, and with the softer camera 60 percent. The neighbours get the rest. So an edge looks soft, and a thin line looks fainter and wider than it is.
 
+ORSS blurs on whole pixels, so it only comes close to a blur narrower than a pixel. Here its Sentinel-2A picture is a little sharper than the measured camera: 38 percent of the finest stripes survive, instead of 32.
+
 Camera makers describe blur by the [MTF](glossary.md#mtf): how much of a fine stripe pattern survives. ORSS builds a small blur from the value in the sensor file ([instrument model](../science/physics/instrument.md)).
 
 ## Try it
