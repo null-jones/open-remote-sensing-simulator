@@ -179,6 +179,7 @@ def product_xml() -> str:
     solar = '<SOLAR_IRRADIANCE bandId="1">1959.75</SOLAR_IRRADIANCE>'
     return (
         '<?xml version="1.0"?><P><QUANTIFICATION_VALUE>10000</QUANTIFICATION_VALUE>'
+        f"<SPACECRAFT_NAME>Sentinel-2X</SPACECRAFT_NAME>"
         f"{offsets}<U>0.97</U>{solar}{entries}</P>"
     )
 

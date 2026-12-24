@@ -103,6 +103,7 @@ def scene(folder: Path, point_m: tuple[float, float], detectors: dict[str, Float
             "detectors": {str(i): s for i, s in shares.items()},
         }
     return {
+        "spacecraft": product.spacecraft,
         "sensing_time": tile.sensing_time,
         "epsg": tile.epsg,
         "point_m": [east, north],
@@ -210,8 +211,13 @@ def band_of_spectrum(
 def ground(paths: Sequence[Path], scene_a: dict[str, Any]) -> Any:
     """The mast's reflectance in each band, from the two sequences nearest the satellite's view.
 
-    Two readings of the viewing azimuth are kept (see :func:`nearest_series`): ``stated`` is
-    the file's own definition and is what the comparison uses; ``pointing`` is the other.
+    Two readings of the viewing azimuth are kept (see :func:`nearest_series`). The comparison
+    uses ``pointing``: the files were made with hypernets_processor v1.0, whose viewing azimuth
+    is the direction the instrument looks, 180 degrees from the satellite convention
+    (<https://hypernets-processor.readthedocs.io/en/latest/content/developers/version_note.html>),
+    and the data agree (at 60 degrees the gravel is brightest where that reading puts the view on
+    the sun's side). ``stated``, the files' own attribute, is kept beside it. It was the main
+    result at first: the reading was corrected **after** the result had been seen.
     """
     sequences = [read_sequence(p) for p in paths]
     views = np.array(

@@ -104,6 +104,7 @@ class Product:
     """The radiometry of ``MTD_MSIL1C.xml``.
 
     Attributes:
+        spacecraft: ``SPACECRAFT_NAME``, which satellite of the pair.
         quantification: digital numbers per unit reflectance.
         offsets: ``RADIO_ADD_OFFSET`` of each band.
         sun_distance_factor: ``U``, the inverse square of the Earth-Sun distance in AU.
@@ -111,6 +112,7 @@ class Product:
         responses: each band's response.
     """
 
+    spacecraft: str
     quantification: float
     offsets: Mapping[str, float]
     sun_distance_factor: float
@@ -151,6 +153,7 @@ def read_product(path: Path) -> Product:
     if not offsets or set(offsets) != set(responses):
         raise MetadataError("offsets and responses must cover the same bands")
     return Product(
+        _text(next(e for e in root.iter() if e.tag.endswith("SPACECRAFT_NAME"))),
         _number(_one(root, "QUANTIFICATION_VALUE")),
         offsets,
         _number(_one(root, "U")),
