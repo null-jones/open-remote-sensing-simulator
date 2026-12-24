@@ -38,6 +38,7 @@ import numpy as np
 import numpy.typing as npt
 
 from orss.errors import InvalidSurfaceParameterError
+from orss.geo import HeightGrid
 from orss.scene.scatter import expand_scatter
 from orss.scene.smooth import reflectance_of
 from orss.scene.spec.models import (
@@ -79,6 +80,8 @@ from orss.scene.spec.surfaces import (
     SegmentStroke,
     SpotsLayer,
     Stroke,
+    TerrainFollow,
+    TerrainMask,
 )
 from orss.scene.surface import (
     Arc,
@@ -88,6 +91,7 @@ from orss.scene.surface import (
     CoverageField,
     Cracks,
     Crossing,
+    Follow,
     Footprint,
     InsideAreas,
     InsidePolygon,
@@ -105,6 +109,8 @@ from orss.scene.surface import (
     RectangleOutline,
     Segment,
     Spots,
+    TerrainBand,
+    TerrainFields,
     Uniform,
     Warp,
     blend_weights,
@@ -351,6 +357,7 @@ def _identity(layer: Layer) -> dict[str, object]:
     form = hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
     # neither a label nor a variation of brightness moves a ramp's pattern, as for a layer; the
     # parts of a blend stay as they were hashed, so that old documents keep their patterns
+    form.pop("follow", None)  # it moves the places on the ramp, not the noise
     for stop in form.get("stops", ()):
         stop.pop("semantic_class", None)
         stop.pop("brightness", None)
@@ -380,8 +387,9 @@ def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
 class _Table:
     """The materials of a scene, collected without repeats."""
 
-    def __init__(self, scene: SceneSpec) -> None:
+    def __init__(self, scene: SceneSpec, heights: HeightGrid | None = None) -> None:
         self.scene = scene
+        self.terrain = TerrainFields(heights)
         self.materials: list[CompiledMaterial] = []
         self._rows: dict[tuple[str, float], int] = {}
 
@@ -434,6 +442,9 @@ class _Surface:
                 ((area.outer_m, area.holes_m), area.from_place, area.to_place)
                 for area in cover.areas
             ),
+            follow=None
+            if cover.follow is None
+            else _follow(cover.follow, self.table.terrain, derive_seed(seed, 800), cover),
         )
         return replace(self.paint(cover.stops, seed, label=label), ramp=ramp)
 
@@ -474,6 +485,20 @@ class _Surface:
             sharpness,
             tuple(splits),
         )
+
+
+def _follow(
+    spec: TerrainFollow, terrain: TerrainFields, seed: int, cover: RampBase | RampLayer
+) -> Follow:
+    quantity = terrain.quantity(spec.quantity)
+    if not quantity.varies:
+        raise InvalidSurfaceParameterError(
+            "follow",
+            f"the elevation model has the same {spec.quantity} everywhere (it is level, or one "
+            "plane), so there is nothing to follow: remove 'follow', choose another quantity "
+            "or use an elevation file with relief",
+        )
+    return Follow(quantity, spec.quantity, spec.strength, seed, cover.scales_m)
 
 
 def _stroke(stroke: Stroke) -> list[object]:
@@ -541,9 +566,11 @@ def _footprint(obj: SceneObject) -> Footprint:
     )
 
 
-def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
+def _mask(mask: Mask, scene: SceneSpec, terrain: TerrainFields) -> CoverageField:
     field: CoverageField
-    if isinstance(mask, InsidePolygonMask):
+    if isinstance(mask, TerrainMask):
+        field = TerrainBand(terrain.quantity(mask.quantity), mask.quantity, *mask.range)
+    elif isinstance(mask, InsidePolygonMask):
         field = InsidePolygon(mask.polygon_m)
     elif isinstance(mask, InsideAreasMask):
         field = InsideAreas(
@@ -571,21 +598,23 @@ def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
 
 
 def _masks(
-    masks: Sequence[Mask], surface: LayeredMaterial, scene: SceneSpec
+    masks: Sequence[Mask], surface: LayeredMaterial, scene: SceneSpec, terrain: TerrainFields
 ) -> tuple[CoverageField, ...]:
     """The mask fields of a layer. ``of_layer`` stands for the masks it names, written here."""
     fields: list[CoverageField] = []
     for mask in masks:
         if not isinstance(mask, OfLayerMask):
-            fields.append(_mask(mask, scene))
+            fields.append(_mask(mask, scene, terrain))
             continue
-        named = _masks(surface.layer_masks(mask.layer), surface, scene)
+        named = _masks(surface.layer_masks(mask.layer), surface, scene, terrain)
         fields.extend((Inverse(Product(named)),) if mask.invert else named)
     return tuple(fields)
 
 
-def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) -> CoverageField:
-    masks = _masks(layer.masks, surface, scene)
+def _field(
+    layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec, terrain: TerrainFields
+) -> CoverageField:
+    masks = _masks(layer.masks, surface, scene, terrain)
     field: CoverageField
     if isinstance(layer, NoiseLayer):
         warps = (Warp(layer.warp.amplitude_m, layer.warp.scale_m),) if layer.warp else ()
@@ -668,18 +697,23 @@ def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) 
 
 
 def layer_field(
-    scene: SceneSpec, surface_id: str, surface: LayeredMaterial, index: int
+    scene: SceneSpec,
+    surface_id: str,
+    surface: LayeredMaterial,
+    index: int,
+    heights: HeightGrid | None = None,
 ) -> CoverageField:
     """The coverage of layer ``index`` of a layered surface, as :func:`compile_scene` builds
     it (the same seed, the masks included, higher layers not).
 
     Raises:
-        InvalidSurfaceParameterError: a mask cannot be built (``near_objects`` of a mesh).
+        InvalidSurfaceParameterError: a mask cannot be built (``near_objects`` of a mesh, or a
+            ``terrain`` mask without ``heights``).
     """
     layer = surface.layers[index]
     key = list(_layer_keys(surface.layers))[index]
     seed = layer.seed if layer.seed is not None else layer_seed(scene.seed, surface_id, key)
-    return _field(layer, seed, surface, scene)
+    return _field(layer, seed, surface, scene, TerrainFields(heights))
 
 
 def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
@@ -716,7 +750,7 @@ def _layered(
     names: list[str] = []
     for layer, key in zip(surface.layers, _layer_keys(surface.layers), strict=True):
         own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
-        fields.append(_field(layer, own, surface, table.scene))
+        fields.append(_field(layer, own, surface, table.scene, table.terrain))
         names.append(layer.name or layer.type)
         label = layer.semantic_class
         if isinstance(layer, BlendLayer):
@@ -729,7 +763,7 @@ def _layered(
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
-                seam = Product((*_masks(layer.masks, surface, table.scene), seam))
+                seam = Product((*_masks(layer.masks, surface, table.scene, table.terrain), seam))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
             paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))
@@ -866,15 +900,20 @@ def _parts(surface: LayeredMaterial) -> Iterator[tuple[tuple[str | int, ...], ob
 
 
 def compile_scene(
-    scene: SceneSpec, mesh_bounds: Mapping[str, tuple[object, object]] | None = None
+    scene: SceneSpec,
+    mesh_bounds: Mapping[str, tuple[object, object]] | None = None,
+    heights: HeightGrid | None = None,
 ) -> CompiledScene:
     """The materials and surfaces of a valid scene.
 
     Scatter entries are expanded first (``mesh_bounds`` as for
     :func:`~orss.scene.scatter.expand_scatter`); pass an expanded scene to skip that.
+
+    ``heights`` is the elevation grid of a terrain scene, needed only for ``follow`` and
+    ``terrain`` masks (:attr:`orss.geo.TerrainSurface.heights`).
     """
     scene = expand_scatter(scene, mesh_bounds)  # type: ignore[arg-type]
-    table = _Table(scene)
+    table = _Table(scene, heights)
     surfaces: list[CompiledSurface] = []
     built: dict[tuple[str, str | None, str | None, float], int] = {}
 

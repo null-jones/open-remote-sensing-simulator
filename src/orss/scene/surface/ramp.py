@@ -30,6 +30,7 @@ from orss.scene.surface._common import (
     require_seed,
 )
 from orss.scene.surface.areas import Area, InsideAreas
+from orss.scene.surface.follow import Follow
 from orss.scene.surface.noise import uniform_noise
 
 
@@ -114,7 +115,8 @@ class Ramp:
 
     The place ``u`` is :func:`~orss.scene.surface.noise.uniform_noise` of the point's distance
     along ``direction_deg`` divided by ``stretch`` and its distance across it. Inside an area
-    ``u`` is moved into that area's part of the ramp, ``start + (stop - start) u``.
+    ``u`` is moved into that area's part of the ramp, ``start + (stop - start) u``. With
+    ``follow``, ``u`` is first mixed with the rank of the terrain (:class:`Follow`).
 
     Attributes:
         seed: 64-bit seed of the pattern.
@@ -133,6 +135,8 @@ class Ramp:
     stretch: float = 1.0
     direction_deg: float = 0.0
     areas: tuple[tuple[Area, float, float], ...] = ()
+    follow: Follow | None = None
+    """Draws the places towards the terrain, before the areas take their parts."""
 
     def __post_init__(self) -> None:
         require_seed(self.seed)
@@ -153,6 +157,8 @@ class Ramp:
         turned[:, 0] = (points[:, 0] * cos + points[:, 1] * sin) / self.stretch
         turned[:, 1] = points[:, 1] * cos - points[:, 0] * sin
         u = np.clip(uniform_noise(turned, self.seed, self.scales_m), 0.0, 1.0)
+        if self.follow is not None:
+            u = self.follow.places(points, u)
         if self.areas:
             found = self._outlines.last_area(points)
             ranges = np.array([(start, stop) for _, start, stop in self.areas] + [(0.0, 1.0)])

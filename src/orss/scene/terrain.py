@@ -2,7 +2,10 @@
 
 import math
 import stat
+from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -16,6 +19,7 @@ from orss.errors import (
     TerrainUnsupportedError,
 )
 from orss.geo import (
+    HeightGrid,
     LocalFrame,
     TerrainSurface,
     build_terrain,
@@ -23,12 +27,15 @@ from orss.geo import (
     mesh_spacing_m,
     read_elevation,
     refine_terrain,
+    regular_heights,
 )
-from orss.geo.terrain import MAX_SUBDIVISION, MAX_TRIANGLES
+from orss.geo.elevation import ElevationLimits
+from orss.geo.terrain import MAX_POSTS, MAX_SUBDIVISION, MAX_TRIANGLES
 from orss.scene.grading import SHOULDER_M, grade_terrain, graded_extent
 from orss.scene.placement import objects_extent
 from orss.scene.scatter import MeshBounds
 from orss.scene.spec.models import SceneSpec, TerrainGround
+from orss.scene.spec.surfaces import LayeredMaterial, terrain_uses
 
 __all__ = [
     "COVER_MARGIN_M",
@@ -153,11 +160,20 @@ def load_terrain(
             surface = refine_terrain(surface, parts)
         return surface
 
+    heights = None
+    material = scene.materials.get(ground.material)
+    if isinstance(material, LayeredMaterial) and terrain_uses(material):
+        extent = elevation.extent_m
+        heights = _heights(
+            str(path), elevation.sha256, elevation.unit, elevation.vertical_datum,
+            elevation.nodata, (origin.latitude_deg, origin.longitude_deg), extent,
+        )  # fmt: skip
+
     surface = read(0.0)
     grow = 0.0
     while True:
         try:
-            return grade_terrain(surface, ground.graded, scene.seed)
+            return replace(grade_terrain(surface, ground.graded, scene.seed), heights=heights)
         except TerrainBankError as bank:
             # a bank may be longer than what was read for the rest: read farther, to the
             # file's edge at most
@@ -173,6 +189,47 @@ def load_terrain(
             ):
                 raise
             surface = wider
+
+
+@lru_cache(maxsize=1)
+def _heights(
+    path: str,
+    sha256: str,
+    unit: Literal["m"] | None,
+    vertical_datum: str | None,
+    nodata: float | None,
+    origin_deg: tuple[float, float],
+    extent_m: tuple[float, float, float, float] | None,
+) -> HeightGrid:
+    """What ``follow`` and ``terrain`` masks are worked out from: the whole file, or
+    ``extent_m`` of it (with :data:`COVER_MARGIN_M` round it). It does not depend on the
+    camera or the pixel, so that the cover stays where it is from run to run."""
+    frame = LocalFrame(*origin_deg)
+    crop = None
+    if extent_m is not None:
+        x0, y0, x1, y1 = extent_m
+        crop = geographic_box(
+            frame, x0 - COVER_MARGIN_M, y0 - COVER_MARGIN_M, x1 + COVER_MARGIN_M,
+            y1 + COVER_MARGIN_M,
+        )  # fmt: skip
+    try:
+        grid = read_elevation(
+            Path(path),
+            crop=crop,
+            require_cover=False,
+            expected_sha256=sha256,
+            elevation_unit=unit,
+            vertical_datum=vertical_datum,
+            nodata=nodata,
+            limits=ElevationLimits(max_grid_bytes=4 * MAX_POSTS),
+        )
+    except ElevationLimitError as exc:
+        raise ElevationLimitError(
+            "ground.elevation.extent_m",
+            "is needed (or a smaller one): cover that follows terrain is worked out from the "
+            f"whole area, and {exc}",
+        ) from exc
+    return regular_heights(grid, frame)
 
 
 def post_spacing_m(surface: TerrainSurface) -> float:

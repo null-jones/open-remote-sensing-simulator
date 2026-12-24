@@ -454,7 +454,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -479,6 +480,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -992,7 +996,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -1017,6 +1022,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -2336,7 +2344,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -2361,6 +2370,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -3052,7 +3064,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -3077,6 +3090,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -3345,7 +3361,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -3370,6 +3387,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -3661,7 +3681,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -3686,6 +3707,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -4130,6 +4154,19 @@
           "title": "Areas",
           "type": "array"
         },
+        "follow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainFollow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Draw the pattern towards the terrain (wetness, slope or height). Needs ground.type 'terrain', and the surface must be the ground's.",
+          "title": "Follow"
+        },
         "type": {
           "const": "ramp",
           "description": "Selects a ramp.",
@@ -4211,6 +4248,19 @@
           "title": "Areas",
           "type": "array"
         },
+        "follow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TerrainFollow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Draw the pattern towards the terrain (wetness, slope or height). Needs ground.type 'terrain', and the surface must be the ground's.",
+          "title": "Follow"
+        },
         "name": {
           "anyOf": [
             {
@@ -4254,7 +4304,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -4279,6 +4330,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -5814,7 +5868,8 @@
                 "near_footprints": "#/$defs/NearFootprintsMask",
                 "near_objects": "#/$defs/NearObjectsMask",
                 "near_polyline": "#/$defs/NearPolylineMask",
-                "of_layer": "#/$defs/OfLayerMask"
+                "of_layer": "#/$defs/OfLayerMask",
+                "terrain": "#/$defs/TerrainMask"
               },
               "propertyName": "type"
             },
@@ -5839,6 +5894,9 @@
               },
               {
                 "$ref": "#/$defs/NearObjectsMask"
+              },
+              {
+                "$ref": "#/$defs/TerrainMask"
               }
             ]
           },
@@ -6194,6 +6252,42 @@
       "title": "TabulatedSpectrum",
       "type": "object"
     },
+    "TerrainFollow": {
+      "additionalProperties": false,
+      "description": "Draws a ramp's pattern towards the shape of the ground: wet hollows greener, steep or\nhigh ground barer. The shares of the stops stay as asked over the whole elevation file\n(or elevation.extent_m); terrain says where, not how much.",
+      "properties": {
+        "type": {
+          "const": "terrain",
+          "description": "Selects the scene's terrain.",
+          "title": "Type",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "'wetness': the topographic wetness index, where water collects. 'slope': the angle from level. 'height': the elevation. Wet ground goes to the first stops, steep and high ground to the last.",
+          "enum": [
+            "wetness",
+            "slope",
+            "height"
+          ],
+          "title": "Quantity",
+          "type": "string"
+        },
+        "strength": {
+          "default": 0.45,
+          "description": "Correlation between where a point lies on the ramp and where it stands in the quantity: 0 none; 0.45 about what soil moisture shows in dry periods; 0.8, the most, the wet periods.",
+          "maximum": 0.8,
+          "minimum": 0,
+          "title": "Strength",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "quantity"
+      ],
+      "title": "TerrainFollow",
+      "type": "object"
+    },
     "TerrainGround": {
       "additionalProperties": false,
       "description": "Ground that follows an elevation file. Object heights are above the ground under them.\nNeeds ``origin``. Its instance id is 0.",
@@ -6243,6 +6337,130 @@
         "elevation"
       ],
       "title": "TerrainGround",
+      "type": "object"
+    },
+    "TerrainMask": {
+      "additionalProperties": false,
+      "description": "Where the scene's terrain is steep, high or wet: scree on steep faces, rushes in wet\nhollows. The coverage is 0 at the 'from' value and 1 at the 'to' value, linear between;\n'from' above 'to' gives the falling one, equal values a hard edge. Give the pair of the\nquantity and no other. Needs ground.type 'terrain'; the elevation file's posts are used,\nwithout graded areas.",
+      "properties": {
+        "invert": {
+          "default": false,
+          "description": "Use everywhere except where the mask is.",
+          "title": "Invert",
+          "type": "boolean"
+        },
+        "type": {
+          "const": "terrain",
+          "description": "Selects this mask.",
+          "title": "Type",
+          "type": "string"
+        },
+        "quantity": {
+          "description": "'wetness': the topographic wetness index, where water collects. 'slope': the angle from level. 'height': the elevation.",
+          "enum": [
+            "wetness",
+            "slope",
+            "height"
+          ],
+          "title": "Quantity",
+          "type": "string"
+        },
+        "from_deg": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Slope only: where the coverage is 0, degrees from level.",
+          "title": "From (degrees)"
+        },
+        "to_deg": {
+          "anyOf": [
+            {
+              "maximum": 90,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Slope only: where the coverage is 1, degrees from level.",
+          "title": "To (degrees)"
+        },
+        "from_m": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": -12000,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Height only: where the coverage is 0, metres above the elevation file's vertical datum.",
+          "title": "From (m)"
+        },
+        "to_m": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": -12000,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Height only: where it is 1.",
+          "title": "To (m)"
+        },
+        "from_rank": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wetness only: where the coverage is 0, as a fraction of the ground that is drier (0.9 is the wettest tenth).",
+          "title": "From rank"
+        },
+        "to_rank": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Wetness only: where it is 1.",
+          "title": "To rank"
+        }
+      },
+      "required": [
+        "type",
+        "quantity"
+      ],
+      "title": "TerrainMask",
       "type": "object"
     },
     "Transform": {

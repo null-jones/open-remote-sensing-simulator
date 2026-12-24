@@ -286,8 +286,100 @@ class RampStop(_Painted):
 # --------------------------------------------------------------------------- masks
 
 
+TerrainQuantityName = Literal["wetness", "slope", "height"]
+_QUANTITY_HELP = (
+    "'wetness': the topographic wetness index, where water collects. 'slope': the angle from "
+    "level. 'height': the elevation."
+)
+_RANGE_FIELDS = {
+    "wetness": ("from_rank", "to_rank"),
+    "slope": ("from_deg", "to_deg"),
+    "height": ("from_m", "to_m"),
+}
+_SlopeDeg = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=90)]
+_Metres = Annotated[float, Strict(), AllowInfNan(False), Field(ge=-12_000, le=10_000)]
+
+
+class TerrainFollow(SpecModel):
+    """Draws a ramp's pattern towards the shape of the ground: wet hollows greener, steep or
+    high ground barer. The shares of the stops stay as asked over the whole elevation file
+    (or elevation.extent_m); terrain says where, not how much."""
+
+    type: Literal["terrain"] = Field(description="Selects the scene's terrain.")
+    quantity: TerrainQuantityName = Field(
+        description=f"{_QUANTITY_HELP} Wet ground goes to the first stops, steep and high "
+        "ground to the last."
+    )
+    strength: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=0.8)] = Field(
+        default=0.45,
+        description="Correlation between where a point lies on the ramp and where it stands in "
+        "the quantity: 0 none; 0.45 about what soil moisture shows in dry periods; 0.8, the "
+        "most, the wet periods.",
+    )
+
+
 class _Mask(SpecModel):
     invert: bool = Field(default=False, description="Use everywhere except where the mask is.")
+
+
+class TerrainMask(_Mask):
+    """Where the scene's terrain is steep, high or wet: scree on steep faces, rushes in wet
+    hollows. The coverage is 0 at the 'from' value and 1 at the 'to' value, linear between;
+    'from' above 'to' gives the falling one, equal values a hard edge. Give the pair of the
+    quantity and no other. Needs ground.type 'terrain'; the elevation file's posts are used,
+    without graded areas."""
+
+    type: Literal["terrain"] = Field(description="Selects this mask.")
+    quantity: TerrainQuantityName = Field(description=_QUANTITY_HELP)
+    from_deg: _SlopeDeg | None = Field(
+        default=None, description="Slope only: where the coverage is 0, degrees from level."
+    )
+    to_deg: _SlopeDeg | None = Field(
+        default=None, description="Slope only: where the coverage is 1, degrees from level."
+    )
+    from_m: _Metres | None = Field(
+        default=None,
+        description="Height only: where the coverage is 0, metres above the elevation file's "
+        "vertical datum.",
+    )
+    to_m: _Metres | None = Field(default=None, description="Height only: where it is 1.")
+    from_rank: Fraction | None = Field(
+        default=None,
+        description="Wetness only: where the coverage is 0, as a fraction of the ground that "
+        "is drier (0.9 is the wettest tenth).",
+    )
+    to_rank: Fraction | None = Field(default=None, description="Wetness only: where it is 1.")
+
+    @property
+    def range(self) -> tuple[float, float]:
+        """``(from, to)`` in the quantity's own unit."""
+        low, high = _RANGE_FIELDS[self.quantity]
+        return getattr(self, low), getattr(self, high)
+
+    @model_validator(mode="after")
+    def _check_pair(self) -> Self:
+        wanted = _RANGE_FIELDS[self.quantity]
+        problems = []
+        for quantity, names in _RANGE_FIELDS.items():
+            for name in names:
+                given = getattr(self, name) is not None
+                if name in wanted and not given:
+                    problems.append(
+                        _problem(
+                            name, f"is required for quantity {self.quantity!r}", IssueCode.REQUIRED
+                        )
+                    )
+                elif name not in wanted and given:
+                    problems.append(
+                        _problem(
+                            name,
+                            f"applies to quantity {quantity!r} only: with {self.quantity!r} "
+                            f"give {wanted[0]!r} and {wanted[1]!r}",
+                            IssueCode.CONFLICTING_FIELDS,
+                        )
+                    )
+        raise_problems(problems)
+        return self
 
 
 class InsidePolygonMask(_Mask):
@@ -447,6 +539,12 @@ class _Ramp(SpecModel):
         "overlap the last one counts; outside all of them the whole ramp is used.",
     )
 
+    follow: Annotated[TerrainFollow | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Draw the pattern towards the terrain (wetness, slope or height). Needs "
+        "ground.type 'terrain', and the surface must be the ground's.",
+    )
+
     @model_validator(mode="after")
     def _check_ramp(self) -> Self:
         problems = []
@@ -545,7 +643,8 @@ Mask = Annotated[
     | NearEdgeMask
     | NearPolylineMask
     | NearFootprintsMask
-    | NearObjectsMask,
+    | NearObjectsMask
+    | TerrainMask,
     Field(discriminator="type"),
 ]
 
@@ -1114,6 +1213,23 @@ class LayeredMaterial(SpecModel):
     def layer_masks(self, layer: str) -> tuple["Mask", ...]:
         """The masks of the layer named ``layer``, for an ``of_layer`` mask."""
         return next(found.masks for found in self.layers if found.name == layer)
+
+
+def terrain_uses(surface: LayeredMaterial) -> list[tuple[str | int, ...]]:
+    """The paths, in the surface, of everything that needs the scene's terrain: each ``follow``
+    and ``terrain`` mask."""
+    found: list[tuple[str | int, ...]] = []
+    if isinstance(surface.base, RampBase) and surface.base.follow is not None:
+        found.append(("base", "follow"))
+    for i, layer in enumerate(surface.layers):
+        if isinstance(layer, RampLayer) and layer.follow is not None:
+            found.append(("layers", i, "follow"))
+        found += [
+            ("layers", i, "masks", j)
+            for j, mask in enumerate(layer.masks)
+            if isinstance(mask, TerrainMask)
+        ]
+    return found
 
 
 def _of_layer_problems(layers: tuple["Layer", ...]) -> list[Problem]:
