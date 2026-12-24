@@ -18,7 +18,7 @@ Photographs: 8 cm, Nieuwegein, De Bilt, Stichtse Vecht; fitted and judged on dis
 
 ## The six points
 
-1. **Looks.** I sorted two versions of the 24-patch sheet without error, though I know the generator and had seen a version between them. An outside sort is still open. A ridge classifier on patch statistics separates every candidate from the photographs (accuracy 1.00), but also two photographed regions from each other on lawn and meadow (.99 to 1.00), so it is saturated. A graded distance says more (8 cm; photograph against photograph in brackets):
+1. **Looks.** I sorted two versions of the 24-patch sheet without error, though I know the generator and had seen a version between them. An outside sort by the reviewer, who had not seen the generator: of 24 patches (9 photographs) they took 6 for photographs, 4 rightly; 2 were C, none D; 5 photographs were missed. Today's recipe was named at once. A ridge classifier on patch statistics separates every candidate from the photographs (accuracy 1.00), but also two photographed regions from each other on lawn and meadow (.99 to 1.00), so it is saturated. A graded distance says more (8 cm; photograph against photograph in brackets):
 
    | | today | p6 | A | C | D |
    |---|---|---|---|---|---|
