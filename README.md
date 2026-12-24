@@ -28,7 +28,7 @@
   </tr>
 </table>
 
-From higher up:
+Higher up:
 
 <table>
   <tr>
@@ -42,7 +42,7 @@ From higher up:
 
 *Spectra in Legion's bands, simulated.*
 
-Pictures are simulated from published 3D models ([credits](docs/images/CREDITS.md)) and only stretched: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2. [`scripts/pictures.py`](scripts/pictures.py) makes them.
+Pictures are simulated from published 3D models ([credits](docs/images/CREDITS.md)) only stretched: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2 ([script](scripts/pictures.py)).
 
 **Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
 

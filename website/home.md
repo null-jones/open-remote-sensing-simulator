@@ -34,8 +34,8 @@ but no person has tried it there yet.</p>
 
 <figure class="home-picture" markdown>
 ![A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows](images/terminal-hero.webp)
-<figcaption>A made-up container terminal, simulated by ORSS. Pre-alpha: no image has been compared
-with field or satellite measurements. <a href="images/CREDITS/">Credits</a>.</figcaption>
+<figcaption markdown="1">A made-up container terminal, simulated by ORSS. Pre-alpha: no image has been compared
+with field or satellite measurements. [Credits](images/CREDITS.md).</figcaption>
 </figure>
 
 <div class="home-gallery" markdown>
