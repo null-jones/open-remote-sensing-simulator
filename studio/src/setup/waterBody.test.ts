@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { merged } from './documents';
-import { amountPatch, contentWith, kindPatch, type Water } from './waterBody';
+import { amountIn, amountPatch, contentWith, kindPatch, type Water } from './waterBody';
 
 const BLOOM: Water = {
   preset: 'cyanobacteria_bloom',
@@ -31,6 +31,12 @@ describe('the water of a scene', () => {
       ...BLOOM.content,
       minerals_mg_l: -1,
     });
+  });
+
+  it('WP-8.5b: an amount the document has is read, one it leaves to the preset is not', () => {
+    expect(amountIn(BLOOM, 'cyanobacteria.chlorophyll_mg_m3')).toBe(100);
+    expect(amountIn(BLOOM, 'dissolved_440_per_m')).toBeUndefined();
+    expect(amountIn({ content: null, bottom: { depth: 1 } }, 'minerals_mg_l')).toBeUndefined();
   });
 
   it('WP-8.5b: water with nothing in it takes its first amount', () => {

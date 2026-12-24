@@ -66,3 +66,12 @@ export function contentWith({ content }: Water, key: string, value: number): Con
   if (!rest) return { ...content, [part]: value };
   return { ...content, [part]: { ...(content?.[part] as Content | null), [rest]: value } };
 }
+
+/** An amount as the document has it now, which is ahead of the service's answer while a change
+ * is on its way; undefined where the document leaves it to the preset. */
+export function amountIn({ content }: Water, key: string): number | undefined {
+  const found = key
+    .split('.')
+    .reduce<unknown>((at, part) => (at as Content | null | undefined)?.[part], content);
+  return typeof found === 'number' ? found : undefined;
+}

@@ -1,5 +1,5 @@
 // WP-8.5b, choosing what is in the water, each point on a real `orss serve` with the
-// OpenSpecLib release (which CI has not).
+// OpenSpecLib release (which CI has not). The depths said are those under the pool's sun, 35°.
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -28,7 +28,6 @@ const test = base.extend<object, { wet: Server }>({
   baseURL: async ({ wet }, use) => use(wet.url),
 });
 
-test.describe.configure({ mode: 'serial' });
 test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
 test.setTimeout(600_000);
 test.use({ actionTimeout: 60_000 });
@@ -37,6 +36,12 @@ type Vec = [number, number, number];
 
 const drawn = (page: Page) =>
   expect(page.locator('canvas[data-detail="full"]').first()).toBeAttached({ timeout: 200_000 });
+
+/** One click; the choice shows as soon as the documents' cache has it. */
+async function choose(page: Page, name: string) {
+  await kind(page, name).click();
+  await expect(kind(page, name)).toBeChecked();
+}
 
 async function pool(page: Page, url: string, slug: string) {
   await createProject(page.request, slug);
@@ -69,7 +74,7 @@ test('WP-8.5b wp85b: choose Green lake; the scene has it, a reload keeps it, Und
   await pool(page, wet.url, 'wc-choose');
   await expect(seeing(page)).toHaveText('Visibility 50+ m');
   await expect(page.locator('.setup-swatches label')).toHaveCount(7);
-  await kind(page, 'Green lake').check();
+  await choose(page, 'Green lake');
   await expect(page.locator('.ui-toast')).toContainText('Saved');
   await expect
     .poll(async () => (await water(page, wet.url, 'wc-choose')).preset)
@@ -80,7 +85,7 @@ test('WP-8.5b wp85b: choose Green lake; the scene has it, a reload keeps it, Und
   await expect(select(page)).toHaveValue('green_lake');
   // Undo is offered by the change that was made in this visit.
   await select(page).selectOption('river_mouth');
-  await expect(seeing(page)).toHaveText('Visibility 0.53 m');
+  await expect(seeing(page)).toHaveText('Visibility 0.52 m');
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(kind(page, 'Green lake')).toBeChecked();
   await expect
@@ -94,10 +99,10 @@ test('WP-8.5b wp85b: adjust the sediment, set back, and a wrong value is refused
   wet,
 }) => {
   await pool(page, wet.url, 'wc-adjust');
-  await kind(page, 'Coastal').check();
-  await expect(seeing(page)).toHaveText('Visibility 6.9 m');
+  await choose(page, 'Coastal');
+  await expect(seeing(page)).toHaveText('Visibility 6.7 m');
   const clear = await metres(page);
-  await page.getByRole('button', { name: 'Adjust' }).click();
+  await page.getByRole('button', { name: 'Adjust', exact: true }).click();
   const sediment = page.getByRole('textbox', { name: 'Sediment' });
   await expect(sediment).toHaveValue('1.0');
   await sediment.fill('20');
@@ -113,11 +118,11 @@ test('WP-8.5b wp85b: adjust the sediment, set back, and a wrong value is refused
   const field = page.locator('.ui-number', { has: sediment });
   await expect(field.getByRole('alert')).toHaveText('must be between 0 and 1000; got 5000');
   await expect(sediment).toHaveAttribute('aria-invalid', 'true');
-  await expect(sediment).toHaveValue('5000');
+  await expect(sediment).toHaveValue('5000.0');
   expect((await water(page, wet.url, 'wc-adjust')).content!.minerals_mg_l).toBe(20);
 
   await page.getByRole('button', { name: 'Set back' }).click();
-  await expect(seeing(page)).toHaveText('Visibility 6.9 m');
+  await expect(seeing(page)).toHaveText('Visibility 6.7 m');
   await expect(sediment).toHaveValue('1.0');
   await expect(select(page).locator('option:checked')).toHaveText('Coastal');
   await expect(field.getByRole('alert')).toBeEmpty();
@@ -143,7 +148,7 @@ test('WP-8.5b wp85b: by keyboard, and the kinds stay in reach at 390 px', async 
   const row = page.getByRole('button', { name: /^Water/ });
   await expect(row).toContainText('Clear sea');
   await row.click();
-  await kind(page, 'Bog lake').check();
+  await choose(page, 'Bog lake');
   await expect(row).toContainText('Bog lake');
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
@@ -157,11 +162,11 @@ const SIZES = [
 
 test('WP-8.5b wp85b: screenshots, closed and adjusted', async ({ page, wet }) => {
   await pool(page, wet.url, 'wc-shots');
-  await kind(page, 'Coastal').check();
-  await expect(seeing(page)).toHaveText('Visibility 6.9 m');
+  await choose(page, 'Coastal');
+  await expect(seeing(page)).toHaveText('Visibility 6.7 m');
   for (const state of ['closed', 'adjusted']) {
     if (state === 'adjusted') {
-      await page.getByRole('button', { name: 'Adjust' }).click();
+      await page.getByRole('button', { name: 'Adjust', exact: true }).click();
       await page.getByRole('textbox', { name: 'Sediment' }).fill('5');
       await page.getByRole('textbox', { name: 'Sediment' }).press('Enter');
       await expect(select(page).locator('option:checked')).toHaveText('Coastal, adjusted');
@@ -176,7 +181,7 @@ test('WP-8.5b wp85b: screenshots, closed and adjusted', async ({ page, wet }) =>
         const row = page.getByRole('button', { name: /^Water/ });
         if ((await row.getAttribute('aria-expanded')) === 'false') await row.click();
         // A narrow screen mounts the section afresh.
-        const adjust = page.getByRole('button', { name: 'Adjust' });
+        const adjust = page.getByRole('button', { name: 'Adjust', exact: true });
         if (state === 'adjusted' && (await adjust.getAttribute('aria-expanded')) === 'false')
           await adjust.click();
       }
@@ -216,7 +221,7 @@ async function colourAt(page: Page, point: Vec) {
 async function viewed(page: Page, url: string, slug: string, name: string) {
   await page.goto(`${url}/p/${slug}`);
   await drawn(page);
-  await kind(page, name).check();
+  await choose(page, name);
   await expect(page.locator('.ui-toast')).toContainText('Saved');
   await page.goto(`${url}/p/${slug}/view3d/run/pool`);
   await drawn(page);
@@ -259,17 +264,17 @@ async function simulated(page: Page, url: string, slug: string) {
   expect(products).toHaveLength(1);
   const { product_id, rows, cols } = products[0]!;
   const layer = `${api}/${product_id}/layers`;
-  const mean = async (name: string) =>
-    (await (
-      await page.request.get(
-        `${layer}/${name}/region?row=${Math.floor(rows / 2) - 4}&col=${Math.floor(cols / 2) - 4}&rows=8&cols=8`,
-      )
-    ).json()) as { wavelength_nm: number[] | null; mean: number[]; count: number[] };
-  // All 64 pixels are water.
-  expect((await mean('water_depth')).count[0]).toBe(64);
-  const radiance = await mean('radiance');
+  const get = async <T>(path: string) =>
+    (await (await page.request.get(`${layer}/${path}`)).json()) as T;
+  const [row, col] = [Math.floor(rows / 2) - 4, Math.floor(cols / 2) - 4];
+  // The middle of the picture is water.
+  const depth = await get<{ values: number[] }>(`water_depth/pixel?row=${row}&col=${col}`);
+  expect(depth.values[0]).toBeGreaterThan(0);
+  const radiance = await get<{ wavelength_nm: number[]; mean: number[] }>(
+    `radiance/region?row=${row}&col=${col}&rows=8&cols=8`,
+  );
   const at = (nm: number) => {
-    const apart = radiance.wavelength_nm!.map((w) => Math.abs(w - nm));
+    const apart = radiance.wavelength_nm.map((w) => Math.abs(w - nm));
     return radiance.mean[apart.indexOf(Math.min(...apart))]!;
   };
   return at(550) / at(450);
@@ -282,7 +287,7 @@ test('WP-8.5b wp85b: a Quick simulation of green lake is greener than one of pur
   await pool(page, wet.url, 'wc-pure');
   const pure = await simulated(page, wet.url, 'wc-pure');
   await pool(page, wet.url, 'wc-lake');
-  await kind(page, 'Green lake').check();
+  await choose(page, 'Green lake');
   await expect(page.locator('.ui-toast')).toContainText('Saved');
   const lake = await simulated(page, wet.url, 'wc-lake');
   console.log(

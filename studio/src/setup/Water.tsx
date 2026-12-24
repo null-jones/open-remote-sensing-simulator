@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { api, unwrap } from '../api/client';
 import { Button, IconButton, icons, Info, NumberField, Panel, Select } from '../ui';
 import {
+  amountIn,
   amountPatch,
   bottomMaterial,
   contentWith,
@@ -113,8 +114,8 @@ export function Water(props: {
             bottom, which no zone may be deeper than.
           </p>
           <p>
-            Flat water, the same at every depth: no waves. Parts of its optics are illustrative, not
-            measured.
+            Flat water, the same at every depth, that absorbs light and scatters it a little or a
+            lot: no waves. Parts of its optics are illustrative, not measured.
           </p>
           <p>Saved in the scene document.</p>
         </Info>
@@ -185,7 +186,7 @@ export function Water(props: {
               max={a.maximum}
               passOutside
               disabled={disabled}
-              value={refused?.key === a.key ? refused.value : a.value}
+              value={refused?.key === a.key ? refused.value : (amountIn(water, a.key) ?? a.value)}
               problem={refused?.key === a.key ? refused.message : undefined}
               onChange={(value) => void change(a.key, value, a.minimum, a.maximum)}
             />

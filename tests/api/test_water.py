@@ -9,7 +9,7 @@ from orss.services.projects import create_project, get_document, patch_document,
 SCENE = """\
 schema_version: 0
 kind: scene
-sun: {solar_zenith_deg: 30, solar_azimuth_deg: 180}
+sun: {type: angles, solar_zenith_deg: 30, solar_azimuth_deg: 180}
 materials: {sand: {reflectance: 0.3}}
 ground: {material: sand}
 water:
@@ -42,8 +42,8 @@ def test_wp85b_choosing_a_kind_writes_its_water_and_nothing_of_the_last(tmp_path
     def patch(water: dict[str, object]) -> dict[str, object]:
         done = patch_document(root, "scene", "pool", {"water": water}, patch_format="merge_patch")
         assert done.valid, done.issues
-        assert isinstance(done.document, dict)
-        found: dict[str, object] = done.document["water"]
+        data = get_document(root, "scene", "pool").data  # as the Studio reads it
+        found: dict[str, object] = data["water"]
         return found
 
     lake = patch({"preset": "green_lake", "content": None, "salinity": None})
