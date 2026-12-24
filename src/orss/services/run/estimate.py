@@ -24,7 +24,7 @@ from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
 from orss.render import rust_loop
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.render.renderer import Rays, RenderSettings, memory_budget, tile_figures
+from orss.render.renderer import PROCESS_BYTES, Rays, RenderSettings, tile_figures
 from orss.render.water_document import bottom_materials
 from orss.render.water_trace import water_tile_bytes
 from orss.scene.placement import SEATING_BYTES
@@ -153,7 +153,6 @@ _WATER_COST = 3.5
 _WATER_SOLVE_S_PER_NODE = 0.01
 _WATER_COLUMN_BYTES_PER_NODE = 150_000
 _WATER_SOLVER_BYTES = 300_000_000
-_PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
 #: a terrain triangle while traced, bytes (orss.render.renderer)
@@ -392,19 +391,6 @@ def _water_share(bundle: RunBundle, camera: Camera) -> float:
     return float(outline.evaluate(top + down * (bottom - top)).mean())
 
 
-def _water_memory(
-    bundle: RunBundle, camera: Camera, samples: int, bases: int, nodes: int, workers: int
-) -> int:
-    """What water adds to the tiles in flight, bytes: every tile taken to see water in every
-    pixel, and no more of them at once than the renderer's memory budget holds."""
-    side = tile_px(samples)
-    pixels = min(side, camera.rows) * min(side, camera.columns)
-    spectra = len(set(bottom_materials(bundle.expanded_scene)))
-    one = water_tile_bytes(pixels, bases, spectra, nodes, scatters=True)
-    tiles = math.ceil(camera.rows / side) * math.ceil(camera.columns / side)
-    return min(min(workers, tiles) * one, max(one, memory_budget(RenderSettings())))
-
-
 def estimate_run(
     bundle: RunBundle,
     *,
@@ -555,15 +541,18 @@ def estimate_run(
         or wet is not None
         or isinstance(bundle.expanded_scene.ground, TerrainGround)
     )
+    bed = 0 if wet is None else len(set(bottom_materials(bundle.expanded_scene)))
+    split = 2 * materials if surfaces else 0
     rays = Rays.of(
         glass_or_metal=glass_or_metal,
         gloss=bool(surfaces),  # which only layered surfaces have
-        water_spectra=0 if wet is None else len(set(bottom_materials(bundle.expanded_scene))),
+        water_spectra=bed,
         scatters=True,
-        bed_spectra=0 if wet is None else len(set(bottom_materials(bundle.expanded_scene))),
-        spectra_per_hit=2 * materials if surfaces else 0,
+        bed_spectra=bed,
+        spectra_per_hit=split,
         waiting=not core_traces,
     )
+    n_wavelengths = int((grid[-1] - grid[0]) // step) + 2  # of the transfer
     figures = tile_figures(
         RenderSettings(
             samples_per_pixel=samples,
@@ -574,14 +563,16 @@ def estimate_run(
         camera.rows,
         camera.columns,
         bases,
-        int((grid[-1] - grid[0]) // step) + 2,  # the transfer's wavelengths
+        n_wavelengths,
+        split,
+        glass_or_metal,
+        0 if wet is None else water_tile_bytes(bed, n_wavelengths, scatters=True, walled=True),
         rays=rays,
     )
-    memory = _PROCESS_BYTES + figures.total_bytes + beside
+    if water_solves:  # the columns solved while the run is prepared, and kept
+        beside += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
+    memory = PROCESS_BYTES + figures.total_bytes + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
-    if water_solves:
-        memory += _water_memory(bundle, traced, samples, bases, nodes, workers)
-        memory += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     ground, terrain_bytes = bundle.expanded_scene.ground, 0

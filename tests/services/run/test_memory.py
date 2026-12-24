@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
+from tests.services.run.test_water_run import pool as water_pool
 
 from orss.errors import RunResourceError
 from orss.render import renderer
@@ -60,7 +61,7 @@ def test_a_small_machine_is_told_of_one_tile_at_least(
     one += renderer.history_bytes(settings, 128 * 128, SKY_BASES, renderer.Rays())[0]
     assert one > 256 * 2**20
     # beside the process, what the run holds and the atmosphere's tables, the tile is there
-    assert estimate.memory_bytes - estimate.beside_bytes - estimate_module._PROCESS_BYTES >= one
+    assert estimate.memory_bytes - estimate.beside_bytes - estimate_module.PROCESS_BYTES >= one
 
 
 def test_the_plan_adds_what_a_run_holds_to_what_is_traced(
@@ -110,3 +111,18 @@ def test_a_run_of_which_one_tile_does_not_fit_is_refused(
     _pretend(monkeypatch, 1)
     with pytest.raises(RunResourceError, match=r"GB of memory and the limit is 0\.9 GB"):
         check_resources(plan.estimate, tmp_path / "out")
+
+
+@pytest.mark.parametrize("wet", [True, False])
+def test_c1_check_states_the_memory_that_the_start_of_the_run_states(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, wet: bool
+) -> None:
+    """A dry plate and a pool, on a pretended 8 GB, within 2 %: `orss check` compiles nothing,
+    so what it takes the scene to be made of is compared with what the plan finds."""
+    _pretend(monkeypatch, 8)
+    scene = water_pool() if wet else plate_scene()
+    path = write_run(scene, sensor_document(pixels=256, gsd_m=0.02), samples_per_pixel=8)
+    bundle = load_run_bundle(path)
+    check = estimate_run(bundle).memory_bytes
+    run = plan_run(bundle, path.parent).estimate.memory_bytes
+    assert check == pytest.approx(run, rel=0.02, abs=0)

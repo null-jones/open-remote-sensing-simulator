@@ -182,7 +182,7 @@ _FRAME_POINTS = 257
 #: stands in a traced block for histories that are kept elsewhere or gone
 _NO_HISTORIES = Histories(0, 1)
 #: interpreter, libraries and the assembly's working memory, bytes (measured, as the two below)
-_PROCESS_BYTES = 800 * 2**20
+PROCESS_BYTES = 600_000_000
 #: tracing state of one tile per pixel of it, bytes
 _TRACE_BYTES_PER_PIXEL = 3_000
 #: ... and per pixel, sample of a batch and way a camera hit is followed, if every hit is split
@@ -513,18 +513,6 @@ def scene_rays(scene: RenderScene, *, waiting: bool) -> Rays:
     )
 
 
-def _water_bytes(
-    scene: RenderScene,
-    settings: RenderSettings,
-    camera: Camera,
-    n_sky_bases: int,
-    n_wavelengths: int,
-) -> int:
-    """What the scene's water adds to :func:`tile_bytes`, bytes."""
-    pixels = min(settings.tile_size, camera.rows) * min(settings.tile_size, camera.cols)
-    return scene_water_bytes(scene, pixels, n_sky_bases, n_wavelengths)
-
-
 def estimate_render(
     scene: RenderScene,
     camera: Camera,
@@ -554,7 +542,7 @@ def estimate_render(
         n_wavelengths,
         _split_spectra(scene),
         scene.materials.has_specular,
-        _water_bytes(scene, settings, camera, n_sky_bases, n_wavelengths),
+        scene_water_bytes(scene, n_wavelengths),
         scene_rays(scene, waiting=not core_traces),
     )
     in_flight = figures.in_flight
@@ -573,7 +561,7 @@ def estimate_render(
         }
     read = sum(len(scene.meshes[m].faces) for m in written)
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
-    peak = _PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
+    peak = PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
     peak += read * _MESH_TRIANGLE_BYTES
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
@@ -1406,8 +1394,6 @@ class Renderer:
 
     def tile_figures(self, n_wavelengths: int = 0) -> TileFigures:
         """:func:`tile_figures` of this image, with blocks of ``n_wavelengths``."""
-        size = self.settings.tile_size
-        rows, cols = min(size, self.camera.rows), min(size, self.camera.cols)
         return tile_figures(
             self.settings,
             self.camera.rows,
@@ -1416,13 +1402,7 @@ class Renderer:
             n_wavelengths,
             _split_spectra(self.scene),
             self.scene.materials.has_specular,
-            _water_bytes(
-                self.scene,
-                self.settings,
-                replace(self.camera, rows=rows, cols=cols),
-                len(self.sky_bases),
-                n_wavelengths,
-            ),
+            scene_water_bytes(self.scene, n_wavelengths),
             scene_rays(self.scene, waiting=self._compiled is None),
         )
 
@@ -1454,8 +1434,7 @@ class Renderer:
             _split_spectra(self.scene),
             self.scene.materials.has_specular,
         )
-        camera = replace(self.camera, rows=rows, cols=cols)
-        water = _water_bytes(self.scene, settings, camera, bases, n_wavelengths)
+        water = scene_water_bytes(self.scene, n_wavelengths)
         rays = scene_rays(self.scene, waiting=self._compiled is None)
         return each + water + history_bytes(settings, rows * cols, bases, rays)[0]
 

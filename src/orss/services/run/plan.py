@@ -892,7 +892,7 @@ def plan_run(
         compiled,
         traced_image,
         samples,
-        SKY_BASES,
+        1 if bundle.atmosphere.model.type == "none" else SKY_BASES,
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,
