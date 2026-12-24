@@ -168,9 +168,10 @@ def describe(
     table: GasTable,
     backend: DiscreteOrdinatesBackend,
     grid: SpectralGrid,
-    surface_pressure_hpa: float,
+    surface_pressure_hpa: float = 1013.25,
 ) -> str:
-    """The provenance line for the gas data: the table, the profile and the columns used."""
+    """The provenance line for the gas data: the table, the profile and the columns used over
+    ground at ``surface_pressure_hpa``."""
     name = backend.gas_profile
     own = profile_columns(name, surface_pressure_hpa=surface_pressure_hpa)
     columns = ", ".join(
