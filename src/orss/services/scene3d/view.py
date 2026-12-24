@@ -49,6 +49,8 @@ from orss.scene.spec.models import (
 )
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, rectangle_corners
 from orss.scene.spec.surfaces import AreaShape, LayeredMaterial
+from orss.scene.spec.water import WaterBody
+from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import refuse_terrain
 from orss.services._common import escape_text
 from orss.services.geometry.camera import Camera
@@ -1615,6 +1617,9 @@ def _ground(
 
 Ring = tuple[tuple[float, float], ...]
 
+_PLATE_CELLS = 384
+"""Cells across and up in which the zones' bottoms are laid out."""
+
 _SURFACE_ALPHA = 0.15
 """How much of the water's surface is drawn over its bottom, which it lets through faintly."""
 
@@ -1631,21 +1636,79 @@ def _prism(outer_m: Ring, holes_m: tuple[Ring, ...], base_m: float, top_m: float
     )
 
 
-def _part(outer_m: Ring, holes_m: tuple[Ring, ...], base_m: float, top_m: float) -> SimpleMesh:
-    """A water area as a solid. Its holes may reach outside it or touch (the scene allows
-    that); they are then left filled."""
-    try:
-        return _prism(outer_m, holes_m, base_m, top_m)
-    except ValidationError:
-        return _prism(outer_m, (), base_m, top_m)
-
-
 def _faces_at(mesh: SimpleMesh, z_m: float) -> NDArray[np.bool_]:
     """Which faces lie flat at ``z_m``."""
     found: NDArray[np.bool_] = np.all(
         np.abs(mesh.vertices[mesh.faces][:, :, 2] - z_m) < 1e-6, axis=1
     )
     return found
+
+
+def _bottom_plates(
+    water: WaterBody, extent: tuple[float, float, float, float]
+) -> list[list[tuple[float, float, float, float]]]:
+    """Where each zone's bottom is drawn, as rectangles ``(west, south, east, north)``, the
+    deepest first. The deepest lies everywhere, under the others. A zone lies where its areas
+    are in the water, and under the bank where the nearest point of the water is in it, as the
+    renderer has it (:class:`~orss.render.water_bank.Bank`). There are no sides to draw: walls
+    are not simulated."""
+    west, south, east, north = extent
+    plates: list[list[tuple[float, float, float, float]]] = [[extent]]
+    if not water.bottom.zones:
+        return plates
+    x_edges = np.linspace(west, east, _PLATE_CELLS + 1)
+    y_edges = np.linspace(south, north, _PLATE_CELLS + 1)
+    x, y = np.meshgrid((x_edges[:-1] + x_edges[1:]) / 2, (y_edges[:-1] + y_edges[1:]) / 2)
+    points = np.stack([x.ravel(), y.ravel()], axis=1)
+    if water.outline is not None:
+        from orss.render.water_bank import Bank  # most views have no water
+
+        outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+        points = Bank(outline).place(points)
+    for zone in water.bottom.zones:
+        areas = InsideAreas([(a.outer_m, a.holes_m) for a in zone.areas])
+        held = (areas.evaluate(points) > 0).reshape(_PLATE_CELLS, _PLATE_CELLS)
+        plates.append(_rectangles(held, x_edges, y_edges))
+    return plates
+
+
+def _rectangles(
+    held: NDArray[np.bool_], x_edges: FloatArray, y_edges: FloatArray
+) -> list[tuple[float, float, float, float]]:
+    """The held cells of a grid as rectangles: runs along each row, joined to the same run in
+    the rows above."""
+    done: list[tuple[float, float, float, float]] = []
+    open_runs: dict[tuple[int, int], int] = {}
+    for row in range(len(held) + 1):
+        runs: set[tuple[int, int]] = set()
+        if row < len(held):
+            turns = np.flatnonzero(np.diff(np.concatenate([[False], held[row], [False]])))
+            runs = {(int(a), int(b)) for a, b in zip(turns[::2], turns[1::2], strict=True)}
+        for run in [r for r in open_runs if r not in runs]:
+            first = open_runs.pop(run)
+            done.append(
+                (
+                    float(x_edges[run[0]]),
+                    float(y_edges[first]),
+                    float(x_edges[run[1]]),
+                    float(y_edges[row]),
+                )  # fmt: skip
+            )
+        for run in runs:
+            open_runs.setdefault(run, row)
+    return done
+
+
+def _flat(
+    rects: Sequence[tuple[float, float, float, float]], z_m: float
+) -> tuple[FloatArray, NDArray[np.int64]]:
+    """Level rectangles at ``z_m``, facing up."""
+    vertices = np.array(
+        [p for w, s, e, n in rects for p in ((w, s, z_m), (e, s, z_m), (e, n, z_m), (w, n, z_m))]
+    )
+    corner = 4 * np.arange(len(rects))[:, None, None]
+    faces = (corner + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
+    return vertices, faces
 
 
 def _cut(
@@ -1730,12 +1793,12 @@ def _water_colours(
 
 
 def _water_node(
-    writer: _Writer, name: str, mesh: SimpleMesh, faces: NDArray[np.int64], material: int,
+    writer: _Writer, name: str, vertices: FloatArray, faces: NDArray[np.int64], material: int,
     depth_m: float | None,
 ) -> None:  # fmt: skip
     """One part of the water: its surface (``depth_m`` None), or a bottom that deep."""
     drawn = writer.glb.mesh(
-        [Primitive(mesh.vertices - writer.origin, faces, material, mesh.vertices[:, :2] / 2.0)]
+        [Primitive(vertices - writer.origin, faces, material, vertices[:, :2] / 2.0)]
     )
     writer.triangles += len(faces)
     extras: dict[str, object] = {
@@ -1753,8 +1816,8 @@ def _water_node(
 def _water(
     writer: _Writer, scene: SceneSpec, view: tuple[float, float, float, float]
 ) -> ViewWater | None:
-    """The water: its surface at its level inside the outline, faint, over one solid bottom
-    per zone whose colour is what is seen of it through the water
+    """The water: its surface at its level inside the outline, faint, over a level bottom
+    per zone, without sides, whose colour is what is seen of it through the water
     (:mod:`orss.services.scene3d.water`). The faint surface and the bottom under it blend to
     exactly that colour, looking straight down."""
     water = scene.water
@@ -1795,21 +1858,26 @@ def _water(
     r, g, b = (float(v) for v in srgb_to_linear(darkest))
     surface = writer.material(_Colour((r, g, b)), alpha=_SURFACE_ALPHA)
     for part, (outer, holes) in enumerate(whole):
-        mesh = _part(outer, holes, level - 1.0, level)
-        _water_node(writer, f"water-surface-{part}", mesh, mesh.faces[_faces_at(mesh, level)],
-                    surface, None)  # fmt: skip
-    for number, (areas, depth) in enumerate(zip(zones, depths, strict=True)):
-        material = writer.material(under[number], double_sided=True)
-        for part, (outer, holes) in enumerate(areas):
-            floor = level - depth
-            if number:  # a step that rises from below everything: its top and its sides
-                mesh = _part(outer, holes, level - deepest - 1.0, floor)
-                faces = mesh.faces[~_faces_at(mesh, level - deepest - 1.0)]
-            else:  # the deepest bottom and the outline's walls
-                top = max(level, floor + 0.1)
-                mesh = _part(outer, holes, floor, top)
-                faces = mesh.faces[~_faces_at(mesh, top)]
-            _water_node(writer, f"water-bottom-{number}-{part}", mesh, faces, material, depth)
+        try:
+            mesh = _prism(outer, holes, level - 1.0, level)
+        except ValidationError:  # holes that reach outside or touch, as the scene allows
+            mesh = _prism(outer, (), level - 1.0, level)
+        _water_node(writer, f"water-surface-{part}", mesh.vertices,
+                    mesh.faces[_faces_at(mesh, level)], surface, None)  # fmt: skip
+    extent = view
+    if water.outline is not None:
+        # as far under the bank as a level look through the surface can reach: a refracted ray
+        # is at most 48.3 degrees from straight down, so 1.12 times the depth
+        margin = 1.2 * deepest
+        w, s, e, n = rects[0]
+        extent = (w - margin, s - margin, e + margin, n + margin)
+    for number, (plates, depth) in enumerate(
+        zip(_bottom_plates(water, extent), depths, strict=True)
+    ):
+        if plates:
+            material = writer.material(under[number], double_sided=True)
+            vertices, faces = _flat(plates, level - depth)
+            _water_node(writer, f"water-bottom-{number}", vertices, faces, material, depth)
     return ViewWater(
         level_m=level,
         outline=water.outline is not None,

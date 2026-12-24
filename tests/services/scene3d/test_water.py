@@ -92,10 +92,31 @@ def test_a_faint_surface_at_the_level_lies_over_bottoms_at_their_depths() -> Non
         assert material["alphaMode"] == "BLEND"
     lowest = {e["depth_m"]: t[:, :, 2].mean(axis=1) for e, t, _ in wet if "depth_m" in e}
     assert set(lowest) == {1.0, 10.0}
-    # the top of the 1 m step, and the deepest floor
+    # the 1 m step, and the deepest floor
     assert np.isclose(lowest[1.0], -1.0, atol=1e-5).any()
     assert np.isclose(lowest[10.0], -10.0, atol=1e-5).any()
     assert all(e["class"] == "water" for e, _, _ in wet)
+
+
+def test_no_wall_is_drawn_and_the_bottom_goes_on_under_the_bank() -> None:
+    """Walls are not simulated: every bottom is level, and beside the water it lies as at the
+    nearest point of the outline."""
+    wet = [(e, t) for e, t, _ in parts(Glb(draw(water()).glb)) if e.get("water")]
+    for _, triangles in wet:
+        np.testing.assert_allclose(np.ptp(triangles[:, :, 2], axis=1), 0.0, atol=1e-5)
+
+    def depths_at(x: float, y: float) -> set[float]:
+        found = set()
+        for extras, triangles in wet:
+            if "depth_m" in extras:
+                low, high = triangles[:, :, :2].min(axis=1), triangles[:, :, :2].max(axis=1)
+                if np.any(np.all((low <= (x, y)) & ((x, y) <= high), axis=1)):
+                    found.add(extras["depth_m"])
+        return found
+
+    # the western strip is 1 m deep from x = -6 to -2: so is the bank beside it
+    assert depths_at(-4.0, 0.3) == depths_at(-8.0, 0.3) == depths_at(-4.0, 8.0) == {1.0, 10.0}
+    assert depths_at(3.0, 0.3) == depths_at(8.0, 0.3) == depths_at(3.0, -8.0) == {10.0}
 
 
 def test_surface_and_bottom_blend_to_the_colour_told() -> None:
