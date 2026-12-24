@@ -750,7 +750,7 @@ scatter:
 
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
-Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 250 000 objects and copies (above 99 999 copies the numbers in the names grow a digit, and a scatter id of 58 characters is refused). A run of so many is limited by the renderer and by planning, which still make an object for every copy.
 
 #### Trees on grass, not on paths and roofs
 

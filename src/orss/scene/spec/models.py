@@ -149,7 +149,7 @@ __all__ = [
 
 MAX_OBJECTS = 5_000
 """Most objects listed in ``objects`` of one scene document."""
-MAX_SCENE_OBJECTS = 20_000
+MAX_SCENE_OBJECTS = 250_000
 """Most objects in one scene in all: those listed and the copies of its scatter entries."""
 MAX_MATERIALS = 1_000
 MAX_SPECTRUM_POINTS = 10_000
