@@ -16,6 +16,7 @@ export const SENSORS: readonly SensorChoice[] = [
 export const SCENES = [
   { name: 'car_park', label: 'Car park' },
   { name: 'orchard', label: 'Orchard' },
+  { name: 'pool', label: 'Pool over sand' },
   { name: 'flat_site', label: 'Flat site' },
 ] as const;
 

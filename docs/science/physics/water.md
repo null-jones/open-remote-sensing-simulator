@@ -32,12 +32,13 @@ The built-in water (`pure_water`) takes `n` from Segelstein (1981; CC0, shipped 
 - The ground plane is the water surface inside the outline. A camera ray writes the reflection (the mirrored sky at both angle nodes, with no noise on open water, or a path onward where an object is mirrored) and the light from below for every depth node, direction node and bottom spectrum, summed by pixel. After a bounce a path takes one of the two parts, and below the surface one node and one bottom spectrum. The sun's disc seen through mirrors is written for every such path, without that choice.
 - The bounces between bottom and surface are exact: a history of light from the bottom holds the symbol of `B` at a depth and direction node and the symbol of `ρ/(1 − sρ)` for that depth node and bottom spectrum.
 - The refracted ray (index 1.34) reaches the bottom at `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth. A step is taken where the ray reaches its depth inside its area; upright step faces are not there.
-- The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the ground beside the water blocks the rest, as a wall would. The sky on the bottom is that of endless water.
+- The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the up-sun ray must cross the surface inside it. The sky on the bottom is that of endless water.
+- Beyond the outline (under the bank) the bottom goes on as at the nearest point of the outline: same depth, same material (`orss.render.water_bank`). The view ray and the depth truth both use it. There are no walls.
 - The truth's `shadow_fraction` over water is that of the water's **surface**, not of the bottom: a bottom in a shadow under a sunlit surface counts as lit.
 - Objects below the surface are not seen through it (a note says so).
 - Not in yet: scattering, waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
 - The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.
-- **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it for the run's estimate.
+- **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it; `estimate_render` and the number of tiles traced at once add it.
 
 ### Declared limits, with sizes
 

@@ -392,7 +392,7 @@ def build_app(
     app.add_typer(scene_app)
     new_app = typer.Typer(
         name="new",
-        help="Write a new scene: a car park, a lawn or a place from OpenStreetMap.",
+        help="Write a new scene: a car park, a lawn, a pool or a place from OpenStreetMap.",
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
@@ -1095,6 +1095,23 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
         _new_scene(
             "container_terminal", values, settings, out, project, name, base_revision, assets
         )
+
+    @new_app.command("pool")
+    def pool_command(
+        deep_m: Annotated[
+            float | None, typer.Option(help="Depth of the deepest third, m; default 10.")
+        ] = None,
+        deck_m: Annotated[float | None, typer.Option(help="Deck width, m; default 2.")] = None,
+        seed: Annotated[int | None, _SEED] = None,
+        settings: Annotated[list[str] | None, _SET] = None,
+        out: Annotated[Path | None, _OUT] = None,
+        project: Annotated[Path | None, _PROJECT] = None,
+        name: Annotated[str, _NAME] = "main",
+        base_revision: Annotated[int | None, _BASE] = None,
+    ) -> None:
+        """A pool over sand: clear water 1, 3 and 10 m deep, a deck and a few things."""
+        values = {"deep_m": deep_m, "deck_m": deck_m, "seed": seed}
+        _new_scene("pool", values, settings, out, project, name, base_revision, None)
 
     @new_app.command("lawn")
     def lawn_command(

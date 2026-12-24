@@ -178,8 +178,10 @@ class RunPlan:
     @property
     def diffuse_limit(self) -> float | None:
         """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
-        glass or metal, so that other scenes keep the same bytes (ADR-0004)."""
-        return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
+        glass, metal or water, which mirror the sun, so that other scenes keep the same bytes
+        (ADR-0004, ADR-0009)."""
+        mirrors = self.scene.materials.has_specular or self.scene.water is not None
+        return DIFFUSE_LIMIT_SR if mirrors else None
 
 
 def _without_seating(scene: dict[str, Any]) -> None:

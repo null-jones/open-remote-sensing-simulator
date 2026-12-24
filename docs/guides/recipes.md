@@ -1,6 +1,6 @@
-# Recipes: a car park or a lawn from a few numbers
+# Recipes: a car park, a lawn or a pool from a few numbers
 
-`orss.scene.recipes.car_park` and `lawn` write an ordinary scene document: the same thing a
+`orss.scene.recipes.car_park`, `lawn` and `pool` ([water over sand](water.md)) write an ordinary scene document: the same thing a
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
@@ -10,6 +10,7 @@ simple shapes: cars are boxes and trees are spheres.
 ```bash
 orss scene new car-park --bays 60 --condition 0.6 --seed 3 --out car_park.yaml
 orss scene new lawn --width-m 30 --depth-m 22 --set bare_soil=0.15 --project demo --name turf
+orss scene new pool --out pool.yaml
 ```
 
 The MCP tool `new_scene` does the same ([mcp.md](mcp.md)). From Python:

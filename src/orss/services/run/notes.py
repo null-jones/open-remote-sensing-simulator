@@ -302,7 +302,7 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
         brief += f" {text}"
     if pixels:
         full.append("In a pixel that glints the noise estimate can be up to three times too low.")
-    if record["caustic_alpha"] is not None:
+    if record.get("caustic_alpha") is not None:
         full.append(
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
             "that glass or metal throws onto other surfaces is blurred (roughness "

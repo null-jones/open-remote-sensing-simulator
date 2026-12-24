@@ -285,6 +285,7 @@ Only `scene`, `sensor`, `atmosphere` and `seed` are required. The same seed give
 |---|---|
 | Image | `radiance`, `dn`, `toa_reflectance`, `surface_reflectance` |
 | Labels | `material_id`, `class_mask`, `instance_mask` (same layer as `instance_id`), `abundance` (material fraction per pixel), `shadow_fraction`, `height` |
+| Water | `water_depth`, `water_depth_below`, only for a scene with [water](water.md) |
 | Geometry per pixel | `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` |
 
 `dn` needs the sensor's `optics.aperture_diameter_mm`.
@@ -869,6 +870,7 @@ Choosing a backend can add `not_honoured`, `approximated` and `unsupported_by_ba
 | `camera_inside_object`, `object_above_camera` | The camera is inside an object, or an object reaches its height |
 | `below_ground`, `partly_below_ground` | An object is under the ground (partly: more than 2 cm and 2 % of its height) |
 | `coplanar_with_ground` | A plane or flat mesh within 0.5 mm of the ground |
+| `under_water` | An object with [water](water.md) under its footprint lies wholly below `level_m`; a run refuses it. Over water, the water at `level_m` is what objects stand on, float on or hang above |
 | `floating` | A gap over 10 cm and 2 % of the height, with nothing holding it. Aircraft, birds, clouds, vegetation and solar panels on posts are allowed some |
 | `objects_overlap` | Solids reach into each other (more than 5 cm and 10 % of the smaller side; 25 % for meshes) |
 | `nothing_in_view`, `out_of_view` | Objects outside the image |

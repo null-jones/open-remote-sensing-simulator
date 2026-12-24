@@ -250,6 +250,7 @@ EXAMPLE_RUNS = (
     "car_park",
     "orchard",
     "car_park_demo",
+    "pool",
 )
 
 

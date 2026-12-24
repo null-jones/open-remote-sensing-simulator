@@ -26,9 +26,11 @@ from orss.scene.recipes import (
     CarParkParams,
     ContainerTerminalParams,
     LawnParams,
+    PoolParams,
     car_park,
     container_terminal,
     lawn,
+    pool,
 )
 from orss.scene.recipes.assets import AssetLibrary, install_assets, is_beside, used_assets
 from orss.services.data import data_root
@@ -60,6 +62,7 @@ RECIPES: dict[str, Recipe] = {
     "car_park": Recipe(CarParkParams, car_park),
     "container_terminal": Recipe(ContainerTerminalParams, container_terminal),
     "lawn": Recipe(LawnParams, lawn),
+    "pool": Recipe(PoolParams, pool),
 }
 
 

@@ -47,6 +47,26 @@ Spectra of slum remain under the Mozilla Public License 2.0 (https://www.mozilla
 
 - Kotthaus, S., Smith, T., Wooster, M. and Grimmond, S. (2013). Spectral Library of Impervious Urban Materials (Version 1.0) [Data set]. Zenodo. https://doi.org/10.5281/zenodo.4263842. And: Kotthaus, S., Smith, T.E.L., Wooster, M.J. and Grimmond, C.S.B. (2014). Derivation of an urban materials spectral library through emittance and reflectance spectroscopy. ISPRS Journal of Photogrammetry and Remote Sensing, 94, 194-212. https://doi.org/10.1016/j.isprsjprs.2014.05.005.
 
+## pool.webp
+
+The shipped pool scene with its own sun, seen with a 4.5 cm square-pixel camera at view zenith 40
+degrees from the south (48 samples), the middle 560 x 336 pixels kept. The water's absorption
+below 700 nm is illustrative.
+
+Refractive index, and absorption from 700 nm, of liquid water: D. J. Segelstein, Master thesis, University of Missouri-Kansas City (1981), from the refractiveindex.info database (M. N. Polyanskiy, Sci. Data 11, 94, 2024), CC0 1.0. Absorption below 700 nm is an illustrative value of ORSS, from no measurement.
+
+### Material spectra
+
+- Kokaly, R.F., Clark, R.N., Swayze, G.A., Livo, K.E., Hoefen, T.M., Pearson, N.C., Wise, R.A., Benzel, W.M., Lowers, H.A., Driscoll, R.L., and Klein, A.J., 2017, USGS Spectral Library Version 7: U.S. Geological Survey Data Series 1035, 61 p., https://doi.org/10.3133/ds1035. Licence: LicenseRef-USGS-PublicDomain. Spectra used: 5.
+- Kotthaus, S., Smith, T., Wooster, M. and Grimmond, S. (2013). Spectral Library of Impervious Urban Materials (Version 1.0) [Data set]. Zenodo. https://doi.org/10.5281/zenodo.4263842. And: Kotthaus, S., Smith, T.E.L., Wooster, M.J. and Grimmond, C.S.B. (2014). Derivation of an urban materials spectral library through emittance and reflectance spectroscopy. ISPRS Journal of Photogrammetry and Remote Sensing, 94, 194-212. https://doi.org/10.1016/j.isprsjprs.2014.05.005. Licence: MPL-2.0. Spectra used: 2.
+- Philip E. Dennison; Margaret E. Gardner. 2018. Hawaii 2000 vegetation species spectra. Data set. Available on-line [http://ecosis.org] from the Ecological Spectral Information System (EcoSIS). doi:10.21232/C2HT0K Licence: ODC-By-1.0. Spectra used: 1.
+
+### Notices of the spectral libraries
+
+Spectra of slum remain under the Mozilla Public License 2.0 (https://www.mozilla.org/en-US/MPL/2.0/). MPL-2.0 is a file-level copyleft licence: this pack file contains those spectra, so a file that contains them must be distributed under MPL-2.0 with this notice kept, and recipients must be told where the source form is available (https://doi.org/10.5281/zenodo.4263842). Files distributed alongside it, such as other packs, are not affected. Cite the publications listed in 'citations'.
+
+- Kotthaus, S., Smith, T., Wooster, M. and Grimmond, S. (2013). Spectral Library of Impervious Urban Materials (Version 1.0) [Data set]. Zenodo. https://doi.org/10.5281/zenodo.4263842. And: Kotthaus, S., Smith, T.E.L., Wooster, M.J. and Grimmond, C.S.B. (2014). Derivation of an urban materials spectral library through emittance and reflectance spectroscopy. ISPRS Journal of Photogrammetry and Remote Sensing, 94, 194-212. https://doi.org/10.1016/j.isprsjprs.2014.05.005.
+
 ## flat_site.webp
 
 No spectral-library data: every material of the scene is a number in its document.
