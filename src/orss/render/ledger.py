@@ -52,6 +52,7 @@ class Ledger:
         self.total_bytes = 0
         self.peak_bytes = 0
         self.waiting = 0
+        self.waited = 0  # holds that had to wait, in all
 
     @contextmanager
     def share(
@@ -79,6 +80,7 @@ class Ledger:
         with self._changed:
             if not self._may(share, n_bytes):
                 self.waiting += 1
+                self.waited += 1
                 try:
                     while not self._may(share, n_bytes):
                         self._changed.wait(_LOOK_S)

@@ -28,6 +28,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -76,6 +77,8 @@ CASES: dict[str, Case] = {
     "small_leaves": Case(leaves=True, colours=8, samples=32, side=64),
     "small_splits": Case(splits=16, samples=16, side=64),
     "splits1": Case(splits=1),
+    # four tiles that split, for the sum over tiles in flight at many samples
+    "dense160": Case(leaves=True, colours=40, samples=160, bases=9, noise=3, depth=60),
     "splits16": Case(splits=16, noise=3),
     "colours400": Case(colours=400),
     "bases9_noise3": Case(colours=40, bases=9, noise=3),
@@ -372,7 +375,15 @@ def measure_image(case: Case, workers: int, tile: int) -> dict[str, float]:
     renderer.settings = replace(renderer.settings, history_budget_bytes=2**29 + one.most_bytes)
     figures = renderer.tile_figures(wavelengths.size)
     renderer.trace_tile((0, 0, 1, 1), wavelengths)  # loads what the first tile loads
-    LEDGER.peak_bytes = 0
+    LEDGER.peak_bytes, LEDGER.waited = 0, 0
+    traces: list[object] = []  # one for each block or part of a block that is traced
+    inner = renderer._traced
+
+    def counted(*args: Any) -> Any:
+        traces.append(args[0])
+        return inner(*args)
+
+    renderer._traced = counted  # type: ignore[method-assign]
     before = _peak_rss()
 
     def traced(block: tuple[int, int, int, int]) -> None:
@@ -386,6 +397,8 @@ def measure_image(case: Case, workers: int, tile: int) -> dict[str, float]:
         "counted": LEDGER.peak_bytes,
         "budget": figures.history_bytes,
         "in_flight": figures.in_flight,
+        "waited": LEDGER.waited,
+        "split": len(traces) - len(renderer.blocks()),
     }
 
 

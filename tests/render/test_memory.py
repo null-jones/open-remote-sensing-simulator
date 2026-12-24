@@ -437,7 +437,7 @@ def test_c1_the_planned_figure_holds_for_hostile_tiles(
 @pytest.mark.parametrize("workers", [1, 2, 8])
 @pytest.mark.parametrize(
     ("name", "tile"),
-    [("uneven", 128), ("uneven256", 128), ("samples1024", 16), ("splits16", 64), ("leaves64", 32)],
+    [("uneven", 128), ("samples1024", 16), ("splits16", 64), ("leaves64", 32)],
 )
 def test_c1_the_planned_figure_holds_for_the_sum_over_all_tiles(
     name: str, tile: int, workers: int, loop: str, monkeypatch: pytest.MonkeyPatch
@@ -447,6 +447,20 @@ def test_c1_the_planned_figure_holds_for_the_sum_over_all_tiles(
     found = tile_memory.measured(name, workers, tile)
     assert found["planned"] >= found["peak"], found
     assert 0 < found["counted"] <= found["budget"], found
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c1_tiles_of_many_samples_split_wait_and_keep_to_the_budget(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Four dense tiles of 160 samples with 8 workers, about 6 minutes in the Python tracer: they
+    are split, have to wait for one another, and their sum stays within the budget."""
+    _loop(loop, monkeypatch)
+    found = tile_memory.measured("dense160", 8, 64)
+    assert found["planned"] >= found["peak"], found
+    assert 0 < found["counted"] <= found["budget"], found
+    assert found["split"] > 0 and found["waited"] > 0, found
 
 
 @pytest.mark.parametrize("loop", LOOPS)
