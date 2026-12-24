@@ -718,7 +718,7 @@ print(any(abs(y) - 2 < 1.5 for x, y, z in trees))
 
 <!-- output -->
 ```text
-21 True
+23 True
 True
 ```
 
