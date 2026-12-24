@@ -255,7 +255,6 @@ def _layers(
     # single green leaves over the ramp, then the passes of the mower, lighter where the blades
     # lie away from the sensor
     layers.append(ground.grain("leaves"))
-    layers += _wear(params, use)
     # short blades of last week's cut, pale
     pale = round(curve(c, 0.04, 0.08), 4)
     if pale > 0:
@@ -267,6 +266,7 @@ def _layers(
                          masks=[{"type": "inside_areas", "lines": passes}])
             | {"spread": 3.0}
         )  # fmt: skip
+    layers += _wear(params, use)  # over the mower's lines: there is no grass left to lie
     weeds = pick(params.weeds_per_m2, c, 0.05, 0.2)
     if weeds > 0:
         layers.append(

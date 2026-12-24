@@ -106,7 +106,7 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     assert new == {
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
         # grass outside the lot is never one flat mixture
-        "verge", "verge_drifts", "verge_swathes", "verge_leaves", "verge_edge",
+        "verge", "verge_drifts", "verge_leaves", "verge_edge",
         # sound asphalt is not flat: paving passes and drawn-out bands show from the first day
         "paving_strips", "bands_dark",
     }  # fmt: skip

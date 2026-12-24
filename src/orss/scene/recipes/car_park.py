@@ -534,9 +534,9 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
         {"type": "inside_polygon", "polygon_m": [xy(*p) for p in plan.paved], "invert": True}
     ]
     edges = [_closed(plan.paved), _closed(_building_outline(plan))]
-    size_m = min(plan.width_m, plan.depth_m)
     structure = plan.width_m * plan.depth_m <= _MOST_STRUCTURED_M2
-    layers = surroundings(outside, edges, c, use, params.seed, size_m, structure)
+    # the grass reaches far past the lot: its largest patches are not those of a place so small
+    layers = surroundings(outside, edges, c, use, params.seed, structure=structure)
     if c > 0:
         half_x, half_y = plan.width_m / 2, plan.depth_m / 2
         layers.append(

@@ -21,6 +21,7 @@ from orss.materials.starter import load_starter_definition
 from orss.scene.layered import compile_scene
 from orss.scene.recipes import car_park, lawn
 from orss.scene.recipes._common import Materials, RecipeParams
+from orss.scene.recipes._surroundings import surroundings
 from orss.scene.recipes.ground import (
     GRAIN_LEAF,
     SET_RULES,
@@ -525,14 +526,30 @@ def test_wp113p2b_a_tussock_has_its_shade_away_from_the_sun() -> None:
     assert shade["factor"] < 0.8
 
 
-@pytest.mark.parametrize("kind", ["meadow", "verge"])
-def test_wp113p2b_no_repetition_and_no_common_direction_over_300_m(kind: Kind) -> None:
-    """Red at 1 m over 320 m. Autocorrelation at 40 to 200 m: below 0.12 (measured at most 0.07;
-    one ramp without the structure had 0.17, and a repeat of period p would give nearly 1 at p).
+def _surroundings_document(seed: int) -> dict[str, Any]:
+    """The grass round a car park, without the outlines of the lot."""
+    use = Materials(RecipeParams(seed=seed))
+    layers = surroundings([], [[[-1.0, -500.0], [1.0, -500.0]]], 0.5, use, seed)
+    document = _document("verge", seed, 0.5)
+    document["materials"] = {
+        **use.table,
+        "g": {"type": "layered", "base": {"material": "grass_lush"}, "layers": layers},
+    }
+    return document
+
+
+@pytest.mark.parametrize("kind", ["meadow", "verge", "surroundings"])
+def test_wp113p2b_no_repetition_and_no_common_direction_over_300_m(kind: str) -> None:
+    """Red at 1 m over 320 m. No secondary peak of the autocorrelation at 40 to 200 m above 0.12
+    (measured at most 0.10; a repeat of period p would give a peak of nearly 1 at p; negative
+    values at long range are those of the few broadest patches in the window).
     Spectral power of 4 to 60 m in twelve directions: the strongest at most 1.7 times the mean
     (measured at most 1.45; ground of one stretch of 4 gives 3)."""
     for seed in seeds(ROOT, 3):
-        picture = Ground(_document(kind, seed, 0.5)).image(320.0, 320, 1)[1]
+        document = (
+            _surroundings_document(seed) if kind == "surroundings" else _document(kind, seed, 0.5)  # type: ignore[arg-type]
+        )
+        picture = Ground(document).image(320.0, 320, 1)[1]
         picture = picture - picture.mean()
         double = (640, 640)
         power = np.fft.ifft2(np.abs(np.fft.fft2(picture, double)) ** 2).real
@@ -540,7 +557,7 @@ def test_wp113p2b_no_repetition_and_no_common_direction_over_300_m(kind: Kind) -
         lag = np.fft.fftfreq(640, 1 / 640.0)
         distance = np.hypot(*np.meshgrid(lag, lag))
         far = (distance > 40.0) & (distance < 200.0) & (pairs > 8000.0)
-        assert np.abs(power[far] / pairs[far] / picture.var()).max() < 0.12
+        assert (power[far] / pairs[far] / picture.var()).max() < 0.12
 
         window = np.outer(np.hanning(320), np.hanning(320))
         spectrum = np.abs(np.fft.fft2(picture * window)) ** 2

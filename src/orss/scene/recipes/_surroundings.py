@@ -31,18 +31,20 @@ def surroundings(
 
     ``edges_m`` are the closed or open polylines of kerbs and walls, in metres. Worn strips
     where people walk are the caller's, who knows where they walk. Layer names: ``verge``,
-    ``verge_leaves``, ``verge_edge`` and ``verge_soil``, and with ``structure`` the drifts and
-    swathes of rough grass, ``verge_drifts`` and ``verge_swathes``. A site that is itself dear to
+    ``verge_leaves``, ``verge_edge`` and ``verge_soil``, and with ``structure`` the broad
+    drifts of rough grass, ``verge_drifts``. A site that is itself dear to
     evaluate goes without them: they are reckoned at every point, on the paving too.
     """
     c = condition
     ground = verge_ground(c, use, seed, size_m)
-    if not structure:  # nor the drift of its patches' direction
-        ramp = {key: value for key, value in ground.ramp.items() if key != "warp"}
-        ground = replace(ground, ramp=ramp)
+    # patches here are all but round: a drift of their direction would only shear them into waves
+    ramp = {key: value for key, value in ground.ramp.items() if key != "warp"}
+    ground = replace(ground, ramp=ramp)
     layers: list[Document] = [
         ground.layer("verge", outside),
-        *(ground.details("verge_", outside, only=("drifts", "swathes")) if structure else []),
+        # no streaks: seen from far off, one direction over the whole surroundings reads as a
+        # repeating pattern
+        *(ground.details("verge_", outside, only=("drifts",)) if structure else []),
         ground.grain("verge_leaves", outside),
     ]
 
