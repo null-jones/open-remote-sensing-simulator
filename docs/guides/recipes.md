@@ -14,7 +14,7 @@ orss scene new lawn --width-m 30 --depth-m 22 --set bare_soil=0.15 --project dem
 orss scene new pool --out pool.yaml
 ```
 
-The MCP tool `new_scene` does the same ([mcp.md](mcp.md)). From Python:
+The MCP tool `new_scene` does the same ([MCP server](mcp.md)). From Python:
 `orss.services.recipes.recipe_document("car_park", {...})`.
 
 `condition` runs from 0 (new: paint whole, no cracks, stains, dirt or worn ground) to 1
@@ -510,7 +510,7 @@ invented.
 * Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes end
   earlier: grass at 2420 to 2445 nm, leaves at 2400 nm, and dry grassland also lacks 925 to
   950 nm. With `spectra` `natural` or `measured` a run estimates those stretches and says so
-  ([physics/gap-filling.md](../science/physics/gap-filling.md)); with `strict_spectra: true` it cannot take
+  ([gap filling](../science/physics/gap-filling.md)); with `strict_spectra: true` it cannot take
   the grass or leaf classes with `generic_vnir_swir_10nm`, or dry grassland with Sentinel-2.
 * With `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes, trees are spheres
   and the building is a box.

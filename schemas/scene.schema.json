@@ -6928,7 +6928,7 @@
         }
       ],
       "default": null,
-      "description": "A level body of clear water over a bottom (ADR-0009). Without it there is no water.",
+      "description": "A level body of water over a bottom, pure or with things in it (ADR-0009). Without it there is no water.",
       "title": "Water"
     },
     "materials": {
