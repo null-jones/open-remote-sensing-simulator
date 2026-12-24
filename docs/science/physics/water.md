@@ -203,10 +203,10 @@ Fournier and Forand's function (backscattering 0.0183), the particle that ORSS s
 
 **Pigment table.** `render/water_data/phytoplankton_absorption.csv`, built by `scripts/water_tables.py` from table mmc1 of Clementson and Wojtasiewicz (Data in Brief 25, 104020, 2019, CC BY 4.0): each culture's absorption over its chlorophyll-a, 400–800 nm every 2 nm. Algae: mean of the means of six classes (Chlorophyceae, Prymnesiophyceae, Bacillariophyceae, Prasinophyceae, Dinophyceae, Eustigmataceae); the standard deviation between the cultures is 0.0126 m²/mg at 440 nm (mean 0.031) and 0.0069 at 676 nm (mean 0.0184). Left out: the red alga and one culture with negative absorption. Cyanobacteria: the one culture, *Synechococcus* CS-94 (peaks at 676 and 624 nm). Below 400 nm the 400 nm value holds; beyond 800 nm the pigments are 0.
 
-**Two choices of ORSS for cyanobacteria.**
+**Two values for cyanobacteria.**
 
-- `k` = 0.55. The culture's cells are about 1 µm and absorb 0.033 m²/mg at 676 nm, nearly as pigment in solution does; bloom-forming colonies shade their own pigment. `k` sets the culture's red peak to that of the other cultures (0.018). **It was chosen after the unscaled culture put `Rrs(705)/Rrs(665)` above the 90th percentile of GLORIA at 50 and 100 mg/m³**, so that comparison is not independent.
-- `r` = 1.57 mg phycocyanin per mg chlorophyll-a, the default: what `k a*_cy` at 625 nm has beyond the algae's shape, divided by 0.007 (Yacobi et al. 2015). The culture's pigment was not measured.
+- `k` = 0.53 (0.42 to 0.66 between genera). The culture's cells are about 1 µm, without gas vacuoles, and absorb 0.033 m²/mg at 676 nm, nearly as pigment in solution does; bloom-forming colonies and filaments shade their own pigment. `k` is the mean `a*(675)` of bloom-forming cyanobacteria, 0.0176 m²/mg, over the culture's: *Microcystis* 0.022, *Aphanizomenon* 0.021, *Anabaena* 0.019, *Nostoc* 0.016, *Nodularia* 0.014 (table 2 of Wojtasiewicz and Stoń-Egiert, J. Appl. Phycol. 28, 2299, 2016, CC BY 4.0), and the values its table 9 cites: *Aphanizomenon* 0.017, *Anabaena* 0.016, *Nodularia* 0.014 (Subramaniam et al. 1999, read from their figures) and *Trichodesmium* 0.0192. A first version of `k` (0.55) was chosen after comparing with GLORIA; it was replaced by these measurements, so the comparison with GLORIA is again an independent test.
+- `r` = 1.50 mg phycocyanin per mg chlorophyll-a, the default: what `k a*_cy` at 625 nm has beyond the algae's shape, divided by 0.007 (Yacobi et al. 2015). The culture's pigment was not measured.
 
 **Measured against GLORIA** (`tests/render/test_water_gloria.py`, external; figures in [the guide](../../guides/water.md#how-it-compares-with-measured-water)). Measured spectra within a factor 1.5 of the chlorophyll (and 3 of the suspended matter), or of the suspended matter.
 
@@ -214,14 +214,15 @@ Fournier and Forand's function (backscattering 0.0183), the particle that ORSS s
 
 ### Clarity
 
-`orss.render.water_clarity`: `Kd(λ) = ln(Ed(0)/Ed(z))/z` with `z` the depth of 1/e, from the solver, endlessly deep, sun alone, 8 directions. Secchi depth `Z = ln(|0.14 − Rrs|/0.013)/(2.5 min Kd)` (Lee et al. 2015) with `min Kd` over 410–670 nm every 10 nm.
+`orss.render.water_clarity`: `Kd(λ) = ln(Ed(0)/Ed(z))/z` with `z` the depth of 1/e, from the solver, endlessly deep, sun alone, 8 directions. Secchi depth `Z = ln(|0.14 − Rrs|/0.013)/(2.5 min Kd)` (Lee et al. 2015) with `min Kd` over 440–670 nm every 10 nm; a depth of 50 m or more is said as "over 50 m".
 
 | Check | Result |
 |---|---|
-| `Kd(490)` of sea water with 0.1, 0.5, 1 mg/m³ against Morel and Maritorena (2001), `0.0166 + 0.07242 C^0.68955` (dissolved matter `a(440)` = 0.2 of the algae's) | 0.031, 0.046, 0.062 against 0.031, 0.062, 0.089 (within 35 %) |
-| `Z · K`, `K` of broad light from the surface to `Z`, against Poole and Atkins (1929), 1.7 | 1.2 to 2.2 over pure to muddy water (tolerance 1.1 to 2.3) |
+| `Kd(490)` of sea water with 0.1, 0.5, 1 mg/m³ against Morel and Maritorena (2001), `0.0166 + 0.07242 C^0.68955` (dissolved matter `a(440)` = 0.2 of the algae's) | 0.031, 0.046, 0.062 against 0.031, 0.062, 0.089 |
+| The same without the water's own `Kd` (0.026 here, 0.0166 in Morel's): the constituents' part against `0.07242 C^0.68955` | 0.36, 0.44, 0.50 of it: **too low by half or more** (tolerance 0.3 to 0.7) |
+| `Z · K`, `K` of broad light from the surface to `Z`, against Poole and Atkins (1929), 1.7 | 1.2 to 2.2 over clear sea to muddy water (tolerance 1.1 to 2.3) |
 
-Pure water's `Kd(490)` is 0.026 m⁻¹ where Morel's is 0.0166: the illustrative absorption below 700 nm.
+Pure water's `Kd(490)` is 0.026 m⁻¹ where Morel's is 0.0166: the illustrative absorption below 700 nm. So the totals at 0.1 mg/m³ agree only because two errors cancel: too much absorption by the water, too little by what is in it. **The deficit**: Morel's relation is of the open sea, where algae come with other particles (detritus, bacteria) and with more dissolved matter than the 0.2 taken here, and these absorb at 490 nm too. ORSS adds only what the document names; for a natural sea, give `dissolved_440_per_m` and `minerals_mg_l` beside the chlorophyll.
 
 ## Constants
 

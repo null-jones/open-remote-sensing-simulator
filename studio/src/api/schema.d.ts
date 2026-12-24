@@ -4589,7 +4589,7 @@ export interface components {
             preset: string;
             /**
              * Secchi M
-             * @description Secchi depth, m (Lee et al., 2015; constants illustrative).
+             * @description Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for 50 m or more.
              */
             secchi_m: number;
             /**

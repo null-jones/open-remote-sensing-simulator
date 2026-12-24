@@ -36,7 +36,7 @@ _WATERS = {
     "pure_water": "The water is pure: it absorbs light and scatters it a little, with no particles",
     "clear_sea": "The water is that of a clear sea",
     "coastal": "The water is coastal, with a little sediment and algae",
-    "river_mouth": "The water is brown with sediment, as at a river mouth",
+    "river_mouth": "The water is yellow-brown with sediment, as at a river mouth",
     "green_lake": "The water is that of a lake rich in algae",
     "cyanobacteria_bloom": "The water has a bloom of cyanobacteria",
     "bog_lake": "The water is brown with dissolved matter, as in a bog lake",

@@ -7363,7 +7363,7 @@
             "type": "string"
           },
           "secchi_m": {
-            "description": "Secchi depth, m (Lee et al., 2015; constants illustrative).",
+            "description": "Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for 50 m or more.",
             "title": "Secchi M",
             "type": "number"
           },

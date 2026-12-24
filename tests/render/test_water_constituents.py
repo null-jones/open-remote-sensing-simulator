@@ -5,6 +5,7 @@ The comparisons with measured waters (GLORIA) are in ``test_water_gloria.py``.
 
 from __future__ import annotations
 
+import hashlib
 import math
 import platform
 import sys
@@ -29,6 +30,8 @@ PURE = {
     "sea": "218a01920a9b9a0862909ad406e9e34621a6a8cee40a8a562b180d9e58b22791",
 }
 WL = np.arange(400.0, 901.0, 10.0)
+#: of water_data/phytoplankton_absorption.csv, as scripts/water_tables.py made it
+TABLE_SHA256 = "4d893a4a439ece23f44330e12172e0970665b32123307e99921af823698637d7"
 
 
 def reflectance(
@@ -135,8 +138,6 @@ def test_specific_absorption_within_published_ranges() -> None:
         # natural blooms' usual 0.014 to 0.02)
         assert 0.008 < wc.algae_absorption(676.0, c) / c < 0.035
         assert 0.008 < wc.cyanobacteria_absorption(676.0, c) / c < 0.035
-    # the packaging choice: the cyanobacteria's red peak is the algae's
-    assert wc.cyanobacteria_absorption(676.0, 1.0) == pytest.approx(wc.algae_absorption(676.0, 1.0))
 
 
 def test_slopes_are_those_of_babin() -> None:
@@ -194,18 +195,19 @@ def test_the_red_edge_ratio_rises_with_the_bloom() -> None:
 
 
 @pytest.mark.parametrize("chlorophyll", [0.1, 0.5, 1.0])
-def test_kd_of_clear_sea_against_morel(chlorophyll: float) -> None:
-    # Morel and Maritorena (2001), case 1 waters: Kd(490) = 0.0166 + 0.07242 C^0.68955. The
-    # dissolved matter of such waters goes with the algae: a(440) = 0.2 a_algae(440) (Prieur
-    # and Sathyendranath, 1981, as given in the Ocean Optics Web Book).
+def test_kd_of_what_is_in_clear_sea_against_morel(chlorophyll: float) -> None:
+    # Morel and Maritorena (2001), case 1 waters: Kd(490) = 0.0166 + 0.07242 C^0.68955. Only the
+    # second part is compared: ours is Kd less that of the water alone (whose own error, 0.026
+    # against 0.0166, would hide the other). a(440) of dissolved matter = 0.2 a_algae(440).
     dissolved = 0.2 * float(wc.algae_absorption(440.0, chlorophyll))
     water = optics("sea", chlorophyll_mg_m3=chlorophyll, dissolved_440_per_m=dissolved)
-    kd, _ = diffuse_attenuation(water, 490.0, 30.0)
-    morel = 0.0166 + 0.07242 * chlorophyll**0.68955
-    # 35 %: the relation is a fit through waters that scatter by that much about it; our pure
-    # water absorbs 0.007 m^-1 too much at 490 nm (illustrative), which is +25 % at
-    # C = 0.1, and measured cultures absorb less than natural water with its detritus (-25 %)
-    assert kd == pytest.approx(morel, rel=0.35, abs=0)
+    part = (
+        diffuse_attenuation(water, 490.0, 30.0)[0]
+        - diffuse_attenuation(optics("sea"), 490.0, 30.0)[0]
+    )
+    # too low by half or more, as the physics page says: the sea's algae come with other
+    # particles and more dissolved matter, which a document has to name
+    assert 0.3 < part / (0.07242 * chlorophyll**0.68955) < 0.7
 
 
 @pytest.mark.parametrize(
@@ -289,3 +291,91 @@ def test_the_shipped_table_is_the_one_the_script_makes_from_the_source() -> None
     assert algae == pytest.approx(mean, abs=1e-6)
     assert std == pytest.approx(spread, abs=1e-6)
     assert shipped == pytest.approx(cyano, abs=1e-6)
+
+
+# ---------------------------------------------------------------- what a slip would change
+
+
+def particle(water: WaterOptics) -> tuple[float, np.ndarray]:
+    """``(bb / b, b)`` of the one particle in ``water``; ``b`` on its wavelengths."""
+    assert len(water.scatterers) == 2
+    one = water.scatterers[-1]
+    return one.phase.backscatter_fraction(), one.b_per_m  # type: ignore[union-attr]
+
+
+def at(water: WaterOptics, values: np.ndarray, wavelength_nm: float) -> float:
+    return float(np.interp(wavelength_nm, water.wavelength_nm, values))
+
+
+def test_algae_backscatter_less_the_more_there_is_of_them() -> None:
+    # Ulloa et al. (1994): 0.01 (0.78 - 0.42 log10 C)
+    for c, expected in ((1.0, 0.0078), (10.0, 0.0036)):
+        assert particle(optics(chlorophyll_mg_m3=c))[0] == pytest.approx(expected, abs=2e-6)
+
+
+def test_algae_scatter_as_morel_says() -> None:
+    # Morel et al. (2002): b = 0.416 C^0.766 (wl / 550)^nu, nu = 0.5 (log10 C - 0.3) below 2
+    for c in (1.0, 10.0):
+        water = optics(chlorophyll_mg_m3=c)
+        assert at(water, particle(water)[1], 550.0) == pytest.approx(0.416 * c**0.766, rel=1e-4)
+    water = optics(chlorophyll_mg_m3=0.1)
+    b = particle(water)[1]
+    ratio = at(water, b, 440.0) / at(water, b, 660.0)
+    assert ratio == pytest.approx((440 / 660) ** -0.65, rel=1e-3)  # more in the blue
+    water = optics(chlorophyll_mg_m3=10.0)
+    b = particle(water)[1]
+    assert at(water, b, 440.0) == pytest.approx(at(water, b, 660.0), rel=1e-12)
+
+
+def test_minerals_scatter_as_the_square_root_of_one_over_the_wavelength() -> None:
+    water = optics(minerals_mg_l=10.0)
+    b = particle(water)[1]
+    assert at(water, b, 440.0) / at(water, b, 660.0) == pytest.approx(1.5**0.5, rel=1e-4)
+
+
+@pytest.mark.parametrize(("wavelength", "slope_nm"), [(440.0, 0.0), (412.0, 28.0), (351.0, 89.0)])
+def test_dissolved_matter_is_given_at_440_nm(wavelength: float, slope_nm: float) -> None:
+    water = optics(dissolved_440_per_m=2.0)
+    added = water.evaluate(wavelength)[0] - pure_water(None).evaluate(wavelength)[0]
+    # 1e-3: read between nodes 2 nm apart, down to 350 nm
+    assert float(added) == pytest.approx(2.0 * math.exp(0.0176 * slope_nm), rel=1e-3)
+
+
+def test_cyanobacteria_absorb_at_675_nm_as_bloom_forming_ones_do() -> None:
+    # Wojtasiewicz and Ston-Egiert (2016), m^2 per mg: their five bloom formers, then the four
+    # values they cite
+    measured = [0.022, 0.021, 0.019, 0.016, 0.014, 0.017, 0.016, 0.014, 0.0192]
+    assert float(wc.cyanobacteria_absorption(676.0, 1.0)) == pytest.approx(
+        sum(measured) / len(measured), rel=1e-6, abs=0
+    )
+    assert wc.cyanobacteria_packaging() == pytest.approx(0.53, abs=0.005)
+
+
+def test_kd_is_at_490_nm() -> None:
+    # brown water only absorbs, so Kd is close to a / cos(sun under water) (Gordon, 1989):
+    # 3.6 at 490 nm and 4.3 at 480
+    absorbed = 8.0 * math.exp(-0.0176 * 50) + float(pure_water(None).evaluate(490.0)[0])
+    under = math.cos(math.asin(0.5 / 1.34))
+    found = water_clarity(optics(dissolved_440_per_m=8.0), 30.0)
+    assert found.kd_490_per_m == pytest.approx(absorbed / under, rel=0.05, abs=0)
+
+
+def test_a_low_sun_makes_the_light_fade_faster() -> None:
+    water = optics(dissolved_440_per_m=8.0)
+    high, low = water_clarity(water, 0.0), water_clarity(water, 70.0)
+    # the light's path is 1 / cos of the refracted angle longer: 1.40
+    longer = 1.0 / math.cos(math.asin(math.sin(math.radians(70.0)) / 1.34))
+    assert low.kd_490_per_m / high.kd_490_per_m == pytest.approx(longer, rel=0.05, abs=0)
+    assert low.secchi_m < 0.85 * high.secchi_m
+
+
+def test_a_secchi_depth_is_looked_for_from_440_nm_and_up_to_50_m() -> None:
+    clear = water_clarity(optics(), 30.0)
+    assert clear.secchi_m == 50.0
+    assert clear.secchi_nm >= 440
+
+
+def test_the_shipped_table_has_not_changed() -> None:
+    path = Path(wc.__file__).parent / "water_data" / "phytoplankton_absorption.csv"
+    data = path.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(data).hexdigest() == TABLE_SHA256

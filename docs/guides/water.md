@@ -53,16 +53,20 @@ water:
 
 | Preset | salinity | minerals mg/L | algae chl. mg/m³ | cyanobacteria chl. mg/m³ | dissolved at 440 nm 1/m | Secchi m | Kd(490) 1/m |
 |---|---|---|---|---|---|---|---|
-| `pure_water` | fresh | | | | | 75 | 0.026 |
+| `pure_water` | fresh | | | | | over 50 | 0.026 |
 | `clear_sea` | sea | | 0.1 | | 0.01 | 32 | 0.036 |
 | `coastal` | sea | 1 | 1 | | 0.1 | 6.9 | 0.16 |
 | `river_mouth` | fresh | 50 | 5 | | 1 | 0.53 | 3.1 |
-| `green_lake` | fresh | 3 | 25 | | 0.8 | 2.1 | 1.1 |
-| `cyanobacteria_bloom` | fresh | 5 | | 100 | 1 | 0.37 | 4.1 |
-| `bog_lake` | fresh | 1 | 3 | | 8 | 1.5 | 3.7 |
+| `green_lake` | fresh | 8 | 25 | | 0.8 | 1.5 | 1.4 |
+| `cyanobacteria_bloom` | fresh | 5 | | 100 | 1 | 0.38 | 4.0 |
+| `bog_lake` | fresh | 1 | 3 | | 8 | 1.4 | 3.7 |
 
 The amounts are chosen by ORSS as typical of such waters; no preset is one measured water. The
-Secchi depth and `Kd(490)` are for a sun 30° from the zenith.
+Secchi depth and `Kd(490)` are for a sun 30° from the zenith. A Secchi depth over 50 m is only
+said to be over 50 m. `river_mouth` is yellow-brown. `green_lake` is on the clear side of measured
+lakes like it: in GLORIA, records with 25 mg/m³ of chlorophyll (within a factor 1.5) and as much
+suspended matter (within 1.5) have a Secchi depth of 0.5 to 1.3 m in 80 % of cases, median 0.9 m,
+and its `Rrs` at 560 and 665 nm is near their 35th and 23rd percentile.
 
 | Field of `water.content` | Unit | Range | Warned above |
 |---|---|---|---|
@@ -70,7 +74,7 @@ Secchi depth and `Kd(490)` are for a sun 30° from the zenith.
 | `minerals_backscatter_fraction` | share | 0.002 to 0.05, default 0.018 | |
 | `chlorophyll_mg_m3` (algae) | mg/m³ | 0 to 1000 | 25 |
 | `cyanobacteria.chlorophyll_mg_m3` | mg/m³ | 0 to 2000 | 500 |
-| `cyanobacteria.phycocyanin_mg_m3` | mg/m³ | 0 to 5000; default about 1.6 × their chlorophyll | |
+| `cyanobacteria.phycocyanin_mg_m3` | mg/m³ | 0 to 5000; default about 1.5 × their chlorophyll; warned above 5 × | |
 | `dissolved_440_per_m` | 1/m | 0 to 100 | 20 |
 
 `water.salinity` is `fresh` (default) or `sea`. Everything is the same at every depth.
@@ -79,6 +83,11 @@ Secchi depth and `Kd(490)` are for a sun 30° from the zenith.
 - **Algae** absorb blue and red light, so the water turns green.
 - **Cyanobacteria** have a second pigment, phycocyanin, which leaves a dip near 625 nm, and gas
   vacuoles that scatter strongly: a dense bloom is bright, with a peak near 700 to 710 nm.
+  **The bloom here is a bright surface bloom of vacuolate cyanobacteria**, mixed evenly through
+  the water: its `Rrs(705)` at 5, 20, 50 and 100 mg/m³ of chlorophyll is 3.8, 10.1, 20.3 and
+  32.5 × 10⁻³ sr⁻¹, where GLORIA's medians at such chlorophyll are 2.0, 5.8, 9.4 and 12.8 (90th
+  percentiles 9.2, 17.8, 28.1 and 32.9). Its absorption is that of a species without vacuoles
+  (*Synechococcus*), which stands in for blooming ones.
 - **Dissolved matter** absorbs blue light and scatters nothing: a bog lake is brown and dark.
 
 A run, `orss check` and the 3D view say the **Secchi depth** (how deep a white disk can be seen)
@@ -156,11 +165,12 @@ measured lake, river and coast spectra, with its flagged records left out:
 
 | | ORSS | GLORIA |
 |---|---|---|
-| Rrs(705)/Rrs(665) at 5, 20, 50, 100 mg/m³ of cyanobacteria chlorophyll | 0.65, 0.92, 1.37, 1.89 | medians 0.71, 0.99, 1.39, 1.87; 80 % between 0.59–0.84, 0.84–1.23, 1.09–1.91, 1.37–2.61 |
+| Rrs(705)/Rrs(665) at 5, 20, 50, 100 mg/m³ of cyanobacteria chlorophyll | 0.64, 0.90, 1.34, 1.84 | medians 0.71, 0.99, 1.39, 1.87; 80 % between 0.59–0.84, 0.84–1.23, 1.09–1.91, 1.37–2.61 |
 | Rrs(865) at 1, 10, 50 mg/L of minerals, 1/sr | 0.00006, 0.0006, 0.0032 | medians 0.00007, 0.0008, 0.0044 |
 
-The first row is not an independent test: the strength of the cyanobacteria's absorption was
-chosen with the comparison in view (see the physics notes).
+Neither row was used to set a value of the model. (A first version set the strength of the
+cyanobacteria's absorption with the first row in view; it was replaced by measured cultures,
+see the physics notes.)
 
 ## In the Studio
 

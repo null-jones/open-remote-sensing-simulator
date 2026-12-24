@@ -25,6 +25,10 @@ Phytoplankton absorption
   CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); the changes are listed in the
   README.md beside it.
 
+Chlorophyll-specific absorption of bloom-forming cyanobacteria at 675 nm, nine values used to set
+one factor: B. Wojtasiewicz and J. Ston-Egiert, J. Appl. Phycol. 28, 2299 (2016),
+doi:10.1007/s10811-015-0774-3, CC BY 4.0 (tables 2 and 9, the latter citing others).
+
 Sensor presets
   The files in src/orss/instrument/spec/presets/ hold nominal figures. The Sentinel-2
   presets take band centres and widths from ESA publications and the Landsat 8 preset from

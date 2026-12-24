@@ -55,7 +55,7 @@ PRESET_CONTENT: dict[str, dict[str, Any]] = {
     },
     "green_lake": {
         "salinity": "fresh",
-        "content": {"chlorophyll_mg_m3": 25.0, "minerals_mg_l": 3.0, "dissolved_440_per_m": 0.8},
+        "content": {"chlorophyll_mg_m3": 25.0, "minerals_mg_l": 8.0, "dissolved_440_per_m": 0.8},
     },
     "cyanobacteria_bloom": {
         "salinity": "fresh",
@@ -106,6 +106,10 @@ def _not_yet(data: object, names: Mapping[str, str], where: tuple[str, ...] = ()
     )
 
 
+_OTHER_NAMES = {
+    "turbid_river": "write preset: river_mouth",
+    "clear_lake": "write preset: clear_sea with salinity: fresh",
+}
 _IN_CONTENT = (
     "minerals_mg_l",
     "chlorophyll_mg_m3",
@@ -284,7 +288,7 @@ class Cyanobacteria(SpecModel):
     ] = Field(
         default=None,
         description="Their phycocyanin, the blue pigment, mg/m3, 0 to 5000; default: as the "
-        "measured culture has for that chlorophyll (about 1.6 times it, an estimate).",
+        "measured culture has for that chlorophyll (about 1.5 times it, an estimate).",
     )
 
 
@@ -362,7 +366,7 @@ class WaterBody(SpecModel):
         "leaves them out; a value that is given stays. 'pure_water': real, pure water, which "
         "scatters a little and has no turbidity (its absorption below 700 nm is illustrative). "
         "'clear_sea': "
-        "open blue sea. 'coastal': a little sediment and algae. 'river_mouth': brown with "
+        "open blue sea. 'coastal': a little sediment and algae. 'river_mouth': yellow-brown with "
         "sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. "
         "'bog_lake': brown with dissolved matter.",
     )
@@ -397,6 +401,8 @@ class WaterBody(SpecModel):
     def _later_parts(cls, data: Any) -> Any:
         if not isinstance(data, Mapping):
             return data
+        # null beside a preset is the same as not written
+        data = {k: v for k, v in data.items() if v is not None or k not in ("content", "salinity")}
         _not_yet(data, _NOT_YET_FIELDS)
         raise_problems(
             [
@@ -410,6 +416,18 @@ class WaterBody(SpecModel):
             ]
         )
         preset = data.get("preset")
+        if isinstance(preset, str) and preset in _OTHER_NAMES:
+            raise_problems(
+                [
+                    Problem(
+                        ("preset",),
+                        IssueCode.INVALID_VALUE,
+                        f"there is no preset {preset!r}: {_OTHER_NAMES[preset]}. The presets "
+                        f"are {', '.join(WATER_PRESETS)}",
+                        preset,
+                    )
+                ]
+            )
         if isinstance(preset, str) and preset in PRESET_CONTENT:
             data = _filled(PRESET_CONTENT[preset], data)
         return data

@@ -240,6 +240,10 @@ _FIT_LIMITS = (
 )
 
 
+#: phycocyanin over chlorophyll-a beyond which the two do not fit: a choice of ORSS
+_MOST_PHYCOCYANIN_PER_CHLOROPHYLL = 5.0
+
+
 def _content_warnings(water: "WaterBody") -> list[Problem]:
     found = []
     for path, most, unit, why in _FIT_LIMITS:
@@ -253,6 +257,21 @@ def _content_warnings(water: "WaterBody") -> list[Problem]:
                     IssueCode.APPROXIMATED,
                     f"{value:g} {unit} is above {most:g}: {why}; the result there is carried "
                     "on, not validated",
+                    severity=Severity.WARNING,
+                )
+            )
+    cyano = None if water.content is None else water.content.cyanobacteria
+    if cyano is not None and cyano.phycocyanin_mg_m3:
+        pigment, chlorophyll = cyano.phycocyanin_mg_m3, cyano.chlorophyll_mg_m3
+        if pigment > _MOST_PHYCOCYANIN_PER_CHLOROPHYLL * chlorophyll:
+            found.append(
+                Problem(
+                    ("water", "content", "cyanobacteria", "phycocyanin_mg_m3"),
+                    IssueCode.APPROXIMATED,
+                    f"{pigment:g} mg/m3 of phycocyanin with {chlorophyll:g} mg/m3 of "
+                    f"chlorophyll: cyanobacteria rarely have more than "
+                    f"{_MOST_PHYCOCYANIN_PER_CHLOROPHYLL:g} times their chlorophyll; give "
+                    "cyanobacteria.chlorophyll_mg_m3 to match, or leave phycocyanin_mg_m3 out",
                     severity=Severity.WARNING,
                 )
             )

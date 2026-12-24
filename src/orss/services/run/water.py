@@ -9,7 +9,7 @@ from typing import Any
 import numpy as np
 
 from orss.render.optical_constants import NAMED_CONSTANTS
-from orss.render.water_clarity import Clarity, water_clarity
+from orss.render.water_clarity import SECCHI_LIMIT_M, Clarity, water_clarity
 from orss.render.water_column import WaterOptics
 from orss.render.water_document import constituents, document_optics, optics_note
 from orss.scene.spec.water import WaterBody
@@ -50,7 +50,7 @@ CLARITY_FORMULA = (
     "Secchi depth Z = ln(|0.14 - Rrs| / 0.013) / (2.5 min Kd) (Lee et al., Remote Sens. "
     "Environ. 169, 139, 2015; constants illustrative, paper not read); Kd = ln(Ed(0)/Ed(z)) / z "
     "with z the depth of 1/e, endlessly deep water under the sun alone, by the solver of the "
-    "water column."
+    "water column; min Kd over 440 to 670 nm. A Secchi depth of 50 m stands for that or more."
 )
 
 
@@ -64,7 +64,12 @@ def document_clarity(water: WaterBody, sun_zenith_deg: float | None) -> Clarity:
 def clarity_sentence(water: WaterBody, sun_zenith_deg: float | None) -> str:
     """One sentence with the two numbers a user can check."""
     found = document_clarity(water, sun_zenith_deg)
-    secchi = f"{found.secchi_m:.2g}" if found.secchi_m < 10 else f"{found.secchi_m:.0f}"
+    if found.secchi_m >= SECCHI_LIMIT_M:
+        secchi = f"over {SECCHI_LIMIT_M:.0f}"
+    elif found.secchi_m < 10:
+        secchi = f"{found.secchi_m:.2g}"
+    else:
+        secchi = f"{found.secchi_m:.0f}"
     return (
         f"Secchi depth {secchi} m, Kd(490) {found.kd_490_per_m:.2g} 1/m "
         f"(sun {found.sun_zenith_deg:.0f} deg from the zenith)."

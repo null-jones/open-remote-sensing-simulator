@@ -14,13 +14,15 @@ from orss.render.fresnel import fresnel_reflectance
 from orss.render.water_column import WaterOptics
 from orss.render.water_solver import SolverSettings, underwater_fields
 
-__all__ = ["Clarity", "diffuse_attenuation", "water_clarity"]
+__all__ = ["SECCHI_LIMIT_M", "Clarity", "diffuse_attenuation", "water_clarity"]
 
 #: coarse: irradiance and the radiance straight up do not need azimuth, and 8 directions are
 #: within 1 % of 16
 _SETTINGS = SolverSettings(nodes=8, modes=1, thin_tau=1e-6)
 #: the wavelengths among which the clearest is looked for, nm
-_WINDOW_NM = tuple(float(w) for w in range(410, 671, 10))
+_WINDOW_NM = tuple(float(w) for w in range(440, 671, 10))
+#: clearer than this, the Secchi depth is only said to be over it, m
+SECCHI_LIMIT_M = 50.0
 #: contrast that the eye still sees, sr^-1, and the reflectance of the disk as seen (Lee et
 #: al., 2015); both not read in the paper: illustrative
 _EYE_THRESHOLD_PER_SR = 0.013
@@ -33,7 +35,7 @@ class Clarity:
 
     Attributes:
         kd_490_per_m: diffuse attenuation coefficient of downwelling irradiance at 490 nm, m^-1.
-        secchi_m: Secchi depth, m.
+        secchi_m: Secchi depth, m; :data:`SECCHI_LIMIT_M` stands for that or more.
         secchi_nm: the wavelength, nm, at which the water is clearest (that of the formula).
         kd_min_per_m: ``Kd`` there, m^-1.
         sun_zenith_deg: the sun they were computed for.
@@ -91,7 +93,8 @@ def water_clarity(optics: WaterOptics, sun_zenith_deg: float) -> Clarity:
 
         Z = ln(|0.14 - Rrs| / 0.013) / (2.5 min Kd)
 
-    with ``min Kd`` over 410 to 670 nm every 10 nm and ``Rrs`` at that wavelength. The paper
+    with ``min Kd`` over 440 to 670 nm every 10 nm (below 440 nm the
+    water's absorption rests on too little), at most 50 m and ``Rrs`` at that wavelength. The paper
     was not read: the constants 0.14 and 0.013 sr^-1 are illustrative. It assumes water of one
     content at all depths.
     """
@@ -112,7 +115,7 @@ def _clarity(optics: WaterOptics, sun_zenith_deg: float) -> Clarity:
     secchi = math.log(abs(_DISK_PER_SR - rrs) / _EYE_THRESHOLD_PER_SR) / (2.5 * kd)
     return Clarity(
         kd_490_per_m=each[_WINDOW_NM.index(490.0)][0],
-        secchi_m=max(secchi, 0.0),
+        secchi_m=min(max(secchi, 0.0), SECCHI_LIMIT_M),
         secchi_nm=_WINDOW_NM[best],
         kd_min_per_m=kd,
         sun_zenith_deg=sun_zenith_deg,

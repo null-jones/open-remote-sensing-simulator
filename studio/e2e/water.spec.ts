@@ -245,7 +245,7 @@ test('WP-8.5a: the Water group works with sediment and algae in the water', asyn
   const stored = await (await page.request.get(url)).json();
   const patched = await page.request.patch(url, {
     data: {
-      patch: { water: { preset: 'green_lake', content: { minerals_mg_l: 8 } } },
+      patch: { water: { preset: 'green_lake', content: { minerals_mg_l: 12 } } },
       patch_format: 'merge_patch',
       base_revision: stored.revision.revision_id,
       author: 'test',
@@ -266,7 +266,7 @@ test('WP-8.5a: the Water group works with sediment and algae in the water', asyn
   const { water } = await read();
   expect(water.bottom.zones[0].depth_m).toBe(2);
   expect(water.preset).toBe('green_lake');
-  expect(water.content.minerals_mg_l).toBe(8);
+  expect(water.content.minerals_mg_l).toBe(12);
   await page.goto(`${wet.url}/p/w-lake/view3d/run/pool`);
   await drawn(page);
   await shots(page, 'w17-view-lake');

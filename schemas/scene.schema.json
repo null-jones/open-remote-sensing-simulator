@@ -1256,7 +1256,7 @@
             }
           ],
           "default": null,
-          "description": "Their phycocyanin, the blue pigment, mg/m3, 0 to 5000; default: as the measured culture has for that chlorophyll (about 1.6 times it, an estimate).",
+          "description": "Their phycocyanin, the blue pigment, mg/m3, 0 to 5000; default: as the measured culture has for that chlorophyll (about 1.5 times it, an estimate).",
           "title": "Phycocyanin mg m3"
         }
       },
@@ -6330,7 +6330,7 @@
       "properties": {
         "preset": {
           "default": "pure_water",
-          "description": "Which water. A preset fills salinity and content where the document leaves them out; a value that is given stays. 'pure_water': real, pure water, which scatters a little and has no turbidity (its absorption below 700 nm is illustrative). 'clear_sea': open blue sea. 'coastal': a little sediment and algae. 'river_mouth': brown with sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. 'bog_lake': brown with dissolved matter.",
+          "description": "Which water. A preset fills salinity and content where the document leaves them out; a value that is given stays. 'pure_water': real, pure water, which scatters a little and has no turbidity (its absorption below 700 nm is illustrative). 'clear_sea': open blue sea. 'coastal': a little sediment and algae. 'river_mouth': yellow-brown with sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. 'bog_lake': brown with dissolved matter.",
           "enum": [
             "pure_water",
             "clear_sea",

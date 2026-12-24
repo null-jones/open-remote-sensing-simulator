@@ -29,6 +29,7 @@ from orss.render.water_column import Scatterer, WaterOptics, molecular_scatterin
 from orss.render.water_phase import FournierForandPhase, MolecularPhase
 
 __all__ = [
+    "BLOOM_A675_M2_MG",
     "CYANOBACTERIA_BACKSCATTER_FRACTION",
     "CYANOBACTERIA_BB_M2_MG",
     "DISSOLVED_SLOPE_PER_NM",
@@ -70,6 +71,12 @@ BACKSCATTER_FRACTION_RANGE = (0.002, 0.05)
 CYANOBACTERIA_BB_M2_MG = 0.0055
 #: illustrative, as is the flat spectrum of their backscattering
 CYANOBACTERIA_BACKSCATTER_FRACTION = 0.03
+#: a*(675), m^2 per mg of chlorophyll-a, of bloom-forming cyanobacteria, from Wojtasiewicz and
+#: Ston-Egiert, J. Appl. Phycol. 28, 2299 (2016), doi:10.1007/s10811-015-0774-3, CC BY 4.0.
+#: Their own cultures (table 2): Aphanizomenon, Microcystis, Anabaena, Nostoc, Nodularia; then
+#: those they cite (table 9): Aphanizomenon, Anabaena, Nodularia (Subramaniam et al., 1999) and
+#: Trichodesmium.
+BLOOM_A675_M2_MG = (0.021, 0.022, 0.019, 0.016, 0.014, 0.017, 0.016, 0.014, 0.0192)
 #: Yacobi et al., Limnol. Oceanogr. Methods 13, 157 (2015), m^2 per mg of phycocyanin at 625 nm
 #: (above 10 mg m^-3); abstract
 PHYCOCYANIN_625_M2_MG = 0.007
@@ -233,16 +240,17 @@ def _bell(wavelength_nm: ArrayLike) -> FloatArray:
 
 @lru_cache(maxsize=1)
 def cyanobacteria_packaging() -> float:
-    """The factor by which the measured cyanobacteria's ``a*`` is weakened: the algae's mean
-    ``a*`` at the red chlorophyll peak, 676 nm, over the culture's (about 0.55).
+    """The factor ``k`` by which the measured cyanobacteria's ``a*`` is weakened: the mean
+    ``a*(675)`` of bloom-forming cyanobacteria, :data:`BLOOM_A675_M2_MG`, over the culture's
+    ``a*`` at its red chlorophyll peak, 676 nm: 0.53 (0.42 to 0.66 between the genera).
 
-    The culture is *Synechococcus*, single cells about 1 um across, which absorb almost as
-    strongly per chlorophyll as pigment in solution (0.033 m^2 mg^-1). Bloom-forming
-    cyanobacteria live in colonies that shade their own pigment. **A choice of ORSS**: the
-    culture gives the colour and the share of the pigments, the other cultures the strength.
+    The culture is *Synechococcus*, single cells about 1 um across and without gas vacuoles,
+    which absorb almost as strongly per chlorophyll as pigment in solution (0.033 m^2 mg^-1).
+    Bloom-forming cyanobacteria live in colonies and filaments that shade their own pigment.
+    The culture gives the colour and the share of the pigments, the measurements the strength.
     """
-    at = np.array([676.0])
-    return float(_pigment(at, 1)[0] / _pigment(at, 3)[0])
+    culture = float(_pigment(np.array([676.0]), 3)[0])
+    return sum(BLOOM_A675_M2_MG) / len(BLOOM_A675_M2_MG) / culture
 
 
 @lru_cache(maxsize=1)
@@ -322,9 +330,10 @@ def particle_phase(backscatter_fraction: float) -> FournierForandPhase:
 
 @lru_cache(maxsize=1)
 def _grid() -> FloatArray:
-    """The pure water's wavelengths with every 2 nm from 400 to 800, where the pigments are."""
+    """The pure water's wavelengths with every 2 nm from 350 to 800, where the pigments are and
+    the laws of the particles and dissolved matter are steep."""
     base = pure_water(None).wavelength_nm
-    out: FloatArray = np.union1d(base, np.arange(400.0, 801.0, 2.0))
+    out: FloatArray = np.union1d(base, np.arange(350.0, 801.0, 2.0))
     out.flags.writeable = False
     return out
 
@@ -384,10 +393,7 @@ def illustrative_values(content: Constituents) -> tuple[str, ...]:
     if content.minerals_mg_l > 0:
         found.append("minerals' absorption strength and the colour of their scattering")
     if content.cyanobacteria_chlorophyll_mg_m3 > 0 or content.phycocyanin_mg_m3:
-        found.append(
-            "cyanobacteria's backscattering fraction, its flat colour, and the weakening of "
-            "the measured culture's absorption for colonies"
-        )
+        found.append("cyanobacteria's backscattering fraction and its flat colour")
     if content.phycocyanin_mg_m3 is not None:
         found.append("the shape of phycocyanin's absorption and the culture's share of it")
     return tuple(found)

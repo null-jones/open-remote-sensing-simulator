@@ -76,10 +76,17 @@ def optics_note(water: WaterBody) -> str:
         if value
     ]
     doubts = ("pure water's absorption below 700 nm", *illustrative_values(found))
+    stand_in = (
+        " The cyanobacteria absorb as a species without gas vacuoles (Synechococcus), standing "
+        "in for bloom-forming ones, and scatter as a bright surface bloom of vacuolate ones."
+        if found.cyanobacteria_chlorophyll_mg_m3
+        else ""
+    )
     return (
         f"Water: {water.salinity} water with {', '.join(amounts)}, the same at every depth. "
         f"Illustrative, not measured: {'; '.join(doubts)}. Pigments: measured cultures "
-        "(Clementson and Wojtasiewicz, 2019). Left out: Raman scattering and fluorescence "
+        f"(Clementson and Wojtasiewicz, 2019).{stand_in} Left out: Raman scattering and "
+        "fluorescence "
         "(the 685 nm peak of chlorophyll is missing), waves and walls. Beyond 900 nm water "
         "absorbs nearly everything: pigments are 0 beyond 800 nm and the laws of particles and "
         "dissolved matter are carried on."

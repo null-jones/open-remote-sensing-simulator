@@ -84,7 +84,8 @@ class ViewWater(_Model):
         description="Diffuse attenuation coefficient of the light going down, at 490 nm, 1/m."
     )
     secchi_m: float = Field(
-        description="Secchi depth, m (Lee et al., 2015; constants illustrative)."
+        description="Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for "
+        "50 m or more."
     )
     level_m: float
     outline: bool = Field(description="False: the water covers everything.")
