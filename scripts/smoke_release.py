@@ -11,9 +11,10 @@ it) against ``smoke_reference.json``, and ``orss-studio`` answers, serves its pa
 Nothing may be written into the folder.
 
 A ``.dmg`` (macOS) is mounted and ``ORSS.app`` copied out of it, as a user does; the checks above
-then run on the folder inside the application, and the application is checked itself
-(:func:`check_app`): its signature, a start by its executable, a second start, a quit after which
-nothing runs, what it says from the read-only image and what it says when it is broken.
+Before anything runs, the application is started inside the image, where it must answer within
+a minute (:func:`check_image_start`). Then the checks above run on the folder inside the copy, and
+the application is checked itself (:func:`check_app`): its signature, a start by its executable, a
+second start, a quit after which nothing runs, and what it says when it is broken.
 
 Only the standard library, and nothing newer than Python 3.10 (the system Python of a build
 machine runs it); what needs NumPy runs in the folder's own Python.
@@ -80,6 +81,8 @@ _DEVELOPER_TOOLS = (
 )
 #: The longest a command of the folder may take; then it and what it started are ended.
 RUN_LIMIT_S = 300.0
+#: The first start from the disk image must answer within this (187 s with an LZMA image).
+IMAGE_START_LIMIT_S = 60.0
 #: Packages the notices do not list: ORSS itself.
 _OURS = ("orss", "orss-core")
 _MEANS = """
@@ -97,6 +100,10 @@ print(json.dumps({"centre_nm": [float(w) for w in layer.bands.centre_nm],
 
 class SmokeError(Exception):
     """The download does not work."""
+
+
+class SmokeTimeoutError(SmokeError):
+    """A program was not done in time."""
 
 
 def say(text: str) -> None:
@@ -167,7 +174,9 @@ def unpack_image(image: Path, target: Path, mount: Path) -> Path:
     link = mount / "Applications"
     if not link.is_symlink() or str(link.readlink()) != "/Applications":
         raise SmokeError("the image has no link to Applications")
-    if not (mount / "Read me first.txt").is_file():
+    if missing := [n for n in NOTICE_FILES if n != "COMMIT.txt" and not _licence(mount, n)]:
+        raise SmokeError(f"the image does not show {missing}")
+    if unsigned(mount / "ORSS.app") and not (mount / "Read me first.txt").is_file():
         raise SmokeError("the image of an unsigned application says nothing about it")
     app = target / "ORSS.app"
     run(
@@ -178,6 +187,22 @@ def unpack_image(image: Path, target: Path, mount: Path) -> Path:
     )
     check_links(app)
     return app
+
+
+def _licence(mount: Path, name: str) -> bool:
+    return (mount / "Licences" / name).is_file()
+
+
+def unsigned(app: Path) -> bool:
+    """Whether nobody's identity signed ``app``: not at all, or ad hoc."""
+    done = subprocess.run(  # noqa: S603
+        ["codesign", "--display", "--verbose=2", str(app)],  # noqa: S607
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return done.returncode != 0 or "Signature=adhoc" in done.stderr
 
 
 def detach(mount: Path) -> None:
@@ -447,7 +472,7 @@ def run(
     except subprocess.TimeoutExpired:
         end_tree(process)
         process.communicate(timeout=30)  # the pipes, now that nothing holds them
-        raise SmokeError(f"{what}: not done after {timeout:.0f} s; ended") from None
+        raise SmokeTimeoutError(f"{what}: not done after {timeout:.0f} s; ended") from None
     except BaseException:
         end_tree(process)
         raise
@@ -598,11 +623,14 @@ def dialog(env: dict[str, str]) -> str:
     return file.read_text(encoding="utf-8") if file.is_file() else ""
 
 
-def last_address(log: Path) -> str:
-    found = re.findall(r"http://127\.0\.0\.1:\d+/\?token=\S+", log.read_text("utf-8"))
-    if not found:
-        raise SmokeError(f"no address in {log}:\n{log.read_text('utf-8')}")
-    return str(found[-1])
+def last_address(logs: Path) -> str:
+    """The address in the log of the latest start below ``logs`` that names one."""
+    for log in sorted(logs.glob("app-*.log"), reverse=True):
+        found = re.findall(r"http://127\.0\.0\.1:\d+/\?token=\S+", log.read_text("utf-8"))
+        if found:
+            return str(found[-1])
+    said = "".join(log.read_text("utf-8") for log in sorted(logs.glob("app-*.log")))
+    raise SmokeError(f"no address in the logs of {logs}:\n{said}")
 
 
 def verify_signature(app: Path) -> None:
@@ -614,9 +642,9 @@ def verify_signature(app: Path) -> None:
     )
 
 
-def check_app(app: Path, mount: Path, env: dict[str, str], work: Path, version: str) -> None:
+def check_app(app: Path, env: dict[str, str], work: Path, version: str) -> None:
     """The application itself: its signature and description, a double-click's program twice,
-    Quit, a start from the image, and starts of broken copies."""
+    Quit, and starts of broken copies."""
     with (app / "Contents" / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
     if info["CFBundleShortVersionString"] != version or not info.get("LSUIElement"):
@@ -633,17 +661,17 @@ def check_app(app: Path, mount: Path, env: dict[str, str], work: Path, version: 
     say(f"spctl: status {gatekeeper.returncode}: {gatekeeper.stderr.strip()}")
 
     home = Path(env["HOME"])
-    log = home / "Library" / "Logs" / "ORSS" / "app.log"
+    logs = home / "Library" / "Logs" / "ORSS"
     mine = app_environment(env, work, "first")
     started = time.monotonic()
     run("first start of the application", app_command(app), mine, work)
     say(f"the application had the Studio open after {time.monotonic() - started:.1f} s")
-    base, headers = visit(last_address(log))
+    base, headers = visit(last_address(logs))
     if not processes_of(app):
         raise SmokeError("no Studio runs after the start")
     again = app_environment(env, work, "second")
     run("second start of the application", app_command(app), again, work)
-    second, _ = visit(last_address(log))
+    second, _ = visit(last_address(logs))
     if second != base:
         raise SmokeError(f"the second start did not open the running Studio: {base}, {second}")
     if said := dialog(mine) + dialog(again):
@@ -651,13 +679,6 @@ def check_app(app: Path, mount: Path, env: dict[str, str], work: Path, version: 
     quit_studio(base, headers)
     wait_until_gone(app)
     say("quit: nothing is left running")
-
-    image = app_environment(env, work, "image")
-    start_application(mount / "ORSS.app", image, work)
-    if "Move ORSS to your Applications folder" not in dialog(image):
-        raise SmokeError(f"from the disk image it did not say to move it: {dialog(image)!r}")
-    wait_until_gone(mount)
-    say("from the read-only image: it says to move it to Applications, and starts nothing")
 
     for name, broken, sentence in (
         ("no launch script", "Contents/Resources/launch.py", "missing or damaged"),
@@ -674,7 +695,7 @@ def check_app(app: Path, mount: Path, env: dict[str, str], work: Path, version: 
         start_application(copy, told, work)
         if sentence not in dialog(told):
             raise SmokeError(f"{name}: no sentence for the user, but {dialog(told)!r}")
-        if not broken and "app.log" not in dialog(told):
+        if not broken and "Library/Logs/ORSS/app-" not in dialog(told):
             raise SmokeError(f"{name}: the dialog does not say where the log is")
         wait_until_gone(copy)
         set_writable(copy.parent, True)
@@ -690,13 +711,32 @@ def copy_to_break(app: Path, copy: Path) -> None:
     set_writable(copy, True)
 
 
-def start_application(app: Path, env: dict[str, str], cwd: Path) -> None:
+def start_application(
+    app: Path, env: dict[str, str], cwd: Path, timeout: float = RUN_LIMIT_S
+) -> None:
     """Start an application that is expected to fail."""
     try:
-        run("start of the application", app_command(app), env, cwd)
+        run("start of the application", app_command(app), env, cwd, timeout)
+    except SmokeTimeoutError:
+        raise
     except SmokeError:
         return
     raise SmokeError(f"{app}: expected the start to fail")
+
+
+def check_image_start(mount: Path, env: dict[str, str], work: Path) -> None:
+    """A double-click inside the disk image, before anything else of the application ran: macOS
+    checks a program it has not seen before it starts it, which must not take minutes."""
+    image = app_environment(env, work, "image")
+    started = time.monotonic()
+    start_application(mount / "ORSS.app", image, work, IMAGE_START_LIMIT_S)
+    if "Move ORSS to your Applications folder" not in dialog(image):
+        raise SmokeError(f"from the disk image it did not say to move it: {dialog(image)!r}")
+    wait_until_gone(mount)
+    say(
+        f"from the read-only image, after {time.monotonic() - started:.1f} s: it says to move it "
+        "to Applications, and starts nothing"
+    )
 
 
 def smoke(
@@ -712,19 +752,39 @@ def smoke(
     verify_archive(archive, expect_sha256)
     mount = work / "image"
     app = None
-    if archive.suffix == ".dmg":
-        app = unpack_image(archive, work / PLACE, mount)
-        folder = app / "Contents" / "Resources" / "orss"
-    else:
-        folder = unpack(archive, work / PLACE)
+    try:
+        if archive.suffix == ".dmg":
+            app = unpack_image(archive, work / PLACE, mount)
+            folder = app / "Contents" / "Resources" / "orss"
+        else:
+            folder = unpack(archive, work / PLACE)
+        check_notices(folder)
+        _use(folder, app, mount, work, expect_version, block, reference, write_reference)
+    finally:
+        if os.path.ismount(mount):
+            detach(mount)
+
+
+def _use(
+    folder: Path,
+    app: Path | None,
+    mount: Path,
+    work: Path,
+    expect_version: str,
+    block: bool,
+    reference: Path,
+    write_reference: bool,
+) -> None:
+    """The checks that run what was unpacked."""
     top = app or folder
-    check_notices(folder)
     home, temp, cwd = work / "home", work / "temp", work / "run here"
     for path in (home, temp, cwd):
         path.mkdir()
     env = empty_environment(home, temp)
     python = interpreter(folder)
     ruled = False
+    if app:
+        check_image_start(mount, env, work)
     if block and sys.platform == "win32":
         require_outside(python, env)
         _netsh("add", "rule", f"name={_RULE}", "dir=out", "action=block", f"program={python}")
@@ -759,7 +819,7 @@ def smoke(
             say("the car park is within the tolerance of the reference")
         use_studio(folder, env, cwd)
         if app:
-            check_app(app, mount, env, work, expect_version)
+            check_app(app, env, work, expect_version)
             verify_signature(app)
         after = snapshot(top)
         if after != before:
@@ -770,8 +830,6 @@ def smoke(
         say("nothing was written into the folder")
     finally:
         set_writable(top, True)
-        if app:
-            detach(mount)
         if ruled:
             _netsh("delete", "rule", f"name={_RULE}")
 

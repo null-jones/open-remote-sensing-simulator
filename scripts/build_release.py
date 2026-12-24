@@ -112,8 +112,9 @@ TARGETS = {
         environment=(("MACOSX_DEPLOYMENT_TARGET", "14.0"),),
         maturin=(),
         # measured 122 and 389 MB before the data came with it (ADR-0008, 1.1 had 120 and
-        # 373), about 22 MB more with it; the archive limit is that of WP-2.14l
-        archive_limit_mb=150,
+        # 373), about 22 MB more with it. The image was 146 MB with LZFSE, which replaced LZMA
+        # (117 MB) because macOS took minutes to start an application from that one
+        archive_limit_mb=160,
         folder_limit_mb=430,
     ),
     "linux-x64": Target(
@@ -886,14 +887,17 @@ def build(
     _say("writing the archive")
     if target.app:
         mac = _script("mac_app")
-        app = mac.package(
-            folder,
-            out,
-            partial,
-            version=_script("release").code_version(),
-            deployment=dict(target.environment)["MACOSX_DEPLOYMENT_TARGET"],
-            environ=environ,
-        )
+        try:
+            app = mac.package(
+                folder,
+                out,
+                partial,
+                version=_script("release").code_version(),
+                deployment=dict(target.environment)["MACOSX_DEPLOYMENT_TARGET"],
+                environ=environ,
+            )
+        except mac.AppError as error:
+            raise ReleaseError(str(error)) from error
         check_private_paths(app, ROOT, out, env)
     else:
         (write_zip if target.windows else write_archive)(folder, partial, mtime)

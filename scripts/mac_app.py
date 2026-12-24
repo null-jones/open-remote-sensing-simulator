@@ -29,9 +29,9 @@ ICON_SOURCE = ROOT / "docs" / "assets" / "brand" / "favicon.svg"
 APP = "ORSS.app"
 NAME = "ORSS"
 BUNDLE_ID = "io.github.null-jones.orss"
-#: LZMA on an HFS+ volume, the smallest of those measured (docs/development/releases.md,
-#: "The macOS application"). macOS 10.15 and later open it.
-IMAGE_FORMAT = "ULMO"
+#: LZFSE on an HFS+ volume. LZMA is 29 MB smaller, but the first start from such an image took
+#: minutes (docs/development/releases.md, "The macOS application"). macOS 10.11 and later open it.
+IMAGE_FORMAT = "ULFO"
 
 Run = Callable[[Sequence[str]], str]
 
@@ -317,25 +317,38 @@ def sign(app: Path, environ: Mapping[str, str], call: Run = run) -> None:
     call(["codesign", "--verify", "--deep", "--strict", str(app)])
 
 
+#: Copied from the folder inside the application to the image, where they can be read.
+LICENCE_FILES = ("LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt")
+LICENCES = "Licences"
+
 _READ_ME = """ORSS is not signed with an Apple Developer ID and not notarised: the project has not
 paid for one. macOS therefore cannot tell who made it and will refuse to open it the first time.
 
 1. Drag ORSS to Applications.
-2. Double-click it. macOS says it could not check it for malicious software: choose Done.
-3. Open System Settings, Privacy & Security, scroll down and choose Open Anyway, then confirm.
+2. Double-click it there. macOS says it could not check it for malicious software:
+   choose Done, not Move to Trash.
+3. Within about an hour, open System Settings, Privacy & Security, scroll down and choose
+   Open Anyway.
+4. Confirm again and give your password. On a managed Mac an administrator may be needed.
 
-Do not turn off Gatekeeper or any other protection for this. You can check the download
-against SHA256SUMS on the release page. ORSS has no Dock icon; quit it in the Studio.
+We have not tried these steps ourselves with a downloaded copy; they follow Apple's pages
+(support.apple.com/102445). Do not turn off Gatekeeper or any other protection for this. You can
+check the download against SHA256SUMS on the release page. ORSS has no Dock icon; quit it in the
+Studio. The licences are in the Licences folder.
 """
 
 
 def make_image(app: Path, target: Path, environ: Mapping[str, str], call: Run = run) -> None:
-    """The disk image: the application, a link to Applications and, unsigned, what to do."""
+    """The disk image: the application, a link to Applications, the licences and, unsigned, what
+    to do."""
     staging = target.parent / "image"
     shutil.rmtree(staging, ignore_errors=True)
     staging.mkdir()
     call(["cp", "-Rc", str(app), str(staging / APP)])
     (staging / "Applications").symlink_to("/Applications")
+    (staging / LICENCES).mkdir()
+    for name in LICENCE_FILES:
+        shutil.copyfile(app / "Contents" / "Resources" / "orss" / name, staging / LICENCES / name)
     who = identity(environ)
     if who == "-":
         (staging / "Read me first.txt").write_text(_READ_ME, encoding="utf-8", newline="\n")
