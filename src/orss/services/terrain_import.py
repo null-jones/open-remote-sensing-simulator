@@ -247,10 +247,8 @@ def _explained(error: GeoError) -> GeoError:
     elif field == "crop":
         field = "place"
         cure = "Choose a place inside the file, or a file that covers it"
-    elif field == "GeoKeyDirectory" or (field == "file" and "TIFF" in text):
+    elif field in ("GeoKeyDirectory", "file"):
         field, cure = "source", _AS_GEOTIFF
-    elif field == "file":
-        cure = _AS_GEOTIFF
     elif field in _PROJECTION:
         field, cure = f"source projection ({field})", _REPROJECT
     elif field in ("VerticalUnitsGeoKey", "VerticalGeoKey", "VerticalCitationGeoKey"):

@@ -287,6 +287,9 @@ def test_c1_what_is_not_a_geotiff_or_not_a_plain_file_is_refused(tmp_path: Path)
     assert "source is not a TIFF file" in text
     assert "gdal_translate" in text
 
+    junk.write_bytes(b"x\n")  # too short to hold even a header
+    assert refusal(tmp_path, junk, *PLACE, *UNITS).startswith("error: source ")
+
     real = write_ramp(tmp_path)
     link = tmp_path / "link.tif"
     link.symlink_to(real)
