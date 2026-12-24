@@ -24,9 +24,10 @@ from plot_figures._frame import DARK, LIGHT, Canvas, Panel, Theme, rounded
 
 QUESTION = "Does the simulated desert match what the satellite saw?"
 ALT = (
-    "Two panels over the Sentinel-2 bands. Above, the reflectance the satellite measured, with "
-    "its uncertainty bar, and the reflectance ORSS simulated. Below, the difference between them "
-    "in percent, with the limit of two standard uncertainties around zero."
+    "Two panels over the Sentinel-2B bands. Above, the reflectance the satellite measured, with "
+    "its uncertainty bar, and the reflectances ORSS simulated with two readings of the mast's "
+    "view azimuth. Below, the difference of each from the satellite in percent, with the limit "
+    "of two standard uncertainties around zero."
 )
 
 
@@ -38,7 +39,9 @@ def numbers(result: Mapping[str, Any]) -> dict[str, Any]:
                 name: {
                     "measured": v["measured"],
                     "simulated": v["simulated"],
+                    "stated": v["stated_ground"],
                     "uncertainty": v["uncertainty"]["combined"],
+                    "limit": v["uncertainty"]["combined_as_fixed"],
                     "judged": v["judged"],
                 }
                 for name, v in result["bands"].items()
@@ -50,18 +53,20 @@ def numbers(result: Mapping[str, Any]) -> dict[str, Any]:
 def draw(data: Mapping[str, Any], theme: Theme) -> Canvas:
     names = list(data)
     canvas = Canvas(theme, height=610)
-    seen, ours = theme.series[1], theme.series[0]
+    seen, ours, other = theme.series[1], theme.series[0], theme.series[2]
     top = max(max(v["measured"], v["simulated"]) for v in data.values())
     ymax = 0.1 * (int(top * 11) + 1)
     span = (-0.5, len(names) - 0.5)
     upper = Panel(canvas, 50, 70, 466, 300, span, (0.0, ymax))
-    canvas.key(canvas.key(50, 24, "satellite", seen), 24, "ORSS", ours)
+    after = canvas.key(canvas.key(50, 24, "Sentinel-2B", seen), 24, "ORSS", ours)
+    canvas.key(after, 24, "file's azimuth", other)
     upper.heading("Reflectance at the top of the air")
     upper.axes([], [(i / 10, f"{i / 10:.1f}") for i in range(round(ymax * 10) + 1)])
     differences = [100 * (v["simulated"] / v["measured"] - 1) for v in data.values()]
+    others = [100 * (v["stated"] / v["measured"] - 1) for v in data.values()]
     # B10 sees almost nothing and is mostly noise: it does not set the scale
     shown = [d for n, d in zip(names, differences, strict=True) if n != "B10"]
-    limits = [200 * v["uncertainty"] for v in data.values() if v["judged"]]
+    limits = [200 * v["limit"] for v in data.values() if v["judged"]]
     reach = 5 * (int(max(*(abs(d) for d in shown), *limits) / 5) + 1)
     lower = Panel(canvas, 50, 390, 466, 560, span, (-reach, reach))
     lower.heading("ORSS less satellite", "percent")
@@ -76,15 +81,17 @@ def draw(data: Mapping[str, Any], theme: Theme) -> Canvas:
         for end in (low, high):
             canvas.line([(x - 9, end), (x + 3, end)], seen)
         canvas.dot(x - 3, upper.y(m), seen)
+        canvas.dot(x + 8, upper.y(v["stated"]), other, radius=3.5)
         canvas.dot(x + 4, upper.y(v["simulated"]), ours)
         if v["judged"]:
-            limit = min(200 * u, reach)
+            limit = min(200 * v["limit"], reach)
             canvas.area(
                 [(x - 11, lower.y(limit)), (x + 11, lower.y(limit)),
                  (x + 11, lower.y(-limit)), (x - 11, lower.y(-limit))],
                 theme.muted,
             )  # fmt: skip
-        canvas.dot(x, lower.y(max(min(differences[i], reach), -reach)), ours)
+        canvas.dot(x + 5, lower.y(max(min(others[i], reach), -reach)), other, radius=3.5)
+        canvas.dot(x - 2, lower.y(max(min(differences[i], reach), -reach)), ours)
         for bottom in (300, 560):
             canvas.text(x, bottom + 20 + 18 * (i % 2), name.removeprefix("B"), size=15,
                         anchor="middle", muted=not v["judged"])  # fmt: skip

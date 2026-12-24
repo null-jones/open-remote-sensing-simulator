@@ -256,8 +256,8 @@ def simulate_gobabeb(model: Model, say: Any = sys.stdout.write) -> dict[str, Any
     scene = read("gobabeb_scene.json")
     ground = json.loads((derived_dir() / "gobabeb_ground.json").read_text("utf-8"))
     air = gobabeb_air(read("air.json"))
-    values = ground_values(ground, "stated")
-    pointing = ground_values(ground, "pointing")
+    values = ground_values(ground, "pointing")
+    stated = ground_values(ground, "stated")
     records = read("air.json")["gobabeb"][0]
     out: dict[str, Any] = {}
     for band in BANDS:
@@ -282,7 +282,7 @@ def simulate_gobabeb(model: Model, say: Any = sys.stdout.write) -> dict[str, Any
             "simulated": run(),
             "no_gas": run(gases=False),
             "nominal_response": run(response=nominal, support=nominal_support),
-            "pointing_ground": run(rho=pointing[band]),
+            "stated_ground": run(rho=stated[band]),
             "one_exponent": run(replace(air, aod=one_law)),
             "perturbed": {
                 "ground": [run(rho=values[band] * (1 + GROUND_STEP))],

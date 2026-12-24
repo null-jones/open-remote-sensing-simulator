@@ -7,5 +7,5 @@
 - `air.json`: AERONET version 3, Gobabeb 2022-06-08 (level 2.0) and Cabauw 2025-06-12 (level 1.5, may change). Thanks to the principal investigators of the sites and their staff.
 - `grass.json`: USGS Spectral Library Version 7, record "Lawn Grass GDS91_green" (public domain; Kokaly et al. 2017, doi:10.3133/ds1035), through OpenSpecLib v0.3.0.
 - `dark_water_predicted.json`: ORSS's prediction for the dark water.
-- `desert_results.json`: ORSS's simulated and the satellite's measured reflectances round the mast and the verdicts. The simulated values were computed from the mast's (ORSS could be inverted to approximate them); the owner should weigh this with the licence.
+- `desert_results.json`: verdicts of the comparison with Sentinel-2B, and the mean and range of the difference in whole percent. No reflectance: from a simulated value, even the one without gases, the public atmosphere model gives the mast's value back to within about 0.2 %, so none is committed until the licence is settled.
 - `dark_water_results.json`: contains modified Copernicus Sentinel data 2025 (statistics of the lake's window only, made after the prediction's commit that it names). The water outline is © OpenStreetMap contributors (ODbL) and is not committed.

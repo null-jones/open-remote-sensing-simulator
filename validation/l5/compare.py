@@ -4,11 +4,20 @@
 
 No network and no ORSS solver: the window round the mast (``stored/``), and the mast's band
 values and ORSS's simulated reflectances from the folder outside git
-(:func:`validation.l5.desert.derived_dir`). The full results, with everything that holds the
-mast's values, are written there; ``stored/`` gets the simulated and measured reflectances, the
-differences between them and the verdicts, and no uncertainty and nothing else from which the
-mast's reflectance could be read directly. The limits are those of the design, fixed before
-anyone looked at a result.
+(:func:`validation.l5.desert.derived_dir`). The full results are written there. The HYPERNETS
+files' licence is not settled, so ``stored/`` gets no number from which the mast's reflectance
+could be computed back: per band only whether it is judged and passed, and over the judged bands
+the mean and range of the difference in whole percent. The satellite is Sentinel-2B.
+
+**The mast's azimuth** is read as the pointing azimuth (:func:`validation.l5.prepare.ground`),
+which was corrected after the first result had been seen; the files' own reading (``stated``) is
+reported beside it.
+
+**The budget** was changed after review: the mast-to-pixel term is the scatter between single
+near-nadir views of the mast, 3.1 % (upper end of 2.2 to 3.1 %), not the 1.5 % allowed before.
+The limit A1 stays the one fixed before, with 1.5 %, so the wider budget loosens nothing. Twice
+``u`` per band cannot see an error that all bands share. Polarisation is also a bias with a
+sign: ORSS is expected low in the blue (the design), so correcting it would move ORSS up.
 
 For each band ``d = (simulated - measured) / measured``. The combined uncertainty (one standard
 uncertainty, relative) is the root sum of squares of the components of :func:`budget`.
@@ -39,7 +48,8 @@ JUDGED = ("B01", "B02", "B03", "B04", "B05", "B06", "B07", "B08", "B8A", "B11")
 CENTRE = (crops.GOBABEB_HALF, crops.GOBABEB_HALF)
 #: stated by the design, not computed: relative standard uncertainties
 CALIBRATION = 0.03
-MAST_TO_PIXEL = 0.015
+MAST_TO_PIXEL = 0.031  # measured scatter between near-nadir views, changed after review
+MAST_TO_PIXEL_AS_FIXED = 0.015  # what the design allowed; the limit A1 keeps it
 #: what ignoring polarisation costs, from the design's table; other bands 0
 POLARISATION = {"B01": 0.011, "B02": 0.007, "B03": 0.003, "B04": 0.001}
 A2_LIMIT = 0.05
@@ -86,6 +96,9 @@ def budget(band: str, sim: Mapping[str, Any], ground: Mapping[str, Any] | None) 
         "polarisation": POLARISATION.get(band, 0.0),
     }
     parts["combined"] = math.sqrt(sum(v**2 for v in parts.values()))
+    parts["combined_as_fixed"] = math.sqrt(
+        parts["combined"] ** 2 - MAST_TO_PIXEL**2 + MAST_TO_PIXEL_AS_FIXED**2
+    )
     return parts
 
 
@@ -137,7 +150,7 @@ def compare(
     Args:
         crop: the window round the mast (:func:`validation.l5.crops.read_crop`).
         scene: the stored angles and offsets (``gobabeb_scene.json``).
-        ground: the mast's ``stated`` band values (``gobabeb_ground.json``).
+        ground: the mast's ``pointing`` band values (``gobabeb_ground.json``).
         sim: ORSS's simulation per band (``desert_simulation.json``, ``gobabeb``).
     """
     seen = measured(crop, scene)
@@ -153,13 +166,14 @@ def compare(
             "simulated": s["simulated"],
             "difference": s["simulated"] / truth - 1,
             "uncertainty": parts,
-            "limit": 2 * parts["combined"] if band in JUDGED else None,
+            "limit": 2 * parts["combined_as_fixed"] if band in JUDGED else None,
+            "polarisation_bias": -POLARISATION.get(band, 0.0),
             "judged": band in JUDGED,
             "ground_measured": mast is not None,
         }
-        for name in ("no_gas", "nominal_response", "pointing_ground", "one_exponent"):
+        for name in ("no_gas", "nominal_response", "stated_ground", "one_exponent"):
             bands[band][name] = s[name]
-    combined = {b: v["uncertainty"]["combined"] for b, v in bands.items()}
+    combined = {b: v["uncertainty"]["combined_as_fixed"] for b, v in bands.items()}
     without = {b: v["no_gas"] / v["measured"] for b, v in bands.items()}
     outcome = limits(
         {b: v["difference"] for b, v in bands.items()},
@@ -168,7 +182,7 @@ def compare(
         without,
     )
     variants = {}
-    for name in ("nominal_response", "pointing_ground", "one_exponent"):
+    for name in ("nominal_response", "stated_ground", "one_exponent"):
         other = limits(
             {b: v[name] / v["measured"] - 1 for b, v in bands.items()},
             combined,
@@ -178,6 +192,9 @@ def compare(
         variants[name] = {
             "mean_abs_difference": other["A2"]["mean_abs_difference"],
             "largest_residual": other["A3"]["largest"],
+            "A1_bands": other["A1"]["bands"],
+            "A3_bands": other["A3"]["bands"],
+            "A4": other["A4"]["pass"],
             "A1": other["A1"]["pass"],
             "A2": other["A2"]["pass"],
             "A3": other["A3"]["pass"],
@@ -185,27 +202,46 @@ def compare(
     return {"bands": bands, "limits": outcome, "variants": variants}
 
 
-def publishable(result: Mapping[str, Any]) -> dict[str, Any]:
-    """What may be committed: simulated and measured reflectances, their differences and the
-    verdicts. No uncertainty (it holds the mast's) and nothing that compares the mast with
-    another value."""
-    keep = ("measured", "spread_3x3", "simulated", "difference", "judged", "ground_measured",
-            "no_gas", "nominal_response", "one_exponent")  # fmt: skip
-    lim = result["limits"]
-    bands = {}
-    for name, v in result["bands"].items():
-        bands[name] = {k: v[k] for k in keep}
-        bands[name]["A1"] = lim["A1"]["bands"].get(name)
-        bands[name]["A3"] = lim["A3"]["bands"].get(name)
+def _summary(
+    differences: Mapping[str, float], a1: Mapping[str, bool], a3: Mapping[str, bool],
+    verdicts: Mapping[str, bool],
+) -> dict[str, Any]:  # fmt: skip
+    judged = [differences[b] for b in JUDGED]
     return {
-        "bands": bands,
-        "limits": {
-            "A1": {"pass": lim["A1"]["pass"]},
-            "A2": lim["A2"],
-            "A3": {k: lim["A3"][k] for k in ("pass", "largest", "limit")},
-            "A4": {k: lim["A4"][k] for k in ("pass", "largest_no_gas")},
+        "bands": {
+            b: {"judged": b in JUDGED} | ({"A1": a1[b], "A3": a3[b]} if b in JUDGED else {})
+            for b in BANDS
         },
-        "variants": {k: v for k, v in result["variants"].items() if k != "pointing_ground"},
+        "mean_difference_percent": round(100 * float(np.mean(judged))),
+        "lowest_difference_percent": round(100 * min(judged)),
+        "highest_difference_percent": round(100 * max(judged)),
+        "limits": dict(verdicts),
+    }
+
+
+def publishable(result: Mapping[str, Any]) -> dict[str, Any]:
+    """What may be committed while the licence is not settled: verdicts, and the mean and range
+    of the difference over the judged bands in whole percent. No reflectance, no uncertainty."""
+    lim = result["limits"]
+    stated = result["variants"]["stated_ground"]
+    bands = result["bands"]
+    return {
+        "satellite": "Sentinel-2B",
+        "main_reading": "pointing",
+        "readings": {
+            "pointing": _summary(
+                {b: v["difference"] for b, v in bands.items()},
+                lim["A1"]["bands"],
+                lim["A3"]["bands"],
+                {name: lim[name]["pass"] for name in ("A1", "A2", "A3", "A4")},
+            ),
+            "stated": _summary(
+                {b: v["stated_ground"] / v["measured"] - 1 for b, v in bands.items()},
+                stated["A1_bands"],
+                stated["A3_bands"],
+                {name: stated[name] for name in ("A1", "A2", "A3", "A4")},
+            ),
+        },
     }
 
 
@@ -219,31 +255,42 @@ def compare_stored() -> dict[str, Any]:
     return compare(
         crops.read_crop(DATA / "gobabeb_crop.json"),
         read("gobabeb_scene.json"),
-        local("gobabeb_ground.json")["stated"],
+        local("gobabeb_ground.json")["pointing"],
         local("desert_simulation.json")["gobabeb"],
     )
 
 
 def table(result: Mapping[str, Any]) -> str:
-    """The results as text."""
-    lines = ["band  measured  simulated  difference  u (1 sd)  limit 2u  judged"]
+    """The results as text, both readings of the mast's azimuth."""
+    lines = [
+        "band  Sentinel-2B  ORSS    diff %  stated: ORSS  diff %   u %  limit %  polar. bias %"
+        "  result"
+    ]
     for band, v in result["bands"].items():
-        limit = f"{100 * v['limit']:6.1f} %" if v["limit"] else "     -  "
+        limit = f"{100 * v['limit']:5.1f}" if v["limit"] else "    -"
         verdict = (
             ("pass" if abs(v["difference"]) <= v["limit"] else "FAIL")
             if v["judged"]
             else "reported"
         )
+        other = v["stated_ground"]
         lines.append(
-            f"{band:4}  {v['measured']:.4f}    {v['simulated']:.4f}   "
-            f"{100 * v['difference']:+6.1f} %"
-            f"    {100 * v['uncertainty']['combined']:5.1f} %  {limit}  {verdict}"
+            f"{band:4}  {v['measured']:.4f}       {v['simulated']:.4f}  "
+            f"{100 * v['difference']:+6.1f}  {other:.4f}        "
+            f"{100 * (other / v['measured'] - 1):+6.1f}  "
+            f"{100 * v['uncertainty']['combined']:5.1f}  {limit}    "
+            f"{100 * v['polarisation_bias']:+5.1f}          {verdict}"
         )
     lim = result["limits"]
-    lines.append(f"A1 {lim['A1']['pass']}")
-    lines.append(f"A2 {lim['A2']['pass']}: mean |d| {100 * lim['A2']['mean_abs_difference']:.2f} %")
-    lines.append(f"A3 {lim['A3']['pass']}: largest residual {100 * lim['A3']['largest']:.2f} %")
-    lines.append(f"A4 {lim['A4']['pass']}: without gases {100 * lim['A4']['largest_no_gas']:.2f} %")
+    for name in ("A1", "A2", "A3", "A4"):
+        lines.append(f"{name} {lim[name]['pass']} (stated: "
+                     f"{result['variants']['stated_ground'][name]})")  # fmt: skip
+    lines.append(
+        f"A2 mean |d| {100 * lim['A2']['mean_abs_difference']:.2f} %; A3 largest residual "
+        f"{100 * lim['A3']['largest']:.2f} %; A4 without gases "
+        f"{100 * lim['A4']['largest_no_gas']:.2f} %"
+    )
+    lines.append("Twice u per band cannot see an error that all bands share.")
     return "\n".join(lines) + "\n"
 
 
