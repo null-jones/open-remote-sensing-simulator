@@ -19,7 +19,7 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
 from orss.services.geometry.models import GeometryReport, Qualities, QualityCheck, RunSummary
-from orss.services.geometry.plan import draw_plan, ground_shapes, water_sentence
+from orss.services.geometry.plan import draw_plan, ground_shapes, plan_relief, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.material_classes import class_catalog
@@ -69,10 +69,30 @@ class RunCheck:
         items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
         sun = sun_angles(self.bundle.acquisition)
         ground = self.bundle.scene.ground.semantic_class
-        note = None if self.terrain is None else "terrain not drawn; shadows as if flat"
+        note = None if self.terrain is None else "object shadows as if level"
         layers = ground_shapes(self.bundle.scene)
-        water = self.bundle.scene.water
-        return draw_plan(items, camera, sun, self.geometry, ground, layers, note, water)
+        return draw_plan(
+            items,
+            camera,
+            sun,
+            self.geometry,
+            ground,
+            layers,
+            note,
+            water=self.bundle.scene.water,
+            terrain=self.terrain,
+        )
+
+    def terrain_text(self) -> str | None:
+        """The terrain the plan shows, in words; None on flat ground."""
+        if self.terrain is None:
+            return None
+        camera = replace(
+            Camera.of(self.bundle.sensor, self.bundle.acquisition), terrain=self.terrain
+        )
+        items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
+        relief = plan_relief(items, camera, self.terrain)
+        return None if relief is None else relief.words(self.terrain.vertical_datum)
 
     def brief(self) -> dict[str, object]:
         """The few facts of the summary that say whether the picture is the intended one,

@@ -136,7 +136,7 @@ _LONG_INT_PATTERN = re.compile(r"[0-9]{16,}")
 _THIRD_PARTY_DATA_SUFFIXES = ("", ".img", ".dat", ".raw", ".bin")
 _MAX_BUNDLE_ENTRIES = 8
 _MAX_HIDDEN_ENTRIES = 32
-_INT_TEXT = re.compile(r"[-+]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]{1,3})?")
+_INT_TEXT = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]{1,3})?")
 _FLOAT_TEXT = _INT_TEXT
 
 

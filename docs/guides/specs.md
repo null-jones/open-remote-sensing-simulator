@@ -435,7 +435,7 @@ ground:
 
 `top_m` of a building counts from the lowest ground it meets, or from the floor on a `plinth`. `drape` takes an upright box or extruded polygon, not in a `group` or `level_with`; the `car_park` recipe sets it on kerbs and islands, and `tilt` on cars. Flat paint (tarmac, markings, tracks) belongs in [layered surfaces](#layered-surfaces), not in objects.
 
-`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself. The `group` of either one stands on the same level too.
 
 #### Levelled ground
 
@@ -911,6 +911,7 @@ Choosing a backend can add `not_honoured`, `approximated` and `unsupported_by_ba
 | `horizon_in_view`, `sun_below_horizon` | Unbounded footprint; dark image |
 | `frame_past_terrain`, `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the camera sees past the file, looks outside it, or is not above the ground |
 | `buried_by_slope`, `steep_terrain` | Terrain: ground rises over an object, or is steeper than 30 degrees |
+| `floats_over_terrain`, `sinks_into_terrain` | Terrain: an object's side is more than 0.5 m above the ground, or in it. Tilted, draped and plinthed objects are not judged |
 
 Occlusion is not considered, and a mesh counts as its bounding box.
 
