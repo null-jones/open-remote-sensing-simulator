@@ -2266,6 +2266,13 @@ export interface components {
             /** Count */
             count: number;
             time: components["schemas"]["TimeEstimate"];
+            /**
+             * Values
+             * @description Where each control of the kind stands, by its id.
+             */
+            values?: {
+                [key: string]: number | components["schemas"]["NumberRange"];
+            };
         };
         /**
          * Footprint
