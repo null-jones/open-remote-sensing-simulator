@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { cellsOf, drawn } from './Build';
 import { duration, span, sunHigh } from './format';
 import { captionOf } from './Frames';
+import { tileSide } from './tiles';
 
 const chip = (i: number, state = 'made') => ({
   id: String(i).padStart(5, '0'),
@@ -57,5 +58,20 @@ describe('what is said', () => {
     expect(sunHigh(61)).toBe('29° high');
     const draw = [{ title: 'Sun zenith', value: 61 }];
     expect(captionOf({ draw }, 'train')).toBe('Sun 29° high · Train');
+  });
+});
+
+describe('the side of a tile', () => {
+  it('fills the room with few images and stops where an image has no more to show', () => {
+    expect(tileSide(1, 2000, 1200, 8, 104)).toBe(512);
+    expect(tileSide(8, 1024, 600, 8, 104)).toBe(250);
+  });
+
+  it('shrinks with more images, then keeps its least and lets the room scroll', () => {
+    const side = tileSide(40, 1600, 800, 8, 104);
+    const across = Math.floor(1608 / (side + 8));
+    expect(across * Math.floor(808 / (side + 8))).toBeGreaterThanOrEqual(40);
+    expect(side).toBeGreaterThan(150);
+    expect(tileSide(400, 700, 300, 2, 48)).toBe(48);
   });
 });
