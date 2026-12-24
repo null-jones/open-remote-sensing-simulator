@@ -231,7 +231,7 @@ test('WP-8.3b: Set up changes a depth and the bottom, and Undo takes it back', a
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('combobox', { name: 'Bottom' })).toHaveValue('sand');
   await page.getByRole('button', { name: 'About Water' }).click();
-  await expect(page.locator('.ui-popup')).toContainText('only absorbs');
+  await expect(page.locator('.ui-popup')).toContainText('scatters it a little');
   await shot(page, 'w8-setup-about');
 });
 

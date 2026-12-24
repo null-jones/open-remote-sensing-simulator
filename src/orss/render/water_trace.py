@@ -149,7 +149,7 @@ def scene_water_bytes(scene: RenderScene, pixels: int, n_sky_bases: int, n_wavel
         symbols = {int(scene.materials.first[r]) for r in rows}
         symbols |= {int(scene.materials.second[r]) for r in rows if scene.materials.mix[r] > 0}
         spectra = max(spectra, len(symbols))
-    return water_tile_bytes(pixels, n_sky_bases, spectra, n_wavelengths)
+    return water_tile_bytes(pixels, n_sky_bases, spectra, n_wavelengths, water.optics.scatters)
 
 
 @dataclass(frozen=True, eq=False)
@@ -171,6 +171,8 @@ class WaterTrace:
     materials: MaterialTable
     layered: LayeredSurfaces | None
     origin_xy_m: FloatArray
+    #: threads that may solve the water's column: the run's workers
+    threads: int = 1
 
     @classmethod
     def build(
@@ -184,6 +186,7 @@ class WaterTrace:
         origin_m: np.ndarray,
         material_names: Sequence[str],
         classes: Sequence[str],
+        threads: int = 1,
     ) -> WaterTrace:
         """For one render."""
         rows = {zone.material for zone in water.bottom}
@@ -207,6 +210,7 @@ class WaterTrace:
             materials,
             layered,
             np.asarray(origin_m[:2], np.float64),
+            threads,
         )
         if out.first_symbol + out.n_rows > MAX_SYMBOLS:
             raise RenderError("too many spectra for a scene with water")
@@ -240,7 +244,9 @@ class WaterTrace:
     def rows(self, wavelength_nm: np.ndarray, table: np.ndarray) -> FloatArray:
         """``(n_rows, W)``: the water's spectra, given the materials' ``table`` ``(symbols, W)``
         (for the bounces). NaN where the water, or a row's bottom spectrum, is unknown."""
-        column = water_column(self.water.optics, wavelength_nm, self.sun_zenith_deg)
+        column = water_column(
+            self.water.optics, wavelength_nm, self.sun_zenith_deg, threads=self.threads
+        )
         _, n, k = self.water.optics.evaluate(wavelength_nm)
         nodes = np.full((ANGLE_NODES, len(wavelength_nm)), np.nan)
         known = np.isfinite(n) & np.isfinite(k)

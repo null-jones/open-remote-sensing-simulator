@@ -706,6 +706,7 @@ class Renderer:
             origin,
             scene.labels.materials,
             scene.labels.classes,
+            self.settings.workers or min(os.cpu_count() or 1, 8),
         )
         if geometry.instance_id.size and geometry.bounds()[0][2] < water.level_m - _SUBMERGED_M:
             self._notes.append(
@@ -717,8 +718,13 @@ class Renderer:
                 "water: flat, level layers without end: it scatters, but no waves or walls yet"
             )
             self._notes.append(
-                "water: light scattered sideways stays above its bottom point, so edges under "
-                "scattering water are too sharp"
+                "water: scattered light does not spread sideways: a dark patch as wide as the "
+                "water is deep comes out 1 to 62 % too dark, and edges and depth steps too sharp "
+                "(an even bottom is not affected)"
+            )
+            self._notes.append(
+                "water: the sky lights the water as an even sky would: at most about 5 % of the "
+                "light from below off nadir and 1.5 % at nadir (if the sky gives 40 % of the light)"
             )
             self._notes.append(
                 "water: shadows on the light scattered in the water are tested at the surface only"
