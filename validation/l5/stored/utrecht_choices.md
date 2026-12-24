@@ -68,3 +68,22 @@ that much softer than the sensor's.
 Per band, over the 252 x 252 pixels of top-of-atmosphere reflectance after the blur: mean,
 standard deviation, 5th and 95th percentile. Land-cover shares from the simulation's `abundance`
 (the share of each material, grouped by name). The picture itself stays outside git.
+
+## State of the render, 2026-12-24 (nothing of the real image has been opened)
+
+First pass (surroundings): tiles 0,0 to 4,4 stored (29 of 36). Main pass: none yet. The tiles are
+in the output folder, outside git; each is kept under a key of its settings and scene, so a tile
+that is stored is not rendered again and a lost folder only costs time (same seeds, same scenes).
+
+To go on, with the data folder of the study (`data/sentinel2`) and ORSS's own data present and,
+for the library's models, `ORSS_ASSET_LIBRARY` set:
+
+```bash
+OUT=<a folder outside the repository>
+mise exec -- uv run python -m validation.l5.synthetic --out $OUT first   # all 36, then surroundings.json
+mise exec -- uv run python -m validation.l5.synthetic --out $OUT main    # --tiles "0,0;0,1" for a part
+mise exec -- uv run python -m validation.l5.synthetic --out $OUT join    # picture in $OUT, numbers in stored/utrecht_synthetic.json
+```
+
+After `join`: commit `utrecht_synthetic.json` before anyone opens the real crop. The test
+`test_wp216c_the_committed_numbers_of_utrecht` fails until that file exists.
