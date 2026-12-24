@@ -214,6 +214,7 @@ class MapReader:
 
     def __init__(self) -> None:
         self._last: _Read | None = None
+        self._refused: dict[tuple[str, int, int], OrssError] = {}
         self._lock = threading.Lock()
 
     def keep(self, root: str | os.PathLike[str], data: bytes, shown: str) -> KeptMap:
@@ -235,8 +236,19 @@ class MapReader:
         with self._lock:  # one reading at a time, which bounds the memory
             if self._last is not None and self._last.key == key:
                 return self._last
+            if (refusal := self._refused.get(key)) is not None:
+                raise refusal.with_traceback(None)
             self._last = None
-            self._last = self._load(root, name, key, extract)
+            given = [extract] if extract is not None else []
+            del extract  # so that the parsed file is let go as soon as its features are made
+            try:
+                self._last = self._load(root, name, key, given)
+            except OrssError as exc:
+                # A map that was refused is not read again to be refused again.
+                if len(self._refused) >= 16:
+                    del self._refused[next(iter(self._refused))]
+                self._refused[key] = exc.with_traceback(None)
+                raise
             return self._last
 
     def _load(
@@ -244,9 +256,9 @@ class MapReader:
         root: str | os.PathLike[str],
         name: str,
         key: tuple[str, int, int],
-        extract: OsmExtract | None,
+        given: list[OsmExtract],
     ) -> _Read:
-        extract = extract or load_map(root, name).extract
+        extract = given.pop() if given else load_map(root, name).extract
         bounds = extract.bounds()
         if bounds is None:
             raise PlaceMapError(f"map: nothing is mapped in {name!r}")
@@ -266,6 +278,7 @@ class MapReader:
             [bounds.min_lat_deg, bounds.max_lat_deg], [bounds.min_lon_deg, bounds.max_lon_deg]
         )
         features = features_from_extract(extract, frame)
+        del extract
         return _Read(
             key,
             frame,

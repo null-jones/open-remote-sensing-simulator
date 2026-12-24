@@ -9,6 +9,7 @@ from tests.services.place.small_map import FRAME_ORIGINS, Map, hamlet
 
 from orss.errors import (
     OsmError,
+    OsmLimitError,
     PlaceMapError,
     UploadNotFoundError,
     UploadRefusedError,
@@ -18,7 +19,7 @@ from orss.geo.frames import LocalFrame
 from orss.osm import limits as osm_limits
 from orss.services import place_plan
 from orss.services.place_job import PlaceParameters, make_place_scene
-from orss.services.place_map import keep_data
+from orss.services.place_map import LoadedMap, keep_data
 from orss.services.place_plan import BoxRequest, MapReader
 from orss.services.place_upload import MapUploads
 from orss.services.projects import create_project, get_document
@@ -346,3 +347,37 @@ def test_wp210c7a_criterion6_streets_and_the_overview_of_a_large_map(
     assert {o.kind for o in far.outlines} == {"road"}
     assert sorted(o.name for o in far.outlines if o.name) == ["Long Street"]
     assert len(far.outlines[0].points_m) == 2
+
+
+def test_wp210c7a_criterion6_a_refused_map_is_not_read_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = keep_data(project, hamlet().xml(), "the file")
+    reads: list[str] = []
+    real = place_plan.load_map
+
+    def counted(root: Path, name: str) -> LoadedMap:
+        reads.append(name)
+        return real(root, name)
+
+    monkeypatch.setattr(place_plan, "load_map", counted)
+    monkeypatch.setattr(osm_limits, "MAX_FEATURE_POSITIONS", 5)
+    reader = MapReader()
+    for ask in (reader.plan, reader.streets, reader.plan):
+        with pytest.raises(OsmLimitError, match="MAX_FEATURE_POSITIONS"):
+            ask(project, kept.name)
+    assert reads == [kept.name]
+
+
+def test_wp210c7a_criterion4_reading_stops_at_the_limit_of_elements(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What bounds the memory of a small crafted file is counted as it is parsed.
+    assert osm_limits.MAX_ELEMENTS <= 1_000_000
+    assert osm_limits.MAX_REFERENCES <= 2_000_000
+    assert osm_limits.MAX_TOTAL_TAGS <= 1_500_000
+    assert osm_limits.MAX_TOTAL_TEXT_CHARS <= 8 * 2**20
+    monkeypatch.setattr(osm_limits, "MAX_ELEMENTS", 3)
+    with pytest.raises(OsmLimitError, match="MAX_ELEMENTS"):
+        keep_data(project, hamlet().xml(), "the file")
+    assert not list((project / "documents").rglob("*.osm"))
