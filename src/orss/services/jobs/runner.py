@@ -775,7 +775,11 @@ class JobRunner:
                         mode="json",
                         exclude={
                             name
-                            for name in ("one_at_a_time", "estimate_reads_project", "cancel_grace_s")
+                            for name in (
+                                "one_at_a_time",
+                                "estimate_reads_project",
+                                "cancel_grace_s",
+                            )
                             if not getattr(op.spec, name)
                         },
                     ),
