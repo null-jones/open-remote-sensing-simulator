@@ -313,7 +313,8 @@ class _Placing:
 
 
 def marina(folder: Path, seed: int = 6) -> None:
-    """A timber jetty with boats over a sandy bed that falls from 0.3 m to 6 m."""
+    """A timber jetty with boats off a sandy beach; the bed falls to 4.5 m."""
+    from orss.scene.recipes._grass import noise
     from orss.scene.recipes.ground import open_ground
 
     place = _Placing(0.08)
@@ -384,7 +385,8 @@ def marina(folder: Path, seed: int = 6) -> None:
         ("boat_cabin_cruiser", 6.0, -2.4, 5),
     ]
     for i, (boat, x, y, heading) in enumerate(boats):
-        place.add(f"boat_{i}", boat, x, y, heading, "vehicle", z=-0.15)
+        # z = 0 is the model's waterline: deeper, and the water would fill the open cockpits
+        place.add(f"boat_{i}", boat, x, y, heading, "vehicle", z=0.0)
     trees = ["broadleaf_tree_small", "broadleaf_tree_island", "conifer_fir_young"]
     spots = [
         (-17, 24),
@@ -401,57 +403,55 @@ def marina(folder: Path, seed: int = 6) -> None:
         scale = 2.0 if i % 3 == 2 else float(rng.uniform(0.9, 1.2))
         place.add(f"tree_{i}", trees[i % 3], x, y, float(rng.uniform(0, 360)), "tree",
                   z=0.25, scale=scale)  # fmt: skip
-    for i in range(70):
-        x, y = float(rng.uniform(-28, 28)), float(rng.uniform(23.0, 27))
-        if abs(x) < 3:
-            continue
-        plant = "grass_tuft" if i % 3 else "shrub_willowleaf"
-        place.add(f"plant_{i}", plant, x, y, float(rng.uniform(0, 360)), "shrub",
-                  z=0.25, scale=float(rng.uniform(0.6, 1.3)))  # fmt: skip
     cars = [("suv_compact", -12, "car_white"), ("estate_midsize", -9, "car_blue"),
             ("pickup_extended_cab", 8, "car_red")]  # fmt: skip
     for i, (car, x, paint) in enumerate(cars):
         place.add(f"car_{i}", car, x, 37, 90, "vehicle", z=0.28, paint=paint)
 
-    edge = [(-60.0, 21.0)]
-    edge += [
-        (float(x), round(float(22 + 1.6 * np.sin(x / 7.0) + 0.7 * np.sin(x / 2.9)), 2))
-        for x in range(-28, 29, 4)
-    ]
-    edge += [(60.0, 21.0)]
-    wide = [(x, round(y + 3.2 + 0.6 * float(np.sin(x / 5.0)), 2)) for x, y in edge]
-    beach = [list(p) for p in edge] + [list(p) for p in reversed(wide)]
-    slab("beach", beach, -0.2, 0.22, "sand", "ground")
-    land = [list(p) for p in wide] + [[60.0, 60.0], [-60.0, 60.0]]
-    slab("land", land, -0.2, 0.25, "meadow", "ground")
-    place.objects["land"]["slots"] = {"walls": "pile"}  # walls cannot be layered
+    def shore(x: float, out: float = 0.0) -> float:
+        """Where the water ends, or the line ``out`` metres out from it: smoother farther out."""
+        wiggle = 1.6 * sin(x / 7.0) + 0.7 * sin(x / 2.9) + 0.18 * sin(x / 0.9 + 1.0)
+        return 22.0 + wiggle * float(np.exp(-abs(out) / 7.0)) - out
+
+    across = [float(x) for x in np.linspace(-32.0, 32.0, 129)]
+
+    def inland(x: float) -> float:
+        return shore(x) + 4.2 + 0.9 * sin(x / 4.3) + 0.35 * sin(x / 1.3)
+
+    def band(name: str, low: Any, high: Any, top: float, material: str) -> None:
+        outline = [[x, round(low(x), 2)] for x in across]
+        outline += [[x, round(high(x), 2)] for x in reversed(across)]
+        slab(name, outline, -0.2, top, material, "ground")
+        place.objects[name]["slots"] = {"walls": "sand_wet"}  # walls cannot be layered
+
+    band("wet_sand", shore, lambda x: shore(x) + 0.7 + 0.25 * sin(x / 2.1), 0.02, "sand_wet")
+    band("beach", lambda x: shore(x) + 0.7 + 0.25 * sin(x / 2.1), inland, 0.028, "beach")
+    band("land", inland, lambda x: 60.0, 0.045, "meadow")
+    # beach grass in clumps where the sand ends
+    for i in range(46):
+        x = float(rng.uniform(-28, 28))
+        for k in range(3):
+            u, v = float(rng.uniform(-0.6, 0.6)), float(rng.uniform(-0.7, 0.4))
+            if abs(x + u) > 2.0:
+                place.add(f"grass_{i}_{k}", "grass_tuft", x + u, inland(x + u) + v,
+                          float(rng.uniform(0, 360)), "vegetation", z=0.02,
+                          scale=float(rng.uniform(1.1, 1.9)))  # fmt: skip
     slab("path", rect(-30, 34, 30, 40), 0.25, 0.28, "paving", "road")
 
-    # depth contours round the shore, close together so that the bed reads as a slope
-    angles = np.linspace(0, 2 * np.pi, 96, endpoint=False)
-    phase = rng.uniform(0, 2 * np.pi, 3)
-
-    def ring(rx: float, ry: float) -> list[list[float]]:
-        out = []
-        for a in angles:
-            k = 1 + 0.07 * sin(3 * a + phase[0]) + 0.05 * sin(5 * a + phase[1])
-            k += 0.025 * sin(11 * a + phase[2])
-            out.append(
-                [round(float(rx * k * np.cos(a)), 2), round(float(22 + ry * k * np.sin(a)), 2)]
-            )
-        return out
-
-    count = 63  # one step every few centimetres: no step is seen
-    rings = [ring(36 - 21 * i / count, 46 - 42 * i / count) for i in range(count + 1)]
+    # depth contours along the shore, close together so that the bed reads as a slope
+    count = 62
+    outs = [34.0 * (i / count) ** 1.6 for i in range(count + 1)]
     zones = []
-    for i in range(count):
-        depth = round(0.3 + 4.2 * ((count - i) / count) ** 1.7, 2)
-        area = {"outer_m": rings[i], "holes_m": [rings[i + 1]]}
-        zones.append({"depth_m": depth, "material": "sand", "areas": [area]})
-    zones.append({"depth_m": 0.3, "material": "sand", "areas": [{"outer_m": rings[count]}]})
+    for i, (near, far) in enumerate(pairwise(outs)):
+        depth = round(0.02 + 4.5 * (0.5 * (near + far) / 34.0) ** 1.25, 3)
+        outline = [[x, round(shore(x, near), 2)] for x in across[::2]]
+        outline += [[x, round(shore(x, far), 2)] for x in reversed(across[::2])]
+        material = "sand_wet" if i < 5 else "sand_damp" if i < 12 else "sand"
+        zones.append({"depth_m": depth, "material": material, "areas": [{"outer_m": outline}]})
+
     verge = open_ground(place.use, "lawn", 0.2, season="summer", seed=seed, size_m=20.0)
 
-    def weathered(blue: float, red: float) -> dict[str, Any]:
+    def spectrum(blue: float, red: float) -> dict[str, Any]:
         table = {"type": "tabulated", "wavelength_nm": [350.0, 450.0, 650.0, 2600.0]}
         return {"reflectance": table | {"values": [blue, blue, red, red]}}
 
@@ -466,11 +466,26 @@ def marina(folder: Path, seed: int = 6) -> None:
             "bottom": {"depth": 6.0, "material": "bed", "zones": zones},
         },
         "materials": {
-            "timber_0": weathered(0.13, 0.19),  # grey-brown boards
-            "timber_1": weathered(0.17, 0.23),
-            "timber_2": weathered(0.10, 0.17),
+            "timber_0": spectrum(0.13, 0.19),  # grey-brown boards
+            "timber_1": spectrum(0.17, 0.23),
+            "timber_2": spectrum(0.10, 0.17),
             "pile": {"reflectance": 0.08},
             "sand": {"reflectance": {"type": "class", "class": "sand.dry"}},
+            "sand_wet": spectrum(0.095, 0.195),
+            "sand_damp": spectrum(0.125, 0.25),
+            "sand_dry": spectrum(0.15, 0.29),
+            "sand_shade": spectrum(0.12, 0.23),
+            "sand_pale": spectrum(0.19, 0.34),
+            "beach": {
+                "type": "layered",
+                "base": {"material": "sand_dry"},
+                "layers": [
+                    noise("drifts", "sand_shade", 0.35, [2.5, 0.8], softness=1.0),
+                    noise("shells", "sand_pale", 0.2, [0.6, 0.2], softness=1.0),
+                    noise("grain", "sand_shade", 0.3, [0.2, 0.1], softness=0.6),
+                ],
+                "area": {"type": "rectangle", "center_m": [0.0, 25.0], "size_m": [80.0, 20.0]},
+            },
             "bed": {"reflectance": {"type": "class", "class": "soil.dry.loam"}},
             "meadow": {
                 "type": "layered",

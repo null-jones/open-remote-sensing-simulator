@@ -14,7 +14,7 @@ sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera.
 
 ![A wooden jetty with cabin cruisers, a yacht and small boats moored off a sandy beach over shallows that darken with depth](../images/marina.webp)
 
-*Boats over a sandy bed 0.3 to 4.5 m deep, simulated from straight above: 5 cm pixels ([credits](../images/CREDITS.md)).*
+*Boats over a sandy bed that falls to 4.5 m, simulated from straight above: 5 cm pixels ([credits](../images/CREDITS.md)).*
 
 ## A green pool, 2 m deep
 
