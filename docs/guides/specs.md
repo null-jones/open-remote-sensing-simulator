@@ -435,7 +435,7 @@ ground:
 
 `top_m` of a building counts from the lowest ground it meets, or from the floor on a `plinth`. `drape` takes an upright box or extruded polygon, not in a `group` or `level_with`; the `car_park` recipe sets it on kerbs and islands, and `tilt` on cars. Flat paint (tarmac, markings, tracks) belongs in [layered surfaces](#layered-surfaces), not in objects.
 
-`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself. The `group` of either one stands on the same level too.
 
 #### Levelled ground
 

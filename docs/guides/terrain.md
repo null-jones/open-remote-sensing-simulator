@@ -13,7 +13,7 @@ You need an elevation file that covers your place: a GeoTIFF, for example a USGS
 orss scene new terrain dem.tif --centre 45.0,-30.0 --size-m 300x220 --unit m --vertical-datum EGM2008 --credit "a made-up hill" -o scene.yaml
 ```
 
-This writes `scene.yaml` and, beside it, the terrain file it reads. It prints the extent, the lowest and highest ground, the steepest slope, how far apart the file's posts are and the credit line.
+This writes `scene.yaml` and, beside it, the terrain file it reads. It prints the extent, the lowest and highest ground, the steepest slope, how far apart the file's posts are, the credit line, and the sensor height that sees all of the area with this camera. A camera that stays at its own 500 m sees about 220 by 165 m, which of a large area is a small patch.
 
 | If | Give |
 |---|---|
@@ -22,7 +22,7 @@ This writes `scene.yaml` and, beside it, the terrain file it reads. It prints th
 | you have a scene already | `--into scene.yaml` instead of `-o` |
 | posts are missing | `--fill-holes-m 100` |
 
-Heights are metres above the file's vertical datum. In the scene, x is east and y north of the centre, and an object's height is above the ground under it. A refusal names what to change.
+Lowest, highest and steepest are of the file's own posts. A large area is thinned in the render, and the report says so. Heights are metres above the file's vertical datum. In the scene, x is east and y north of the centre, and an object's height is above the ground under it. A refusal names what to change, and everything that is missing at once.
 
 2. Copy [`examples/sensors/aerial_rgbn.yaml`](../../examples/sensors/aerial_rgbn.yaml) to `sensor.yaml`, and save this as `run.yaml`:
 
@@ -34,6 +34,7 @@ scene: {path: scene.yaml}
 sensor: {path: sensor.yaml}
 atmosphere: {preset: midlatitude_summer_clear}
 seed: 1
+acquisition: {sensor_altitude_m: 770}   # step 1 prints the height that sees your whole area
 ```
 
 3. Check, then render a small picture:
@@ -49,7 +50,7 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`. The new scene's ground is a flat grey (reflectance 0.2) and its sun is a placeholder: change them in `scene.yaml`, or give `--ground-class surface.lawn` for a measured spectrum ([`orss data get`](data.md)).
 
-Over HTTP (`POST /api/v1/projects/{slug}/terrain`) and MCP (`import_terrain`) it is the same, with the elevation file copied into the project's folder first. The Studio's plan view shows the relief with contour lines.
+Over HTTP (`POST /api/v1/projects/{slug}/terrain`) and MCP (`import_terrain`) it is the same, with the elevation file copied into the project's folder (the one that holds `project.yaml`) first. The Studio's plan view shows the relief with contour lines.
 
 ## By hand, with things on the ground
 
@@ -101,11 +102,11 @@ For a made-up 45 m hill in place of a real file, it prints:
 <!-- output -->
 ```text
 Summary (east, north, up in metres; azimuths clockwise from north)
-  camera: (0, 0, 500), view zenith 0 deg, from azimuth 0 deg, range 500 m
+  camera: (0, 0, 770), view zenith 0 deg, from azimuth 0 deg, range 770 m
   image centre on the ground: (0, 0)
   image: 640 x 480 pixels; top points to azimuth 0.0, right to 90.0
-  pixel on the ground (left-right x top-bottom): centre 0.3409 x 0.3409 m, from 0.3409 x 0.3409 m to 0.3802 x 0.3758 m
-  footprint: top-left (-116.123, 87.092), top-right (116.272, 87.204), bottom-right (116.273, -87.205), bottom-left (-116.224, -87.168)
+  pixel on the ground (left-right x top-bottom): centre 0.525 x 0.525 m, from 0.525 x 0.525 m to 0.548 x 0.5496 m
+  footprint: top-left (-175.183, 131.387), top-right (175.183, 131.387), bottom-right (175.183, -131.387), bottom-left (-175.183, -131.387)
   bands: 4, centres 475 to 840 nm, FWHM 30 to 40 nm
   spectral grid: 430 to 900 nm, step 1 nm (471 points)
   transfer grid: 430 to 900 nm, step 5 nm (95 points)
@@ -115,8 +116,8 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east 69 to 81, north -44 to -36, up 0 to 5 m
-  Terrain on the plan, heights above EGM2008: highest 145.0 m at east -30, north 10; lowest 100.0 m at east 130, north -130. Contour lines every 2 m, relief shaded as lit from the north-west.
-  note: 1.11 m elevation under 0.341 m pixels (dem.tif, EGM2008): slopes are smooth between the posts; banks or ditches narrower than 2.22 m are not in the ground
+  Terrain on the plan, heights above EGM2008: highest 145.0 m at east -30, north 10; lowest 100.0 m at east 108, north 193. Contour lines every 2 m, relief shaded as lit from the north-west.
+  note: 1.11 m elevation under 0.525 m pixels (dem.tif, EGM2008): slopes are smooth between the posts; banks or ditches narrower than 2.22 m are not in the ground
 No geometry problems.
 ```
 
@@ -144,6 +145,7 @@ A run writes your `credit` to `out/ATTRIBUTION.md`. Keep that file with the pict
 - Copernicus GLO-30 is a surface model: buildings and trees are already in it, so do not add them again (`check` warns).
 - The atmosphere is computed for one height, the mean ground in view.
 - The 3D view does not draw terrain yet; `check`, `run` and the plan picture do.
+- Adding terrain again with `--into` keeps the ground's graded areas, `surface`, `max_triangles`, `fill_holes_m` and `credit` unless you give others. The old terrain file stays beside the scene: delete it when no scene or revision reads it.
 - `check` warns of objects that float above or sink into a slope by more than 0.5 m.
 - Water on terrain is not supported yet: a scene with both is refused.
 
