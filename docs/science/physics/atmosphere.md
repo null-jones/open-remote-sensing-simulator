@@ -780,10 +780,12 @@ wavelengths the error in the flux quantities and path radiance is below 0.01 %. 
 at 1 nm takes about 3 s on an Apple laptop.
 
 **Sky radiance basis** (`sky.py`, `_sky_fit.py`). The first basis is isotropic (the adjacency
-term needs it). The others, 8 by default (`sky_shapes`, up to 12), are `TabulatedSky`: the
+term needs it). The others, `sky_shapes` of them (10 by default, up to 12; at most 8 without
+a gas table), are `TabulatedSky`: the
 solver's own sky at a fixed list of wavelengths and absorption depths
-(`points.SKY_SHAPE_ANCHORS`: 1858, 518, 746, 432, 2229 and 1075 nm, then deeper absorption).
-With or without a gas table the list is the same, so what is asked for has no say in the shapes.
+(`points.SKY_SHAPE_ANCHORS`: 1858, 518, 746, 432, 2229 and 1075 nm, then weak absorption, then
+two of deep absorption). The wavelengths asked for have no say in the shapes; the two of deep
+absorption are used with a gas table only.
 
 *Table format.* A table `radiance[i][k]`, 13 by 36, dimensionless, `>= 0`, constant in a bin.
 
@@ -805,15 +807,17 @@ wavelength is fitted with non-negative coefficients to the *relative* error of t
 thinned set of the mirror nodes below (every third zenith angle to 75 degrees, every fourth
 azimuth, weighted by solid angle), and scaled so that `E_diff` is exact. Without a gas table the
 target is splined from the wavelengths solved; with one it is interpolated between the anchors
-of the point solver. The list of shapes was chosen once, offline, by the worst error of the
-fitted sky at 450, 560, 670, 865, 1240, 1640 and 2200 nm over sun 20 to 70 degrees and AOD 0.1
-and 0.6; the figures below are from cases that had no say in it.
+of the point solver. The first eight shapes were chosen once, offline, by the worst error of
+the fitted sky at 450, 560, 670, 865, 1240, 1640 and 2200 nm over sun 20 to 70 degrees and AOD
+0.1 and 0.6. The two of deep absorption were added after, because matt walls inside gas bands
+were lit up to 54 % wrong without them.
 
 *Error of matt light.* Irradiance of walls, roofs and canyon floors against the solver's own
 binned sky, as a share of all the light (sky and sun) the surface receives; sun 35 and 60
-degrees, 450 to 2200 nm: at most 0.5 % without a gas table (also at 70 degrees) and 0.6 % with
-one. Of the sky light alone: at most 3 %, and 9 % with a gas table at 2200 nm. The diffuse
-horizontal irradiance is the solver's exactly.
+degrees, 450 to 2200 nm: at most 0.5 % without a gas table (also at 70 degrees) and 0.7 % with
+one. Of the sky light alone: at most 3 %, and 9 % with a gas table at 2200 nm. In the drawn
+cases below: at most 0.5 %, and 1.8 % at 1453 nm; of the sky light alone up to 4 % without a
+gas table and 27 % with one. The diffuse horizontal irradiance is the solver's exactly.
 
 **Mirror lookups** (WP-8.2b). A mirror shows the radiance of one direction, so it showed the
 edges of the bins: steps of 1 to 22 % across flat water, and a nadir value that moved with the
@@ -837,7 +841,33 @@ such scenes to Python. A sky without samples (built by hand, or by the analytic 
 is uniform) is looked up as before.
 
 *Error of the mirrored radiance*, against the solver's own sky with 64 streams (32 and 64 agree
-to 0.002 % at 2200 nm and AOD 0.6). Held-out cases: 412, 490, 610, 740, 762, 780, 865, 940,
+to 0.002 % at 2200 nm and AOD 0.6). There are two sets of cases.
+
+*Drawn before the run.* 18 states and 21 wavelengths drawn at random (NumPy
+`SeedSequence(2026122401)`), written down, then run once, after the list was closed: sun 2 to 58
+degrees; AOD 0.02 to 0.78; continental, maritime, urban and desert aerosol; asymmetry 0.62 to
+0.75 in 14 states and 0.80 or 0.85 in 4; pressure 764 to 1021 hPa; ground or a sensor at 1300
+to 4503 m; water vapour 0.3 to 4.3 cm; ozone 231 to 435 DU; five gas profiles; 438 to 2273 nm,
+half of them inside absorption bands. They count as seen from that run on. Largest error where
+the sky is brighter than 1 % of its brightness at 865 nm, to 60 degrees from the zenith and
+from 60 to 80:
+
+| case | to 60 degrees | 60 to 80 |
+|---|---|---|
+| without a gas table, asymmetry to 0.76 | 1.7 % | 3.6 % |
+| without a gas table, asymmetry 0.80 and 0.85 | 3.9 % | 4.1 % |
+| with the gas table, asymmetry to 0.76, outside 1389 to 1453 nm | 4.7 % | 9.7 % |
+| with the gas table, asymmetry 0.80 and 0.85, outside 1389 to 1453 nm | 5.7 % | 10 % |
+| 1389 to 1453 nm, asymmetry to 0.76 | 28 % | 45 % |
+| 1389 to 1453 nm, asymmetry 0.80 and 0.85 | 46 % | 58 % |
+
+**The 1.4 micrometre water vapour band is not followed.** Where the gases pass 12 to 25 % of the
+light there, the reflected sky can be off by 28 to 46 % to 60 degrees; its brightness is 1 to
+3 % of that at 865 nm. No shape of the list is like that sky. Light on a wall is much less
+affected: off by at most 1.8 % of all the light it receives there.
+
+*The first set* was run for the eight shapes, before the two of deep absorption were added, and
+has been seen since: 412, 490, 610, 740, 762, 780, 865, 940,
 1020, 1130, 1300, 1380, 1550, 1700, 2100 and 2350 nm; sun 0, 45 and 70 degrees (70 is the
 limit of the backend); AOD 0.02 and 0.3; continental, maritime, urban and desert aerosol;
 asymmetry 0.60 to 0.85; a sensor at 1500 m; black ground. Largest error, to 60 degrees from the
