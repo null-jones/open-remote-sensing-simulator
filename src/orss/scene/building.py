@@ -732,10 +732,10 @@ def building_mesh(geometry: "ExtrudedPolygon") -> BuildingMesh:
     cap = triangulate(polygon)
     corners = [(float(x), float(y)) for x, y in polygon.points_m]
     for face in cap:
-        builder.fan([(*corners[i], geometry.base_m) for i in face[::-1]], "walls")
+        builder.fan([(corners[i][0], corners[i][1], geometry.base_m) for i in face[::-1]], "walls")
     if cover is None:
         for face in cap:
-            builder.fan([(*corners[i], geometry.top_m) for i in face], "roof")
+            builder.fan([(corners[i][0], corners[i][1], geometry.top_m) for i in face], "roof")
     else:
         _roof_slab(builder, geometry, cover, rings[0])
     _parts(builder, geometry, cover)

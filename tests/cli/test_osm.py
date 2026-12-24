@@ -211,3 +211,15 @@ def test_an_asset_library_gives_the_scene_of_python_with_the_same_library(here: 
     assert meshes
     assert all(Path("out", path).is_file() for path in meshes)
     assert check_file(Path("out/scene.json"), "scene").ok
+
+
+def test_buildings_plain_writes_the_scene_without_roofs_and_facades() -> None:
+    """WP-2.10e: ``--buildings plain``; another word is refused with what would do."""
+    result = osm("area.osm", "--bbox", BBOX, "--buildings", "plain", "-o", "plain.json")
+    assert result.exit_code == 0, result.output
+    objects = json.loads(Path("plain.json").read_text("utf-8"))["objects"].values()
+    assert not any({"roof", "facade"} & set(o["geometry"]) for o in objects)
+    refused = osm("area.osm", "--bbox", BBOX, "--buildings", "grand", "-o", "no.json")
+    assert refused.exit_code != 0
+    assert "detailed" in refused.output
+    assert "plain" in refused.output

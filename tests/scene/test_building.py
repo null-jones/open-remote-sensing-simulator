@@ -393,3 +393,23 @@ def test_a_draped_solid_has_no_roof() -> None:
     document = _scene(HOUSE, seat="drape")
     with pytest.raises(ValidationError, match="no roof or facade"):
         SceneSpec.model_validate(document)
+
+
+@pytest.mark.parametrize("form", ["gabled", "hipped"])
+def test_there_is_no_gap_at_the_eaves(form: str) -> None:
+    """WP-2.10e: walls and roof are one closed surface, each edge shared with its neighbour, so
+    no ray passes between wall and roof."""
+    roof = _roof(form, eave_m=0.4, verge_m=0.2)
+    mesh = prism_mesh(_building(_turned(9, 7, 25), roof=roof, facade={"window_m": (1.2, 1.3)}))
+    _closed_and_outward(mesh)
+    parent = list(range(len(mesh.vertices)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    for a, b, c in mesh.faces.tolist():
+        parent[root(b)] = root(a)
+        parent[root(c)] = root(a)
+    assert len({root(i) for i in mesh.faces.flatten().tolist()}) == 1
