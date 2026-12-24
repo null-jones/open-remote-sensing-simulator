@@ -87,10 +87,11 @@ def test_wp81b_1_mobley_problem_1_published_means(albedo: float) -> None:
 
 
 def test_wp81b_1_mobley_problem_6_on_and_above_the_bottom() -> None:
-    """Criterion 1: albedo 0.2 over a bottom of albedo 0.5 at optical depth 5. The problem uses
-    Petzold's average particle, whose table was not read: Fournier and Forand's function with
-    backscattering 0.0183 stands in. On the bottom it hardly matters and 2 % is asked; at depth
-    1 only Ed (1 %) is, as Eou and Lu there follow the backward part (-3 % and +8 %)."""
+    """Criterion 1: albedo 0.2 over a bottom of albedo 0.5 at optical depth 5, with the particle
+    that ORSS ships, Fournier and Forand's (backscattering 0.0183), in place of Petzold's (the
+    comparison with Petzold's own table is test_water_mobley_petzold). On the bottom it hardly
+    matters and 2 % is asked; at depth 1 only Ed (1 %) is, as Eou and Lu there follow the
+    backward part (-3 % and +8 %)."""
     got = fields(1.0, 0.25, FournierForandPhase(), 5.0, 5.0, 0.5)
     assert got == pytest.approx((0.00228, 0.00228, 0.00036), rel=0.02, abs=0)
     shallow = fields(1.0, 0.25, FournierForandPhase(), 1.0, 5.0, 0.5)

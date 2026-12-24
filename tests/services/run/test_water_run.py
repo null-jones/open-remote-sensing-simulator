@@ -126,7 +126,7 @@ def test_the_run_says_what_water_cannot_do_and_credits_its_constants(
     extra = product.provenance.to_dict()["extra"]
     assert extra["water_body"]["preset"] == "pure_water"
     summary = (out / "summary.json").read_text(encoding="utf-8")
-    assert "No scattering" in summary
+    assert "scatters it a little" in summary
     assert "Water is black from 850 nm on (1 of 3 bands)" in summary
 
 
@@ -199,8 +199,9 @@ def test_the_renderer_still_knows_the_optics_are_illustrative(nadir: tuple[Any, 
 def test_the_short_caveats_say_what_water_leaves_out_once(nadir: tuple[Any, Path]) -> None:
     """WP-8.3b: one short line on water, none of the renderer's repeated beside it."""
     brief = BRIEF[nadir[1]]
-    assert sum(line.startswith("Water: flat and clear") for line in brief) == 1
-    assert not any("water: flat and clear" in line for line in brief)
+    assert sum(line.startswith("Water: flat") for line in brief) == 1
+    assert sum("does not spread sideways" in line for line in brief) == 1
+    assert not any("water: flat" in line for line in brief)
     assert not any("water: polarisation" in line for line in brief)
 
 

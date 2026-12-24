@@ -68,6 +68,9 @@ class Result:
     bottom_first: float
     bottom_tilt: float
     bottom_second: float
+    #: ``(levels, views)``: radiance going up along each of ``views`` of :func:`run`, of light
+    #: scattered in the water (nothing of what the bottom sends up)
+    lu_view: np.ndarray
 
 
 def run(
@@ -81,7 +84,10 @@ def run(
     levels: list[float],
     photons: int,
     seed: np.random.SeedSequence,
+    views: tuple[tuple[float, float], ...] = (),
 ) -> Result:
+    """``views``: ``(towards, across)``, the sine of the view's zenith angle in air, split into
+    the part towards the sun's side and the part across the sun's plane."""
     rng = np.random.default_rng(seed)
     c, albedo = a + b, b / (a + b)
     scatter = _sampler(phase)
@@ -94,7 +100,18 @@ def run(
     d = np.zeros((photons, 3))
     d[:, 0], d[:, 2] = math.sqrt(1 - mu0**2), mu0
     bounces = np.zeros(photons, int)
-    out = Result(*(np.zeros(len(levels)) for _ in range(3)), 0.0, 0.0, 0.0)
+    out = Result(
+        *(np.zeros(len(levels)) for _ in range(3)),
+        0.0,
+        0.0,
+        0.0,
+        np.zeros((len(levels), len(views))),
+    )
+    # up (z negative) and, for the sun's side, against the sunlight, which travels towards +x
+    ways = [
+        np.array([-along / n, across / n, -math.sqrt(1 - (along**2 + across**2) / n**2)])
+        for along, across in views
+    ]
     least = 0.05 / photons
     while len(z):
         mu = d[:, 2].copy()
@@ -137,6 +154,14 @@ def run(
             for i, level in enumerate(levels):
                 deeper = z[at] >= level
                 out.lu[i] += (value[deeper] * np.exp(-c * (z[at][deeper] - level))).sum()
+            for j, way in enumerate(ways):
+                angle = np.arccos(np.clip(d[at] @ way, -1, 1 - 1e-12))
+                along_way = w[at] * phase(angle) / (4 * math.pi * -way[2])
+                for i, level in enumerate(levels):
+                    deeper = z[at] >= level
+                    out.lu_view[i, j] += (
+                        along_way[deeper] * np.exp(-c * (z[at][deeper] - level) / -way[2])
+                    ).sum()
             psi = scatter(rng.random(at.size))
             turn = 2 * math.pi * rng.random(at.size)
             old = d[at]
