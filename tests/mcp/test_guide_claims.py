@@ -12,7 +12,7 @@ from typer.main import get_command
 from orss.atmosphere.spec.models import AerosolType, ProfileName
 from orss.cli.main import app
 from orss.mcp.content import GUIDE
-from orss.mcp.tools import TOOLS, NewScene
+from orss.mcp.tools import MAX_WAIT_S, TOOLS, NewScene
 from orss.scene.spec.models import MESH_EXTENSIONS
 from orss.scene.spec.surfaces import Layer
 from orss.services.catalog import list_all_presets
@@ -63,6 +63,7 @@ def test_layers_mesh_files_and_build_limits_are_the_codes() -> None:
     assert f"{CONFIRM_ABOVE_S // 3600} hours" in FLAT
     assert CONFIRM_DISK_SHARE == 0.5
     assert "half the free disk" in FLAT
+    assert f"waits up to {MAX_WAIT_S:.0f} s" in FLAT
 
 
 def test_water_terrain_maps_and_layered_surfaces_are_described_as_they_are() -> None:

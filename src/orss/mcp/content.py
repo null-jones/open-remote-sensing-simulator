@@ -178,8 +178,9 @@ from an extract they saved. Its credit to OpenStreetMap must stay with what is p
 
 ## Making images
 start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and
-labels. It returns a job_id and an estimate at once; watch_job shows progress and, when done,
-the picture and the warnings. Use preview=true first. Tell the user the warnings: results are
+labels. It returns a job_id and an estimate at once. watch_job shows progress (wait_s waits up
+to 30 s: call it again until the job has ended) and, when done, the picture and the warnings.
+Use preview=true first. Tell the user the warnings: results are
 not yet validated against field measurements.
 
 ## Datasets (training images)
