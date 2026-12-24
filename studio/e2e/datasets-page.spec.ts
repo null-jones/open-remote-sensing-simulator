@@ -148,7 +148,9 @@ for (const by of ['mouse', 'keyboard'] as const)
     });
     await expect(main(page)).toHaveText('Make 20 images', { timeout: LONG });
     await page.getByRole('button', { name: /^Preview image 1:/ }).focus();
-    await expect(page.getByRole('button', { name: /^Preview image 1: Sun \d+°/ })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /^Preview image 1: Sun \d+° high/ }),
+    ).toBeVisible();
     if (by === 'mouse') {
       await page.getByRole('radio', { name: 'Objects' }).check();
       await expect(page.locator('.datasets-frame img').first()).toHaveAttribute(
