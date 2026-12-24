@@ -23,6 +23,13 @@ storey is made lower, and is left out under :data:`LEAST_OPENING_M`; a door take
 the windows it meets. Edges are numbered as in ``outer_m``: edge ``i`` runs from point ``i``
 to the next.
 
+Each wall is triangulated from its own openings and the corners it shares with its
+neighbours, so an opening adds no triangles to the other walls.
+
+**Parts.** A chimney or roof window stands on the roof with its whole foot inside the outline
+(not over a courtyard, a notch or past a wall), a roof window in one slope, and no two parts
+share ground.
+
 **The mesh** is closed with every face outward. Chimneys and roof windows are closed solids of
 their own that reach into the roof slab.
 """
@@ -37,7 +44,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.scene.polygon import make_polygon, triangulate
-from orss.scene.spec.common import MIN_HEIGHT_M
+from orss.scene.spec.common import MAX_CORNERS, MIN_HEIGHT_M
 
 if TYPE_CHECKING:
     from orss.scene.spec.models import ExtrudedPolygon, Facade, Roof
@@ -49,7 +56,12 @@ __all__ = [
     "BuildingMesh",
     "building_mesh",
     "building_problems",
+    "cover_of",
+    "extent_of",
+    "footprint_holds",
+    "opening_count",
     "slot_names",
+    "triangle_bound",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -69,6 +81,10 @@ _STEP_M = 0.05
 _HEAD_M = 0.05
 """Least wall above an opening."""
 _PANE_UP_M, _PANE_DOWN_M = 0.04, 0.02
+_SLAB_CORNERS = MAX_CORNERS - 40
+"""Most outline corners under a roof slab: its underside is triangulated with the outline as a
+hole in the roof's rectangle and the corners of the slopes."""
+_EDGE_M = 1e-6
 _WELD_PER_M = 1e4
 """Corners within a tenth of a millimetre are one corner."""
 _ON_SIDE_M = 0.3
@@ -201,6 +217,11 @@ def _cover(geometry: "ExtrudedPolygon") -> _Cover:
     )
 
 
+def cover_of(geometry: "ExtrudedPolygon") -> _Cover | None:
+    """The planes of the roof's slab, or ``None`` where the top face of the walls is the roof."""
+    return _cover(geometry) if _slab(geometry.roof) else None
+
+
 def _open_ring(ring: Sequence[Sequence[float]]) -> list[tuple[float, float]]:
     found = [(float(p[0]), float(p[1])) for p in ring]
     return found[:-1] if len(found) > 1 and found[0] == found[-1] else found
@@ -264,12 +285,53 @@ def _opening_count(geometry: "ExtrudedPolygon") -> float:
         return 0
     total = float(len(facade.doors))
     if facade.window_m is not None:
-        for ring in (geometry.outer_m, *geometry.holes_m):
+        blank = set(facade.blank)
+        for k, ring in enumerate((geometry.outer_m, *geometry.holes_m)):
             points = _open_ring(ring)
-            for a, b in zip(points, [*points[1:], points[0]], strict=True):
+            for edge, (a, b) in enumerate(zip(points, [*points[1:], points[0]], strict=True)):
+                if k == 0 and edge in blank:
+                    continue
                 bays = max(math.floor((math.dist(a, b) - 2 * _END_M) / facade.spacing_m), 0)
                 total += bays * facade.storeys
     return total
+
+
+def footprint_holds(
+    geometry: "ExtrudedPolygon", frame: _Frame, u: float, v: float, half_u: float, half_v: float
+) -> bool:
+    """Whether the rectangle of half sizes ``half_u``, ``half_v`` (metres) at ``(u, v)`` of
+    ``frame`` lies wholly inside the outline, clear of its courtyards. Touching a wall from
+    inside counts as inside."""
+    low = (u - half_u + _EDGE_M, v - half_v + _EDGE_M)
+    high = (u + half_u - _EDGE_M, v + half_v - _EDGE_M)
+    inside = False
+    for ring in (geometry.outer_m, *geometry.holes_m):
+        points = [frame.local(*p) for p in _open_ring(ring)]
+        for a, b in zip(points, [*points[1:], points[0]], strict=True):
+            if _meets(a, b, low, high):
+                return False
+            if (a[1] > v) != (b[1] > v) and u < a[0] + (v - a[1]) / (b[1] - a[1]) * (b[0] - a[0]):
+                inside = not inside
+    return inside
+
+
+def _meets(
+    a: tuple[float, float],
+    b: tuple[float, float],
+    low: tuple[float, float],
+    high: tuple[float, float],
+) -> bool:
+    """Whether the segment ``a b`` enters the box (Liang and Barsky's clipping)."""
+    t0, t1 = 0.0, 1.0
+    for axis in (0, 1):
+        d = b[axis] - a[axis]
+        if d == 0.0:
+            if not low[axis] <= a[axis] <= high[axis]:
+                return False
+            continue
+        near, far = sorted(((low[axis] - a[axis]) / d, (high[axis] - a[axis]) / d))
+        t0, t1 = max(t0, near), min(t1, far)
+    return t0 <= t1
 
 
 def building_problems(geometry: "ExtrudedPolygon") -> list[tuple[tuple[str | int, ...], str]]:
@@ -343,6 +405,16 @@ def building_problems(geometry: "ExtrudedPolygon") -> list[tuple[tuple[str | int
     if not pitched(roof) and roof.rise_m:
         found.append((("roof", "rise_m"), "must be 0 (or left out) for a flat roof"))
         return found
+    corners_used = sum(len(r) for r in (geometry.outer_m, *geometry.holes_m))
+    if _slab(roof) and corners_used > _SLAB_CORNERS:
+        found.append(
+            (
+                ("roof", "form"),
+                f"a gabled or hipped roof, or one with an overhang, needs an outline of at most "
+                f"{_SLAB_CORNERS} points; got {corners_used}: simplify outer_m",
+            )
+        )
+        return found
     if _slab(roof):
         cover = _cover(geometry)
         corners = [
@@ -364,11 +436,12 @@ def building_problems(geometry: "ExtrudedPolygon") -> list[tuple[tuple[str | int
     for k, part in enumerate(roof.parts):
         u, v = frame.local(*part.at_m)
         a, b = part.size_m[0] / 2, part.size_m[1] / 2
-        if abs(u) + a > frame.along or abs(v) + b > frame.across:
+        if not footprint_holds(geometry, frame, u, v, a, b):
             found.append(
                 (
                     ("roof", "parts", k, "at_m"),
-                    "the part reaches past the walls: move it inwards or make size_m smaller",
+                    "the part's foot is not wholly inside the outline: move it inwards or make "
+                    "size_m smaller",
                 )
             )
             continue
@@ -566,40 +639,145 @@ def _walls_of(
     return out
 
 
-def _walls(builder: _Builder, geometry: "ExtrudedPolygon", rings: Sequence[FloatArray],
-           cover: _Cover | None) -> None:  # fmt: skip
+def _upright_strip(
+    builder: _Builder,
+    wall: _Wall,
+    left: tuple[float, Sequence[float]],
+    right: tuple[float, Sequence[float]],
+) -> None:
+    """The wall between two upright lines, each ``(s, heights from the bottom up)``."""
+    (s0, zl), (s1, zr) = left, right
+    i = j = 0
+    while i < len(zl) - 1 or j < len(zr) - 1:
+        if j == len(zr) - 1 or (i < len(zl) - 1 and zl[i + 1] <= zr[j + 1]):
+            wall.triangle(builder, ((s1, zr[j]), (s0, zl[i + 1]), (s0, zl[i])), "walls")
+            i += 1
+        else:
+            wall.triangle(builder, ((s1, zr[j]), (s1, zr[j + 1]), (s0, zl[i])), "walls")
+            j += 1
+
+
+def _face(
+    builder: _Builder,
+    wall: _Wall,
+    openings: Sequence[_Opening],
+    heights: tuple[float, float],
+    left: Sequence[float],
+    right: Sequence[float],
+) -> None:
+    """One wall up to the eaves. ``left`` and ``right`` are the heights of the corners it
+    shares with the walls beside it. Openings lie in a rectangle inset from the wall, so that
+    no height of theirs is a corner of the wall's own edges."""
+    length = wall.length
+    if not openings:
+        _upright_strip(builder, wall, (0.0, left), (length, right))
+        return
+    base, head = heights
+    a = min(o.x0 for o in openings) / 2
+    b = (max(o.x1 for o in openings) + length) / 2
+    c0 = (base + min(o.z0 for o in openings)) / 2
+    c1 = (max(o.z1 for o in openings) + head) / 2
+    levels = sorted({c0, c1, *(z for o in openings for z in (o.z0, o.z1))})
+    _upright_strip(builder, wall, (0.0, left), (a, levels))
+    _upright_strip(builder, wall, (b, levels), (length, right))
+    _chain_strip(builder, [(0.0, base), (length, base)], [(a, c0), (b, c0)], wall, "walls")
+    _chain_strip(builder, [(a, c1), (b, c1)], [(0.0, head), (length, head)], wall, "walls")
+    chains = [
+        sorted({a, b, *(x for o in openings if o.z0 <= z <= o.z1 for x in (o.x0, o.x1))})
+        for z in levels
+    ]
+    for k, (z0, z1) in enumerate(pairwise(levels)):
+        here = sorted((o for o in openings if o.z0 <= z0 and o.z1 >= z1), key=lambda o: o.x0)
+        edges = [a, *(x for o in here for x in (o.x0, o.x1)), b]
+        for number, (xa, xb) in enumerate(pairwise(edges)):
+            slot = "walls"
+            if number % 2:
+                slot = "doors" if here[number // 2].door else "windows"
+            low = [(x, z0) for x in chains[k] if xa <= x <= xb]
+            high = [(x, z1) for x in chains[k + 1] if xa <= x <= xb]
+            _chain_strip(builder, low, high, wall, slot)
+
+
+def _openings_of(
+    geometry: "ExtrudedPolygon", rings: Sequence[FloatArray]
+) -> list[tuple[_Wall, list[_Opening]]]:
     facade = geometry.facade
     base, head = geometry.base_m, _lift(geometry)
-    walls = _walls_of(geometry, rings)
-    openings = [
-        [] if facade is None else _ring_openings(facade, wall.length, doors, blank, base, head)
-        for wall, doors, blank in walls
+    return [
+        (
+            wall,
+            [] if facade is None else _ring_openings(facade, wall.length, doors, blank, base, head),
+        )
+        for wall, doors, blank in _walls_of(geometry, rings)
     ]
-    levels = sorted({base, head, *(z for found in openings for o in found for z in (o.z0, o.z1))})
-    for (wall, _, _), found in zip(walls, openings, strict=True):
-        length = wall.length
-        chains = []
-        for z in levels:
-            xs = {0.0, length}
-            for o in found:
-                if o.z0 - 1e-9 <= z <= o.z1 + 1e-9:
-                    xs.update((o.x0, o.x1))
-            chains.append(sorted(xs))
-        for k in range(len(levels) - 1):
-            z0, z1 = levels[k], levels[k + 1]
-            here = sorted(
-                (o for o in found if o.z0 <= z0 + 1e-9 and o.z1 >= z1 - 1e-9), key=lambda o: o.x0
-            )
-            edges = [0.0, *(x for o in here for x in (o.x0, o.x1)), length]
-            for number, (xa, xb) in enumerate(pairwise(edges)):
-                slot = "walls"
-                if number % 2:
-                    slot = "doors" if here[number // 2].door else "windows"
-                low = [(x, z0) for x in chains[k] if xa <= x <= xb]
-                high = [(x, z1) for x in chains[k + 1] if xa <= x <= xb]
-                _chain_strip(builder, low, high, wall, slot)
-        if cover is not None:
-            _gable_wall(builder, wall, cover, head)
+
+
+def _walls(builder: _Builder, geometry: "ExtrudedPolygon", rings: Sequence[FloatArray],
+           cover: _Cover | None) -> None:  # fmt: skip
+    base, head = geometry.base_m, _lift(geometry)
+    walls = _openings_of(geometry, rings)
+    levels = [sorted({base, head, *(z for o in found for z in (o.z0, o.z1))}) for _, found in walls]
+    first = 0
+    for ring in rings:
+        count = len(ring)
+        for i in range(count):
+            here = first + i
+            wall, found = walls[here]
+            left = sorted({*levels[here], *levels[first + (i - 1) % count]})
+            right = sorted({*levels[here], *levels[first + (i + 1) % count]})
+            # the corners take the heights of both walls, whether or not one has openings
+            if found:
+                _face(builder, wall, found, (base, head), left, right)
+            else:
+                _upright_strip(builder, wall, (0.0, left), (wall.length, right))
+            if cover is not None:
+                _gable_wall(builder, wall, cover, head)
+        first += count
+
+
+def opening_count(geometry: "ExtrudedPolygon") -> tuple[int, int]:
+    """``(windows, doors)`` the walls of a building have, and its roof windows as windows."""
+    roof_windows = sum(p.type == "roof_window" for p in geometry.roof.parts) if geometry.roof else 0
+    if geometry.facade is None:
+        return roof_windows, 0
+    polygon = make_polygon(geometry.outer_m, geometry.holes_m)
+    rings = [polygon.ring(k) for k in range(polygon.rings)]
+    found = [o for _, openings in _openings_of(geometry, rings) for o in openings]
+    doors = sum(o.door for o in found)
+    return len(found) - doors + roof_windows, doors
+
+
+def asked_openings(geometry: "ExtrudedPolygon") -> int:
+    """The windows and doors a facade asks for: an upper bound, cheap to count."""
+    return int(_opening_count(geometry))
+
+
+def triangle_bound(geometry: "ExtrudedPolygon") -> int:
+    """An upper bound of the triangles of :func:`building_mesh`, from the numbers of the
+    document alone (nothing is built)."""
+    facade, roof = geometry.facade, geometry.roof
+    total = 0
+    for k, ring in enumerate((geometry.outer_m, *geometry.holes_m)):
+        points = _open_ring(ring)
+        walls: list[tuple[int, int]] = []  # (openings, heights) of each wall
+        for edge, (a, b) in enumerate(zip(points, [*points[1:], points[0]], strict=True)):
+            openings, heights = 0, 2
+            if facade is not None:
+                doors = sum(e == edge for e, _ in facade.doors) if k == 0 else 0
+                bays = 0
+                if facade.window_m is not None and not (k == 0 and edge in facade.blank):
+                    bays = max(math.floor((math.dist(a, b) - 2 * _END_M) / facade.spacing_m), 0)
+                openings = bays * facade.storeys + doors
+                heights += (2 * facade.storeys if bays else 0) + (2 if doors else 0)
+            walls.append((openings, heights))
+        for i, (openings, heights) in enumerate(walls):
+            beside = walls[i - 1][1] + walls[(i + 1) % len(walls)][1] + 2 * heights
+            total += beside + (8 * heights + 4 * openings + 12 if openings else 2)
+    corners = sum(len(r) for r in (geometry.outer_m, *geometry.holes_m))
+    caps = 4 * corners + 8 * len(geometry.holes_m)
+    slab = 8 * corners + 100 if _slab(roof) else 0
+    parts = 12 * len(roof.parts) if roof else 0
+    return total + caps + slab + parts
 
 
 def _gable_wall(builder: _Builder, wall: _Wall, cover: _Cover, head: float) -> None:
@@ -689,16 +867,8 @@ def _parts(builder: _Builder, geometry: "ExtrudedPolygon", cover: _Cover | None)
         return
     frame = frame_of(_open_ring(geometry.outer_m), roof.ridge_deg)
     for part in roof.parts:
-        u, v = frame.local(*part.at_m)
-        a, b = part.size_m[0] / 2, part.size_m[1] / 2
-        rect = [(u - a, v - b), (u + a, v - b), (u + a, v + b), (u - a, v + b)]
-        if cover is None:
-            under = [geometry.top_m]
-            height = [geometry.top_m] * 4
-        else:
-            under = [cover.height(*p) for piece in _regions(cover, rect) for p in piece]
-            height = [cover.height(*p) for p in rect]
-        xy = [frame.world(*p) for p in rect]
+        under, height = _under(geometry, frame, cover, part)
+        xy = [frame.world(*p) for p in _part_rect(frame, part)]
         if part.type == "chimney":
             bottom, top = min(under) - THICKNESS_M / 2, max(under) + part.height_m
             _box(
@@ -748,11 +918,61 @@ def building_mesh(geometry: "ExtrudedPolygon") -> BuildingMesh:
     )
 
 
-def highest_m(geometry: Any) -> float:
-    """The top of the solid: the eaves, the roof's rise and the tallest chimney."""
+def extent_of(
+    geometry: "ExtrudedPolygon",
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """``(lowest, highest)`` corner of the box along the axes that just holds the mesh, in the
+    object's frame, metres: overhangs, ridge and chimneys included."""
+    points = [(float(x), float(y)) for x, y in _open_ring(geometry.outer_m)]
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    top = geometry.top_m
     roof = geometry.roof
-    if roof is None:
+    cover = None
+    if roof is not None and _slab(roof):
+        cover = _cover(geometry)
+        rect = [
+            (cover.low[0], cover.low[1]),
+            (cover.high[0], cover.low[1]),
+            (cover.high[0], cover.high[1]),
+            (cover.low[0], cover.high[1]),
+        ]
+        corners = [cover.frame.world(*p) for p in rect]
+        xs += [p[0] for p in corners]
+        ys += [p[1] for p in corners]
+        top = max(cover.height(*p) for piece in _regions(cover, rect) for p in piece)
+    if roof is not None:
+        frame = frame_of(_open_ring(geometry.outer_m), roof.ridge_deg)
+        for part in roof.parts:
+            under, at_corners = _under(geometry, frame, cover, part)
+            top = max(
+                top,
+                max(under) + part.height_m
+                if part.type == "chimney"
+                else max(at_corners) + _PANE_UP_M,
+            )
+    return (min(xs), min(ys), geometry.base_m), (max(xs), max(ys), float(top))
+
+
+def _part_rect(frame: _Frame, part: Any) -> list[tuple[float, float]]:
+    u, v = frame.local(*part.at_m)
+    a, b = part.size_m[0] / 2, part.size_m[1] / 2
+    return [(u - a, v - b), (u + a, v - b), (u + a, v + b), (u - a, v + b)]
+
+
+def _under(
+    geometry: "ExtrudedPolygon", frame: _Frame, cover: _Cover | None, part: Any
+) -> tuple[list[float], list[float]]:
+    """The roof's heights under a part: at every corner of the slopes under it, and at its
+    own four corners."""
+    rect = _part_rect(frame, part)
+    if cover is None:
+        return [geometry.top_m], [geometry.top_m] * 4
+    under = [cover.height(*p) for piece in _regions(cover, rect) for p in piece]
+    return under, [cover.height(*p) for p in rect]
+
+
+def highest_m(geometry: Any) -> float:
+    """The top of the solid above the object's origin, metres."""
+    if geometry.roof is None:
         return float(geometry.top_m)
-    chimneys = [p.height_m for p in roof.parts if p.type == "chimney"]
-    panes = _PANE_UP_M if any(p.type == "roof_window" for p in roof.parts) else 0.0
-    return float(geometry.top_m + roof.rise_m + max([*chimneys, panes]))
+    return extent_of(geometry)[1][2]

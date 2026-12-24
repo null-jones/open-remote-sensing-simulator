@@ -101,7 +101,15 @@ over a map of the same place.
 
 ## The scene of a place, in a project
 
-From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run. No network is used.
+A map file of a project becomes a scene and a run. No network is used. Not every step is in every interface yet:
+
+| Step | Python | HTTP API | Command line, MCP, Studio |
+|---|---|---|---|
+| Put a map file into the project | `keep_map` | no | no |
+| Preview a box before building | `summarise_place` | no | no |
+| Build the scene and run | `make_place_scene`, or `start_place_scene` as a job | the job `scene.from_map` | no |
+
+So over HTTP, the map has to be put into the project from Python first. (`orss scene new osm`, above, writes a scene file from an extract; it is not this.)
 
 <!-- run -->
 ```python
@@ -119,7 +127,7 @@ print(result.objects, f"{result.heights_guessed} of {result.buildings} heights g
 
 - **The box:** four corners (`south_deg` and so on) or a centre with `width_m` and `height_m`; 300 m a side unless said, 100 to 600 m. `box.shrunk()` makes a smaller one.
 - **The summary** counts what the box holds and says how long building may take, without building.
-- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one. Submitting a job does not read the map, so its range is wider. Past a minute it names a quicker box.
+- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one. Submitting a job does not read the map, so the figure it gives is by the box's area and the file's size alone ("at most about"). Past a minute the summary names a quicker box.
 - **The same scene:** the same input gives the same bytes; `provenance.build` records it.
 - **All or nothing:** a job that fails or is cancelled leaves nothing; a killed one is undone when the project is next opened or checked. A name that is taken needs `replace: true`, which adds a revision.
 - **The run** looks down at 10:30 on 21 June (December in the south) with a drone camera, at the part with the most mapped buildings, then other mapped things, then roads and water, avoiding one that a single building fills. It is at least 150 m across; `sensor_altitude_m` changes the height. See `result.camera`, `simplified` and `warnings`.
@@ -168,7 +176,7 @@ The option `buildings` is `detailed` (the default) or `plain`: `orss scene new o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- A Studio button, an MCP tool, or a command for the scene of a place: the command writes a scene file, and Python and the job build one in a project.
+- A Studio page, an MCP tool or a command for the scene of a place (see the table above).
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 

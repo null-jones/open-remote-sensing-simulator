@@ -442,9 +442,10 @@ Design, criteria and planted faults: [ADR-0009](adr/0009-water.md) (proposed). A
 | WP-8.6 Truth layers | Depth seen and depth below, bottom elevation with datum, glint, water-leaving light, bottom share; parts add up within 1e-6 | 8.3, 8.1b |
 | WP-8.7 Wind and glint | Cox–Munk glint within 1 %, second water hit, whitecaps, warnings and refusals | 8.2 |
 | WP-8.8 Waves | Wave spectrum and swell; slope variance independent of pixel size within 2 % | 8.7 |
-| WP-8.9 Depth grids and shore | Slope, grid, datum, tide, outline, shoreline; tilted bottom within 3 % to 20° | 8.3, 8.1b |
-| WP-8.10 Benthic cover | Layered bottoms; edges within 0.06 of the contrast | 8.4a, 8.9; D5–D7 |
-| WP-8.10a Sideways spread of light | The review of WP-8.1b measured a square dark patch (0.05 in sand of 0.4, side equal to the depth, nadir), true over column radiance: (`a` 0.2, `b` 1.0) 2 m 1.45; clear water 5 and 10 m 1.35 and 1.54; coastal (0.15, 2.0) 2 and 5 m 1.95 and 2.61; blue water 10 m 1.13; pure water 1.01. View 40°: to 3.19. Side half the depth 1.8 to 4.6, twice 1.13 to 1.45, four times 1.02 to 1.13. These are ratios of the light from the bottom alone; WP-8.4a's independent tracer finds 0.03 to 0.12 more and stores total light, bottom light and contrast (`validation/reference_water_spread.json`). Accept: the run reproduces the stored `contrast` within 0.03, tested with \|z\| < 5 against both standard errors | 8.4a, 8.9 |
+| WP-8.9a Shape of the bed | Walls at the outline and at steps; sloping bottom; depth and depth below right at steps, walls and slopes (1 mm); tilted bottom within 3 % to 20°; white furnace. Built; the light on walls is approximate, mean error 15 % under a clear sky and 11 % overcast, walls to 20 m ([water.md](../science/physics/water.md)) | 8.3, 8.1b |
+| WP-8.9b Depth grids and shore | Gridded depths, datum, tide, outline and shoreline with terrain | 8.9a |
+| WP-8.10 Benthic cover | Layered bottoms; edges within 0.06 of the contrast | 8.4a, 8.9a; D5–D7 |
+| WP-8.10a Sideways spread of light | The review of WP-8.1b measured a square dark patch (0.05 in sand of 0.4, side equal to the depth, nadir), true over column radiance: (`a` 0.2, `b` 1.0) 2 m 1.45; clear water 5 and 10 m 1.35 and 1.54; coastal (0.15, 2.0) 2 and 5 m 1.95 and 2.61; blue water 10 m 1.13; pure water 1.01. View 40°: to 3.19. Side half the depth 1.8 to 4.6, twice 1.13 to 1.45, four times 1.02 to 1.13. These are ratios of the light from the bottom alone; WP-8.4a's independent tracer finds 0.03 to 0.12 more and stores total light, bottom light and contrast (`validation/reference_water_spread.json`). Accept: the run reproduces the stored `contrast` within 0.03, tested with \|z\| < 5 against both standard errors | 8.4a, 8.9a |
 | WP-8.10b Sky glow under water | The light of a sky that is not uniform, against the review's Monte Carlo (bottom 0.3, uniform-sky rule today): CIE clear sky nadir −3 to +4 %, view 60° −12 to +7 %; hazy glow −10.6 to +9 %; brighter or darker horizon at most 3.5 %. A rule that moves the sky's vertical share over tan of the sun's angle in water to the sun's table gets sun 60° to −3.3 to +3.4 % but deep water at sun 30° worse (−5 %): not enough. Accept: every case within 3 % | 8.1b |
 | WP-8.4b Reference tracer, waves and walls | Reference images of rough water, ships, walls and edges | 8.4a, 8.8 |
 | WP-8.11 Shadows and walls | Ship shadow within 0.03 (clear) and 0.15 (coastal) of open water; the upward ray | 8.4b, 8.10 |
@@ -452,7 +453,7 @@ Design, criteria and planted faults: [ADR-0009](adr/0009-water.md) (proposed). A
 | WP-8.14 Studio and guide | Water panel, presets, depth views, warnings, limits in plain words | 8.6, 8.10 |
 | WP-8.15 Validation report | All cases of ADR-0009, section 9 | 8.5, 8.8 |
 | WP-8.16 Bathymetry study | Known depth recovered in clear water, lost in turbid water, where predicted | 8.6, 8.10, 8.15 |
-| WP-8.12 Focus | Light focused by waves on the bottom, seen at 0.05 m pixels | 8.8, 8.9 |
+| WP-8.12 Focus | Light focused by waves on the bottom, seen at 0.05 m pixels | 8.8, 8.9a |
 | WP-8.18 Layers in depth | Up to 8 layers of different content | 8.5 |
 | WP-8.17 Rust | The water parts of the loop, with the proofs of ADR-0006 | 1.16d3, 8.16 |
 

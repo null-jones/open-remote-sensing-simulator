@@ -309,7 +309,7 @@ def test_chimneys_and_roof_windows_are_solids_on_the_roof() -> None:
         (
             {"roof": _roof("gabled", parts=[{"type": "chimney", "at_m": (20, 3)}])},
             "roof.parts.0.at_m",
-            "past the walls",
+            "not wholly inside",
         ),
         (
             {"roof": _roof("gabled", parts=[{"type": "roof_window", "at_m": (3, 3.5)}])},

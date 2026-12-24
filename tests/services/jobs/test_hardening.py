@@ -277,8 +277,17 @@ def test_enforcing_a_deadline_never_sleeps_while_holding_the_directory_lock(
     sleeps: list[bool] = []
     real_sleep = time.sleep
 
+    def held_throughout() -> bool:
+        """Held by the sleeper itself, which cannot let go meanwhile. Someone else's hold is
+        short: a process being started elsewhere inherits a probe's descriptor until it runs."""
+        for _ in range(200):
+            if not lock_is_held(runner.jobs_dir / ".lock"):
+                return False
+            real_sleep(0.005)
+        return True
+
     def spy(seconds: float) -> None:
-        sleeps.append(lock_is_held(runner.jobs_dir / ".lock"))
+        sleeps.append(held_throughout())
         real_sleep(seconds)
 
     monkeypatch.setattr(time, "sleep", spy)

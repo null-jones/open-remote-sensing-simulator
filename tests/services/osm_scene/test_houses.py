@@ -155,8 +155,8 @@ def test_mapped_values_win_over_drawn_ones() -> None:
         assert tall["slots"]["roof"] == "roof_metal_light"
     materials = built.document["materials"]
     assert materials["slate"]["reflectance"]["spectrum_ids"] == ["slum:R006_sw"]
-    assert materials["window_glass"]["type"] == "glass"
-    assert any("slate-grey concrete tile" in line for line in built.report)
+    assert "PETE_GDS382_Black" in materials["window_pane"]["reflectance"]["spectrum_ids"][0]
+    assert any("slate-grey concrete tile" in line for line in built.summary)
     assert "illustrative_" in built.document["metadata"]["description"]
     assert not any("built flat" in line and "roof shape" in line for line in built.report)
 

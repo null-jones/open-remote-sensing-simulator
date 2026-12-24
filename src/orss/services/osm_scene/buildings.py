@@ -22,13 +22,13 @@ import numpy as np
 from orss.errors import SceneTooLargeError
 from orss.osm.features import Building, Features, Source
 from orss.osm.model import OsmExtract
-from orss.scene.building import slot_names
+from orss.scene.building import opening_count, slot_names
 from orss.scene.polygon import PolygonError, make_polygon
 from orss.scene.spec.common import MAX_CORNERS, MAX_HOLES
 from orss.scene.spec.models import MAX_OBJECTS, ExtrudedPolygon
 from orss.scene.spec.surfaces import MAX_LINE_POINTS, MAX_LINES, MAX_STROKES
 from orss.services.osm_scene import assumptions, gables, geometry, houses
-from orss.services.osm_scene.materials import GLASS, Materials
+from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.report import BuildReport
 
@@ -745,6 +745,8 @@ class Style:
     parts: bool = True
     openings: bool = True
     pixel_m: float = 0.2
+    glass: bool = False
+    """Whether the panes are physical glass (``facade.glass``)."""
 
 
 def _blank_walls(simple: Sequence[tuple[Ring, list[Ring]]]) -> dict[int, set[int]]:
@@ -805,10 +807,21 @@ def _detail(
         found["facade"] = {"blank": sorted(blank)}
     if house and style.parts and style.pixel_m < houses.PARTS_PIXEL_M and not holes:
         ridge = roof.ridge_deg if roof else gables.ridge_direction(outline, [])
-        added = houses.parts(outline, roof, ridge, element_rng(seed, source, "parts"))
+        top = found.get("roof", {"form": "flat", "ridge_deg": ridge})
+        bare = houses.checked({**found, "roof": top})
+        added = (
+            []
+            if bare is None
+            else houses.parts(bare, roof, ridge, element_rng(seed, source, "parts"))
+        )
         if added:
-            found["roof"] = {**found.get("roof", {"form": "flat", "ridge_deg": ridge}),
-                             "parts": added}  # fmt: skip
+            found["roof"] = {**top, "parts": added}
+    if style.glass:
+        roof_window = any(
+            p["type"] == "roof_window" for p in found.get("roof", {}).get("parts", [])
+        )
+        if "facade" in found or roof_window:
+            found["facade"] = {**found.get("facade", {}), "glass": True}
     checked = houses.checked(found)
     if checked is None:
         report.group("houses built plain, as their detail does not fit", _name(source))
@@ -820,7 +833,7 @@ def _detail(
     for slot in slot_names(ExtrudedPolygon.model_validate(checked)):
         draw = element_rng(seed, source, slot)
         if slot == "windows":
-            entry["slots"][slot] = use(GLASS)
+            entry["slots"][slot] = use("window_pane")
         elif slot == "trim":
             entry["slots"][slot] = use("trim")
         elif slot == "doors":
@@ -828,8 +841,11 @@ def _detail(
         elif slot == "chimneys":
             brick = wall in houses.BRICKS
             entry["slots"][slot] = wall if brick else use(str(draw.choice(houses.BRICKS)))
-    if "facade" in checked and "windows" in entry["slots"]:
-        made["windows"] = made.get("windows", 0) + 1
+    windows, doors = opening_count(ExtrudedPolygon.model_validate(checked))
+    made["windows"] = made.get("windows", 0) + windows
+    made["doors"] = made.get("doors", 0) + doors
+    made["houses"] = made.get("houses", 0) + bool(windows or doors)
+    made["render"] = made.get("render", 0) + (entry["slots"]["walls"] == "illustrative_render")
     for part in checked.get("roof", {}).get("parts", []):
         made[part["type"]] = made.get(part["type"], 0) + 1
 
@@ -841,19 +857,22 @@ def _say_detail(made: Mapping[str, int], style: Style | None, report: BuildRepor
         report.note(
             f"pitched roofs: {made.get('gabled', 0)} gabled, {made.get('hipped', 0)} hipped"
         )
+    # roof windows count among the windows
     invented = [
         f"{made[key]} {what}"
-        for key, what in (
-            ("windows", "houses with windows and doors"),
-            ("chimney", "chimneys"),
-            ("roof_window", "roof windows"),
-        )
+        for key, what in (("windows", "windows"), ("doors", "doors"), ("chimney", "chimneys"))
         if made.get(key)
     ]
     if invented:
-        report.note(f"invented for houses: {', '.join(invented)}")
+        where = f" on {made['houses']} houses" if made.get("houses") else ""
+        report.assume(f"invented{where}: {', '.join(invented)}; none are mapped")
+    if made.get("render"):
+        report.assume(
+            f"painted render on {made['render']} house(s) has a hand-drawn spectrum, not a "
+            "measured one"
+        )
     if made.get("slate"):
-        report.note(f"{made['slate']} slate roof(s) drawn with a slate-grey concrete tile")
+        report.assume(f"{made['slate']} slate roof(s) drawn as slate-grey concrete tile")
     if style.pixel_m >= houses.PARTS_PIXEL_M:
         report.assume("chimneys and roof windows left out, too small for this ground pixel")
 

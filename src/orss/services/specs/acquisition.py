@@ -241,7 +241,7 @@ class EffectiveAcquisition:
     #: the map grid the run asks for, and the length in the scene's frame of one of its pixels
     map_grid: MapGrid | None = None
     grid_pixel_m: float | None = None
-    #: bearing of the grid's north in the scene's frame; the camera's own differs on a tilt
+    #: bearing of the grid's north in the scene's frame, which is also the camera's heading
     grid_azimuth_deg: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -335,7 +335,12 @@ def effective_acquisition(
         azimuth_deg = a.view_azimuth_deg
         if azimuth_deg is None:
             azimuth_deg = sensor.platform.view_azimuth_deg
-        turn = _ground_turn_deg(zenith_deg, azimuth_deg, placed.up_azimuth_deg)
+        # A tilted camera's plane is level (orss.services.geometry.camera), so it takes the
+        # grid's own heading. At nadir the turn is rounding noise in the last bit; it is kept
+        # so that nadir runs are what they were, bit for bit.
+        turn = 0.0
+        if zenith_deg == 0:
+            turn = _ground_turn_deg(zenith_deg, azimuth_deg, placed.up_azimuth_deg)
         top = (placed.up_azimuth_deg + turn) % 360.0
         sources["map_grid"] = "run:/acquisition/map_grid"
         sources["scene_centre_offset_m"] = sources["image_top_azimuth_deg"] = sources["map_grid"]
@@ -378,8 +383,8 @@ no longer describes the ground."""
 
 
 def _ground_turn_deg(zenith_deg: float, azimuth_deg: float, heading_deg: float) -> float:
-    """By how much a tilted camera with ``heading_deg`` turns the ground it sees anticlockwise
-    from that heading, degrees (0 at nadir).
+    """By how much a camera whose plane is square to the boresight, with ``heading_deg``, turns
+    the ground it sees anticlockwise from that heading, degrees (0 at nadir).
 
     The image axes are unit vectors perpendicular to the boresight, ``up`` the heading's
     projection; along the boresight they reach the flat ground as two vectors that are neither

@@ -484,6 +484,18 @@ def compile_scene(
             names.append(name)
         return material_index[key]
 
+    def facade_glass() -> int:
+        """The table entry of the glass of ``facade.glass``."""
+        key = ("", "facade_glass", False)
+        if key not in material_index:
+            name = "facade_glass"
+            while name in scene.materials:
+                name += "_"
+            material_index[key] = len(materials)
+            materials.append(specular_material(f"smooth:{name}", GlassMaterial(type="glass")))
+            names.append(name)
+        return material_index[key]
+
     def material(name: str, instance_id: int, thin: bool = False) -> int:
         found = smooth(name)
         if found is not None:
@@ -669,6 +681,14 @@ def compile_scene(
             if chosen is None:
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
+            if (
+                slot == "windows"
+                and isinstance(geometry, ExtrudedPolygon)
+                and geometry.facade is not None
+                and geometry.facade.glass
+            ):
+                per_slot.append(facade_glass())
+                continue
             if slot is not None and slot in detail:
                 per_slot.append(mapped.entry(obj, object_id, slot, chosen, meshes[index]))
                 continue

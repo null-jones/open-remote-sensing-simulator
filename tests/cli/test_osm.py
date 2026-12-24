@@ -170,7 +170,7 @@ def test_a_scene_too_large_for_a_document_is_not_written(monkeypatch: pytest.Mon
 def test_the_report_is_short_unless_all_of_it_is_asked_for() -> None:
     whole = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml", "--verbose").stdout.splitlines()
     short = osm("area.osm", "--bbox", BBOX, "-o", "b.yaml").stdout.splitlines()
-    assert len(short) <= 9 < len(whole)
+    assert len(short) <= 11 < len(whole)
     assert short[0] == whole[0]
     assert short[1].startswith("the bbox reaches past the extract's data")
     assert short[2].startswith("assumed for buildings: ")
@@ -189,7 +189,7 @@ def test_the_short_report_says_how_much_is_not_drawn() -> None:
     short = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml").stdout.splitlines()
     # they stand on the road: none is drawn
     assert "not drawn: 30 mapped things (30 trees)" in short
-    assert len(short) <= 9
+    assert len(short) <= 11
 
 
 def test_an_asset_library_gives_the_scene_of_python_with_the_same_library(here: Path) -> None:

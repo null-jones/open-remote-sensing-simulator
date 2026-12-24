@@ -379,11 +379,10 @@ def test_wp210c2_ac4_a_scene_that_lost_detail_says_which(
 ) -> None:
     name = kept(project, terraces().xml())
     box = PlaceBox(latitude_deg=ORIGIN[0], longitude_deg=ORIGIN[1], width_m=300, height_m=300)
-    for module in ("builder", "buildings"):
-        # a gabled house is four objects: sixty houses are 240, those of the shrunk box under 170
-        monkeypatch.setattr(f"orss.services.osm_scene.{module}.MAX_OBJECTS", 170)
+    # the sixty houses have more windows and doors than this, those of the shrunk box fewer
+    monkeypatch.setattr("orss.scene.spec.models.MAX_SCENE_OPENINGS", 1200)
     full_box = make_place_scene(project, parameters(name, box=box))
-    assert any("pitched roofs are built flat" in line for line in full_box.simplified)
+    assert any("windows and doors are left out" in line for line in full_box.simplified)
     shrunk = make_place_scene(project, parameters(name, box=box.shrunk(), name="smaller"))
     assert shrunk.simplified == ()
 

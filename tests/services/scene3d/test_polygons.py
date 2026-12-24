@@ -206,3 +206,19 @@ def test_a_rectangle_polygon_has_the_3d_bounds_of_a_box() -> None:
     )
     assert a.objects[0].size_m == b.objects[0].size_m
     assert a.objects[0].center_m == b.objects[0].center_m
+
+
+def test_one_outline_with_two_roofs_is_drawn_as_two_shapes() -> None:
+    """WP-2.10e: polygons share a mesh only when their roofs and facades are the same."""
+
+    def scene(second: str) -> dict[str, Any]:
+        one, two = prism(YARD, 1), prism(YARD, 2, at=(20, 0))
+        one["geometry"]["roof"] = {"form": "gabled", "rise_m": 3}
+        two["geometry"]["roof"] = {"form": second, "rise_m": 3}
+        return {"one": one, "two": two}
+
+    tops = []
+    for second in ("gabled", "hipped"):
+        drawn = draw(scene_of(scene(second), {"paint": RED}))
+        tops.append(len(Glb(drawn.glb).json["meshes"]))
+    assert tops[1] == tops[0] + 1

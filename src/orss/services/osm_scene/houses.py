@@ -15,7 +15,13 @@ from typing import Any
 import numpy as np
 from pydantic import ValidationError
 
-from orss.scene.building import MAX_OPENINGS, THICKNESS_M, frame_of
+from orss.scene.building import (
+    MAX_OPENINGS,
+    THICKNESS_M,
+    cover_of,
+    footprint_holds,
+    frame_of,
+)
 from orss.scene.spec.models import ExtrudedPolygon
 from orss.services.osm_scene import gables, geometry
 
@@ -187,33 +193,78 @@ def facade(
     return found or None
 
 
+_GRID = 17
+"""Places tried each way where the drawn one of a part is not on the house."""
+_CHIMNEY_M, _WINDOW_M = (0.6, 0.45), (0.8, 1.0)
+
+
+def _place(
+    shape: ExtrudedPolygon,
+    ridge_deg: float,
+    size: tuple[float, float],
+    drawn: tuple[float, float],
+    taken: Sequence[tuple[float, float, float, float]],
+    cover: Any,
+) -> tuple[list[float], tuple[float, float, float, float]] | None:
+    """The place nearest ``drawn`` (in the roof's frame) where a part of ``size`` stands with
+    its whole foot on the house, clear of the parts ``taken`` and, given the ``cover`` of a
+    pitched roof, in one slope; its world coordinates and box, or ``None``."""
+    frame = frame_of(shape.outer_m, ridge_deg)
+    a, b = size[0] / 2 + 0.002, size[1] / 2 + 0.002  # at_m is rounded to a millimetre
+    grid = [
+        (frame.along * (2 * i / (_GRID - 1) - 1), frame.across * (2 * j / (_GRID - 1) - 1))
+        for i in range(_GRID)
+        for j in range(_GRID)
+    ]
+    grid.sort(key=lambda p: (round(math.dist(p, drawn), 6), p))
+    for u, v in [drawn, *grid]:
+        x, y = frame.world(u, v)
+        at = [geometry.mm(x), geometry.mm(y)]
+        u, v = frame.local(*at)
+        box = (u - a, u + a, v - b, v + b)
+        if not footprint_holds(shape, frame, u, v, a, b):
+            continue
+        if any(box[0] < o[1] and o[0] < box[1] and box[2] < o[3] and o[2] < box[3] for o in taken):
+            continue
+        if (
+            cover is not None
+            and len({cover.which(u + i * a, v + j * b) for i in (-1, 1) for j in (-1, 1)}) > 1
+        ):
+            continue
+        return at, box
+    return None
+
+
 def parts(
-    outline: Sequence[Sequence[float]], roof: Roof | None, ridge_deg: float,
-    rng: np.random.Generator,
-) -> list[dict[str, Any]]:  # fmt: skip
-    """The chimney and roof window of a house, each drawn whether or not the other is."""
-    frame = frame_of(outline, ridge_deg)
+    entry: Mapping[str, Any], roof: Roof | None, ridge_deg: float, rng: np.random.Generator
+) -> list[dict[str, Any]]:
+    """The chimney and roof window of the house ``entry`` (its geometry with its roof), each
+    drawn whether or not the other is; none where no place fits."""
+    shape = ExtrudedPolygon.model_validate(entry)
+    frame = frame_of(shape.outer_m, ridge_deg)
     along, across = frame.along, frame.across
     chimney = rng.random(5)
     window = rng.random(3)
     found: list[dict[str, Any]] = []
+    taken: list[tuple[float, float, float, float]] = []
     ridge = along if roof is None or roof.form != "hipped" else max(along - across, 0.0)
     if chimney[0] < CHIMNEY_SHARE:
         u = (0.4 + 0.35 * chimney[1]) * min(ridge, along - 0.6) * (1 if chimney[2] < 0.5 else -1)
         v = 0.4 * (1 if chimney[3] < 0.5 else -1) if roof else 0.5 * across
-        at = frame.world(float(u), float(v))
-        found.append(
-            {"type": "chimney", "at_m": [geometry.mm(at[0]), geometry.mm(at[1])],
-             "size_m": [0.6, 0.45], "height_m": geometry.mm(float(0.5 + 0.4 * chimney[4]))}
-        )  # fmt: skip
+        place = _place(shape, ridge_deg, _CHIMNEY_M, (float(u), float(v)), taken, None)
+        if place is not None:
+            taken.append(place[1])
+            found.append(
+                {"type": "chimney", "at_m": place[0], "size_m": list(_CHIMNEY_M),
+                 "height_m": geometry.mm(float(0.5 + 0.4 * chimney[4]))}
+            )  # fmt: skip
     if roof is not None and window[0] < ROOF_WINDOW_SHARE:
         u = (window[1] - 0.5) * 0.5 * along
         v = 0.5 * across * (1 if window[2] < 0.5 else -1)
-        at = frame.world(float(u), float(v))
-        found.append(
-            {"type": "roof_window", "at_m": [geometry.mm(at[0]), geometry.mm(at[1])],
-             "size_m": [0.8, 1.0]}
-        )  # fmt: skip
+        cover = cover_of(shape)
+        place = _place(shape, ridge_deg, _WINDOW_M, (float(u), float(v)), taken, cover)
+        if place is not None:
+            found.append({"type": "roof_window", "at_m": place[0], "size_m": list(_WINDOW_M)})
     return found
 
 

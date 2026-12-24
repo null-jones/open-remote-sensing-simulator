@@ -28,7 +28,7 @@ from orss.errors import (
     UnknownModelError,
 )
 from orss.services.data import DataProgress
-from orss.services.data_jobs import FETCH_LOCK, GET_DATA_OPERATION
+from orss.services.data_jobs import FETCH_LOCK, GET_DATA_OPERATION, first_unfinished
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import CostEstimate, JobInput, JobStatus, OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
@@ -192,10 +192,7 @@ _SPEC = OperationSpec(
 
 def running_model_fetch(runner: JobRunner) -> JobStatus | None:
     """The fetch of models that is queued or running, if there is one."""
-    listed = runner.list_jobs(states=["queued", "starting", "running"], limit=1000)
-    return next(
-        (j for j in listed.jobs if j.operation in (MODELS_OPERATION, GET_DATA_OPERATION)), None
-    )
+    return first_unfinished(runner, (MODELS_OPERATION, GET_DATA_OPERATION))
 
 
 def start_model_fetch(

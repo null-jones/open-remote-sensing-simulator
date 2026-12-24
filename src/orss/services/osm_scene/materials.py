@@ -55,9 +55,9 @@ SPECTRA: dict[str, tuple[str, ...]] = {
     "door_green": ("slum:Z003_sw",),
     "trim": ("slum:V002_sw",),
     "slate": ("slum:R006_sw",),
+    # a matt dark pane: a black plastic (PET) stands in for a window seen from above
+    "window_pane": ("usgs_splib07:splib07a_Plastic_PETE_GDS382_Black_ASDFRa_AREF",),
 }
-GLASS = "glass"
-"""The role of window panes: the physical glass, not a spectrum."""
 
 # Drawn by hand, not measured: turbid green-brown water, loose stone, cracks, sealant, oil, moss.
 DRAWN: dict[str, tuple[float, ...]] = {
@@ -80,9 +80,6 @@ class Materials:
         self.table: dict[str, Any] = {}
 
     def __call__(self, role: str) -> str:
-        if role == GLASS:
-            self.table.setdefault("window_glass", {"type": "glass", "glass": "clear"})
-            return "window_glass"
         key = f"illustrative_{role}" if role in DRAWN else role
         if key not in self.table:
             spectrum: dict[str, Any]

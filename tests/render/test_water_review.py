@@ -1,4 +1,4 @@
-"""WP-8.3 review: under the bank, memory and what the renderer says of water."""
+"""WP-8.3 review: beside the water, memory and what the renderer says of water."""
 
 from typing import Any
 
@@ -10,10 +10,8 @@ from orss.errors import RenderError
 from orss.render.camera import Camera
 from orss.render.renderer import Renderer, RenderSettings, estimate_render, tile_bytes
 from orss.render.scene import RenderScene, compile_scene
-from orss.render.water_bank import Bank
 from orss.render.water_trace import water_tile_bytes
 from orss.render.water_truth import water_depths
-from orss.scene.surface.areas import InsideAreas
 from orss.services.specs.documents import check_text
 
 WAVELENGTH_NM = np.array([450.0, 650.0])
@@ -68,60 +66,27 @@ def look(doc: dict[str, Any], view_deg: float = 40.0) -> tuple[np.ndarray, np.nd
 
 
 @pytest.mark.parametrize("past_m", [0.0, 1.0])
-def test_review_h1_beside_an_outline_the_bottom_goes_on_as_at_the_outline(past_m: float) -> None:
+def test_wp89a_beside_an_outline_stands_its_wall(past_m: float) -> None:
     light, depth, _ = look(document(shelf(past_m)))
     row = depth[20]
-    west = np.flatnonzero(np.isfinite(row))[:8]
-    # every pixel of the shelf's west edge: the rays go on under the bank, where the bottom
-    # is as at the edge, 1 m; before, they landed on the 3 m of the rest
-    assert row[west] == pytest.approx(np.ones(8), abs=1e-5)
+    west = np.flatnonzero(np.isfinite(row))[:6]
+    # the shelf's west edge, seen from the east at 40 degrees: the wall, 0 at the edge and
+    # deeper eastwards until the shelf's 1 m, 0.55 m (tan of the refracted angle) on
+    assert row[west[0]] < 0.4
+    assert np.all(np.diff(row[west[:3]]) > 0)
+    assert np.nanmax(row) <= 3.0 + 1e-5
+    assert row[west[4]] == pytest.approx(1.0, abs=1e-5)
     # and the zone drawn past the outline is the same picture as the one that ends at it
     ended = look(document(shelf(0.0)))
     np.testing.assert_array_equal(light, ended[0])
     np.testing.assert_array_equal(depth, ended[1])
 
 
-def test_review_h1_the_bank_is_an_islands_and_overlapping_areas_are_one_water() -> None:
-    hole = ring(1.0, -1.0, 2.0, 1.0)
-    outline = InsideAreas(
-        [(ring(-3, -3, 1.5, 3), []), (ring(0, -3, 3, 3), [hole])]  # type: ignore[list-item]
-    )
-    bank = Bank(outline)
-    points = np.array(
-        [
-            [-4.0, 0.5],  # beyond the west edge
-            [4.0, 4.0],  # beyond a corner
-            [1.9, 0.2],  # in the hole, east of where the first area covers it
-            [0.5, 0.5],  # in the water, where the areas overlap
-            [0.0, 3.5],  # beyond an edge the two areas share a line of
-        ]
-    )
-    found = bank.place(points)
-    want = np.array([[-3.0, 0.5], [3.0, 3.0], [2.0, 0.2], [0.5, 0.5], [0.0, 3.0]])
-    # a micrometre inside the outline
-    assert found == pytest.approx(want, abs=1e-5)
-    assert np.all(outline.evaluate(found) > 0)
-
-
-def test_review_h1_the_nearest_point_of_a_fine_outline_is_found() -> None:
-    angle = np.linspace(0.0, 2 * np.pi, 5000, endpoint=False)
-    circle = np.stack([10 * np.cos(angle), 10 * np.sin(angle)], axis=1)
-    outline = InsideAreas([(circle, [])])
-    rng = np.random.default_rng(3)
-    at, out = rng.uniform(0, 2 * np.pi, 2000), rng.uniform(10.001, 25.0, 2000)
-    points = out[:, None] * np.stack([np.cos(at), np.sin(at)], axis=1)
-    found = Bank(outline).place(points)
-    # nearest: as near as the circle is (the polygon is within 2 micrometres of it, the nudge
-    # one more), and on it
-    assert np.linalg.norm(points - found, axis=1) == pytest.approx(out - 10, abs=1e-5)
-    assert np.linalg.norm(found, axis=1) == pytest.approx(np.full(2000, 10.0), abs=1e-5)
-
-
 def test_review_m3_water_counts_in_the_estimate_and_in_the_tiles_at_once() -> None:
     wet, dry = compiled(document(shelf())), compiled(document(None))
     camera = Camera(960, 1280, 0.02)
     each = tile_bytes(RenderSettings(tile_size=128), 960, 1280, 9, 95)
-    more = water_tile_bytes(128 * 128, 9, 1, 95, scatters=True)
+    more = water_tile_bytes(128 * 128, 9, 1, 95, scatters=True, walled=True)
     assert more > 4e8
     settings = RenderSettings(tile_size=128, workers=8, memory_budget_bytes=3 * (each + more))
     one = estimate_render(wet, camera, settings, 9, 95)

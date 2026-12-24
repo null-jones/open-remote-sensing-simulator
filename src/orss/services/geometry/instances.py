@@ -161,7 +161,9 @@ def instances_of(scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> Instanc
             west, south = shape.ring(0).min(axis=0).tolist()
             east, north = shape.ring(0).max(axis=0).tolist()
             kind = POLYGON
-            top = g.highest_m
+            top = g.top_m
+            if g.roof is not None:
+                (west, south, _), (east, north, top) = g.extent_m
             half = ((east - west) / 2, (north - south) / 2, (top - g.base_m) / 2)
             offset = ((east + west) / 2, (north + south) / 2, (top + g.base_m) / 2)
             local_outlines[len(names)] = Rings.of(*(shape.ring(k) for k in range(shape.rings)))

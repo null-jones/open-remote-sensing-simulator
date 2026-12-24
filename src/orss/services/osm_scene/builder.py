@@ -237,6 +237,7 @@ def _build(
             detail.parts,
             detail.openings,
             options.pixel_m,
+            options.glass_windows,
         )
     objects, object_sources = build_objects(
         solids, seed, use, report, detail.tolerance_m, shared, style

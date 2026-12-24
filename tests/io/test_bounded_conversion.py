@@ -590,14 +590,14 @@ def test_close_releases_the_descriptor_and_blocks_reads(tmp_path: Path) -> None:
     raises ProductClosedError naming the store; closing again does nothing; metadata that
     needs no read (names, provenance) and layers already loaded stay usable."""
     store = write_zarr(make_product(), tmp_path, "p.zarr")
-    baseline = open_fd_count()
+    baseline = open_fd_count(store)
     product = read_zarr(store)
-    assert open_fd_count() == baseline + 1
+    assert open_fd_count(store) == baseline + 1
     loaded = product["radiance"].load()
     assert not product.closed
     product.close()
     assert product.closed
-    assert open_fd_count() == baseline
+    assert open_fd_count(store) == baseline
     with pytest.raises(ProductClosedError, match=r"p\.zarr"):
         product["radiance"][...]
     with pytest.raises(ProductClosedError):
@@ -607,7 +607,7 @@ def test_close_releases_the_descriptor_and_blocks_reads(tmp_path: Path) -> None:
     with pytest.raises(ProductClosedError):
         product["labels"].read_block(slice(0, 1))
     product.close()  # harmless
-    assert open_fd_count() == baseline
+    assert open_fd_count(store) == baseline
     assert product.names == ("radiance", "dn", "labels")
     assert product.provenance is not None
     assert loaded.data.shape == (6, 5, 4)
@@ -617,14 +617,14 @@ def test_context_manager_closes_even_on_error(tmp_path: Path) -> None:
     """WP-1.7h item 2: ``with read_zarr(path) as product`` closes on leaving the block,
     whether it ends normally or by an exception."""
     store = write_zarr(make_product(), tmp_path, "p.zarr")
-    baseline = open_fd_count()
+    baseline = open_fd_count(store)
     with read_zarr(store) as product:
         assert product["labels"][...].shape == (6, 5)
     assert product.closed
     with pytest.raises(RuntimeError), read_zarr(store) as failed:
         raise RuntimeError("boom")
     assert failed.closed
-    assert open_fd_count() == baseline
+    assert open_fd_count(store) == baseline
 
 
 def test_50_open_close_cycles_leak_no_descriptor(tmp_path: Path) -> None:
@@ -633,12 +633,12 @@ def test_50_open_close_cycles_leak_no_descriptor(tmp_path: Path) -> None:
     where it started (the unfixed behaviour held every one until garbage collection)."""
     store = write_zarr(make_product(), tmp_path, "p.zarr")
     gc.collect()
-    baseline = open_fd_count()
+    baseline = open_fd_count(store)
     for _ in range(50):
         with read_zarr(store) as product:
             product["labels"][0]
-        assert open_fd_count() <= baseline + 1
-    assert open_fd_count() == baseline
+        assert open_fd_count(store) <= baseline + 1
+    assert open_fd_count(store) == baseline
 
 
 def test_unclosed_products_release_their_descriptors_when_collected(tmp_path: Path) -> None:
@@ -646,11 +646,11 @@ def test_unclosed_products_release_their_descriptors_when_collected(tmp_path: Pa
     close() hold descriptors, and gc.collect() releases all of them."""
     store = write_zarr(make_product(), tmp_path, "p.zarr")
     gc.collect()
-    baseline = open_fd_count()
+    baseline = open_fd_count(store)
     products = [read_zarr(store) for _ in range(50)]
     for product in products:
         product["labels"][0]
-    assert open_fd_count() >= baseline + 50
+    assert open_fd_count(store) >= baseline + 50
     del products, product
     gc.collect()
-    assert open_fd_count() == baseline
+    assert open_fd_count(store) == baseline

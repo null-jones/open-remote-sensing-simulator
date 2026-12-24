@@ -115,9 +115,7 @@ def footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> Footprint:
         z = [t.translation_m[2] + h * t.scale[2] for h in (g.base_m, g.highest_m)]
         return Footprint(Rings.of(*rings), z[0], z[1], at)
     if isinstance(g, ExtrudedPolygon):
-        points = np.asarray(g.outer_m, np.float64)
-        low = (*points.min(axis=0), g.base_m)
-        high = (*points.max(axis=0), g.highest_m)
+        low, high = g.extent_m
     elif isinstance(g, Mesh):
         if g.path not in meshes:
             low = high = (0.0, 0.0, 0.0)  # unknown extent: its position only

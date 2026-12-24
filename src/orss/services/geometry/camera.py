@@ -10,6 +10,11 @@ The conventions are the ones the renderer is tested against (``validation/l1/geo
   (right = forward x up).
 * The image plane is at distance ``altitude_m`` along the boresight, with square pixels of
   ``nadir_gsd_m``: the GSD at nadir is altitude x pixel pitch / focal length.
+* A tilted view onto a map grid has a ``level`` camera (:mod:`orss.render.camera`): the image
+  plane is parallel to the ground, so that each pixel's ground cell at the target's height is its
+  grid cell exactly. A square-to-the-boresight plane cannot do that: its cells are longer by
+  ``1 / cos(view_zenith_deg)`` one way than the other, whatever single pixel size it is given.
+  Raised things still lean.
 * Pixel ``(row, column)`` covers ``row <= v <= row + 1``, ``column <= u <= column + 1``.
 
 Flat ground, as in ``docs/guides/specs.md``; the camera's distance is that of a spherical Earth
@@ -73,6 +78,8 @@ class Camera:
     image_top_azimuth_deg: float = 0.0
     #: the ground, instead of the plane z = 0; the altitude is then above it at the target
     terrain: TerrainSurface | None = None
+    #: the image plane is parallel to the ground: a tilted view onto a map grid
+    level: bool = False
 
     @classmethod
     def of(cls, sensor: SensorSpec, acquisition: EffectiveAcquisition) -> "Camera":
@@ -85,14 +92,16 @@ class Camera:
         else:
             gsd = camera.gsd_m
             rows, columns = camera.rows(), camera.columns()
+        level = False
         if (grid := acquisition.map_grid) is not None:
-            # a map grid sets pixel and image size. On a tilted view a pixel's sides on the
-            # ground differ by cos z: the geometric mean is made the grid's
+            # a map grid sets pixel and image size; on a tilted view the plane is level, and
+            # a pixel on the ground is the one on the plane stretched by the range
             assert acquisition.grid_pixel_m is not None  # noqa: S101 - set together
             zenith = acquisition.view_zenith_deg
             stretch = slant_range_m(altitude, zenith) / altitude
-            gsd = acquisition.grid_pixel_m * math.sqrt(math.cos(math.radians(zenith))) / stretch
+            gsd = acquisition.grid_pixel_m / stretch
             rows, columns = grid.rows, grid.columns
+            level = zenith > 0
         return cls(
             rows,
             columns,
@@ -102,6 +111,7 @@ class Camera:
             acquisition.view_azimuth_deg,
             acquisition.scene_centre_offset_m,
             acquisition.image_top_azimuth_deg,
+            level=level,
         )
 
     @property
@@ -127,6 +137,8 @@ class Camera:
         forward = -self.to_sensor
         heading_rad = math.radians(self.image_top_azimuth_deg)
         heading = np.array([math.sin(heading_rad), math.cos(heading_rad), 0.0])
+        if self.level:
+            return np.array([heading[1], -heading[0], 0.0]), heading, forward
         up = heading - (heading @ forward) * forward
         up = up / np.linalg.norm(up)
         return np.cross(forward, up), up, forward

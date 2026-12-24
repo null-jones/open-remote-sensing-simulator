@@ -34,7 +34,7 @@ from orss.errors import OrssError, ViewTooLargeError
 from orss.geo import TerrainSurface
 from orss.render.scene import _plinth_material, sphere_level
 from orss.render.water import WATER_LABEL
-from orss.render.water_document import bottom_materials, document_optics
+from orss.render.water_document import bottom_materials, compile_water, document_optics
 from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface, compile_scene
 from orss.scene.placement import Placement, objects_extent, seat_scene
@@ -1976,29 +1976,63 @@ def _bottom_plates(
     everywhere: tuple[float, float, float, float],
 ) -> list[list[tuple[float, float, float, float]]]:
     """Where each zone's bottom is drawn, as rectangles ``(west, south, east, north)``, the
-    deepest first. The deepest lies under all of ``everywhere``, so that no look through the
-    surface goes past it. A zone lies, within ``extent``, where its areas
-    are in the water, and under the bank where the nearest point of the water is in it, as the
-    renderer has it (:class:`~orss.render.water_bank.Bank`). There are no sides to draw: walls
-    are not simulated."""
+    deepest first. A level rest lies under all of ``everywhere``, under the ground wherever
+    there is no water, so that no look through the surface goes past it; a sloping one lies
+    where it is in the water. A zone lies, within ``extent``, where its areas are in the
+    water. The sides are drawn by :func:`_water_walls`."""
     west, south, east, north = extent
+    sloping = water.bottom.depth.type == "slope" and water.bottom.depth.slope_deg > 0
     plates: list[list[tuple[float, float, float, float]]] = [[everywhere]]
-    if not water.bottom.zones:
+    if not water.bottom.zones and not sloping:
         return plates
     x_edges = np.linspace(west, east, _PLATE_CELLS + 1)
     y_edges = np.linspace(south, north, _PLATE_CELLS + 1)
     x, y = np.meshgrid((x_edges[:-1] + x_edges[1:]) / 2, (y_edges[:-1] + y_edges[1:]) / 2)
     points = np.stack([x.ravel(), y.ravel()], axis=1)
+    wet = np.ones(len(points), bool)
     if water.outline is not None:
-        from orss.render.water_bank import Bank  # most views have no water
-
         outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
-        points = Bank(outline).place(points)
+        wet = outline.evaluate(points) > 0
+    zoned = np.zeros(len(points), bool)
     for zone in water.bottom.zones:
         areas = InsideAreas([(a.outer_m, a.holes_m) for a in zone.areas])
-        held = (areas.evaluate(points) > 0).reshape(_PLATE_CELLS, _PLATE_CELLS)
-        plates.append(_rectangles(held, x_edges, y_edges))
+        held = (areas.evaluate(points) > 0) & wet
+        zoned |= held
+        plates.append(_rectangles(held.reshape(_PLATE_CELLS, _PLATE_CELLS), x_edges, y_edges))
+    if sloping:
+        rest = (wet & ~zoned).reshape(_PLATE_CELLS, _PLATE_CELLS)
+        plates[0] = _rectangles(rest, x_edges, y_edges)
     return plates
+
+
+def _water_walls(writer: _Writer, water: WaterBody, materials: Sequence[int]) -> None:
+    """The upright walls of the bed, each in the colour of the shallower part beside it (at the
+    outline, of the part it borders)."""
+    compiled = compile_water(
+        water, [0] * (len(water.bottom.zones) + 1 + (water.bottom.wall_material is not None))
+    )
+    zones = [zone.depth_m for zone in water.bottom.zones]
+    # one mesh for each pair of parts with a wall between them
+    between: dict[tuple[int, int], list[FloatArray]] = {}
+    for ends, top, bottom, shallower, deeper in compiled.bed.walls():
+        corners = np.array(
+            [
+                (*ends[0], water.level_m - top[0]),
+                (*ends[1], water.level_m - top[1]),
+                (*ends[1], water.level_m - bottom[1]),
+                (*ends[0], water.level_m - bottom[0]),
+            ]
+        )
+        between.setdefault((shallower, deeper), []).append(corners)
+    for number, ((shallower, deeper), quads) in enumerate(sorted(between.items())):
+        part = shallower if shallower >= 0 else deeper
+        last = part == len(zones)  # the bed numbers the rest last, the view first
+        index = 0 if last else part + 1
+        first = 4 * np.arange(len(quads))[:, None, None]
+        faces = (first + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
+        front = water.bottom.depth.depth_m if deeper == len(zones) else zones[deeper]
+        _water_node(writer, f"water-wall-{number}", np.concatenate(quads), faces,
+                    materials[index], front, wall=True)  # fmt: skip
 
 
 def _rectangles(
@@ -2126,9 +2160,10 @@ def _water_colours(
 
 def _water_node(
     writer: _Writer, name: str, vertices: FloatArray, faces: NDArray[np.int64], material: int,
-    depth_m: float | None,
+    depth_m: float | None, wall: bool = False,
 ) -> None:  # fmt: skip
-    """One part of the water: its surface (``depth_m`` None), or a bottom that deep."""
+    """One part of the water: its surface (``depth_m`` None), a bottom that deep, or a wall of
+    the water that deep."""
     drawn = writer.glb.mesh(
         [Primitive(vertices - writer.origin, faces, material, vertices[:, :2] / 2.0)]
     )
@@ -2142,6 +2177,8 @@ def _water_node(
     }
     if depth_m is not None:
         extras["depth_m"] = depth_m
+    if wall:
+        extras["wall"] = True
     writer.glb.node(name, drawn, np.zeros(3), np.eye(3), np.ones(3), extras)
 
 
@@ -2151,14 +2188,15 @@ def _water(
     view: tuple[float, float, float, float],
     sun_zenith_deg: float | None,
 ) -> ViewWater | None:
-    """The water: its surface at its level inside the outline, faint, over a level bottom
-    per zone, without sides, whose colour is what is seen of it through the water
+    """The water: its surface at its level inside the outline, faint, over a bottom per zone,
+    with its walls, whose colour is what is seen of it through the water
     (:mod:`orss.services.scene3d.water`). The faint surface and the bottom under it blend to
     exactly that colour, looking straight down."""
     water = scene.water
     if water is None:
         return None
     names = bottom_materials(scene)
+    names = names[: 1 + len(water.bottom.zones)]  # without the walls' own material
     depths = [water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)]
     west, south, east, north = view
     everywhere: Ring = ((west, south), (east, south), (east, north), (west, north))
@@ -2199,13 +2237,7 @@ def _water(
             mesh = _prism(outer, (), level - 1.0, level)
         _water_node(writer, f"water-surface-{part}", mesh.vertices,
                     mesh.faces[_faces_at(mesh, level)], surface, None)  # fmt: skip
-    extent = view
-    if water.outline is not None:
-        # as far under the bank as a level look through the surface can reach: a refracted ray
-        # is at most 48.3 degrees from straight down, so 1.12 times the depth
-        margin = 1.2 * deepest
-        w, s, e, n = rects[0]
-        extent = (w - margin, s - margin, e + margin, n + margin)
+    extent = view if water.outline is None else rects[0]
     # the deepest bottom is one rectangle, under the ground wherever there is no water: wide
     # enough for a look 79 degrees from straight down
     far = 5.0 * deepest
@@ -2215,13 +2247,22 @@ def _water(
         max(view[2], rects[0][2] + far),
         max(view[3], rects[0][3] + far),
     )
+    materials = [writer.material(u, double_sided=True) for u in under]
+    sloped = water.bottom.depth
     for number, (plates, depth) in enumerate(
         zip(_bottom_plates(water, extent, everywhere_m), depths, strict=True)
     ):
         if plates:
-            material = writer.material(under[number], double_sided=True)
             vertices, faces = _flat(plates, level - depth)
-            _water_node(writer, f"water-bottom-{number}", vertices, faces, material, depth)
+            if number == 0 and sloped.type == "slope" and sloped.slope_deg > 0:
+                azimuth = math.radians(sloped.down_toward_deg)
+                along = (vertices[:, 0] - sloped.at_m[0]) * math.sin(azimuth) + (
+                    vertices[:, 1] - sloped.at_m[1]
+                ) * math.cos(azimuth)
+                deeper = depth + math.tan(math.radians(sloped.slope_deg)) * along
+                vertices[:, 2] = level - np.maximum(deeper, 0.0)
+            _water_node(writer, f"water-bottom-{number}", vertices, faces, materials[number], depth)
+    _water_walls(writer, water, materials)
     clarity = document_clarity(water, sun_zenith_deg)
     return ViewWater(
         preset=water.preset,

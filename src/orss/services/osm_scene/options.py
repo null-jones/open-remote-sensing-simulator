@@ -52,6 +52,12 @@ class BuilderOptions(BaseModel):
         description="detailed: houses with gabled or hipped roofs, eaves, chimneys, windows, "
         "doors and several wall colours. plain: flat or gabled boxes.",
     )
+    glass_windows: bool = Field(
+        default=False,
+        description="Make the panes of detailed houses clear glass that mirrors sun and sky: it "
+        "needs more samples (rare bright specks at the default 64) and traces the whole run in "
+        "Python, which is slower. Left false, panes are dark and matt.",
+    )
     car_parks: bool = Field(default=True, description="Lay out bays and cars in parking areas.")
     occupancy: float = Field(default=0.5, ge=0, le=1, description="Share of bays with a car.")
     assume_planting: bool = Field(

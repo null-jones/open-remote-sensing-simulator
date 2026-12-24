@@ -151,6 +151,11 @@ MAX_OBJECTS = 5_000
 """Most objects listed in ``objects`` of one scene document."""
 MAX_SCENE_OBJECTS = 20_000
 """Most objects in one scene in all: those listed and the copies of its scatter entries."""
+MAX_SCENE_OPENINGS = 200_000
+"""Most windows and doors the facades of a scene may ask for: 5 000 houses of 40 each."""
+MAX_SCENE_BUILDING_TRIANGLES = 5_000_000
+"""Most triangles (by their upper bound) of the objects that have a roof or facade: about
+2.8 GB of render memory."""
 MAX_MATERIALS = 1_000
 MAX_SPECTRUM_POINTS = 10_000
 MAX_LIBRARY_IDS = 1_000
@@ -752,6 +757,12 @@ class Facade(SpecModel):
         max_length=MAX_CORNERS,
         description="Edges of outer_m without openings or overhang, such as party walls.",
     )
+    glass: bool = Field(
+        default=False,
+        description="Render the panes (the 'windows' slot, roof windows too) as clear glass "
+        "that mirrors sun and sky, not with the slot's material: it needs more samples (rare "
+        "bright specks at the default 64) and traces the whole run in Python, which is slower.",
+    )
 
 
 class ExtrudedPolygon(SpecModel):
@@ -828,6 +839,17 @@ class ExtrudedPolygon(SpecModel):
         from orss.scene.building import slot_names
 
         return slot_names(self)
+
+    @property
+    def extent_m(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """``(lowest, highest)`` corner of the box along the axes that just holds the solid,
+        metres in the object's frame: overhangs, ridge and chimneys included."""
+        if self.roof is None:
+            xs, ys = [p[0] for p in self.outer_m], [p[1] for p in self.outer_m]
+            return (min(xs), min(ys), self.base_m), (max(xs), max(ys), self.top_m)
+        from orss.scene.building import extent_of
+
+        return extent_of(self)
 
     @property
     def highest_m(self) -> float:
@@ -2030,6 +2052,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     if isinstance(bottom, Mapping):
         if bottom.get("material") is not None:
             check_material(("water", "bottom", "material"), bottom.get("material"))
+        if bottom.get("wall_material") is not None:
+            check_material(("water", "bottom", "wall_material"), bottom.get("wall_material"))
         zones = bottom.get("zones")
         for number, zone in enumerate(zones if isinstance(zones, list | tuple) else ()):
             if len(problems) <= limit and isinstance(zone, Mapping) and zone.get("material"):
@@ -2200,6 +2224,40 @@ class SceneSpec(SpecModel):
                 IssueCode.TOO_MANY,
                 f"the extruded polygons have {total} corners together; a scene may have at "
                 f"most {MAX_SCENE_CORNERS}: simplify the outlines or cut the area",
+            )
+        return value
+
+    @field_validator("objects")
+    @classmethod
+    def _building_budget(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Counted from the documents' numbers, before anything is built."""
+        detailed = [
+            (name, o.geometry)
+            for name, o in value.items()
+            if isinstance(o.geometry, ExtrudedPolygon)
+            and (o.geometry.roof is not None or o.geometry.facade is not None)
+        ]
+        if not detailed:
+            return value
+        from orss.scene.building import asked_openings, triangle_bound
+
+        openings = {name: asked_openings(g) for name, g in detailed}
+        total = sum(openings.values())
+        if total > MAX_SCENE_OPENINGS:
+            worst = max(openings, key=openings.__getitem__)
+            raise custom_error(
+                IssueCode.TOO_MANY,
+                f"the facades ask for {total} windows and doors together; a scene may have at "
+                f"most {MAX_SCENE_OPENINGS}: give a larger facade.spacing_m or fewer "
+                f"facade.storeys (the most, {openings[worst]}, in {worst[:60]!r})",
+            )
+        triangles = sum(triangle_bound(g) for _, g in detailed)
+        if triangles > MAX_SCENE_BUILDING_TRIANGLES:
+            raise custom_error(
+                IssueCode.TOO_MANY,
+                f"the roofs and facades may make {triangles} triangles; a scene may have at "
+                f"most {MAX_SCENE_BUILDING_TRIANGLES}: fewer objects with a roof or facade, "
+                "fewer facade.storeys or roof.parts, or simpler outlines",
             )
         return value
 

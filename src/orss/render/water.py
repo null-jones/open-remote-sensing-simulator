@@ -8,9 +8,10 @@ below it and seen along the refracted ray. ``material`` numbers are those of the
 material table (the order given to ``build_scene``, or a layered surface's marker such as
 ``scene.ground_material``), so that the bottom uses the layers of ADR-0002.
 
-What this version does: flat water that absorbs and scatters (ADR-0009, WP-8.2 and 8.1b). No
-waves, shores or walls; a scene with terrain is refused; objects below the surface are not seen
-through it and only cast shadows on the bottom.
+What this version does: flat water that absorbs and scatters (ADR-0009, WP-8.2 and 8.1b) over
+a bed of level zones and a level or sloping rest, with upright walls at the outline and at the
+steps (:mod:`orss.render.water_bed`, WP-8.9a). No waves or shores; a scene with terrain is
+refused; objects below the surface are not seen through it and only cast shadows on the bottom.
 """
 
 from __future__ import annotations
@@ -26,14 +27,14 @@ import numpy as np
 
 from orss.errors import RenderError
 from orss.render.materials import LAMBERT
-from orss.render.water_bank import Bank
+from orss.render.water_bed import Bed, Slope, bed_of
 from orss.render.water_column import WaterOptics, pure_water
 from orss.scene.surface.areas import InsideAreas
 
 if TYPE_CHECKING:
     from orss.render.scene import RenderScene
 
-__all__ = ["WATER_LABEL", "BottomZone", "Water", "water_shape_sha256", "with_water"]
+__all__ = ["WATER_LABEL", "BottomZone", "Slope", "Water", "water_shape_sha256", "with_water"]
 
 WATER_LABEL = "water"
 """The material and class of the surface in the truth layers."""
@@ -41,10 +42,10 @@ WATER_LABEL = "water"
 
 @dataclass(frozen=True, eq=False)
 class BottomZone:
-    """A level part of the bottom.
+    """A part of the bottom: level, or, for the rest, sloping (:attr:`Water.slope`).
 
     Attributes:
-        depth_m: below the water level, m, >= 0.
+        depth_m: below the water level, m, >= 0; of a sloping rest, at the slope's point.
         material: of the bottom there (module docstring).
         areas: where, seen from above (metres east and north); None: everywhere else.
     """
@@ -59,28 +60,32 @@ class Water:
     """A level water body.
 
     Attributes:
-        bottom: the zones. The last one has no areas and is the deepest; the others are steps in
-            it. A view ray takes the shallowest step whose area holds the point at which it
-            reaches that depth (the upright faces of steps are not modelled). Beyond the
-            outline, under the bank, the bottom goes on as at the nearest point of the outline
-            (walls are not modelled).
+        bottom: the zones. The last one has no areas; the others are level parts in it, and,
+            over a level rest, not deeper than it. Where a part of the bed is shallower than
+            the next, and at the outline, there is an upright wall with the material of the
+            shallower part (at the outline, of the part it borders).
         optics: absorption, scattering and refractive index
             (:func:`~orss.render.water_column.pure_water` by default: fresh water with its own
             molecular scattering).
         outline: where the water is; None: everywhere.
         level_m: of the surface in the scene's height frame. With an outline it must be 0, the
             ground plane.
+        slope: of the rest of the bottom; None: level. A slope above 0 needs an outline
+            inside which the depth is not below 0.
+        wall_material: of every wall; None: that of the zone a wall belongs to.
     """
 
     bottom: tuple[BottomZone, ...]
     optics: WaterOptics = field(default_factory=pure_water)
     outline: InsideAreas | None = None
     level_m: float = 0.0
+    slope: Slope | None = None
+    wall_material: int | None = None
 
     @cached_property
-    def bank(self) -> Bank | None:
-        """What finds the bottom under the bank; None without an outline."""
-        return None if self.outline is None else Bank(self.outline)
+    def bed(self) -> Bed:
+        """What finds where a ray under the water stops."""
+        return bed_of(self)
 
     def __post_init__(self) -> None:
         if not self.bottom or self.bottom[-1].areas is not None:
@@ -90,8 +95,11 @@ class Water:
         depths = [zone.depth_m for zone in self.bottom]
         if not all(np.isfinite(depths)) or min(depths) < 0:
             raise RenderError("water.bottom: depth_m must be finite and not negative")
-        if max(depths) > depths[-1]:
+        sloping = self.slope is not None and self.slope.slope_deg > 0
+        if max(depths) > depths[-1] and not sloping:
             raise RenderError("water.bottom: no step may be deeper than the last zone, the rest")
+        if self.slope is not None:
+            self._check_slope(depths[-1], self.slope)
         if not np.isfinite(self.level_m):
             raise RenderError("water.level_m must be finite")
         if self.outline is not None and self.level_m != 0:
@@ -99,10 +107,30 @@ class Water:
                 "water.level_m must be 0 with an outline: the ground beside the water is at 0"
             )
 
+    def _check_slope(self, depth_m: float, slope: Slope) -> None:
+        values = (*slope.at_m, slope.slope_deg, slope.down_toward_deg)
+        if not all(np.isfinite(values)) or not 0 <= slope.slope_deg <= 45:
+            raise RenderError("water.slope: finite, slope_deg from 0 to 45")
+        if slope.slope_deg == 0:
+            return
+        if self.outline is None:
+            raise RenderError(
+                "water.slope: a sloping bottom needs an outline; without one it rises above "
+                "the water"
+            )
+        corners = np.concatenate([np.asarray(o, np.float64) for o, _ in self.outline.areas])
+        depths = depth_m + (corners - slope.at_m) @ slope.gradient
+        if depths.min() < -1e-9:
+            x, y = corners[int(np.argmin(depths))]
+            raise RenderError(
+                f"water.slope: the bottom would be above the water at ({x:g}, {y:g}): "
+                f"{depths.min():.3g} m deep"
+            )
+
 
 def water_shape_sha256(water: Water) -> str:
-    """A digest of where the water and the zones of its bottom are: the outline and, zone by
-    zone, depth, material and areas."""
+    """A digest of where the water and the parts of its bed are: the outline and, zone by zone,
+    depth, material and areas; and the slope and the wall material, if any."""
 
     def shape(areas: InsideAreas | None) -> object:
         if areas is None:
@@ -120,6 +148,11 @@ def water_shape_sha256(water: Water) -> str:
         shape(water.outline),
         [[zone.depth_m, zone.material, shape(zone.areas)] for zone in water.bottom],
     ]
+    if water.slope is not None and water.slope.slope_deg > 0:
+        s = water.slope
+        record.append(["slope", list(s.at_m), s.slope_deg, s.down_toward_deg])
+    if water.wall_material is not None:
+        record.append(["wall", water.wall_material])
     return hashlib.sha256(json.dumps(record).encode()).hexdigest()
 
 
@@ -145,6 +178,11 @@ def _check_bottom(scene: RenderScene, materials: Sequence[int]) -> None:
                 )
 
 
+def _bed_materials(water: Water) -> list[int]:
+    walls = [] if water.wall_material is None else [water.wall_material]
+    return [*(zone.material for zone in water.bottom), *walls]
+
+
 def with_water(scene: RenderScene, water: Water) -> RenderScene:
     """``scene`` with ``water``, and the material and class :data:`WATER_LABEL`.
 
@@ -153,7 +191,7 @@ def with_water(scene: RenderScene, water: Water) -> RenderScene:
     """
     if scene.terrain is not None:
         raise RenderError("water on terrain is not supported yet (ADR-0009, WP-8.9)")
-    _check_bottom(scene, [zone.material for zone in water.bottom])
+    _check_bottom(scene, _bed_materials(water))
     labels = scene.labels
     materials, classes = labels.materials, labels.classes
     if WATER_LABEL not in materials:
