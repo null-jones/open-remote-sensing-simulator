@@ -62,8 +62,10 @@ water: it is solved as level layers without end, so:
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
-- **The sky's reflection** is within about 4 % of the sky it mirrors to 60° from straight up
-  (up to 14 % near 1130 nm, and large where the air passes almost no light, near 1380 nm).
+- **The sky's reflection** is within about 5 % of the sky it mirrors to 60° from straight up
+  (up to 33 % near 1130 nm with a low sun). Between 1389 and 1453 nm, where the air passes little light, it can
+  be off by 28 to 46 %, though the sky's light on a wall is off there by at most 1.8 % of the
+  light the wall receives.
   Light the ground around throws back into the sky is spread evenly, so over bright ground the
   reflection can be off by much more: about 30 % over soil and 40 % over vegetation at 865 nm.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or

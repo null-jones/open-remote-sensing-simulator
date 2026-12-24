@@ -876,20 +876,27 @@ zenith and from 60 to 80, where the sky is brighter than 1 % of its brightness a
 | case | to 60 degrees | 60 to 80 |
 |---|---|---|
 | without a gas table, asymmetry to 0.76 | 3 % | 5 % |
-| with the gas table, asymmetry to 0.76, outside the 1130 nm band | 4.2 % | 7.4 % |
-| 1130 nm, water vapour passing a fifth of the light, asymmetry to 0.76 | 14 % | 28 % |
-| asymmetry 0.80, without / with gas (1130 nm) | 2.7 / 12 % | 3.5 / 18 % |
-| asymmetry 0.85, without / with gas (1130 nm) | 4.0 / 14 % | 4.1 / 36 % |
+| with the gas table, asymmetry to 0.76, outside the 1130 nm band | 5.5 % | 7.6 % |
+| 1130 nm, water vapour passing a fifth of the light, asymmetry to 0.76 | 33 % | 20 % |
+| asymmetry 0.80, without / with gas (1130 nm) | 2.7 / 9.4 % | 3.5 / 10 % |
+| asymmetry 0.85, without / with gas (1130 nm) | 4.0 / 11 % | 4.1 / 20 % |
+
+The table is the first set run again with the ten shapes.
+
+**The 1130 nm band with a low sun is not followed either.** At sun 70 degrees the error there is
+28 to 33 % to 60 degrees (at 0 and 45 degrees: 3.5 and 8 %). Eight shapes gave 7.5 to 10 % at
+sun 70; either shape of deep absorption brings the larger error, and without both of them the
+walls are lit up to half wrong.
 
 * **Where the air passes very little** the sky is faint and the relative error large: at 1380 nm
   (transmittance 0.008) and at 2350 nm in clear air it is under 1 % of its brightness at
   865 nm, and errors reach 190 %.
 * **Partial absorption that every point shares** is the hardest case: with made-up lines the
   error is up to 5 % at 450 nm when they take a tenth of the light at every point, and up to
-  18 % when they take about half; the eight shapes cannot express such a sky much better. A real band mixes clear and saturated points and does
+  11 % when they take about half. A real band mixes clear and saturated points and does
   better (762 nm, transmittance 0.67: 4.5 %).
 * **Ends of the range**, outside the held-out set, with gas and the sun at 60 to 70 degrees:
-  400 nm up to 6 %, 2400 nm up to 5 %.
+  400 nm up to 6 %, 2400 nm up to 6 %.
 * **Around the sun** there is no special failure: at asymmetry to 0.76 the error without gas is
   2 to 3 % at every angle from the sun, from 0 to 180 degrees.
 
@@ -922,7 +929,7 @@ bins, so the sky that a surface reflects jumps between roughness 0.0999 and 0.1:
 
 The sun's disc is not in the sky; the glow around it is, sampled every 3 degrees.
 
-Each shape's samples are 9 kB; a table with eight shapes keeps about 100 kB of them (in
+Each shape's samples are 9 kB; a table with ten shapes keeps about 125 kB of them (in
 base64), in memory, in the cache and in its content hash. A run's record holds their SHA-256
 instead.
 
