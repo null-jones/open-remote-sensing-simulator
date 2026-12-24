@@ -1,5 +1,6 @@
 """WP-1.4n: measured aerosol in a document, and air that follows the ground and the profile."""
 
+import json
 import math
 import re
 from pathlib import Path
@@ -18,6 +19,9 @@ from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
 from orss.services.atmosphere import resolve_atmosphere
+from orss.services.run.plan import _held_aerosol_optics
+from orss.services.specs.documents import load_text
+from orss.services.specs.presets import load_preset
 from orss.specs.hashing import INPUT_HASH, hashed_form
 
 REPO = Path(__file__).parents[2]
@@ -243,3 +247,85 @@ def test_wp14n_saturation_pressure_of_water(temperature_k: float, pressure_hpa: 
     assert float(saturation_vapour_pressure_hpa(temperature_k)) == pytest.approx(
         pressure_hpa, rel=1e-3, abs=0
     )
+
+
+DUST = [
+    {"wavelength_nm": w, "value": v}
+    for w, v in ((440.0, 0.89), (675.0, 0.95), (870.0, 0.96), (1020.0, 0.965))
+]
+
+
+def test_wp14n_a_spectrum_is_stated_in_the_run_s_account_and_the_document_reads_again() -> None:
+    document = spec(
+        aod_measured=_at(440.0, 870.0), single_scattering_albedo=DUST, asymmetry_parameter=0.7
+    )
+    setup = resolve(document, BANDS)
+    (warning,) = [w for w in setup.warnings if w.path == "/model/single_scattering_albedo"]
+    assert "0.89 at 440 nm, 0.95 at 675 nm, 0.96 at 870 nm, 0.965 at 1020 nm" in warning.message
+    assert "held at the nearest outside" in warning.message
+    assert setup.state.ssa_spectrum == tuple((p["wavelength_nm"], p["value"]) for p in DUST)
+    assert AtmosphereSpec.model_validate(document.model_dump(mode="json")) == document
+    assert (
+        hashed_form(document, INPUT_HASH)["model"]["single_scattering_albedo"][0]["value"] == 0.89
+    )
+
+
+@pytest.mark.parametrize(
+    ("points", "path", "says"),
+    [
+        (DUST[:1], "single_scattering_albedo", "write single_scattering_albedo: 0.93"),
+        (DUST[::-1], "single_scattering_albedo", "must increase"),
+        ([DUST[0], {"wavelength_nm": 870.0, "value": 1.2}], "single_scattering_albedo/1/value",
+         "between 0 and 1"),
+    ],
+)  # fmt: skip
+def test_wp14n_a_bad_spectrum_says_what_to_write(
+    points: list[dict[str, float]], path: str, says: str
+) -> None:
+    document = {
+        "kind": "atmosphere",
+        "schema_version": 0,
+        "model": {
+            "type": "standard_profile",
+            "profile": "us_standard_1976",
+            **CONTINENTAL,
+            "single_scattering_albedo": points,
+        },
+    }
+    with pytest.raises(SpecValidationError) as caught:
+        load_text(json.dumps(document), text_format="json", kind="atmosphere")
+    (issue,) = caught.value.issues
+    assert issue.path == f"/model/{path}"
+    assert says in issue.message
+
+
+def test_wp14n_the_single_scattering_atmosphere_refuses_a_spectrum() -> None:
+    document = spec(**(CONTINENTAL | {"single_scattering_albedo": DUST}))
+    with pytest.raises(SpecValidationError, match="one number for every wavelength"):
+        resolve_atmosphere(
+            document,
+            acquisition=acquisition(),
+            solar_1au=FLAT,
+            grid=BANDS,
+            method="single_scattering",
+        )
+
+
+def test_wp14n_bands_outside_the_measured_wavelengths_are_named() -> None:
+    air = {
+        "kind": "atmosphere",
+        "schema_version": 0,
+        "model": {
+            "type": "standard_profile",
+            "profile": "us_standard_1976",
+            **CONTINENTAL,
+            "single_scattering_albedo": DUST,
+        },
+    }
+    sensor = load_preset("sensor", "sentinel2a_msi")
+    setup = resolve(spec(**{k: v for k, v in air["model"].items() if k != "type"}), BANDS)
+    (issue,) = _held_aerosol_optics(setup, sensor)
+    assert issue.path == "/model/single_scattering_albedo"
+    assert "given from 440 to 1020 nm" in issue.message
+    assert "1613.7" in issue.message or "1610" in issue.message
+    assert "665" not in issue.message

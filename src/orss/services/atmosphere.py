@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
-from orss.atmosphere.aerosol import angstrom_fit
+from orss.atmosphere.aerosol import angstrom_fit, spectral_value
 from orss.atmosphere.analytic import (
     MAX_SLANT_OPTICAL_DEPTH,
     MAX_WAVELENGTH_NM,
@@ -47,6 +47,8 @@ from orss.atmosphere.model import (
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.spec.models import (
     PRESET_OPTICS,
+    AerosolAlbedoAt,
+    AerosolAsymmetryAt,
     AtmosphereSpec,
     NoAtmosphere,
     StandardProfileAtmosphere,
@@ -597,11 +599,29 @@ def _saturation_warning(model: StandardProfileAtmosphere, pressure_hpa: float) -
     )
 
 
+def _optic(
+    label: str, given: float | tuple[AerosolAlbedoAt | AerosolAsymmetryAt, ...]
+) -> tuple[float, tuple[tuple[float, float], ...] | None, str]:
+    """An aerosol optic of the document: its value at 550 nm, its spectrum (``None`` for one
+    number) and the words for the run's account."""
+    if not isinstance(given, tuple):
+        return given, None, f"{label} {given:g} at every wavelength"
+    points = tuple((p.wavelength_nm, p.value) for p in given)
+    listed = ", ".join(f"{v:g} at {w:g} nm" for w, v in points)
+    return (
+        float(spectral_value(550.0, points)),
+        points,
+        f"{label} {listed}, linear in wavelength between them and held at the nearest outside",
+    )
+
+
 def _state(
     model: StandardProfileAtmosphere, surface_pressure_hpa: float, warnings: list[Issue]
 ) -> AtmosphereState:
     """The state of a document: its preset's aerosol optics, or its own numbers."""
     measured: tuple[tuple[float, float], ...] | None = None
+    ssa_spectrum: tuple[tuple[float, float], ...] | None = None
+    asymmetry_spectrum: tuple[tuple[float, float], ...] | None = None
     if not model.measured_optics:
         optics = AEROSOL_OPTICS[model.aerosol_type]
         aod = model.aod_550nm
@@ -625,7 +645,12 @@ def _state(
         # the document's validator has made sure all of these are there
         assert model.single_scattering_albedo is not None  # noqa: S101
         assert model.asymmetry_parameter is not None  # noqa: S101
-        albedo, asymmetry = model.single_scattering_albedo, model.asymmetry_parameter
+        albedo, ssa_spectrum, albedo_text = _optic(
+            "single-scattering albedo", model.single_scattering_albedo
+        )
+        asymmetry, asymmetry_spectrum, asymmetry_text = _optic(
+            "asymmetry", model.asymmetry_parameter
+        )
         given = model.aod_measured
         if given is not None and len(given) >= 2:
             measured = tuple((m.wavelength_nm, m.aod) for m in given)
@@ -661,9 +686,8 @@ def _state(
                 "atmosphere",
                 "/model/single_scattering_albedo",
                 IssueCode.APPROXIMATED,
-                f"aerosol of the document: optical depth {source}; single-scattering albedo "
-                f"{albedo:g} and asymmetry {asymmetry:g} at every wavelength, Henyey-Greenstein "
-                "phase function",
+                f"aerosol of the document: optical depth {source}; {albedo_text}; "
+                f"{asymmetry_text}; Henyey-Greenstein phase function",
                 albedo,
             )
         )
@@ -674,6 +698,8 @@ def _state(
         aerosol_single_scattering_albedo=albedo,
         aerosol_asymmetry=asymmetry,
         aod_measured=measured,
+        ssa_spectrum=ssa_spectrum,
+        asymmetry_spectrum=asymmetry_spectrum,
     )
 
 
@@ -767,6 +793,18 @@ def resolve_atmosphere(
         geometry = _geometry(acquisition)
         angles = _check_angles_and_grid(geometry, acquisition, grid)
         if single:
+            for name, spectrum in (
+                ("single_scattering_albedo", state.ssa_spectrum),
+                ("asymmetry_parameter", state.asymmetry_spectrum),
+            ):
+                if spectrum is not None:
+                    raise _refuse(
+                        "atmosphere",
+                        f"/model/{name}",
+                        "the single-scattering atmosphere takes one number for every "
+                        "wavelength; give one, or use the multiple-scattering atmosphere",
+                        "a list",
+                    )
             _check_analytic_validity(state, angles, grid)
         elif table is not None:
             assert isinstance(backend, DiscreteOrdinatesBackend)  # noqa: S101

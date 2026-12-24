@@ -8,7 +8,7 @@ import pytest
 from numpy.polynomial.legendre import leggauss
 from PythonicDISORT.pydisort import pydisort
 
-from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth
+from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth, spectral_value
 from orss.atmosphere.analytic import RAYLEIGH_SECOND_MOMENT, rayleigh_optical_depth
 from orss.atmosphere.cache import TableCache
 from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, _Solver
@@ -196,3 +196,130 @@ def test_wp14n_measured_tables_come_back_from_the_cache(tmp_path: Path) -> None:
     assert again is not None
     assert again.state.aod_measured == MEASURED
     assert cache.get(backend, state(aod_measured=None), view(), grid) is None
+
+
+ALBEDO = ((440.0, 0.85), (870.0, 0.97))
+ASYMMETRY = ((440.0, 0.75), (870.0, 0.65))
+VIEW_FIELDS = (
+    "path_radiance_w_m2_sr_nm",
+    "direct_irradiance_normal_w_m2_nm",
+    "transmittance_up",
+    "transmittance_up_diffuse",
+    "spherical_albedo",
+)
+
+
+def spectral(albedo: tuple[tuple[float, float], ...], g: tuple[tuple[float, float], ...]):
+    return state(
+        aerosol_single_scattering_albedo=float(spectral_value(550.0, albedo)),
+        aerosol_asymmetry=float(spectral_value(550.0, g)),
+        ssa_spectrum=albedo,
+        asymmetry_spectrum=g,
+    )
+
+
+def test_wp14n_a_spectrum_is_linear_between_its_points_and_held_outside() -> None:
+    at = spectral_value([300.0, 440.0, 655.0, 870.0, 2200.0], ALBEDO)
+    assert at == pytest.approx([0.85, 0.85, 0.91, 0.97, 0.97], rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize(("wavelength_nm", "albedo", "g"), [(440.0, 0.85, 0.75),
+                                                            (655.0, 0.91, 0.70),
+                                                            (2200.0, 0.97, 0.65)])  # fmt: skip
+def test_wp14n_each_wavelength_is_solved_with_its_own_albedo_and_asymmetry(
+    wavelength_nm: float, albedo: float, g: float
+) -> None:
+    grid = SpectralGrid(np.array([wavelength_nm, wavelength_nm + 1.0]))
+    i = 0
+    backend = DiscreteOrdinatesBackend(FLAT)
+    geometry = view(view_deg=20.0)
+    varying = backend.compute(spectral(ALBEDO, ASYMMETRY), geometry, grid)
+    single = backend.compute(
+        state(aerosol_single_scattering_albedo=albedo, aerosol_asymmetry=g), geometry, grid
+    )
+    for field in VIEW_FIELDS:
+        # the solves at one wavelength share nothing with the others
+        assert getattr(varying, field)[i] == pytest.approx(
+            getattr(single, field)[i], rel=1e-12, abs=0
+        )
+    # and it matters: the single number of another wavelength gives something else
+    other = backend.compute(
+        state(aerosol_single_scattering_albedo=albedo - 0.1, aerosol_asymmetry=g), geometry, grid
+    )
+    assert abs(other.path_radiance_w_m2_sr_nm[i] / single.path_radiance_w_m2_sr_nm[i] - 1) > 0.005
+
+
+def test_wp14n_a_list_of_equal_values_is_the_single_number() -> None:
+    grid = SpectralGrid(np.array(BANDS_NM))
+    backend = DiscreteOrdinatesBackend(FLAT)
+    flat = backend.compute(
+        spectral(((440.0, 0.9), (1020.0, 0.9)), ((440.0, 0.68), (1020.0, 0.68))), view(), grid
+    )
+    single = backend.compute(state(), view(), grid)
+    for field in (*VIEW_FIELDS, "sky_radiance_coeff_w_m2_sr_nm"):
+        assert getattr(flat, field) == pytest.approx(getattr(single, field), rel=1e-12, abs=0)
+
+
+@pytest.mark.parametrize("wavelength_nm", [440.0, 870.0])
+def test_wp14n_thin_air_follows_single_scattering_at_each_wavelength(wavelength_nm: float) -> None:
+    thin = ((440.0, 0.008), (870.0, 0.004))
+    albedo, g = dict(ALBEDO), dict(ASYMMETRY)
+    air = state(
+        surface_pressure_hpa=300.0,
+        aod_550nm=float(measured_optical_depth(550.0, thin)),
+        angstrom_exponent=angstrom_fit(thin),
+        aerosol_single_scattering_albedo=float(spectral_value(550.0, ALBEDO)),
+        aerosol_asymmetry=float(spectral_value(550.0, ASYMMETRY)),
+        aod_measured=thin,
+        ssa_spectrum=ALBEDO,
+        asymmetry_spectrum=ASYMMETRY,
+    )
+    grid = SpectralGrid(np.array([wavelength_nm, wavelength_nm + 1.0]))
+    tables = DiscreteOrdinatesBackend(FLAT).compute(air, view(), grid)
+    i = 0
+    mu_sun = math.cos(math.radians(40.0))
+    tau_r = float(rayleigh_optical_depth(wavelength_nm, 300.0))
+    tau_a = float(measured_optical_depth(wavelength_nm, thin))
+    total = tau_r + tau_a
+    rayleigh, aerosol = _phases(-mu_sun, g[wavelength_nm])
+    scattered = tau_r * rayleigh + albedo[wavelength_nm] * tau_a * aerosol
+    path = (
+        1.5 / (4.0 * math.pi) * scattered / total * mu_sun / (mu_sun + 1.0)
+        * -math.expm1(-total * (1 / mu_sun + 1.0))
+    )  # fmt: skip
+    # light scattered twice is of the order of the optical depth over the cosines: 0.08 of the
+    # whole at 440 nm (molecules alone are 0.07 thick there at 300 hPa), 0.02 at 870 nm
+    tolerance = max(2 * total, 0.03)
+    assert tables.path_radiance_w_m2_sr_nm[i] == pytest.approx(float(path), rel=tolerance, abs=0)
+    molecules, particles = _same_hemisphere(1.0, g[wavelength_nm])
+    diffuse = tau_r * molecules + albedo[wavelength_nm] * tau_a * particles
+    assert tables.transmittance_up_diffuse[i] == pytest.approx(diffuse, rel=tolerance, abs=0)
+
+
+@pytest.mark.parametrize(
+    "points",
+    [((440.0, 0.9),), ((870.0, 0.9), (440.0, 0.9)), ((440.0, 0.9), (870.0, 1.1))],
+)
+def test_wp14n_a_bad_spectrum_is_refused_by_the_state(
+    points: tuple[tuple[float, float], ...],
+) -> None:
+    with pytest.raises(InvalidAtmosphereStateError, match="ssa_spectrum"):
+        state(ssa_spectrum=points, aerosol_single_scattering_albedo=0.9)
+
+
+def test_wp14n_spectra_are_part_of_the_cache_key(tmp_path: Path) -> None:
+    cache = TableCache(tmp_path)
+    backend = DiscreteOrdinatesBackend(FLAT)
+    grid = SpectralGrid(np.array([500.0, 900.0]))
+    air = spectral(ALBEDO, ASYMMETRY)
+    made = cache.get_or_compute(backend, air, view(), grid)
+    assert cache.get(backend, air, view(), grid) == made
+    other = spectral(((440.0, 0.86), (870.0, 0.97)), ASYMMETRY)
+    assert cache.get(backend, other, view(), grid) is None
+    swapped = state(
+        aerosol_single_scattering_albedo=air.aerosol_single_scattering_albedo,
+        aerosol_asymmetry=air.aerosol_asymmetry,
+        asymmetry_spectrum=ASYMMETRY,
+    )
+    assert swapped.canonical_bytes() != air.canonical_bytes()
+    assert cache.get(backend, swapped, view(), grid) is None

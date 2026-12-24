@@ -37,6 +37,8 @@ from orss.atmosphere.analytic import (
     RAYLEIGH_SECOND_MOMENT,
     rayleigh_optical_depth,
     state_aerosol_optical_depth,
+    state_asymmetry,
+    state_single_scattering_albedo,
 )
 from orss.atmosphere.gas import PROFILE_COLUMNS
 from orss.atmosphere.gas.table import GasTable
@@ -436,10 +438,10 @@ class DiscreteOrdinatesBackend:
                     f"{label} must be at most {MAX_ZENITH_DEG:g} degrees (plane-parallel "
                     f"atmosphere), got {zenith!r}"
                 )
-        if abs(state.aerosol_asymmetry) > MAX_ASYMMETRY:
+        if state.largest_asymmetry > MAX_ASYMMETRY:
             raise OutsideAnalyticValidityError(
                 f"aerosol_asymmetry must be in [-{MAX_ASYMMETRY}, {MAX_ASYMMETRY}] for the "
-                f"discrete-ordinates backend, got {state.aerosol_asymmetry!r}"
+                f"discrete-ordinates backend, got {state.largest_asymmetry!r}"
             )
         profile = LayeredAtmosphere(self.aerosol_scale_height_m, state.surface_pressure_hpa)
         altitude = geometry.sensor_altitude_m
@@ -582,7 +584,7 @@ class DiscreteOrdinatesBackend:
         profile, altitude = self._case(state, geometry)
         if self.gas_table is not None:
             return compute_with_gas(
-                self, state, geometry, grid, self._approximation(altitude, state.aerosol_asymmetry)
+                self, state, geometry, grid, self._approximation(altitude, state.largest_asymmetry)
             )
         return self._clear_tables(state, geometry, grid, profile, altitude, None)[0]
 
@@ -621,14 +623,14 @@ class DiscreteOrdinatesBackend:
             raise InvalidGeometryError("geometry must be a SunViewGeometry")
         base = replace(geometry, view_zenith_deg=0.0, view_azimuth_deg=0.0)
         profile, altitude = self._case(state, base)
-        if abs(state.aerosol_asymmetry) > MAX_VIEW_ASYMMETRY:
+        if state.largest_asymmetry > MAX_VIEW_ASYMMETRY:
             raise OutsideAnalyticValidityError(
                 f"aerosol_asymmetry must be in [-{MAX_VIEW_ASYMMETRY}, {MAX_VIEW_ASYMMETRY}] for "
-                f"compute_views, got {state.aerosol_asymmetry!r}: the streams do not resolve so "
+                f"compute_views, got {state.largest_asymmetry!r}: the streams do not resolve so "
                 "sharp a forward peak and interpolation between views is off by up to 20 percent"
             )
         if self.gas_table is not None:
-            note = self._approximation(altitude, state.aerosol_asymmetry)
+            note = self._approximation(altitude, state.largest_asymmetry)
             tables = compute_views_with_gas(self, state, base, grid, note, wanted)
         else:
             tables = self._clear_tables(state, base, grid, profile, altitude, wanted)
@@ -718,7 +720,7 @@ class DiscreteOrdinatesBackend:
                     backend_version=self.version,
                     solar_label=self.solar_1au.label,
                     solar_is_synthetic=self.solar_1au.is_synthetic,
-                    approximation=self._approximation(altitude, state.aerosol_asymmetry),
+                    approximation=self._approximation(altitude, state.largest_asymmetry),
                 )
             )
         return out
@@ -768,13 +770,18 @@ class _Solver:
                 [n.zenith_index * across + n.azimuth_index for n in lattice], dtype=np.int64
             )
 
-        g = state.aerosol_asymmetry
+        if state.asymmetry_spectrum is None:
+            self.moments_of = self._phase_moments(state.aerosol_asymmetry)
+
+    def _phase_moments(self, g: float) -> tuple[FloatArray, FloatArray]:
+        """Legendre moments of the aerosol's and the molecules' phase functions, as many as
+        the aerosol's need (more, the sharper its forward peak)."""
         count = self.streams + 1
         if g != 0.0:
             count = max(count, math.ceil(math.log(1e-7) / math.log(abs(g))) + 1)
-        self.chi_a = g ** np.arange(count, dtype=np.float64)
-        self.chi_r = np.zeros(count)
-        self.chi_r[0], self.chi_r[2] = 1.0, RAYLEIGH_SECOND_MOMENT
+        molecules = np.zeros(count)
+        molecules[0], molecules[2] = 1.0, RAYLEIGH_SECOND_MOMENT
+        return g ** np.arange(count, dtype=np.float64), molecules
 
     def layers(
         self, wavelength_nm: float, absorption: FloatArray | None = None
@@ -790,13 +797,21 @@ class _Solver:
         layer_r = tau_r * self.share_r
         layer_a = tau_a * self.share_a
         extinction = layer_r + layer_a + gas
-        scatter_a = state.aerosol_single_scattering_albedo * layer_a
+        albedo = (
+            state.aerosol_single_scattering_albedo
+            if state.ssa_spectrum is None
+            else float(state_single_scattering_albedo(at, state)[0])
+        )
+        chi_a, chi_r = (
+            self.moments_of
+            if state.asymmetry_spectrum is None
+            else self._phase_moments(float(state_asymmetry(at, state)[0]))
+        )
+        scatter_a = albedo * layer_a
         scatter = layer_r + scatter_a
         boundaries = np.cumsum(extinction)
         omega = np.minimum(scatter / extinction, _MAX_OMEGA)
-        moments = (np.outer(layer_r, self.chi_r) + np.outer(scatter_a, self.chi_a)) / scatter[
-            :, np.newaxis
-        ]
+        moments = (np.outer(layer_r, chi_r) + np.outer(scatter_a, chi_a)) / scatter[:, np.newaxis]
         moments[:, 0] = 1.0
         forward = np.maximum(moments[:, self.streams], 0.0)
 

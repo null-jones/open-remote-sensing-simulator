@@ -747,13 +747,17 @@ about 3 km with `aod_550nm` above 0.3 the scale height can change at-sensor radi
 14 % (a run is warned).
 
 **Measured aerosol.** A document may give the optical depth at several wavelengths
-(`aod_measured`) with one single-scattering albedo and one asymmetry parameter. Between
+(`aod_measured`) with a single-scattering albedo and an asymmetry parameter. Between
 measurements `l_i <= lambda <= l_(i+1)`, `ln tau` is linear in `ln lambda`. Outside them
 `tau = tau_end (lambda / l_end)^-alpha`, with `alpha` the least-squares slope of `-ln tau`
 against `ln lambda` over all the measurements (not of the last pair, which a small error moves
 a great deal). With one measurement the document's Ångström exponent gives the whole law. The
-albedo and `g` are constant in wavelength, although inversions report them per wavelength, and
-the phase function is Henyey-Greenstein, without the coarse particles' backscatter peak. Past
+albedo and `g` are each one number, or values at several wavelengths, linear in wavelength
+between them and held at the nearest outside (`spectral_value`); each solve takes the value at
+its own wavelength. Without a gas table the solves are at 32 nodes and interpolated, which across
+a kink at a listed wavelength is off by up to 0.3 % (dust example of the specs guide). The
+single-scattering preview takes one number only.
+The phase function is Henyey-Greenstein, without the coarse particles' backscatter peak. Past
 the last measurement (1020 or 1640 nm for AERONET) the depth is an extrapolation.
 
 **Solves.** Per wavelength, with 32 streams, delta-M scaling and the Nakajima-Tanaka correction:

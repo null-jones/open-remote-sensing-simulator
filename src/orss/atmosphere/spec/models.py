@@ -23,8 +23,10 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import (
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     SerializerFunctionWrapHandler,
+    Tag,
     model_serializer,
     model_validator,
 )
@@ -35,6 +37,8 @@ from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "PRESET_OPTICS",
+    "AerosolAlbedoAt",
+    "AerosolAsymmetryAt",
     "AerosolOpticalDepthAt",
     "AerosolType",
     "AtmosphereModel",
@@ -96,13 +100,73 @@ class AerosolOpticalDepthAt(SpecModel):
     )
 
 
+class AerosolAlbedoAt(SpecModel):
+    """The aerosol's single-scattering albedo at one wavelength, as an inversion reports it."""
+
+    wavelength_nm: FiniteFloat = Field(ge=250, le=2600, description="Wavelength, nm.")
+    value: FiniteFloat = Field(
+        ge=0, le=1, description="Single-scattering albedo there, a fraction from 0 to 1."
+    )
+
+
+class AerosolAsymmetryAt(SpecModel):
+    """The aerosol's asymmetry parameter at one wavelength, as an inversion reports it."""
+
+    wavelength_nm: FiniteFloat = Field(ge=250, le=2600, description="Wavelength, nm.")
+    value: FiniteFloat = Field(
+        ge=-0.95, le=0.95, description="Asymmetry parameter g there, dimensionless."
+    )
+
+
+def _number_or_list(value: object) -> str:
+    return "list" if isinstance(value, list | tuple) else "number"
+
+
+#: One number for every wavelength, or values at several.
+Albedo = Annotated[
+    Annotated[FiniteFloat, Field(ge=0, le=1), Tag("number")]
+    | Annotated[tuple[AerosolAlbedoAt, ...], Field(max_length=32), Tag("list")],
+    Discriminator(_number_or_list),
+]
+Asymmetry = Annotated[
+    Annotated[FiniteFloat, Field(ge=-0.95, le=0.95), Tag("number")]
+    | Annotated[tuple[AerosolAsymmetryAt, ...], Field(max_length=32), Tag("list")],
+    Discriminator(_number_or_list),
+]
+
+#: The optics that may be given per wavelength, with a value to write for one number.
+_PER_WAVELENGTH = {"single_scattering_albedo": 0.93, "asymmetry_parameter": 0.68}
+
+
+def _spectrum_problems(model: Mapping[str, Any]) -> list[Problem]:
+    """The rules of an optic given per wavelength."""
+    problems: list[Problem] = []
+    for name, example in _PER_WAVELENGTH.items():
+        points = model.get(name)
+        if not isinstance(points, list | tuple):
+            continue
+        wavelengths = [p.get("wavelength_nm") for p in points if isinstance(p, Mapping)]
+        numbers = [w for w in wavelengths if isinstance(w, int | float)]
+        if len(points) < 2:
+            message = (
+                f"a list needs two or more {{wavelength_nm, value}}; for one value at every "
+                f"wavelength write {name}: {example:g}"
+            )
+        elif any(a >= b for a, b in itertools.pairwise(numbers)):
+            message = "wavelengths must increase from one entry to the next"
+        else:
+            continue
+        problems.append(Problem((name,), IssueCode.OUT_OF_RANGE, message, None))
+    return problems
+
+
 def _aerosol_problems(model: Mapping[str, Any], written: Collection[str]) -> list[Problem]:
     """The rules of measured aerosol optics. ``written`` names the fields the document gives."""
     measured = model.get("aod_measured")
     given = [name for name in _OPTICS if model.get(name) is not None]
     if measured is None and not given:
         return []
-    problems: list[Problem] = []
+    problems: list[Problem] = _spectrum_problems(model)
 
     def refuse(field: str, code: IssueCode, message: str) -> None:
         value = model.get(field)
@@ -245,20 +309,19 @@ class StandardProfileAtmosphere(SpecModel):
         "wavelength^-alpha, dimensionless. Instead of the preset's; needs "
         "single_scattering_albedo and asymmetry_parameter too.",
     )
-    single_scattering_albedo: Annotated[FiniteFloat | None, Added(NEW_FIELD, neutral=None)] = Field(
+    single_scattering_albedo: Annotated[Albedo | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
-        ge=0,
-        le=1,
-        description="Single-scattering albedo of the aerosol, one value for every "
-        "wavelength. Instead of the preset's; needs the other measured optics too.",
+        description="Single-scattering albedo of the aerosol: one number for every wavelength, "
+        "or a list of {wavelength_nm, value} as AERONET's inversions give it (440, 675, 870 "
+        "and 1020 nm), linear in wavelength between them and held at the nearest one outside. "
+        "Instead of the preset's; needs the other measured optics too.",
     )
-    asymmetry_parameter: Annotated[FiniteFloat | None, Added(NEW_FIELD, neutral=None)] = Field(
+    asymmetry_parameter: Annotated[Asymmetry | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
-        ge=-0.95,
-        le=0.95,
-        description="Asymmetry parameter g of the aerosol (Henyey-Greenstein phase function), "
-        "one value for every wavelength. Instead of the preset's; needs the other measured "
-        "optics too. Above 0.85 a view over terrain or a wide field is refused.",
+        description="Asymmetry parameter g of the aerosol (Henyey-Greenstein phase function): "
+        "one number, or a list of {wavelength_nm, value}, taken as single_scattering_albedo "
+        "is. Instead of the preset's; needs the other measured optics too. Above 0.85 a view "
+        "over terrain or a wide field is refused.",
     )
     water_vapour_cm: FiniteFloat | None = Field(
         default=None,

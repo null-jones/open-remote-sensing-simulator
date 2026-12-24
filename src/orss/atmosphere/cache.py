@@ -220,8 +220,9 @@ def cache_key(
 def _group_dict(group: AtmosphereState | SunViewGeometry) -> dict[str, Any]:
     """The fields as JSON holds them (measurements as lists)."""
     values = {f.name: getattr(group, f.name) for f in fields(group)}
-    if values.get("aod_measured") is not None:
-        values["aod_measured"] = [list(pair) for pair in values["aod_measured"]]
+    for name in ("aod_measured", "ssa_spectrum", "asymmetry_spectrum"):
+        if values.get(name) is not None:
+            values[name] = [list(pair) for pair in values[name]]
     return values
 
 

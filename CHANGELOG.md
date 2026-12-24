@@ -28,6 +28,6 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
-- An atmosphere document may give measured aerosol optics, as a sun photometer reports them: `aod_measured` at one or several wavelengths, `angstrom_exponent`, `single_scattering_albedo` and `asymmetry_parameter` (`examples/atmospheres/measured_aerosol.yaml`, with invented numbers).
+- An atmosphere document may give measured aerosol optics, as a sun photometer reports them: `aod_measured` at one or several wavelengths, `angstrom_exponent`, `single_scattering_albedo` and `asymmetry_parameter` (`examples/atmospheres/measured_aerosol.yaml`, with invented numbers). The albedo and the asymmetry may each be one number or a list of values per wavelength.
 
 - `detector.pattern_seed` in a sensor document: which specimen of the sensor, so which fixed pattern.

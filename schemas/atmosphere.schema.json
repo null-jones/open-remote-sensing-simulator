@@ -2,6 +2,58 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/null-jones/open-remote-sensing-simulator/schemas/atmosphere.schema.json",
   "$defs": {
+    "AerosolAlbedoAt": {
+      "additionalProperties": false,
+      "description": "The aerosol's single-scattering albedo at one wavelength, as an inversion reports it.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelength, nm.",
+          "maximum": 2600,
+          "minimum": 250,
+          "title": "Wavelength (nm)",
+          "type": "number"
+        },
+        "value": {
+          "description": "Single-scattering albedo there, a fraction from 0 to 1.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "value"
+      ],
+      "title": "AerosolAlbedoAt",
+      "type": "object"
+    },
+    "AerosolAsymmetryAt": {
+      "additionalProperties": false,
+      "description": "The aerosol's asymmetry parameter at one wavelength, as an inversion reports it.",
+      "properties": {
+        "wavelength_nm": {
+          "description": "Wavelength, nm.",
+          "maximum": 2600,
+          "minimum": 250,
+          "title": "Wavelength (nm)",
+          "type": "number"
+        },
+        "value": {
+          "description": "Asymmetry parameter g there, dimensionless.",
+          "maximum": 0.95,
+          "minimum": -0.95,
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wavelength_nm",
+        "value"
+      ],
+      "title": "AerosolAsymmetryAt",
+      "type": "object"
+    },
     "AerosolOpticalDepthAt": {
       "additionalProperties": false,
       "description": "One measurement of the aerosol optical depth, as a sun photometer reports it.",
@@ -195,31 +247,53 @@
         "single_scattering_albedo": {
           "anyOf": [
             {
-              "maximum": 1,
-              "minimum": 0,
-              "type": "number"
+              "oneOf": [
+                {
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/AerosolAlbedoAt"
+                  },
+                  "maxItems": 32,
+                  "type": "array"
+                }
+              ]
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Single-scattering albedo of the aerosol, one value for every wavelength. Instead of the preset's; needs the other measured optics too.",
+          "description": "Single-scattering albedo of the aerosol: one number for every wavelength, or a list of {wavelength_nm, value} as AERONET's inversions give it (440, 675, 870 and 1020 nm), linear in wavelength between them and held at the nearest one outside. Instead of the preset's; needs the other measured optics too.",
           "title": "Single scattering albedo"
         },
         "asymmetry_parameter": {
           "anyOf": [
             {
-              "maximum": 0.95,
-              "minimum": -0.95,
-              "type": "number"
+              "oneOf": [
+                {
+                  "maximum": 0.95,
+                  "minimum": -0.95,
+                  "type": "number"
+                },
+                {
+                  "items": {
+                    "$ref": "#/$defs/AerosolAsymmetryAt"
+                  },
+                  "maxItems": 32,
+                  "type": "array"
+                }
+              ]
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "description": "Asymmetry parameter g of the aerosol (Henyey-Greenstein phase function), one value for every wavelength. Instead of the preset's; needs the other measured optics too. Above 0.85 a view over terrain or a wide field is refused.",
+          "description": "Asymmetry parameter g of the aerosol (Henyey-Greenstein phase function): one number, or a list of {wavelength_nm, value}, taken as single_scattering_albedo is. Instead of the preset's; needs the other measured optics too. Above 0.85 a view over terrain or a wide field is refused.",
           "title": "Asymmetry parameter"
         },
         "water_vapour_cm": {

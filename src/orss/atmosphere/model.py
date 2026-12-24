@@ -43,7 +43,7 @@ from orss.atmosphere._common import (
     update_array,
     update_text,
 )
-from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth
+from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth, spectral_value
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.sun import SolarPosition, direction_vector
 from orss.core import SpectralGrid
@@ -215,6 +215,10 @@ class AtmosphereState:
             wavelength then comes from these (:mod:`orss.atmosphere.aerosol`), and
             ``aod_550nm`` and ``angstrom_exponent`` must be its value at 550 nm and its fitted
             exponent.
+        ssa_spectrum, asymmetry_spectrum: ``None``, or the single-scattering albedo or the
+            asymmetry parameter at two or more wavelengths, taken as
+            :func:`orss.atmosphere.aerosol.spectral_value` says; the scalar field must be the
+            value at 550 nm.
 
     Every value must be a finite real scalar (Python or NumPy ``int`` or ``float``); bools,
     strings, complex numbers, ``None``, arrays, integers too large for a float and NaN or
@@ -233,6 +237,8 @@ class AtmosphereState:
     aerosol_single_scattering_albedo: float
     aerosol_asymmetry: float
     aod_measured: tuple[tuple[float, float], ...] | None = None
+    ssa_spectrum: tuple[tuple[float, float], ...] | None = None
+    asymmetry_spectrum: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         for name, lo, hi, lo_inc, hi_inc in (
@@ -254,6 +260,39 @@ class AtmosphereState:
             object.__setattr__(self, name, value)
         if self.aod_measured is not None:
             self._check_measured()
+        self._check_spectrum("ssa_spectrum", "aerosol_single_scattering_albedo", 0.0, 1.0)
+        self._check_spectrum("asymmetry_spectrum", "aerosol_asymmetry", -0.999, 0.999)
+
+    def _check_spectrum(self, name: str, scalar: str, lo: float, hi: float) -> None:
+        given = getattr(self, name)
+        if given is None:
+            return
+        try:
+            points = tuple((float(w), float(v)) for w, v in given)
+        except (TypeError, ValueError) as exc:
+            raise InvalidAtmosphereStateError(f"{name} must be pairs of numbers: {exc}") from exc
+        wavelengths = [w for w, _ in points]
+        if len(points) < 2 or not all(a < b for a, b in itertools.pairwise(wavelengths)):
+            raise InvalidAtmosphereStateError(
+                f"{name} needs two or more wavelengths, strictly increasing"
+            )
+        if not all(250.0 <= w <= 2600.0 and lo <= v <= hi for w, v in points):
+            raise InvalidAtmosphereStateError(
+                f"{name} needs wavelengths in [250, 2600] nm and values in [{lo:g}, {hi:g}]"
+            )
+        object.__setattr__(self, name, points)
+        at_550 = float(spectral_value(550.0, points))
+        if not math.isclose(getattr(self, scalar), at_550, rel_tol=1e-9, abs_tol=1e-12):
+            raise InvalidAtmosphereStateError(
+                f"{scalar} must be that of {name} at 550 nm: {at_550!r}"
+            )
+
+    @property
+    def largest_asymmetry(self) -> float:
+        """The largest ``|g|`` at any wavelength."""
+        if self.asymmetry_spectrum is None:
+            return abs(self.aerosol_asymmetry)
+        return max(abs(value) for _, value in self.asymmetry_spectrum)
 
     def _check_measured(self) -> None:
         try:
@@ -284,11 +323,18 @@ class AtmosphereState:
 
     def canonical_bytes(self) -> bytes:
         """The five numbers in declaration order, each a little-endian float64 (``-0.0`` as
-        ``0.0``), then those of ``aod_measured`` if it is given: the encoding used by
+        ``0.0``), then those of ``aod_measured`` if it is given, then for each spectrum that is
+        given -1 (single-scattering albedo) or -2 (asymmetry), its length and its pairs (no
+        wavelength is negative, so the encoding is unambiguous): the encoding used by
         :meth:`AtmosphereTables.content_hash` and the cache key."""
-        numbers = [getattr(self, f.name) for f in fields(self) if f.name != "aod_measured"]
+        numbers = [getattr(self, f.name) for f in fields(self)[:5]]
         for pair in self.aod_measured or ():
             numbers.extend(pair)
+        for marker, spectrum in ((-1.0, self.ssa_spectrum), (-2.0, self.asymmetry_spectrum)):
+            if spectrum is not None:
+                numbers.extend((marker, float(len(spectrum))))
+                for pair in spectrum:
+                    numbers.extend(pair)
         return pack_floats(*numbers)
 
     def __reduce__(self) -> tuple[Callable[[dict[str, Any]], AtmosphereState], tuple[Any, ...]]:

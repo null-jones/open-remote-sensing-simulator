@@ -570,6 +570,36 @@ _BEYOND_SHARE = 0.01
 _BEYOND_NAMED = 8
 
 
+def _held_aerosol_optics(atmosphere: AtmosphereSetup, sensor: SensorSpec) -> list[Issue]:
+    """Which bands lie outside the wavelengths an aerosol optic was given at, so that its
+    nearest value is used there."""
+    found = []
+    for field, spectrum in (
+        ("single_scattering_albedo", atmosphere.state.ssa_spectrum),
+        ("asymmetry_parameter", atmosphere.state.asymmetry_spectrum),
+    ):
+        if spectrum is None:
+            continue
+        low, high = spectrum[0][0], spectrum[-1][0]
+        outside = [
+            f"{band.center_nm:g}"
+            for band in sensor.band_table()
+            if not low <= band.center_nm <= high
+        ]
+        if outside:
+            found.append(
+                Issue(
+                    "atmosphere",
+                    f"/model/{field}",
+                    IssueCode.APPROXIMATED,
+                    f"given from {low:g} to {high:g} nm: the bands at {', '.join(outside)} nm "
+                    "lie outside and take the nearest value",
+                    severity=Severity.WARNING,
+                )
+            )
+    return found
+
+
 def _beyond_gas_table(
     atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
 ) -> list[Issue]:
@@ -769,6 +799,7 @@ def plan_run(
         warnings.extend(ground.warnings[said:])
     warnings.extend(atmosphere.warnings)
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
+    warnings.extend(_held_aerosol_optics(atmosphere, sensor))
 
     resolver = _run_spectra(bundle, transfer_nm, pack, leaves)
     surroundings, compiled = _compile(

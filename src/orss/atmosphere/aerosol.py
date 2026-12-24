@@ -18,7 +18,7 @@ from collections.abc import Sequence
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-__all__ = ["angstrom_fit", "measured_optical_depth"]
+__all__ = ["angstrom_fit", "measured_optical_depth", "spectral_value"]
 
 FloatArray = NDArray[np.float64]
 
@@ -63,5 +63,19 @@ def measured_optical_depth(
     above = y[-1] - alpha * (target - x[-1])
     result: FloatArray = np.exp(
         np.where(target < x[0], below, np.where(target > x[-1], above, inside))
+    )
+    return result
+
+
+def spectral_value(wavelength_nm: ArrayLike, points: Sequence[tuple[float, float]]) -> FloatArray:
+    """A property given at several wavelengths (single-scattering albedo, asymmetry
+    parameter), at ``wavelength_nm`` (nm): linear in wavelength between the points, and the
+    value of the nearest one outside them. ``points`` are ``(wavelength_nm, value)`` with
+    wavelengths strictly increasing. The units are those of the values (both are
+    dimensionless).
+    """
+    values = np.array(points, dtype=np.float64)
+    result: FloatArray = np.interp(
+        np.asarray(wavelength_nm, dtype=np.float64), values[:, 0], values[:, 1]
     )
     return result

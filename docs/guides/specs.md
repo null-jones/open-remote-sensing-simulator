@@ -299,8 +299,32 @@ With one measurement, add the Ångström exponent AERONET gives with it:
 
 - **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
 - **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation.
-- **Albedo and asymmetry** are one number each for every wavelength, although inversions report them at 440, 675, 870 and 1020 nm. Choose the value of the bands that matter to you.
+- **Albedo and asymmetry** are one number for every wavelength, or a list of values as AERONET's inversions give them (below).
 - **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
+
+**Per wavelength.** Dust absorbs blue light far more than infrared, so one albedo is a real error over a desert. Give both, or either, as a list (these numbers are invented):
+
+```yaml
+  single_scattering_albedo:
+    - {wavelength_nm: 440, value: 0.89}
+    - {wavelength_nm: 675, value: 0.95}
+    - {wavelength_nm: 870, value: 0.96}
+    - {wavelength_nm: 1020, value: 0.965}
+  asymmetry_parameter:
+    - {wavelength_nm: 440, value: 0.74}
+    - {wavelength_nm: 675, value: 0.70}
+    - {wavelength_nm: 870, value: 0.69}
+    - {wavelength_nm: 1020, value: 0.69}
+```
+
+Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers and an optical depth of about 0.4, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
+
+| Wavelength, nm | 440 | 490 | 560 | 665 | 865 | 1610 | 2200 |
+|---|---|---|---|---|---|---|---|
+| Ground of reflectance 0.1 | +3.2 % | +2.0 % | -0.3 % | -4.0 % | -5.6 % | -4.9 % | -4.3 % |
+| Ground of reflectance 0.4 | +3.2 % | +1.7 % | -0.3 % | -2.9 % | -3.7 % | -3.3 % | -2.9 % |
+
+The light of the air alone, which matters over dark ground, is off by up to 21 %. Past 1020 nm the held values are a choice, not a measurement.
 
 ## Run
 
@@ -848,7 +872,7 @@ Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoi
 | `aod_550nm` | 0 to 5, default 0.1 |
 | `aod_measured` | 1 to 32 of `{wavelength_nm, aod}`, wavelengths increasing, 250 to 2600 nm; instead of `aod_550nm` ([measured air](#air-that-was-measured)) |
 | `angstrom_exponent` | -0.5 to 3; with one measurement or with `aod_550nm` |
-| `single_scattering_albedo`, `asymmetry_parameter` | 0 to 1 and -0.95 to 0.95; with `angstrom_exponent` or several measurements |
+| `single_scattering_albedo`, `asymmetry_parameter` | 0 to 1 and -0.95 to 0.95, one number or a list of `{wavelength_nm, value}` (two or more, increasing); with `angstrom_exponent` or several measurements of the depth |
 | `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
 | `water_vapour_cm` | 0 to 10, above the surface; default the profile's, less over high ground: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`) |
 | `ozone_du` | 0 to 1000; default the profile's: 277, 332, 377, 345, 376 and 344 in the same order |
