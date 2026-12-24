@@ -321,7 +321,7 @@ def _polygon_obstacle(geometry: ExtrudedPolygon, obj: SceneObject) -> _Shape:
     local = Rings.of(*(shape.ring(k) for k in range(shape.rings)))
     rx, ry, rz = t.rotation_deg
     if rx or ry:  # tilted: the circle that holds the whole shape
-        high = max(abs(geometry.base_m), abs(geometry.top_m)) * t.scale[2]
+        high = max(abs(geometry.base_m), abs(geometry.highest_m)) * t.scale[2]
         reach = math.hypot(float(np.abs(local.points).max()) * max(t.scale[:2]) * 2**0.5, high)
         return _Shape(t.translation_m[0], t.translation_m[1], 0.0, 0.0, reach)
     turn = np.radians(rz)
