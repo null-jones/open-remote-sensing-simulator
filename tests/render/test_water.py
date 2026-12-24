@@ -24,7 +24,9 @@ from orss.render.materials import Lambertian, Material, Specular, constant_curve
 from orss.render.renderer import Renderer
 from orss.render.scene import RenderScene
 from orss.render.water import BottomZone, Water, with_water
-from orss.render.water_column import WaterOptics, pure_water
+from orss.render.water_column import SKY, SUN, WaterOptics, pure_water
+from orss.render.water_phase import FournierForandPhase
+from orss.render.water_solver import water_column
 from orss.render.water_trace import water_records_per_pixel, water_tile_bytes
 from orss.scene.surface.areas import InsideAreas
 
@@ -690,7 +692,7 @@ def test_wp82_the_shadow_of_water_is_that_of_its_surface() -> None:
 
 def test_wp82_the_notes_name_the_main_limits() -> None:
     """Review M2: each main limit of the water in a short note of its own."""
-    notes = look(pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water())).issues
+    notes = look(pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water(None))).issues
     for words in ("absorption only", "illustrative", "endless", "onto walls", "polarisation"):
         assert sum(words in note for note in notes) == 1, words
     own = look(pool([(2.0, 0, None)], [grey(0.3)])).issues
@@ -739,3 +741,122 @@ def test_wp82_water_constants_reach_beyond_2500_nm_and_are_never_silently_missin
     assert np.all(np.isfinite(block.k_sky))
     with pytest.raises(RenderError, match=r"water.*4100"):
         tile.transfer([450.0, 4100.0])
+
+
+# -- WP-8.1b: water that scatters -----------------------------------------------------------------
+
+
+def turbid(b: float = 0.3, a: tuple[float, ...] = ABSORPTION) -> WaterOptics:
+    return optics(a).with_scatterer(b, FournierForandPhase())
+
+
+@pytest.mark.parametrize(("view", "depth"), [(0.0, 2.0), (45.0, 2.0), (30.0, 500.0)])
+def test_wp81b_1_the_renderer_shows_the_column(view: float, depth: float) -> None:
+    """Criteria 1 and 6: open water is the column behind Fresnel's law, without noise, sun and
+    sky, with the path light; 1e-6, and 5e-4 on the reflected sky's angle nodes. 500 m: no
+    bottom, the path light alone."""
+    water_optics = turbid()
+    scene = pool([(depth, 0, None)], [grey(0.3)], optics=water_optics)
+    k_dir, k_sky = image(look(scene, view, azimuth=60.0, sun=(30.0, 180.0)))
+    column = water_column(water_optics, WL, 30.0)
+    zenith = math.radians(view)
+    # u = sin(zenith) towards the viewer (azimuth 60), the sun to the south
+    along = math.sin(zenith) * -math.cos(math.radians(60.0))
+    across = -math.sin(zenith) * math.sin(math.radians(60.0))
+    seen = _fresnel(math.cos(zenith), N)
+    through = (1 - seen) / N**2
+    sun = column.below(SUN, depth, along, across, 0.3)[0]
+    sky = column.below(SKY, depth, along, across, 0.3)[0]
+    assert k_dir[1, 2] == pytest.approx(through * sun, rel=1e-6, abs=0)
+    # the reflected sky is read between the reflectance's angle nodes (ADR-0004)
+    assert k_sky[1, 2] == pytest.approx(seen + through * sky, rel=0, abs=5e-4)
+    assert np.ptp(k_dir, axis=(0, 1)).max() <= 1e-6 * k_dir.max()
+    if depth > 400:
+        assert np.all(column.path(SUN, depth, along, across) > 0)
+
+
+def test_wp81b_2_white_furnace_through_the_renderer() -> None:
+    """Criterion 2: no absorption, white bottom, uniform sky: every pixel is 1, 0.5 %."""
+    scene = pool([(3.0, 0, None)], [grey(1.0)], optics=turbid(1.0, (0.0, 0.0, 0.0)))
+    for view in (0.0, 50.0):
+        _, k_sky = image(look(scene, view))
+        assert k_sky == pytest.approx(np.ones_like(k_sky), rel=0, abs=0.005), view
+
+
+def test_wp81b_3_water_that_does_not_scatter_gives_the_same_bytes() -> None:
+    """Criterion 3: a scatterer of coefficient 0 changes nothing, to the bit, also seen in a
+    mirror (paths after a bounce)."""
+    wall = ((-3.0, 0.0, 5.0), (0.2, 60.0, 10.0), 1)
+
+    def render(water_optics: WaterOptics) -> tuple[np.ndarray, np.ndarray]:
+        scene = pool([(2.0, 0, None)], [grey(0.3), mirror(0.9)], [wall], optics=water_optics)
+        return image(look(scene, 30.0, target=(-3.5, 0.0), samples_per_pixel=16))
+
+    for one, two in zip(render(optics()), render(turbid(0.0)), strict=True):
+        assert np.array_equal(one, two)
+
+
+def test_wp81b_1_path_light_seen_in_a_mirror() -> None:
+    """Criterion 1: after a bounce one node of each table is drawn at random: a mirror beside
+    turbid water shows R times the water seen from the mirrored side, 3 % (|z| < 5 of the
+    noise of 2^16 samples)."""
+    wall = ((-3.0, 0.0, 5.0), (0.2, 60.0, 10.0), 1)
+    scene = pool([(2.0, 0, None)], [grey(0.1), mirror(0.9)], [wall], optics=turbid(1.0))
+    view = 30.0
+    target = -2.9 - math.tan(math.radians(view))
+    common = {"rows": 1, "cols": 1, "gsd": 0.01, "sun": (30.0, 180.0)}
+    mirrored = look(
+        scene,
+        view,
+        90.0,
+        target=(target, 0.0),
+        samples_per_pixel=1 << 16,
+        samples_per_batch=1 << 12,
+        **common,
+    )
+    # far enough east that the ray from the west passes over the wall
+    direct = look(scene, view, 270.0, target=(20.0, 0.0), **common)
+    for seen, water_itself in zip(image(mirrored), image(direct), strict=True):
+        assert seen[0, 0] == pytest.approx(0.9 * water_itself[0, 0], rel=0.03, abs=0)
+
+
+def test_wp81b_5_a_box_over_the_water_shades_the_path_light() -> None:
+    """Criterion 5: the sun on the light scattered in the water is tested where the view ray
+    enters: under the shadow of a box, deep water sends up no sunlight."""
+    box = ((0.0, 0.0, 1.0), (1.0, 1.0, 0.2), 0)
+    scene = pool([(500.0, 0, None)], [grey(0.3)], [box], optics=turbid())
+    values = [
+        image(look(scene, sun=(45.0, 90.0), rows=1, cols=1, gsd=0.05, target=(x, 0.0)))[0]
+        for x in (-1.1, 1.5)
+    ]
+    assert np.all(values[0] == 0)
+    assert np.all(values[1][0, 0] > 0)
+
+
+def test_wp81b_6_the_records_of_scattering_water() -> None:
+    """Criterion 6: the most records of a pixel, with the path light, which the estimate of
+    memory can call."""
+    scene = pool(
+        [(2.0, 1, rectangle(-99, -99, 0.0, 99)), (2.0, 0, None)],
+        [grey(0.4), grey(0.2)],
+        optics=turbid(),
+    )
+    (tile,) = look(scene, 40.0, rows=1, cols=1, gsd=1.0).tiles()
+    assert len(tile.histories.pixel) <= water_records_per_pixel(2, scatters=True)
+    assert water_records_per_pixel(1, scatters=True) == water_records_per_pixel(1) + 80
+    clear = water_tile_bytes(1000, 1, 1, 100)
+    assert water_tile_bytes(1000, 1, 1, 100, scatters=True) > clear
+
+
+def test_wp81b_7_a_run_says_what_scattering_water_leaves_out() -> None:
+    """Criterion 7 and the run's notes: scattering is in, waves and walls are not; the
+    absorption below 700 nm stays marked illustrative; provenance names the scattering."""
+    renderer = look(pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water()))
+    notes = renderer.issues
+    for words in ("it scatters", "no waves or walls", "sideways", "surface only", "illustrative"):
+        assert sum(words in note for note in notes) == 1, words
+    assert not any("absorption only" in note for note in notes)
+    record = renderer.provenance()["water"]
+    assert "0.835" in record["phase_functions"][0]
+    other = look(pool([(2.0, 0, None)], [grey(0.3)], optics=turbid())).provenance()["water"]
+    assert other["optics_sha256"] != record["optics_sha256"]

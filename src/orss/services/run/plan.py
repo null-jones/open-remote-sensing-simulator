@@ -51,7 +51,6 @@ from orss.services.run.estimate import (
     PreviewSettings,
     RunEstimate,
     estimate_run,
-    memory_beside_renderer,
     run_blur,
     run_camera,
     traced_camera,
@@ -178,8 +177,10 @@ class RunPlan:
     @property
     def diffuse_limit(self) -> float | None:
         """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
-        glass or metal, so that other scenes keep the same bytes (ADR-0004)."""
-        return DIFFUSE_LIMIT_SR if self.scene.materials.has_specular else None
+        glass, metal or water, which mirror the sun, so that other scenes keep the same bytes
+        (ADR-0004, ADR-0009)."""
+        mirrors = self.scene.materials.has_specular or self.scene.water is not None
+        return DIFFUSE_LIMIT_SR if mirrors else None
 
 
 def _without_seating(scene: dict[str, Any]) -> None:
@@ -212,6 +213,11 @@ def _input_hash(
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
+        # The gases took the US Standard atmosphere whatever the profile, until the profile
+        # took effect: the same documents now give another image.
+        model = bundle.atmosphere.model
+        if isinstance(model, StandardProfileAtmosphere) and model.profile != "us_standard_1976":
+            digest.update(b"|gas-profile:1")
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
@@ -797,7 +803,7 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + memory_beside_renderer(traced_image.rows * traced_image.columns),
+        memory_bytes=traced + estimate.beside_bytes,
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

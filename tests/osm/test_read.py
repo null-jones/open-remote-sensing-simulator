@@ -4,6 +4,7 @@ import json
 import math
 import os
 import pickle
+import sys
 import tracemalloc
 from datetime import UTC, datetime
 from pathlib import Path
@@ -954,6 +955,7 @@ def test_review_an_extreme_extract_time_is_a_format_error() -> None:
         parse_osm(_xml('<meta osm_base="9999-12-31T23:59:59-01:00"/>'))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows opens no folder as a file")
 def test_review_a_directory_leaks_no_descriptor(tmp_path: Path) -> None:
     before = os.open(tmp_path, os.O_RDONLY)
     os.close(before)

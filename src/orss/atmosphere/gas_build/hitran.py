@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from orss import _os
+from orss._net import LocalOnly
 from orss.errors import GasBuildError
 
 __all__ = [
@@ -95,7 +96,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _default_open(url: str) -> IO[bytes]:
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(_NoRedirect, LocalOnly)
     request = urllib.request.Request(url, headers={"User-Agent": "gas-table-build"})  # noqa: S310
     return opener.open(request, timeout=600)  # type: ignore[no-any-return]
 

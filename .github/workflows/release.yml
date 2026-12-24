@@ -125,11 +125,11 @@ jobs:
         run: mise run release-folder
       - name: Sum of the archive
         id: archive
-        run: echo "sha256=$(cut -d ' ' -f 1 build/release/ORSS-macos-arm64.tar.gz.sha256)" >> "$GITHUB_OUTPUT"
+        run: echo "sha256=$(cut -d ' ' -f 1 build/release/ORSS-macos-arm64.dmg.sha256)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: download-macos-arm64
-          path: build/release/ORSS-macos-arm64.tar.gz*
+          path: build/release/ORSS-macos-arm64.dmg*
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -242,7 +242,7 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
           EXPECTED_SHA256: ${{ needs.build-macos.outputs.sha256 }}
-        run: python3 scripts/smoke_release.py download/ORSS-macos-arm64.tar.gz --expect-version "$VERSION" --expect-sha256 "$EXPECTED_SHA256"
+        run: python3 scripts/smoke_release.py download/ORSS-macos-arm64.dmg --expect-version "$VERSION" --expect-sha256 "$EXPECTED_SHA256"
 
   # An older Ubuntu than the one that built.
   smoke-linux:
@@ -322,7 +322,7 @@ jobs:
         run: |
           uv export --locked --no-dev --extra solar --format cyclonedx1.5 \
             --output-file "release/ORSS-$VERSION.cdx.json"
-          flags=(--expect "ORSS-macos-arm64.tar.gz=$SHA_MACOS" --expect "ORSS-linux-x64.tar.gz=$SHA_LINUX")
+          flags=(--expect "ORSS-macos-arm64.dmg=$SHA_MACOS" --expect "ORSS-linux-x64.tar.gz=$SHA_LINUX")
           if [ "$WINDOWS" = true ]; then
             flags+=(--expect "ORSS-windows-x64.zip=$SHA_WINDOWS")
           else
@@ -372,7 +372,7 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS
           built() { grep -qxF "$2  $1" SHA256SUMS || { echo "$1 is not what its build made"; exit 1; }; }
-          built ORSS-macos-arm64.tar.gz "$SHA_MACOS"
+          built ORSS-macos-arm64.dmg "$SHA_MACOS"
           built ORSS-linux-x64.tar.gz "$SHA_LINUX"
           if [ "$WINDOWS" = true ]; then
             built ORSS-windows-x64.zip "$SHA_WINDOWS"

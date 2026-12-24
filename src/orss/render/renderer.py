@@ -14,7 +14,6 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import os
@@ -45,8 +44,8 @@ from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
 from orss.render.water import water_shape_sha256
-from orss.render.water_column import DEEPEST_NODE_M, pure_water
-from orss.render.water_trace import WaterTrace
+from orss.render.water_column import DEEPEST_NODE_M
+from orss.render.water_trace import WaterTrace, scene_water_bytes
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
 
@@ -186,6 +185,9 @@ _TERRAIN_TRIANGLE_BYTES = 200
 #: Measured on 1.5 million triangles of library trees: 330 as read, 280 in the scene arrays,
 #: 80 in Embree.
 _SHARED_TRIANGLE_BYTES, _PLACEMENT_BYTES = 700, 2_000
+#: parts of objects less than this below the water are not said to be under it: a sphere or a
+#: cylinder resting at the water's level reaches a few millimetres below it as triangles, m
+_SUBMERGED_M = 0.01
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -318,6 +320,18 @@ def _split_spectra(scene: RenderScene) -> int:
     return 0 if layered is None else spectra_per_hit(scene.materials, layered)
 
 
+def _water_bytes(
+    scene: RenderScene,
+    settings: RenderSettings,
+    camera: Camera,
+    n_sky_bases: int,
+    n_wavelengths: int,
+) -> int:
+    """What the scene's water adds to :func:`tile_bytes`, bytes."""
+    pixels = min(settings.tile_size, camera.rows) * min(settings.tile_size, camera.cols)
+    return scene_water_bytes(scene, pixels, n_sky_bases, n_wavelengths)
+
+
 def estimate_render(
     scene: RenderScene,
     camera: Camera,
@@ -340,6 +354,7 @@ def estimate_render(
         _split_spectra(scene),
         scene.materials.has_specular,
     )
+    each += _water_bytes(scene, settings, camera, n_sky_bases, n_wavelengths)
     tiles = -(-camera.rows // settings.tile_size) * -(-camera.cols // settings.tile_size)
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // each))
@@ -674,6 +689,13 @@ class Renderer:
             return None, 0.0
         if self.terrain is not None:
             raise RenderError("water on terrain is not supported yet (ADR-0009, WP-8.9)")
+        height = float(self.camera.position_m[2])
+        if water.level_m >= height:
+            raise RenderError(
+                f"the camera, {height:g} m up, is not above the water, whose level is "
+                f"{water.level_m:g} m: lower level_m or raise the sensor",
+                pointer="/water/level_m",
+            )
         trace = WaterTrace.build(
             water,
             self.sun,
@@ -684,16 +706,34 @@ class Renderer:
             origin,
             scene.labels.materials,
             scene.labels.classes,
+            self.settings.workers or min(os.cpu_count() or 1, 8),
         )
-        if geometry.instance_id.size and geometry.bounds()[0][2] < water.level_m - 1e-6:
+        if geometry.instance_id.size and geometry.bounds()[0][2] < water.level_m - _SUBMERGED_M:
             self._notes.append(
                 "parts of objects below the water are not seen through it; they only cast "
                 "shadows on the bottom"
             )
-        self._notes.append(
-            "water: flat and clear, absorption only (no scattering, waves or walls yet)"
-        )
-        if water.optics is pure_water():
+        if water.optics.scatters:
+            self._notes.append(
+                "water: flat, level layers without end: it scatters, but no waves or walls yet"
+            )
+            self._notes.append(
+                "water: scattered light does not spread sideways: a dark patch as wide as the "
+                "water is deep comes out 1 to 62 % too dark, and edges and depth steps too sharp "
+                "(an even bottom is not affected)"
+            )
+            self._notes.append(
+                "water: the sky lights the water as an even sky would: at most about 5 % of the "
+                "light from below off nadir and 1.5 % at nadir (if the sky gives 40 % of the light)"
+            )
+            self._notes.append(
+                "water: shadows on the light scattered in the water are tested at the surface only"
+            )
+        else:
+            self._notes.append(
+                "water: flat and clear, absorption only (no scattering, waves or walls yet)"
+            )
+        if water.optics.illustrative_below_nm > water.optics.wavelength_nm[0]:
             self._notes.append("water: its absorption below 700 nm is illustrative, not measured")
         self._notes.append(
             "water: the sky on the bottom is that of endless water; walls, hulls and other "
@@ -953,6 +993,8 @@ class Renderer:
             _split_spectra(self.scene),
             self.scene.materials.has_specular,
         )
+        bases = len(self.sky_bases)
+        each += _water_bytes(self.scene, self.settings, self.camera, bases, n_wavelengths)
         return memory_budget(self.settings) // each
 
     def _loop_budget(self) -> int:
@@ -1063,7 +1105,6 @@ class Renderer:
         if water is None:
             return {}
         optics = water.optics
-        numbers = (optics.wavelength_nm, optics.absorption_per_m, optics.n, optics.k)
         materials, names = self.scene.materials, self.labels.spectra
         return {
             "water": {
@@ -1076,7 +1117,12 @@ class Renderer:
                     for zone in water.bottom
                 ],
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
-                "optics_sha256": hashlib.sha256(np.concatenate(numbers).tobytes()).hexdigest(),
+                "optics_sha256": optics.digest(),
+                **(
+                    {"phase_functions": [repr(s.phase) for s in optics.scatterers]}
+                    if optics.scatters
+                    else {}
+                ),
             }
         }
 

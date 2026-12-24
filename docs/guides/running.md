@@ -162,6 +162,28 @@ machine, loaded with other work, the demo took under 5 minutes and the preview 1
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 
+A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
+writes `radiance`, tiles are assembled as they come and go straight into the product, with no
+scratch files. A run that states its `surroundings` gives the same values (to
+1 part in a million) and digital numbers. One that does not is lit by a first, smaller pass
+over the frame (at full size for a scene with glass or metal): its radiance differs slightly from
+the whole-image way (in most cases measured by parts in 10 000; by a few parts in 1000 with 1 sample a
+pixel). This is not noise: pixels move together, by amounts that differ from pixel to
+pixel and band to band. `summary.json` states the most it can be off
+(`surroundings_first_pass`) as a share of a band's mean and of a dark pixel (the 1st percentile
+of the band), and warns above 1 part in 1000 of the dark pixel. For dark water this means that
+its radiance may be off by that share of its own value, which is more than the share of the
+picture's average. Its digital numbers are not the same numbers as the whole-image way's: any
+change of radiance, however small, draws the noise anew, with the same statistics. `summary.json`
+of every run written this way has `"streamed": true`.
+
+Such a run needs the disk the product takes and memory that grows by 8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
+2048 x 1024 pixels and 2.0 GB for 2048 x 4096. With 5 bands from 450 to 2200 nm (363 transfer
+nodes), 4 samples and no stated surroundings, 2048 x 1024 pixels peaked at 2.6 GB, and at
+2.5 GB with a sensor blur.
+
+Every other run keeps the whole image in scratch files until it is assembled.
+
 A run whose product could not be written or read back is refused too, by `orss check` as well as
 by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
 (16384 x 16384), or a layer above a limit that readers apply ([products.md](products.md),
@@ -184,7 +206,7 @@ looked into), and leaf transmittances are left to the run.
 
 | File | Contents |
 |---|---|
-| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
+| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, for a scene with [water](water.md) `water_depth` and `water_depth_below`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
 | `ATTRIBUTION.md` | Who made the 3D models and the library spectra, and, under "Data files", the measured sun and the gas table the run used (name, data version, SHA-256, citation, licence, changes; also in provenance as `extra.data_files`), with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
@@ -343,6 +365,11 @@ pass would add a good part to it. `orss run` on the command line makes none. The
 without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
 They also use the atmosphere of the view at the frame's centre, so where the finished product gives
 each pixel its own view (a wide frame), the edges of the live picture differ from it.
+
+How many pictures are published, and how far the coarse one is refined beside the tiles, go by
+the clock, so two runs of the same files publish different pictures while they work. The last
+one, with every tile finished, has the same pixels; only the version number its PNG carries
+differs. The product and `quicklook.png` do not depend on the clock at all.
 
 ## From Python
 

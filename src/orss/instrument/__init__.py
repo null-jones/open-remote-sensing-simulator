@@ -66,6 +66,7 @@ if TYPE_CHECKING:
         detector_parameters_from_spec,
         max_dn_for_bit_depth,
     )
+    from orss.instrument.pattern import detector_pattern, pattern_record
     from orss.instrument.pipeline import (
         simulate_dn,
         simulate_dn_block,
@@ -131,6 +132,8 @@ _MODULE_OF = {
     "make_prnu_map": "orss.instrument.noise",
     "offset_pattern": "orss.instrument.noise",
     "prnu_pattern": "orss.instrument.noise",
+    "detector_pattern": "orss.instrument.pattern",
+    "pattern_record": "orss.instrument.pattern",
     "DetectorParameters": "orss.instrument.params",
     "band_set_from_spec": "orss.instrument.params",
     "default_bias_dn": "orss.instrument.params",
@@ -213,6 +216,7 @@ __all__ = [
     "detect",
     "detect_block",
     "detector_parameters_from_spec",
+    "detector_pattern",
     "diffraction_cutoff_cyc_px",
     "diffraction_mtf",
     "electrons_to_dn",
@@ -225,6 +229,7 @@ __all__ = [
     "max_dn_for_bit_depth",
     "measure_edge_mtf",
     "offset_pattern",
+    "pattern_record",
     "photon_band_weights",
     "pixel_mtf",
     "prnu_pattern",

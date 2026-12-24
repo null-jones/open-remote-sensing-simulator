@@ -36,3 +36,10 @@ describe('caveatsOf', () => {
     expect(isValidElement(only!.detail)).toBe(true);
   });
 });
+
+describe('factsOf, water', () => {
+  it('says the depth under a pixel of water, and nothing outside it', () => {
+    expect(factsOf({ depth: [3] }, [], {}).depth_m).toBe(3);
+    expect(factsOf({ depth: [null] }, [], {}).depth_m).toBeUndefined();
+  });
+});

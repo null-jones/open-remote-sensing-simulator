@@ -312,7 +312,7 @@ def test_no_path_of_this_computer_in_an_answer(
     library = tmp_path / "private"
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(library))
     error = path_free(AssetLibraryError(f"the asset library {library}/x is not a directory"))
-    assert str(error) == f"the asset library <asset library>{os.sep}x is not a directory"
+    assert str(error) == "the asset library <asset library>/x is not a directory"
     assert type(error) is AssetLibraryError
     assert without_local_paths(f"in {Path.home()}{os.sep}x") == f"in ~{os.sep}x"
 

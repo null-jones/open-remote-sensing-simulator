@@ -108,6 +108,15 @@ below 1) and has grainy edges (grain_m on noise, edge_m on patches and spots); p
 semantic_class on a layer (road_marking on paint) gives that share of a pixel its own class.
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
+## Water
+A scene may hold one level body of clear water: water: {outline: {areas: [...]}, bottom:
+{depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It mirrors, absorbs and
+scatters as pure water: no turbidity, algae, waves or sloping bottoms (asking is refused).
+Pool walls
+are not drawn: a slanted view sees bottom under the far bank, without direct sun. Not with
+terrain; bottoms are matt; nothing may lie wholly under water. Truth outputs: water_depth,
+water_depth_below. new_scene recipe="pool" writes an example.
+
 ## How results work
 - A write that does not validate is NOT saved: valid=false with issues (document, path as a
   JSON Pointer, message saying what is valid). Fix those paths and try again.

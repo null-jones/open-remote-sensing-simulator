@@ -7,8 +7,9 @@ the table's weights, over a grid bin with :func:`~orss.atmosphere.gas.cells_to_g
 solar irradiance is constant over a cell (:func:`~orss.atmosphere.gas.cell_solar_irradiance`,
 the mean, never the value at a point), and scattering is evaluated at the cell's centre: a
 point's own wavelength only says where its cross-section was taken.
-Temperature and pressure of the gases are those of the US Standard Atmosphere 1976 from the
-surface pressure of the state.
+Temperature, pressure and the heights of water vapour and ozone are those of the backend's
+``gas_profile`` (:func:`~orss.atmosphere.gas.profile_atmosphere`), from the surface pressure of
+the state.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from orss.atmosphere.gas.bands import (
     points_in_intervals,
 )
 from orss.atmosphere.gas.lookup import GasOpticalDepth, layer_optical_depth
-from orss.atmosphere.gas.profiles import standard_profile
+from orss.atmosphere.gas.profiles import profile_atmosphere, profile_columns
 from orss.atmosphere.gas.table import GasTable
 from orss.atmosphere.model import (
     AtmosphereState,
@@ -80,16 +81,11 @@ def gas_optical_depth(
     assert backend.gas_table is not None  # noqa: S101 - only called with a table
     table = covering(backend.gas_table, grid)
     bins = grid.bin_edges_nm
-    profile = standard_profile(
+    profile = profile_atmosphere(
+        backend.gas_profile,
         surface_pressure_hpa=state.surface_pressure_hpa,
-        **{
-            name: value
-            for name, value in (
-                ("water_vapour_cm", backend.water_vapour_cm),
-                ("ozone_du", backend.ozone_du),
-            )
-            if value is not None
-        },
+        water_vapour_cm=backend.water_vapour_cm,
+        ozone_du=backend.ozone_du,
     )
     optical = layer_optical_depth(table, profile, backend.layer_boundaries_m(state, geometry))
     mask = points_in_intervals(table, [(bins[0], bins[-1])])
@@ -168,14 +164,28 @@ def covering(table: GasTable, grid: SpectralGrid) -> GasTable:
     )
 
 
-def describe(table: GasTable, backend: DiscreteOrdinatesBackend, grid: SpectralGrid) -> str:
-    """The provenance line for the gas data."""
+def describe(
+    table: GasTable,
+    backend: DiscreteOrdinatesBackend,
+    grid: SpectralGrid,
+    surface_pressure_hpa: float = 1013.25,
+) -> str:
+    """The provenance line for the gas data: the table, the profile and the columns used over
+    ground at ``surface_pressure_hpa``."""
+    name = backend.gas_profile
+    own = profile_columns(name, surface_pressure_hpa=surface_pressure_hpa)
     columns = ", ".join(
-        f"{label} {'of the standard profile' if value is None else f'{value:g} {unit}'}"
-        for label, value, unit in (
-            ("water vapour", backend.water_vapour_cm, "cm"),
-            ("ozone", backend.ozone_du, "DU"),
+        f"{label} {fallback if value is None else value:.4g} {unit} "
+        f"({'of the profile' if value is None else 'from the document'})"
+        for label, value, fallback, unit in (
+            ("water vapour", backend.water_vapour_cm, own[0], "cm"),
+            ("ozone", backend.ozone_du, own[1], "DU"),
         )
+    )
+    air = (
+        "US Standard 1976 temperatures"
+        if name == "us_standard_1976"
+        else f"temperatures, pressures and heights of water vapour and ozone of AFGL {name}"
     )
     absent = f"; absent from the table: {', '.join(table.absent)}" if table.absent else ""
     low, start = stated_range_nm(table)[0], float(table.cell_edges_nm[0])
@@ -185,10 +195,7 @@ def describe(table: GasTable, backend: DiscreteOrdinatesBackend, grid: SpectralG
             f"; {low:g} to {start:g} nm taken as clear apart from ozone (two-way effect on a "
             "10 nm band estimated under 0.1 % up to 70 degrees zenith; NO2 is not included)"
         )
-    return (
-        f"gas table sha256 {table.content_sha256}; US Standard 1976 temperatures; "
-        f"{columns}{absent}{near_uv}"
-    )
+    return f"gas table sha256 {table.content_sha256}; {air}; {columns}{absent}{near_uv}"
 
 
 def compute_with_gas(
@@ -295,7 +302,7 @@ def _gas_tables(
             solar_is_synthetic=backend.solar_1au.is_synthetic,
             approximation=approximation,
             line_products=LineProducts(
-                gas_absorption=describe(given, backend, grid),
+                gas_absorption=describe(given, backend, grid, state.surface_pressure_hpa),
                 reference_reflectance=_REFERENCE_REFLECTANCE,
                 adjacent_direct_w_m2_nm=adjacent[0],
                 adjacent_sky_w_m2_sr_nm=adjacent[1:],

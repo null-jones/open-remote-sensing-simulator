@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     )
     from orss.services.projects.documents import (
         candidate_run,
+        delete_document,
         diff_documents,
         document_history,
         get_document,
@@ -114,6 +115,7 @@ _MODULE_OF: dict[str, str] = {
     "check_document_name": "orss.services.projects._paths",
     "check_slug": "orss.services.projects.workspace",
     "create_project": "orss.services.projects.lifecycle",
+    "delete_document": "orss.services.projects.documents",
     "describe_project": "orss.services.projects.lifecycle",
     "diff_documents": "orss.services.projects.documents",
     "FileEditContent": "orss.services.projects.edits",
@@ -165,6 +167,7 @@ __all__ = [
     "check_document_name",
     "check_slug",
     "create_project",
+    "delete_document",
     "describe_project",
     "diff_documents",
     "discard_document_edit",

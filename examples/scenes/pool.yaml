@@ -1,0 +1,166 @@
+# A pool over sand, as `orss scene new pool` writes it (orss.scene.recipes.pool).
+kind: scene
+schema_version: 0
+metadata:
+  name: Pool over sand
+  description: 'Clear water over sand, 1 m, 3 m and 10 m deep from west to east, in a 12 m square with
+    a deck round it. The water is pure: it absorbs light and scatters it a little, with no particles,
+    waves or walls.'
+sun:
+  type: angles
+  solar_zenith_deg: 35.0
+  solar_azimuth_deg: 160.0
+ground:
+  material: lawn
+  semantic_class: ground
+water:
+  preset: pure_water
+  outline:
+    areas:
+    - outer_m:
+      - [-6.0, -6.0]
+      - [6.0, -6.0]
+      - [6.0, 6.0]
+      - [-6.0, 6.0]
+  bottom:
+    depth:
+      type: constant
+      depth_m: 10.0
+    material: sand
+    zones:
+    - depth_m: 1.0
+      areas:
+      - outer_m:
+        - [-6.0, -6.0]
+        - [-2.0, -6.0]
+        - [-2.0, 6.0]
+        - [-6.0, 6.0]
+    - depth_m: 3.0
+      areas:
+      - outer_m:
+        - [-2.0, -6.0]
+        - [2.0, -6.0]
+        - [2.0, 6.0]
+        - [-2.0, 6.0]
+objects:
+  deck:
+    geometry:
+      type: extruded_polygon
+      outer_m:
+      - [-8.0, -8.0]
+      - [8.0, -8.0]
+      - [8.0, 8.0]
+      - [-8.0, 8.0]
+      holes_m:
+      - - [-6.0, -6.0]
+        - [6.0, -6.0]
+        - [6.0, 6.0]
+        - [-6.0, 6.0]
+      base_m: 0.0
+      top_m: 0.15
+    transform:
+      translation_m: [0.0, 0.0, 0.0]
+    material: deck
+    semantic_class: pavement
+    instance_id: 1
+  float:
+    geometry:
+      type: box
+      size_m: [1.9, 0.8, 0.2]
+    transform:
+      translation_m: [-1.0, -2.5, 0.1]
+      rotation_deg: [0.0, 0.0, -21.441]
+    material: float
+    semantic_class: float
+    instance_id: 2
+  ball:
+    geometry:
+      type: sphere
+      radius_m: 0.3
+    transform:
+      translation_m: [3.5, 2.5, 0.3]
+    material: ball
+    semantic_class: float
+    instance_id: 3
+  lounger_1:
+    geometry:
+      type: box
+      size_m: [0.7, 1.7, 0.35]
+    transform:
+      translation_m: [-2.5, -7.0, 0.325]
+      rotation_deg: [0.0, 0.0, -23.845]
+    material: lounger
+    semantic_class: furniture
+    instance_id: 4
+  lounger_2:
+    geometry:
+      type: box
+      size_m: [0.7, 1.7, 0.35]
+    transform:
+      translation_m: [0.5, -7.0, 0.325]
+      rotation_deg: [0.0, 0.0, -12.457]
+    material: lounger
+    semantic_class: furniture
+    instance_id: 5
+  pole:
+    geometry:
+      type: cylinder
+      radius_m: 0.04
+      height_m: 2.0
+    transform:
+      translation_m: [7.0, 2.0, 1.15]
+    material: pole
+    semantic_class: furniture
+    instance_id: 6
+  parasol:
+    geometry:
+      type: cylinder
+      radius_m: 1.1
+      height_m: 0.08
+    transform:
+      translation_m: [7.0, 2.0, 2.19]
+      rotation_deg: [0.0, 0.0, -22.724]
+    material: parasol
+    semantic_class: furniture
+    instance_id: 7
+materials:
+  lawn:
+    reflectance:
+      type: class
+      class: surface.lawn
+      draw: per_scene
+  deck:
+    reflectance:
+      type: class
+      class: pavement.concrete
+      draw: per_scene
+  sand:
+    reflectance:
+      type: class
+      class: sand.wet
+      draw: per_scene
+  float:
+    reflectance:
+      type: class
+      class: polymer.grp_white
+      draw: per_scene
+  ball:
+    reflectance:
+      type: class
+      class: metal.painted
+      draw: per_scene
+  lounger:
+    reflectance:
+      type: class
+      class: timber.weathered
+      draw: per_scene
+  parasol:
+    reflectance:
+      type: class
+      class: polymer.pvc
+      draw: per_scene
+  pole:
+    reflectance:
+      type: class
+      class: metal.black_iron
+      draw: per_scene

@@ -28,6 +28,10 @@
   "content": "76485c79f2a97ab5d012487d2a29486eb84980e40f0ae8e8d10313b3641de14d",
   "input": "sha256:3ec8c47bdde35c63f892d17b2fc412691b5757872a841296f719294e34615fd9"
  },
+ "pool.run.yaml": {
+  "content": "6d40ef1406f75f3d34c17b42867b14efce568de77592890e4a460026326116d5",
+  "input": "sha256:c332ff1e1d25ef7109c5c3ee7ee6e65ea97a4aa4bcf51d8950cc9441cc5d0740"
+ },
  "recipe:car_park-default": {
   "content": "6d5ca90f957cef8dfc2c0b6d6697d11632fcf5c78311b9e35a670f52d92e9d56",
   "input": "sha256:f9b1690a14ea9d72fb92fe3d093d80efa969f6a28ea6a54c2bd811b5366fa2a3",
@@ -541,6 +545,10 @@
  },
  "scenes/orchard.yaml": {
   "content": "1ceeaee34aa58883a54e73994bd9d0fad0e4847fc49426af142363f9c27129e4",
+  "layers": {}
+ },
+ "scenes/pool.yaml": {
+  "content": "7b04d55a057803dc5b6d206294d9a00ed1f75a1e5339c3aa55bcd1f3c451eba6",
   "layers": {}
  },
  "scenes/vehicles.yaml": {

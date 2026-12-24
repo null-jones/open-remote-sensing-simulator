@@ -89,12 +89,12 @@ and `json` read them.
 | `radiance.tif` | float32: the at-sensor radiance without the sensor's noise, **blurred** by the camera, W m⁻² sr⁻¹ nm⁻¹ |
 | `surface_reflectance.tif` | float32: truth, the albedo of the surfaces in each pixel, **not blurred** |
 | `rgb.png` | red, green, blue of `image.tif`, white at reflectance 0.45 in every chip, gamma 2.2 |
-| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench; 255 nothing |
-| `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other; 255 nothing |
-| `abundance.npy` | float32 `(rows, columns, 8)`: the share of each surface |
+| `mask_class.png` | uint8: 0 ground, 1 vegetation, 2 vehicle, 3 building, 4 tree, 5 shrub, 6 kerb, 7 island, 8 pole, 9 bench, 10 water, 11 road, 12 soil, 13 container, 14 ship, 15 crane, 16 truck, 17 tank, 18 other object; 255 nothing (and ground outside a terminal's scene) |
+| `mask_surface.png` | uint8, largest share of the pixel: 0 asphalt, 1 concrete, 2 paint, 3 grass, 4 soil, 5 foliage, 6 roof, 7 other, 8 water, 9 container (the paint of a container's shell); 255 nothing |
+| `abundance.npy` | float32 `(rows, columns, 10)`: the share of each surface |
 | `mask_instance.png` | uint16: the object in each pixel; 0 the ground or nothing |
 | `shadow.tif` | float32: the shaded share of each pixel |
-| `annotations.json` | COCO: `images`, `annotations`, `categories` (only `vehicle`) |
+| `annotations.json` | COCO: `images`, `annotations`, `categories` (`vehicle`, `container`, `ship`, `crane`, `truck`) |
 | `chip.json` | the draw (for a dataset), band names and centres, class and surface names, calibration, noise, the camera's blur (`blur`, null for none), saturated share, the run's input hash, seed, versions, core, pack hashes and assets, and a SHA-256 of the values in each image |
 | `ATTRIBUTION.md` | the run's credits, and what cites the sun and the gas table: keep it with the chip |
 
@@ -112,12 +112,22 @@ The hashes are of decoded values, so they compare across machines whose compress
 foliage and `ground` elsewhere, in lawns and in car parks alike. Grime counts as asphalt on the
 ground and as `other` on objects; bare `dirt` counts as soil.
 
+**Road vehicles.** A library model is `truck` if it is a truck or a trailer and `vehicle`
+otherwise, in car parks as in terminals. Sets made before 2026-12-23 called every road vehicle of
+a car park `vehicle`; they stay valid and still pass `orss dataset check`, but do not train on
+old and new car parks together without renaming. The same sets have eight surface layers (water
+was among `other`, and containers' paint among `other` too).
+
 **Vehicles.** An annotation has a unique `id` (`image_id * 65536 + instance_id`), `image_id`,
 `category_id` 1, the library `asset_id` and `kind` (null for a plain shape), box, uncompressed
 RLE, `area` and `iscrowd`. A vehicle is listed only if at least one of its pixels shows: none that lies
 outside the image or is wholly hidden. Box, mask and `area` cover the visible pixels only (no
 amodal boxes). `visible_fraction` is the visible pixels over the vehicle's whole silhouette as
 the camera would see it unobstructed, so trees and the image edge both lower it.
+A ship's own cargo is not cover: the containers that stand on it count with its pixels in its
+`visible_fraction`, over the silhouette of ship and cargo together. A chip of 0.4 m ground pixel
+is 102 m across and never holds a whole ship (the smallest is 127 m), so ships there are always
+`truncated`.
 `truncated` marks a vehicle cut by the edge and `inside_fraction` says how much of the
 silhouette is in the image. Silhouettes are filled from the mesh and are good to about 2 %, so a car with at most that much of
 its silhouette outside the image may have `truncated: false`.
@@ -145,12 +155,14 @@ solar irradiance above the atmosphere. The camera blurs: `sensor.blur` is the di
 f/2.2 aperture and a Gaussian of 0.45 pixels for the optics. **It is our assumption for a small
 aerial camera, not a measurement of one** (the figure of the example UAV sensor). Labels are not
 blurred, and there is no motion blur. The renderer's sampling noise comes on top of the sensor's;
-`chip.json` gives both for the median pixel of sunlit ground, shadowed ground, vehicles, trees and
-shrubs, and other objects (see "Noise and samples" below). `sensor.blur: null` turns blur off.
+`chip.json` gives both for the median pixel of sunlit ground, shadowed ground, vehicles,
+containers, trees and shrubs, and other objects (see "Noise and samples" below). `sensor.blur: null` turns blur off.
 
 Blur also correlates the renderer's noise between neighbouring pixels (about 0.4): averaged over
 4 x 4 pixels it is 1.7 times what independent pixels would give, while the sensor's noise is
 independent. "Blur lowers noise" holds per pixel, much less for a detector that pools pixels.
+
+**Fixed pattern.** If `sensor.detector` sets `prnu_relative_std`, `drnu_relative_std` or `offset_nonuniformity_electrons` above 0 (the default camera does not), every chip of the set has the same per-pixel pattern, as the images of one camera do: a model can learn it. `image.tif` and `rgb.png` hold it; `radiance.tif` and `surface_reflectance.tif` do not; the sensor noise in `chip.json` is the noise from frame to frame and does not count it. `chip.json` says this under `fixed_pattern`. `sensor.detector.pattern_seed` gives another specimen.
 
 **Thin lines** (bay lines, cracks, about 0.1 m wide) rarely have the largest share of a pixel, so
 they mostly do not show in `mask_surface.png`; `abundance.npy` keeps their share.
@@ -165,6 +177,11 @@ orss dataset build dataset.yaml --out mini      # one chip at a time
 orss dataset check mini                         # again, later
 orss dataset chip  dataset.yaml --index 7 --out chip7
 ```
+
+The recipes draw from the [published 3D models](recipes.md#published-models). `plan` names the ones
+that are not on this computer, with their size and the command that fetches them
+(`orss data get models ID...`), and `build` refuses until they are here. Without a network,
+`ORSS_PUBLISHED_MODELS=off` builds from simple shapes (and models of your own).
 
 The same functions are in `orss.services.datasets`. `build` exits 1 if the set is incomplete or
 fails a check, 130 or 143 when stopped.
@@ -242,6 +259,98 @@ chips:
 `check.json` also gives, per split, the class and surface shares, image percentiles per band,
 chips without vehicles, and the green part of the grass.
 
+## Container terminals
+
+`terminal.share` turns that share of the train, val and test scenes into container terminals
+(the `container_terminal` recipe). Two whole documents, at 0.3 to 0.5 m and at 5 m (the
+Dragonette's ground pixel, with the generic five bands, not the satellite's):
+
+```yaml
+# A training set of container terminals seen by a small aerial camera at 0.3 to 0.5 m.
+kind: dataset
+schema_version: 0
+metadata:
+  name: Container terminal chips
+  description: Container terminals at 0.3 to 0.5 m ground pixel.
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal:
+  share: 1
+  surroundings_m: 200
+view:
+  gsd_m: {min: 0.3, max: 0.5}
+  # far enough from the middle of the yard that chips also show the quay, the ship and the gate
+  offset_share: 0.45
+sensor:
+  altitude_m: 2000
+```
+
+```yaml
+# Container terminals at 5 m ground pixel, the scale of the Dragonette satellites, with the
+# generic five-band camera (not the Dragonette's bands). Each chip is 640 m across.
+kind: dataset
+schema_version: 0
+metadata:
+  name: Container terminal chips at 5 m
+  description: Container terminals at 5 m ground pixel.
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal:
+  share: 1
+  surroundings_m: 600
+view:
+  gsd_m: {min: 5, max: 5}
+  off_nadir_deg: {min: 0, max: 10}
+  offset_share: 0.1
+sensor:
+  altitude_m: 10000
+  chip_px: 128
+```
+
+Seed, sun, air, `fill`, `max_tiers`, `traffic`, `ship_share` and wear vary, and so does the plan
+of the terminal: how many blocks of stacks and how long, the aisles, the ship (three models), its
+place and which way it points along the quay, the cranes, and the side of the warehouse and car
+park. Each split uses block grids of its own (`parameters.site` in `chip.json`, of 72), and
+`orss dataset check` fails a set where one is in two splits. `terminal.quay_share` (default 0.3)
+of each split's chips look at the berth, with a ship there, so that every split has ships. With
+`surroundings_m` 200 to 700 there is land beyond the terminal. The water always reaches past what
+a chip sees; ground outside the scene (beyond the fence with `surroundings_m: 0`) has no class and
+no surface (255), and is never `ground`.
+
+**Val and test are not wholly new places.** The quay line, perimeter road, fence, gate and public
+road are at the same places in every terminal, and the warehouse, car park and depot are drawn
+from a few places. Measured over the 100 scenes of each document above: of the containers in a val
+or test chip, 42 % (0.3 to 0.5 m; 27 % at 5 m) stand where the closest single training scene also
+has one, on average (with the one plan of before, all did); taking all training scenes together it
+is 91 % (96 % at 5 m), because the sites share a few column places. A detector can learn where
+containers stand in general, not which stand where in a particular scene; judge it on more than
+these splits before trusting it on a new port.
+
+```bash
+orss dataset build terminal.yaml --out terminals   # the first document above
+```
+
+The classes are those of the table above: `ground` is the quay and the yards, `vegetation`
+grass and crops, `vehicle` cars, vans and fork-lifts, `truck` trucks and trailers, `tree` trees
+and hedges, `other object` fences, barriers and pallets. There is no railway in the recipe, so
+no class for one. Containers, ships, cranes, trucks and vehicles are annotated one by one
+(`iscrowd` under 20 visible pixels, which at 5 m is nearly every one of them). At 5 m most
+pixels are mixed: `abundance.npy` has the share of each surface in a pixel (water and containers'
+paint have their own; hulls and glass are in `other`); `mask_class.png` has only the largest
+class, and there are no shares by class: the renderer gives shares by material, and one material
+is shared by objects of several classes. Ship, trees and the storage tank
+need an asset library. Markings have the class of the ground they are painted on. The samples
+(`samples_per_pixel.terminal`, default 32) rest on trial chips at 0.3 to 0.5 m with the default
+blur: sunlit ground needs about 14, vehicles about 200 and containers about 160 at 0.3 to 0.4 m and 180 to 290 at 5 m (neither held to
+the rule; containers are dark paint and thin edges), and `test_assets` scenes are always car parks, so set `splits.test_assets: 0` in a set
+of terminals only.
+
 ## Noise and samples
 
 **The rule.** The aim is renderer noise at most the sensor's. A set is not for release if, in any
@@ -265,6 +374,9 @@ samples stratified all together.
 
 A median pixel within the rule hides a tail: with vehicles at 0.40 of the sensor's noise, 16 % of
 their pixels are above it, and with shade at 1.05, 45 %.
+
+**Terminal figures** are with the default blur (the tables below, of car parks and lawns, are
+without it).
 
 **Measured figures** (2026-12-22; 8 renders per sample count, 128 pixels, one car park and one
 lawn scene, without blur, which only lowers noise). Renderer noise over the sensor's, worst of
@@ -348,8 +460,66 @@ path, and cannot link chips to the cache.
 | report and contact sheet | `GET /jobs/{id}/dataset`, `.../contact-sheet.png` | `get_dataset_report` |
 | chips | `.../chips`, `.../chips/{chip}/overlay.png` | `view_dataset_chip` |
 
+**Sets** (what the Studio's Datasets page is made of). `GET /dataset-kinds` gives the kinds (car
+parks, lawns) with their sensors, controls (a JSON Pointer of the document each), label layers and
+classes. `GET /projects/{slug}/datasets` lists the sets with their state; `POST` it with
+`{"kind": "car-parks"}` or `{"copy_of": "<name>"}` (and optionally `name`) for a new one: the
+service picks a free name and a seed above the highest in the project, so two sets never show the
+same images. `DELETE .../datasets/{name}` removes a set, its builds and the images kept for it
+alone; a set being built is not removed.
+
 A build estimated over 24 hours, or needing more than half of the free disk, is refused until
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
-those of the first 2000 scenes, scaled. Two builds of one dataset
-at the same time share the cache: one renders a chip while the other waits for it. A cancelled or failed build is submitted
-again: finished chips are not rendered again.
+those of the first 2000 scenes, scaled.
+
+**The plan.** `GET .../datasets/{name}/plan` also gives `made` (images a build would reuse: they
+were made from this document with the data there is now; if the data changed, a warning says how
+many are made again), `time` `{low_s, high_s, measured_here}` for the images left, `needs`
+(missing data and published models, with size, licence and whether the build refuses without
+them) and `waits_for` (a build that runs or waits ahead). `POST .../get-data` gets everything in
+`needs` as one job (`dataset.get_data`).
+
+**Time.** Every image a build or preview renders is noted, for the computer, in
+`chip-timings.jsonl` in the ORSS cache folder (`ORSS_TIMINGS` names another file, or `off`). The
+estimate has a fixed part and one that grows with pixels times samples; both are fitted when the
+timed images differ in their shares. `measured_here` is false, and the range wider, while only
+previews at fewer samples have been timed. The plan, the warning above 24 hours and the check at
+submission use the same figure.
+
+`GET .../datasets/{name}/objects` gives the expected objects and images per class and split. The
+scenes are drawn, not rendered, and a vehicle counts when its middle is in the image: in trials
+of 12 images this was within 1 of the labelled vehicles at least half inside the frame. Objects
+cut by the edge are left out; the finished set has the real counts. Each kind has one main class
+(`vehicle` for car parks, `container` for terminals, none for lawns): it is marked `few` for
+`test` below 100 expected test objects (the standard error of a rate from n objects is at most
+0.5/sqrt(n)), and `images_needed` is the smallest multiple of 20, up to 1000, that passes. Other
+classes with boxes are only counted. Classes without boxes are marked below 20 training or test
+images (a chosen figure). The finished set's report uses the same rule.
+
+**A preview.** The job `dataset.preview` `{"dataset": "<name>", "images": 4}` (1 to 8) renders
+the first images of the set at 16 samples per pixel, or the set's own if fewer, into its own
+output folder. They are the same scenes as those of the full set, so their boxes are the same to
+a pixel; they are noisier. The `.../dataset/chips` addresses answer for the preview job as for a
+build, while it runs too. A preview that succeeds removes the files of the set's earlier ones;
+the set's `preview_job_id` names the latest one with images.
+
+**A build one can see into.** The list, the report and the pictures answer while the build runs,
+after it was cancelled or failed, and after the server was restarted. The build writes a line per
+image to `outputs/<job>/chips.jsonl`; a line that is not finished is not read, and only images
+whose files are complete are listed.
+
+| HTTP (under `/api/v1/jobs/{id}/dataset`) | |
+|---|---|
+| `GET .../chips?split=&class=&state=&after=&limit=` | the images made: split, objects per class, `made` or `reused`, seconds, noise over the rule; `state=failed` for those that failed |
+| `GET .../chips/{chip}` | its boxes, what was drawn for it, its noise and its files |
+| `GET .../chips/{chip}/picture.png?layer=&size=` | layer `none`, `objects`, `classes`, `materials` or `shadow`, 16 to 2048 px; with an ETag |
+| `GET` (the report itself) | also `made`, `finishable`, `left_s` (after two images) and counts per class |
+| `POST .../resume` `{"made_only": false}` | a new job for the same document revision, whatever the document says by now; images made are not rendered again |
+
+With `made_only` nothing is rendered: the set is finished from the images of the first scenes that
+have all theirs (`finishable` says how many), its `count` set to match, and `orss dataset check`
+passes it. Same document and seed give the same images however the build got there.
+
+One build of a dataset runs at a time, over all projects of the workspace; the next one waits
+(queued) while simulations go on. The computer is kept from sleeping while a build runs (macOS
+and Windows).

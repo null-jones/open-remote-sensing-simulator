@@ -1,25 +1,59 @@
 # The site's navigation. A page is named by its file name; scripts/site.py finds it wherever it is
 # under docs/, so moving a page needs no change here. Where two files share a name, write more of
 # the path ("design/README.md"). A page that is left out is still built and found by search.
+# A path that starts with "?" (written in full from docs/) is a page that is planned: it is left
+# out until its file exists. The plan is docs/development/design/documentation.md.
 - Home: index.md
-- Get started:
-    - Getting started: getting-started.md
-    - Running a simulation: running.md
-    - All documentation: documentation.md
-- Guides:
+- Start here:
+    - What ORSS does: "?guides/what-orss-does.md"
+    - Install ORSS: "?guides/install.md"
+    - Your first image: getting-started.md
+    - Which sensor, pixel size and quality do I need?: "?guides/choose.md"
+    - Opening ORSS on a Mac: mac-app.md
+    - Every page: documentation.md
+- Learn:
+    - From sunlight to a number: "?learn/sunlight-to-number.md"
+    - Reflectance spectra: "?learn/reflectance.md"
+    - Spectral bands: "?learn/spectral-bands.md"
+    - "Haze and gas: the atmosphere": "?learn/haze-and-gas.md"
+    - Pixel size, mixed pixels and blur: "?learn/pixels.md"
+    - Sun height and shadows: "?learn/sun-and-shadow.md"
+    - Noise: "?learn/noise.md"
+    - Water depth and colour: "?learn/water-colour.md"
+    - Labels, masks and abundance: "?learn/labels.md"
+    - Glossary: "?learn/glossary.md"
+- How to:
     - Overview: guides/README.md
-    - Web Studio: studio.md
-    - Data on request: data.md
+    - Use the Studio: studio.md
+    - Make a scene:
+        - Generate a car park, lawn, pool or terminal: "?guides/make-a-scene.md"
+        - Use your own 3D model: "?guides/own-model.md"
+        - Put water in a scene: guides/water.md
+        - Rebuild a place from OpenStreetMap: osm.md
+        - Put a scene on real terrain: terrain.md
+    - Describe your own sensor: "?guides/own-sensor.md"
+    - Run from the command line: "?guides/command-line.md"
+    - Make very large images: "?guides/large-images.md"
+    - Read the results in Python: "?guides/read-results.md"
+    - Make training images: "?guides/training-images.md"
+    - Use ORSS from a language model: "?guides/language-model.md"
+    - Get data and 3D models: data.md
+    - Fix a problem: "?guides/troubleshooting.md"
+- Reference:
+    - Command line, environment and limits: running.md
+    - Scene, sensor, atmosphere and run files: specs.md
     - Sensor presets: sensors.md
-    - Products: products.md
-    - Datasets and image chips: datasets.md
     - Recipes: recipes.md
-    - A scene from OpenStreetMap: osm.md
-    - A scene on real terrain: terrain.md
+    - Datasets: datasets.md
+    - Output files: products.md
     - Projects: projects.md
     - Jobs: jobs.md
-    - Asset library: ASSET_LIBRARY.md
+    - MCP server: mcp.md
+    - HTTP API: http-api.md
+    - OpenAPI description: openapi.json
+    - Error codes: error-codes.md
 - Science:
+    - Can I trust the numbers?: "?science/trust.md"
     - How an image is computed: science/README.md
     - Rendering: rendering.md
     - Radiance assembly: assembly.md
@@ -28,6 +62,7 @@
     - Building the gas table: gas-table-build.md
     - Instrument: instrument.md
     - Optics: optics.md
+    - Water: physics/water.md
     - Spectral core: spectral.md
     - Materials: materials.md
     - Gap filling: gap-filling.md
@@ -35,12 +70,6 @@
     - Validation report: l1-report.md
     - "Research: gas and sun": gas-absorption-and-solar.md
     - "Research: surface variation": research/surface-variation.md
-- Reference:
-    - HTTP API: http-api.md
-    - Error codes: error-codes.md
-    - MCP server: mcp.md
-    - Spec documents: specs.md
-    - OpenAPI description: openapi.json
 - Development:
     - How the project is run: development/README.md
     - Development plan: DEVELOPMENT_PLAN.md
@@ -57,7 +86,9 @@
         - "0006 Rust core": 0006-rust-rendering-core.md
         - "0007 Thermal": 0007-thermal.md
         - "0008 Releases": 0008-releases.md
+    - Asset library: ASSET_LIBRARY.md
     - Designs:
+        - Documentation: design/documentation.md
         - Studio: design/README.md
         - Extruded polygons: extruded-polygons.md
         - Large scenes: large-scenes.md

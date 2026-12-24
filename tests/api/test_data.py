@@ -277,8 +277,9 @@ def test_a_job_process_looks_again_after_a_fetch(
     process."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))  # Windows
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parents[2]))
-    monkeypatch.setenv("ORSS_FOUND", "")
+    monkeypatch.setenv("ORSS_FOUND", find_data._NOTHING)
     monkeypatch.setenv("ORSS_FOUND_MARK", "before")
     folder = data_dir()
     assert folder is not None

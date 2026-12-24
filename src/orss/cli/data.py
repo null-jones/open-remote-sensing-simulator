@@ -131,7 +131,13 @@ def _confirm(question: str, nothing: str) -> None:
         raise typer.Exit(code=1)
 
 
-def _run(work: Callable[[], None]) -> None:
+_SHAPES_HINT = (
+    "Without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes; write the scene or build "
+    "the dataset again with it."
+)
+
+
+def _run(work: Callable[[], None], unreachable: str = _IMPORT_HINT) -> None:
     """Exit 1 for a name that is wrong, 2 for a failure, 130 when stopped with Ctrl+C."""
     from orss.errors import DataError, OrssError, UnknownDataError, UnknownModelError
 
@@ -143,7 +149,7 @@ def _run(work: Callable[[], None]) -> None:
     except (DataError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
         if getattr(exc, "reason", "") == "unreachable":
-            typer.echo(_IMPORT_HINT, err=True)
+            typer.echo(unreachable, err=True)
         raise typer.Exit(code=2) from None
     except OrssError as exc:
         typer.echo(f"error: {exc}", err=True)
@@ -398,7 +404,10 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         if name == "models":
             if build:
                 raise typer.BadParameter("--build is for the gas table")
-            _run(lambda: _get_models(ids or [], scene, fine=fine, yes=yes, as_json=as_json))
+            _run(
+                lambda: _get_models(ids or [], scene, fine=fine, yes=yes, as_json=as_json),
+                _SHAPES_HINT,
+            )
             return
         if ids or scene is not None or fine:
             raise typer.BadParameter("model ids, --scene and --fine go with `get models`")

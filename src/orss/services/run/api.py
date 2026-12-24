@@ -8,6 +8,7 @@ from pathlib import Path
 
 from orss.materials.pack import MaterialPack
 from orss.services.run.estimate import RunEstimate, estimate_run
+from orss.services.run.execute import execute_run
 from orss.services.run.live import PreviewSink
 from orss.services.run.output import check_output
 from orss.services.run.pipeline import (
@@ -15,7 +16,6 @@ from orss.services.run.pipeline import (
     RunReport,
     TileOrder,
     check_resources,
-    execute_run,
 )
 from orss.services.run.plan import load_run, plan_run
 from orss.services.run.product import require_product
@@ -53,7 +53,7 @@ def run_simulation(
 
     Everything that can be refused is refused before rendering. See
     :func:`~orss.services.run.plan.plan_run` and
-    :func:`~orss.services.run.pipeline.execute_run` for the arguments.
+    :func:`~orss.services.run.execute.execute_run` for the arguments.
 
     Raises:
         SpecValidationError: the run asks for something that cannot be done.

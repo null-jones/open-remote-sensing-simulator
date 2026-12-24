@@ -6,7 +6,11 @@ build/site-src with what the site needs done differently:
 * a relative link to something that is not on the site (source code, CONTRIBUTING.md, a folder)
   becomes a link to it on GitHub; a link to nothing at all fails the build;
 * docs/README.md becomes documentation.md, because the site's first page is website/home.md;
+* a ``<picture>`` with a light and a dark file becomes two pictures, shown by the theme chosen on
+  the page rather than by the reader's system;
 * lists are spaced and indented as Python-Markdown wants them, which GitHub does not ask for.
+
+A page of website/nav.yml that starts with "?" is planned: it is left out until its file exists.
 
 Zensical then builds the staged copy with `--strict`, which checks the links and anchors between
 pages.
@@ -34,6 +38,12 @@ LINK = re.compile(
     r"(?P<head>\]\(\s*<?|^\s{0,3}\[[^\]^]+\]:\s*<?|<(?:a|img|source)\b[^>]*?\s(?:href|src|srcset)=\")"
     r"(?P<url>[^)\s>\"]+)"
 )
+PICTURE = re.compile(
+    r'^<picture>\s*<source media="\(prefers-color-scheme: dark\)" srcset="(?P<dark>[^"\s]+)">\s*'
+    r'<img src="(?P<light>[^"\s]+)" alt="(?P<alt>[^"]*)">\s*</picture>$',
+    re.MULTILINE,
+)
+PLANNED = "?"
 
 
 class SiteError(Exception):
@@ -88,6 +98,17 @@ def _shift(line: str, by: int) -> str:
     if not line.strip():
         return line
     return " " * by + line if by >= 0 else line[min(-by, len(line) - len(line.lstrip(" "))) :]
+
+
+def theme_pictures(text: str) -> str:
+    """Turn a ``<picture>`` with a file for each colour scheme into the site's pair of pictures."""
+
+    def pair(found: re.Match[str]) -> str:
+        alt = found["alt"].replace("[", "(").replace("]", ")")
+        light, dark = (f"![{alt}]({found[s]}){{ .only-{s} }}" for s in ("light", "dark"))
+        return f"{light}\n{dark}"
+
+    return PICTURE.sub(pair, text)
 
 
 def staged_name(path: str) -> str:
@@ -150,11 +171,17 @@ def resolve_page(name: str, pages: list[str]) -> str:
 
 
 def resolve_nav(nav: list[Any], pages: list[str]) -> list[Any]:
+    """The navigation with whole paths; planned pages that do not exist yet are left out."""
     resolved: list[Any] = []
     for entry in nav:
         ((title, value),) = entry.items()
         if isinstance(value, list):
-            resolved.append({title: resolve_nav(value, pages)})
+            if inner := resolve_nav(value, pages):
+                resolved.append({title: inner})
+        elif value.startswith(PLANNED):
+            path = value.removeprefix(PLANNED)
+            if path in pages:
+                resolved.append({title: path})
         else:
             resolved.append({title: resolve_page(value, pages)})
     return resolved
@@ -174,7 +201,8 @@ def stage(root: Path, build: Path) -> Path:
         target = staged / staged_name(name)
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix == ".md":
-            text = rewrite_links(path.read_text("utf-8"), name, root, problems)
+            text = theme_pictures(path.read_text("utf-8"))
+            text = rewrite_links(text, name, root, problems)
             target.write_text(space_lists(text), "utf-8")
         else:
             shutil.copyfile(path, target)

@@ -33,6 +33,7 @@ from orss.errors import (
     AssetLibraryError,
     GasError,
     ModelsMissingError,
+    NothingMadeError,
     OrssError,
     SpecValidationError,
 )
@@ -68,7 +69,9 @@ __all__ = [
     "Rendered",
     "build_dataset",
     "check_dataset",
+    "current_build_key",
     "dataset_chip",
+    "finish_dataset",
     "input_gaps",
     "input_warnings",
     "load_dataset",
@@ -88,6 +91,7 @@ _PLAN_DRAWS = 2000
 _MARKER = "dataset.json"
 
 Progress = Callable[[float, str], None]
+Journal = Callable[[Mapping[str, Any]], None]
 
 
 def load_dataset(text: str | bytes) -> DatasetSpec:
@@ -183,7 +187,8 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
 
 def noise_outlook(recipe: str, samples: int) -> str:
     """Which regions of chips of ``recipe`` at ``samples`` per pixel were noisier than the rule
-    allows in trial scenes without blur (:mod:`orss.factory.noise`): a hint, not a forecast."""
+    allows in trial scenes (:mod:`orss.factory.noise`): a hint, not a forecast. The terminal's
+    figures were measured with the default blur, the others without."""
     needed = SAMPLES_NEEDED[recipe]
     above = [
         f"{region_name(region)} (needs about {n}{'' if region in HELD[recipe] else ', accepted'})"
@@ -191,10 +196,12 @@ def noise_outlook(recipe: str, samples: int) -> str:
         if samples < n
     ]
     found = f"noisier than the rule allows: {', '.join(above)}" if above else "no region noisier"
-    return (
-        f"{recipe}: {samples} samples per pixel; in trial scenes without blur, {found} "
-        "(blur lowers noise, and these figures have not been measured with it)"
-    )
+    if recipe == "terminal":
+        how, note = "with the default blur", "a few chips only"
+    else:
+        how = "without blur"
+        note = "blur lowers noise, and these figures have not been measured with it"
+    return f"{recipe}: {samples} samples per pixel; in trial scenes {how}, {found} ({note})"
 
 
 @dataclass(frozen=True)
@@ -218,7 +225,9 @@ _PLAN_SCENES = 500
 """Most scenes a plan writes to find missing models; a build writes all."""
 
 
-def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> DatasetPlan:
+def plan_dataset(
+    spec: DatasetSpec, library: AssetLibrary | None = None, *, scenes: int = _PLAN_SCENES
+) -> DatasetPlan:
     """The chips of ``spec`` by split and recipe, what they will weigh, and whether their
     samples are likely to meet the noise rule. Above 2000 chips the counts by split and recipe
     are those of the first 2000 scenes, scaled.
@@ -237,10 +246,9 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
     recipes = counts([d.recipe for d in draws])
-    samples = {"car_park": spec.samples_per_pixel.car_park, "lawn": spec.samples_per_pixel.lawn}
     from orss.services.models import dataset_requests, needed_models
 
-    requests = dataset_requests(spec, library, scenes=_PLAN_SCENES)
+    requests = dataset_requests(spec, library, scenes=scenes)
     missing = needed_models(requests).models if requests else ()
     return DatasetPlan(
         spec.count,
@@ -248,9 +256,9 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         recipes,
         spec.count * _chip_bytes(spec),
         tuple(spec.held_out_assets),
-        tuple(noise_outlook(recipe, samples[recipe]) for recipe in recipes),
+        tuple(noise_outlook(r, getattr(spec.samples_per_pixel, r)) for r in recipes),
         missing,
-        min(spec.count, _PLAN_SCENES),
+        min(spec.count, scenes),
     )
 
 
@@ -371,6 +379,17 @@ def _build_key(
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
 
 
+def current_build_key(spec: DatasetSpec, library: AssetLibrary | None) -> str | None:
+    """The folder of the cache a build of ``spec`` started now would use; None if its inputs
+    cannot be opened (the build would refuse)."""
+    from orss.services.run.plan import open_leaves, open_materials
+
+    try:
+        return _build_key(spec, library, open_materials(None), open_leaves(None))
+    except (OrssError, OSError):
+        return None
+
+
 def default_cache() -> Path:
     """``$ORSS_DATASET_CACHE``, else the user's cache directory."""
     if given := os.environ.get("ORSS_DATASET_CACHE"):
@@ -424,6 +443,7 @@ def _make_chip(
             image_id=draw.index,
             input_hash=made.input_hash,
             sources=sources,
+            extent=documents.extent,
         )
         if record:
             written = work / "hashes.json"
@@ -562,6 +582,7 @@ def build_dataset(
     progress: Progress | None = None,
     check_cancelled: Callable[[], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    journal: Journal | None = None,
 ) -> BuildReport:
     """Render the chips of ``spec``, one at a time, and write the dataset into ``out``.
 
@@ -584,6 +605,9 @@ def build_dataset(
         progress: told the fraction done and a message; after two chips rendered in this
             build, the expected total time.
         check_cancelled: raises to stop the build; finished chips stay in the cache.
+        journal: told ``{"start": {...}}`` (the cache key, the count and the inputs) and then
+            ``{"chip": {...}}`` for each chip as it is made, reused or failed, so that the
+            build can be seen while it runs.
 
     Raises:
         OrssError: ``out`` will not do or another build is writing it, or the disk is too
@@ -617,6 +641,7 @@ def build_dataset(
             progress=progress,
             check_cancelled=check_cancelled,
             clock=clock,
+            journal=journal or (lambda _: None),
         )
 
 
@@ -658,6 +683,7 @@ def _build(
     progress: Progress | None,
     check_cancelled: Callable[[], None] | None,
     clock: Callable[[], float],
+    journal: Journal,
 ) -> BuildReport:
     folder = root / _build_key(spec, library, pack, leaves)
     _check_disk(spec, folder, target, link)
@@ -684,6 +710,16 @@ def _build(
     _remove_abandoned(folder, ".work-")
 
     sources = _sources(pack, leaves)
+    journal(
+        {
+            "start": {
+                "key": folder.name,
+                "count": spec.count,
+                "warnings": list(warnings),
+                "sources": sources,
+            }
+        }
+    )
     stopped = ""
     chips: dict[str, Path] = {}
     failures: list[dict[str, Any]] = []
@@ -692,6 +728,8 @@ def _build(
     for index in range(spec.count):
         stop()
         chip = folder / _chip_id(index)
+        draw = draw_scene(spec, index)
+        line = {"id": chip.name, "split": draw.split, "recipe": draw.recipe}
         waited = False
 
         def waiting(owner: str, number: int = index + 1) -> None:
@@ -706,6 +744,7 @@ def _build(
                 if not damaged_files(chip):
                     chips[chip.name] = chip
                     reused += 1
+                    journal({"chip": {**line, "state": "reused"}})
                     continue
                 tell(index, f"chip {index + 1} in the cache was changed; rendering it again")
                 _os.remove_tree(chip)
@@ -714,7 +753,6 @@ def _build(
                 stopped = f"under {need / 1e6:.0f} MB of disk was free"
                 tell(index, f"{stopped}; stopping")
                 break
-            draw = draw_scene(spec, index)
             eta = ""
             if len(seconds) >= 2:
                 left_s = math.fsum(seconds) / len(seconds) * (spec.count - index)
@@ -739,6 +777,8 @@ def _build(
                 failures.append(
                     {**draw_facts(spec, draw), "error": f"{type(exc).__name__}: {exc}"[:2000]}
                 )
+                error = f"{type(exc).__name__}: {exc}"[:2000]
+                journal({"chip": {**line, "state": "failed", "error": error}})
                 tell(index + 1, f"chip {index + 1} failed: {type(exc).__name__}: {exc}"[:300])
                 if len(failures) > _MOST_FAILED * spec.count:
                     stopped = "more than a tenth of the chips failed"
@@ -747,6 +787,7 @@ def _build(
                 continue
         chips[chip.name] = chip
         seconds.append(clock() - began)
+        journal({"chip": {**line, "state": "made", "seconds": round(seconds[-1], 3)}})
         for warning in read_json(chip / "chip.json")["warnings"]:
             if warning not in told:
                 told.add(warning)
@@ -759,6 +800,36 @@ def _build(
                 f"from the first two chips: about {total / 60:.0f} min for the other {left}",
             )
 
+    report, written = _write_set(
+        spec,
+        target,
+        chips,
+        failures=failures,
+        link=link,
+        sources=sources,
+        warnings=warnings,
+        stopped=stopped,
+        key=folder.name,
+    )
+    if written != target:
+        tell(spec.count, f"{target} was filled meanwhile; written to {written}")
+    tell(spec.count, "written")
+    return _report(written, report, len(chips), reused, len(failures), warnings, stopped)
+
+
+def _write_set(
+    spec: DatasetSpec,
+    target: Path,
+    chips: Mapping[str, Path],
+    *,
+    failures: list[dict[str, Any]],
+    link: bool,
+    sources: Mapping[str, str],
+    warnings: tuple[str, ...],
+    stopped: str,
+    key: str,
+) -> tuple[dict[str, Any], Path]:
+    """Write the dataset folder of ``chips`` in a staging folder and rename it to ``target``."""
     staged = f".{target.name}.orss-staging-"
     _remove_abandoned(target.parent, staged)
     staging = Path(tempfile.mkdtemp(prefix=f"{staged}{os.getpid()}-", dir=target.parent))
@@ -781,7 +852,7 @@ def _build(
             json.dumps(
                 {
                     "kind": "orss-dataset",
-                    "cache_key": folder.name,
+                    "cache_key": key,
                     "warnings": warnings,
                     "stopped": stopped,
                 }
@@ -793,14 +864,23 @@ def _build(
         written = _move_into_place(staging, target)
     finally:
         _os.remove_tree(staging, ignore_errors=True)
-    if written != target:
-        tell(spec.count, f"{target} was filled meanwhile; written to {written}")
-    tell(spec.count, "written")
+    return report, written
+
+
+def _report(
+    written: Path,
+    report: Mapping[str, Any],
+    chips: int,
+    reused: int,
+    failed: int,
+    warnings: tuple[str, ...],
+    stopped: str,
+) -> BuildReport:
     return BuildReport(
         written,
-        len(chips),
+        chips,
         reused,
-        len(failures),
+        failed,
         report["complete"],
         tuple(report["fails"]),
         tuple(report["release"]),
@@ -809,6 +889,67 @@ def _build(
         stopped,
         report["for_release"],
     )
+
+
+def finish_dataset(
+    spec: DatasetSpec,
+    out: str | os.PathLike[str],
+    folder: Path,
+    *,
+    sources: Mapping[str, str],
+    warnings: tuple[str, ...] = (),
+    journal: Journal | None = None,
+) -> BuildReport:
+    """Write into ``out`` the set of the first chips that the cache folder ``folder`` holds
+    intact, rendering nothing; its ``count`` is their number.
+
+    Args:
+        spec: the document the chips were made from.
+        folder: the cache folder of that build.
+        sources, warnings: what the build recorded of its inputs.
+        journal: told of each chip, as by :func:`build_dataset`.
+
+    Raises:
+        NothingMadeError: the first chip is not there.
+        OrssError: ``out`` will not do.
+    """
+    target = _destination(out, folder.parent)
+    chips: dict[str, Path] = {}
+    for index in range(spec.count):
+        chip = folder / _chip_id(index)
+        if not chip.is_dir() or damaged_files(chip):
+            break
+        chips[chip.name] = chip
+    if not chips:
+        raise NothingMadeError("no image of this set has been made, so there is nothing to finish")
+    spec = spec.model_copy(update={"count": len(chips)})
+    tell = journal or (lambda _: None)
+    tell(
+        {
+            "start": {
+                "key": folder.name,
+                "count": spec.count,
+                "warnings": list(warnings),
+                "sources": dict(sources),
+            }
+        }
+    )
+    for index, key in enumerate(chips):
+        draw = draw_scene(spec, index)
+        tell({"chip": {"id": key, "split": draw.split, "recipe": draw.recipe, "state": "reused"}})
+    target.parent.mkdir(parents=True, exist_ok=True)
+    report, written = _write_set(
+        spec,
+        target,
+        chips,
+        failures=[],
+        link=False,
+        sources=sources,
+        warnings=warnings,
+        stopped="",
+        key=folder.name,
+    )
+    return _report(written, report, len(chips), len(chips), 0, warnings, "")
 
 
 def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
@@ -890,5 +1031,20 @@ def _split_file_problems(folder: Path, chips: dict[str, Path]) -> list[str]:
     return [
         f"annotations/{split}.json is not what the chips give"
         for split in sorted(wanted.keys() | found.keys())
-        if wanted.get(split) != found.get(split)
+        if not _same_annotations(found.get(split), wanted.get(split))
     ]
+
+
+def _same_annotations(found: Any, wanted: dict[str, Any] | None) -> bool:
+    """Whether a split's file holds the chips' images and annotations. Its categories may be
+    the first of today's, as a set made before a category was added has."""
+    if wanted is None or not isinstance(found, dict):
+        return False
+    categories = found.get("categories")
+    return bool(
+        set(found) == set(wanted)
+        and all(found[k] == wanted[k] for k in ("images", "annotations"))
+        and isinstance(categories, list)
+        and bool(categories)
+        and categories == wanted["categories"][: len(categories)]
+    )

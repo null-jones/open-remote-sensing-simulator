@@ -17,14 +17,18 @@ The path lengths follow one refractive index, :data:`REFRACTION_INDEX`, for ever
 radiances use the true ``n(lambda)``.
 
 This module builds the column of water that only absorbs, in closed form
-(:func:`absorbing_column`, WP-8.1a). The scattering solver of WP-8.1b fills the same
-:class:`Column`, with a two-dimensional direction grid.
+(:func:`absorbing_column`, WP-8.1a). The solver of :mod:`orss.render.water_solver` (WP-8.1b)
+fills the same :class:`Column` for water that scatters. Only the path light under the sun
+depends on the azimuth of the view and has nodes along and across the sun's plane; the rest
+has nodes of ``|u|`` alone.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -32,18 +36,24 @@ from numpy.typing import ArrayLike, NDArray
 from orss.errors import RenderError
 from orss.render.fresnel import fresnel_reflectance
 from orss.render.optical_constants import named_constants
+from orss.render.water_phase import MolecularPhase, PhaseFunction
 
 __all__ = [
     "DEEPEST_NODE_M",
     "DEPTH_NODES_M",
+    "RADIAL_NODES",
     "REFRACTION_INDEX",
     "SKY",
     "SUN",
     "Column",
+    "Scatterer",
     "WaterOptics",
     "absorbing_column",
     "depth_weights",
+    "direction_weights",
     "facet_factor",
+    "mirrored_weights",
+    "molecular_scattering",
     "pure_water",
     "refracted_cos",
 ]
@@ -69,6 +79,19 @@ _GAUSS = 64
 
 
 @dataclass(frozen=True, eq=False)
+class Scatterer:
+    """One thing in the water that scatters.
+
+    Attributes:
+        b_per_m: scattering coefficient on the grid of the optics, m^-1, >= 0.
+        phase: its phase function (:mod:`orss.render.water_phase`).
+    """
+
+    b_per_m: FloatArray
+    phase: PhaseFunction
+
+
+@dataclass(frozen=True, eq=False)
 class WaterOptics:
     """What the water does at each wavelength, on one grid; read linearly, NaN outside it.
 
@@ -77,12 +100,17 @@ class WaterOptics:
         absorption_per_m: absorption coefficient ``a``, m^-1, >= 0.
         n: real refractive index relative to air, dimensionless, at least 1.
         k: absorption index of the surface's Fresnel law, dimensionless, >= 0.
+        scatterers: what scatters; none: the water only absorbs.
+        illustrative_below_nm: below this wavelength, nm, the absorption is illustrative and
+            no measurement; 0 if it is all the user's own.
     """
 
     wavelength_nm: FloatArray
     absorption_per_m: FloatArray
     n: FloatArray
     k: FloatArray
+    scatterers: tuple[Scatterer, ...] = ()
+    illustrative_below_nm: float = 0.0
 
     def __post_init__(self) -> None:
         grid = np.array(self.wavelength_nm, np.float64)
@@ -96,6 +124,44 @@ class WaterOptics:
                     f"water optics: {name} needs one finite value >= {low:g} for each wavelength"
                 )
             object.__setattr__(self, name, values)
+        checked = []
+        for scatterer in self.scatterers:
+            b = np.array(scatterer.b_per_m, np.float64)
+            if b.shape != grid.shape or not np.all(np.isfinite(b) & (b >= 0)):
+                raise RenderError(
+                    "water optics: b_per_m needs one finite value >= 0 for each wavelength"
+                )
+            checked.append(Scatterer(b, scatterer.phase))
+        object.__setattr__(self, "scatterers", tuple(checked))
+
+    @property
+    def scatters(self) -> bool:
+        """Whether anything in the water scatters at any wavelength."""
+        return any(bool(np.any(s.b_per_m > 0)) for s in self.scatterers)
+
+    def with_scatterer(self, b_per_m: ArrayLike, phase: PhaseFunction) -> WaterOptics:
+        """These optics and one more scatterer; ``b_per_m`` (m^-1) is a number or one value for
+        each wavelength of the grid."""
+        b = np.broadcast_to(np.asarray(b_per_m, np.float64), self.wavelength_nm.shape).copy()
+        return replace(self, scatterers=(*self.scatterers, Scatterer(b, phase)))
+
+    def scattering(self, wavelength_nm: ArrayLike) -> FloatArray:
+        """``(scatterers, W)``: each scattering coefficient, m^-1; NaN outside the grid."""
+        wanted = np.atleast_1d(np.asarray(wavelength_nm, np.float64))
+        out = [
+            np.interp(wanted, self.wavelength_nm, s.b_per_m, left=np.nan, right=np.nan)
+            for s in self.scatterers
+        ]
+        return np.array(out).reshape(len(out), wanted.size)
+
+    def digest(self) -> str:
+        """SHA-256 of everything that the column depends on."""
+        out = hashlib.sha256()
+        for values in (self.wavelength_nm, self.absorption_per_m, self.n, self.k):
+            out.update(values.tobytes())
+        for scatterer in self.scatterers:
+            out.update(scatterer.b_per_m.tobytes() + repr(scatterer.phase).encode())
+        return out.hexdigest()
 
     def evaluate(self, wavelength_nm: ArrayLike) -> tuple[FloatArray, FloatArray, FloatArray]:
         """``(a, n, k)`` at ``wavelength_nm``; NaN outside the grid."""
@@ -125,15 +191,43 @@ _ILLUSTRATIVE_ABSORPTION = (
 _MEASURED_FROM_NM = 700.0
 
 
-@lru_cache(maxsize=1)
-def pure_water() -> WaterOptics:
-    """Pure water at 25 degC, 350 to 4000 nm.
+def molecular_scattering(
+    wavelength_nm: ArrayLike, salinity: Literal["fresh", "sea"] = "fresh"
+) -> FloatArray:
+    """Scattering coefficient of water itself, m^-1 (Morel, 1974, in Jerlov and Steemann
+    Nielsen, Optical Aspects of Oceanography; the paper was not read, the values are those of
+    ADR-0009 section 3)::
+
+        b(sea) = 0.00193 (550 / wavelength_nm)^4.32,    b(fresh) = b(sea) / 1.30
+
+    Sea water (salinity 35 to 39) already holds the salt's share. Stated for 350 to 600 nm;
+    beyond, the law is carried on, where absorption is far larger. Its phase function is
+    :class:`~orss.render.water_phase.MolecularPhase` with anisotropy 0.835.
+    """
+    wavelength = np.asarray(wavelength_nm, np.float64)
+    out: FloatArray = 0.00193 * (550.0 / wavelength) ** 4.32
+    if salinity == "fresh":
+        out = out / 1.30
+    elif salinity != "sea":
+        raise RenderError(f"salinity must be 'fresh' or 'sea', got {salinity!r}")
+    return out
+
+
+def pure_water(salinity: Literal["fresh", "sea"] | None = "fresh") -> WaterOptics:
+    """Water with nothing in it, at 25 degC, 350 to 4000 nm; ``salinity`` sets the scattering of
+    its molecules (:func:`molecular_scattering`; None: no scattering). The same object for the
+    same salinity.
 
     ``n`` is Segelstein's (1981) throughout, and from 700 nm so is ``k``, with
     ``a = 4 pi k / wavelength``. Below 700 nm his ``k`` is far too high and the absorption is
     **illustrative** (:data:`_ILLUSTRATIVE_ABSORPTION`): for tests and first pictures, not for
     science.
     """
+    return _pure_water(salinity)
+
+
+@lru_cache(maxsize=3)
+def _pure_water(salinity: Literal["fresh", "sea"] | None) -> WaterOptics:
     constants = named_constants("water")
     low = np.array([w for w, _ in _ILLUSTRATIVE_ABSORPTION])
     a_low = np.array([v for _, v in _ILLUSTRATIVE_ABSORPTION])
@@ -143,7 +237,10 @@ def pure_water() -> WaterOptics:
     measured = grid >= _MEASURED_FROM_NM
     a = np.concatenate([a_low, 4.0 * np.pi * k[measured] / (grid[measured] * 1e-9)])
     k_surface = a * grid * 1e-9 / (4.0 * np.pi)
-    return WaterOptics(grid, a, n, k_surface)
+    out = WaterOptics(grid, a, n, k_surface, illustrative_below_nm=_MEASURED_FROM_NM)
+    if salinity is None:
+        return out
+    return out.with_scatterer(molecular_scattering(grid, salinity), MolecularPhase())
 
 
 def refracted_cos(cos_air: ArrayLike, n: ArrayLike = REFRACTION_INDEX) -> FloatArray:
@@ -210,36 +307,50 @@ class Column:
 
     Attributes:
         wavelength_nm: ``(W,)``.
-        along_nodes: nodes of ``u`` along the sun's plane (positive towards the sun); with
-            ``across_nodes`` None they are nodes of ``|u|``, starting at 0 and evenly spaced:
-            the column does not depend on azimuth.
-        across_nodes: nodes of ``u`` across the plane, >= 0 (the column is symmetric), or None.
         transmission_nadir: ``(W,)``, ``(1 - F(1)) / n^2`` of the true ``n``: what a leaving
             radiance at nadir is of the radiance below. No other code applies ``n^2``.
-        p, b_z, b_x: ``(2 channels, depths, directions, W)``; directions are numbered
-            ``along * len(across_nodes) + across``.
+        b_z, b_x: ``(2 channels, depths, len(RADIAL_NODES), W)``.
         s: ``(depths, W)``, the share of light leaving the bottom that returns to it.
+        p_sky: ``(depths, len(RADIAL_NODES), W)``, path light under a uniform sky.
+        p_sun: ``(depths, len(along_nodes) * len(across_nodes), W)``, path light under the sun,
+            numbered ``along * len(across_nodes) + across``; None: the water does not scatter.
+        along_nodes: nodes of ``u`` along the sun's plane (positive towards the sun).
+        across_nodes: nodes of ``u`` across the plane, >= 0 (the column is symmetric).
     """
 
     wavelength_nm: FloatArray
-    along_nodes: FloatArray
-    across_nodes: FloatArray | None
     transmission_nadir: FloatArray
-    p: FloatArray
     b_z: FloatArray
     b_x: FloatArray
     s: FloatArray
+    p_sky: FloatArray
+    p_sun: NDArray[np.floating] | None = None
+    along_nodes: FloatArray | None = None
+    across_nodes: FloatArray | None = None
 
-    @property
-    def n_directions(self) -> int:
-        across = 1 if self.across_nodes is None else len(self.across_nodes)
-        return len(self.along_nodes) * across
-
-    def direction_weights(
-        self, u_along: ArrayLike, u_across: ArrayLike
-    ) -> tuple[IntArray, FloatArray]:
-        """:func:`direction_weights` of this column's nodes."""
-        return direction_weights(self.along_nodes, self.across_nodes, u_along, u_across)
+    def path(
+        self, channel: int, depth_m: ArrayLike, u_along: ArrayLike, u_across: ArrayLike
+    ) -> FloatArray:
+        """``P``, ``(n, W)``: the upward radiance just below the surface of light that never
+        met the bottom, over a bottom of depth ``depth_m``; 0 in water that only absorbs."""
+        depth, depth_weight = depth_weights(depth_m)
+        out = np.zeros((len(depth), self.wavelength_nm.size))
+        if channel == SUN:
+            if self.p_sun is None:
+                return out
+            assert self.along_nodes is not None  # noqa: S101 - they come together
+            table = self.p_sun
+            direction, weight = direction_weights(
+                self.along_nodes, self.across_nodes, u_along, u_across
+            )
+        else:
+            table = self.p_sky
+            direction, weight = direction_weights(RADIAL_NODES, None, u_along, u_across)
+        for i in range(depth.shape[1]):
+            for j in range(direction.shape[1]):
+                both = depth_weight[:, i] * weight[:, j]
+                out += both[:, None] * table[depth[:, i], direction[:, j]]
+        return out
 
     def below(
         self,
@@ -256,9 +367,9 @@ class Column:
         than :data:`DEEPEST_NODE_M` is not there: only ``P`` of the last node is left."""
         depth, depth_weight = depth_weights(depth_m)
         deeper = np.atleast_1d(np.asarray(depth_m, np.float64)) > DEEPEST_NODE_M
-        direction, direction_weight = self.direction_weights(u_along, u_across)
+        direction, direction_weight = direction_weights(RADIAL_NODES, None, u_along, u_across)
         rho_ = np.asarray(rho, np.float64)
-        out = np.zeros((len(depth), self.wavelength_nm.size))
+        out = self.path(channel, depth_m, u_along, u_across)
         for i in range(depth.shape[1]):
             d = depth[:, i]
             bounce = rho_ / (1.0 - self.s[d] * rho_)
@@ -266,8 +377,9 @@ class Column:
                 k = direction[:, j]
                 lit = normal[1] * self.b_z[channel, d, k] + normal[0] * self.b_x[channel, d, k]
                 weight = depth_weight[:, i] * direction_weight[:, j]
-                out += weight[:, None] * (self.p[channel, d, k] + lit * bounce * ~deeper[:, None])
-        return out
+                out += weight[:, None] * (lit * bounce * ~deeper[:, None])
+        # cubic weights can leave a signal that is all but gone a little below 0
+        return np.maximum(out, 0.0)
 
 
 def direction_weights(
@@ -281,16 +393,16 @@ def direction_weights(
     along = np.atleast_1d(np.asarray(u_along, np.float64))
     across = np.atleast_1d(np.asarray(u_across, np.float64))
     if across_nodes is None:
-        return _mirrored(along_nodes, np.hypot(along, across))
+        return mirrored_weights(along_nodes, np.hypot(along, across))
     first, weight = _cubic(along_nodes, along)
     node_a = first[:, None] + np.arange(4)
-    node_c, weight_c = _mirrored(across_nodes, np.abs(across))
+    node_c, weight_c = mirrored_weights(across_nodes, np.abs(across))
     node = node_a[:, :, None] * len(across_nodes) + node_c[:, None, :]
     both = weight[:, :, None] * weight_c[:, None, :]
     return node.reshape(len(along), 16), both.reshape(len(along), 16)
 
 
-def _mirrored(nodes: FloatArray, x: FloatArray) -> tuple[IntArray, FloatArray]:
+def mirrored_weights(nodes: FloatArray, x: FloatArray) -> tuple[IntArray, FloatArray]:
     """Cubic weights for a function even in ``x``, on evenly spaced ``nodes`` from 0."""
     step = nodes[1] - nodes[0]
     extended = np.concatenate([[-step], nodes])
@@ -366,13 +478,5 @@ def absorbing_column(
     for array in (b_z, b_x, s):
         array[..., missing] = np.nan
     transmission = np.where(missing, np.nan, transmission)
-    return Column(
-        wavelength,
-        RADIAL_NODES,
-        None,
-        transmission,
-        np.zeros_like(b_z),
-        b_z,
-        b_x,
-        s,
-    )
+    p_sky = np.zeros_like(b_z[0])
+    return Column(wavelength, transmission, b_z, b_x, s, p_sky)
