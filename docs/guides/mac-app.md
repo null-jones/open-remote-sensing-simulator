@@ -1,6 +1,8 @@
 # Opening ORSS on a Mac
 
-No release is out yet; this is what the first one needs. The Mac download is `ORSS-macos-arm64.dmg`, for Apple silicon with macOS 14 or later.
+**At the end:** ORSS is open on your Mac, started from the download.
+
+No download is published yet. Until then, [build it from source](install.md). This page is what the first Mac download will need. It is `ORSS-macos-arm64.dmg`, for Macs with Apple silicon and macOS 14 or later.
 
 ## The first time
 
@@ -27,3 +29,5 @@ Do not turn Gatekeeper or another protection off for it. You can compare the dow
 | It does not start | the dialog names a log in `~/Library/Logs/ORSS` in your home folder |
 
 The licences are in the `Licences` folder of the disk image.
+
+**Next:** [Your first image](getting-started.md)

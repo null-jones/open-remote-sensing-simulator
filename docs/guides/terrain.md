@@ -47,7 +47,7 @@ orss check run.yaml
 orss run run.yaml --preview -o out
 ```
 
-Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`. The new scene's ground is a flat grey (reflectance 0.2) and its sun is a placeholder: change them in `scene.yaml`, or give `--ground-class surface.lawn` for a measured spectrum ([getting the spectra](getting-started.md#2-get-the-spectra)).
+Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`. The new scene's ground is a flat grey (reflectance 0.2) and its sun is a placeholder: change them in `scene.yaml`, or give `--ground-class surface.lawn` for a measured spectrum ([`orss data get`](data.md)).
 
 Over HTTP (`POST /api/v1/projects/{slug}/terrain`) and MCP (`import_terrain`) it is the same, with the elevation file copied into the project's folder first. The Studio's plan view shows the relief with contour lines.
 
@@ -120,7 +120,7 @@ Objects: 1 (1 in view, 0 partly, 0 out of view)
 No geometry problems.
 ```
 
-4. Render a small picture first. The lawn is a measured spectrum, so set `ORSS_OPENSPECLIB_DIR` ([getting the spectra](getting-started.md#2-get-the-spectra)):
+4. Render a small picture first. The lawn is a measured spectrum, so get them first with `orss data get` ([data](data.md)):
 
 ```bash
 orss run run.yaml --preview -o out

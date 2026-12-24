@@ -25,8 +25,6 @@ INDEXES = {"documentation.md", "guides/README.md"}
 #: Pages that do not have the shape yet, and the package that gives it to them. A package is done
 #: when its pages are gone from here; a page that has the shape must not be listed.
 PENDING = {
-    "guides/getting-started.md": "WP-2.17a",
-    "guides/mac-app.md": "WP-2.17a",
     "guides/studio.md": "WP-2.17b",
     "guides/water.md": "WP-2.17b",
     "guides/osm.md": "WP-2.17b",
@@ -160,3 +158,28 @@ def test_the_readme_is_short_and_puts_the_downloads_first() -> None:
     for system in ("Windows", "macOS", "Linux"):
         assert text.index(f'alt="Download for {system}"') < first_heading
     assert "There is no release yet" in text[:first_heading]
+
+
+#: Button names that the Studio puts together from parts, as its source writes them.
+COMPOSED = {
+    "Get data": "Get {chosen.length ? 'data' : 'models'}",
+    "Get models": "Get {chosen.length ? 'data' : 'models'}",
+}
+
+
+def test_every_name_in_the_first_image_is_in_the_studio() -> None:
+    """WP-2.17a, point 4: each bold name of the first page is on the screen."""
+    text = (DOCS / "guides" / "getting-started.md").read_text("utf-8")
+    names = set(re.findall(r"\*\*([^*]+)\*\*", text)) - {"At the end:", "Next:"}
+    source = "\n".join(
+        re.sub(r"/\*.*?\*/|^\s*//[^\n]*", "", path.read_text("utf-8"), flags=re.S | re.M)
+        for path in sorted((ROOT / "studio" / "src").rglob("*.ts*"))
+        if ".test." not in path.name
+    )
+    assert names >= {"Car park example", "Simulate", "Look", "Caveats"}
+    missing = [
+        n
+        for n in sorted(names)
+        if not re.search(rf"\b{re.escape(COMPOSED.get(n, n))}", source) and n != "≈"
+    ]
+    assert missing == []
