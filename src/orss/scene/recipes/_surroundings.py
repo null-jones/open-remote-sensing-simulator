@@ -13,18 +13,7 @@ def verge_ground(
     condition: float, use: Materials, seed: int, size_m: float | None = None
 ) -> OpenGround:
     """The grass of a car park: thinner, drier and barer the worse the condition."""
-    c = condition
-    return open_ground(
-        use,
-        "verge",
-        c,
-        seed=seed,
-        size_m=size_m,
-        thin_share=curve(c, 0.5, 0.7, new=0.3),
-        dry=curve(c, 0.1, 0.3),
-        thatch=curve(c, 0.03, 0.08),
-        soil=curve(c, 0.02, 0.08),
-    )
+    return open_ground(use, "verge", condition, seed=seed, size_m=size_m)
 
 
 def surroundings(

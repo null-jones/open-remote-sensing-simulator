@@ -211,35 +211,62 @@ def _statistics(kind: Kind) -> dict[str, float]:
     return {name: float(np.median(values)) for name, values in found.items()}
 
 
-@pytest.fixture(scope="module")
-def lawn_statistics() -> dict[str, float]:
-    return _statistics("lawn")
+# Standard deviation over mean of pixels of 1 m and of 4 m of (red, green, NIR, red over green) in
+# the windows of the aerial photographs pitch_1, lawn_1 and lawn_2 (Luchtfoto: Beeldmateriaal
+# Nederland / PDOK, CC BY 4.0), as validation/turf_contrast.py reads them. They are display
+# images, so these are indicative: a factor of 1.5 about the nearest photograph.
+PHOTOGRAPHS = (
+    (0.093, 0.070, 0.020, 0.035, 0.055, 0.038, 0.009, 0.023),
+    (0.094, 0.054, 0.059, 0.058, 0.065, 0.033, 0.046, 0.036),
+    (0.122, 0.092, 0.089, 0.062, 0.093, 0.070, 0.074, 0.044),
+)
+CENTRES_M = ((-10.0, 1.5), (7.0, 1.5), (-4.0, -5.0))
 
 
-def test_wp113p2_red_spreads_at_least_twice_as_much_as_nir(lawn_statistics: dict) -> None:
-    assert lawn_statistics["red"] >= 2.0 * lawn_statistics["nir"]
-    assert 0.03 <= lawn_statistics["nir"] <= 0.10
+def _contrasts(condition: float) -> FloatArray:
+    """The figures of PHOTOGRAPHS for the lawn's ground, the median over windows of 16 m."""
+    found = []
+    for seed in seeds(ROOT, 3):
+        ground = Ground(_document("lawn", seed, condition))
+        for centre in CENTRES_M:
+            fine = ground.image(16.0, 192, 2, centre)
+            row = []
+            for k in (12, 48):  # 1 m and 4 m
+                blocks = fine.reshape(3, 192 // k, k, 192 // k, k).mean((2, 4))
+                green, red, nir = blocks
+                row += [a.std() / a.mean() for a in (red, green, nir, red / green)]
+            found.append(row)
+    return np.asarray(np.median(found, axis=0))
 
 
-def test_wp113p2_ndvi_spreads_as_pasture_does(lawn_statistics: dict) -> None:
-    assert 0.04 <= lawn_statistics["ndvi"] <= 0.16
+@pytest.mark.parametrize("condition", [0.3, 0.5])
+def test_wp113p2_a_lawn_varies_as_much_as_the_photographed_lawns(condition: float) -> None:
+    found = _contrasts(condition)
+    photographs = np.asarray(PHOTOGRAPHS)
+    near = photographs[np.abs(np.log(found / photographs)).argmin(0), np.arange(len(found))]
+    assert np.all(found <= 1.5 * near), found
+    assert np.all(found >= near / 1.5), found
 
 
-def test_wp113p2_red_and_nir_go_opposite_ways(lawn_statistics: dict) -> None:
-    assert -0.9 <= lawn_statistics["correlation"] <= -0.3
-
-
-def test_wp113p2_red_still_varies_more_at_40_m_than_at_5_m(lawn_statistics: dict) -> None:
-    assert lawn_statistics["semivariance"] >= 1.5
-
-
-def test_wp113p2_nir_contrast_at_8_cm(lawn_statistics: dict) -> None:
-    assert lawn_statistics["contrast"] <= 0.12
-    kept = []
-    for seed in seeds(ROOT, 5):
-        window = Ground(_document("lawn", seed, 0.1)).image(4.0, 50, 2)[2]
-        kept.append(window.std() / window.mean())
-    assert np.median(kept) <= 0.08
+@pytest.mark.parametrize("condition", [0.3, 0.5])
+def test_wp113p2_dry_places_fade_in_and_the_ground_is_not_two_tones(condition: float) -> None:
+    for kind in ("lawn", "meadow", "verge"):
+        for seed in seeds(ROOT, 3):
+            document = _document(kind, seed, condition)
+            document["materials"]["g"]["layers"] = []  # the ramp alone
+            ground = Ground(document)
+            points = np.random.default_rng(seed).uniform(-128.0, 128.0, (50_000, 2))
+            weights = ground.weights(points)
+            # between the stops: no one spectrum has a point to itself
+            assert np.mean(weights.max(0) < 0.9) > 0.9
+            # one broad maximum of red reflectance: no second bulk of dry ground
+            red = ground.values[1] @ weights
+            counts = np.convolve(np.histogram(red, bins=8)[0], [0.25, 0.5, 0.25], mode="same")
+            peaks = np.flatnonzero(
+                (counts[1:-1] > counts[:-2]) & (counts[1:-1] >= counts[2:])
+                & (counts[1:-1] > 0.3 * counts.max())
+            )  # fmt: skip
+            assert len(peaks) <= 1, (kind, seed, counts)
 
 
 @pytest.mark.parametrize("kind", ["meadow", "verge"])
@@ -281,7 +308,7 @@ def test_wp113p2_c5_the_seed_picks_the_ground() -> None:
         assert np.mean(np.abs(a - b)) > 0.01
 
 
-@pytest.mark.parametrize("condition", [0.5, 1.0])
+@pytest.mark.parametrize("condition", [0.8, 1.0])
 def test_wp113p2_c3_bare_soil_shows_in_the_driest_places_of_worn_ground(
     condition: float,
 ) -> None:
@@ -405,3 +432,41 @@ def test_condition_means_its_shares_on_a_place_of_any_size(size_m: float) -> Non
 def test_large_ground_gets_patches_of_100_m_and_more() -> None:
     assert scales_of("lawn", 1000.0)[0] >= 100.0
     assert scales_of("lawn")[0] == 48.0
+
+
+def test_wp113p2_the_grain_of_leaves_has_no_regular_dots() -> None:
+    """The spectrum of the grain, averaged over directions, has no narrow peak: no bin stands
+    far above the bins two bins (0.5 cycles a metre) to either side. A smooth spectrum gives up to
+    1.2; a lattice of dots gives many times that."""
+    for seed in (1, 2, 3):
+        document = _document("lawn", seed, 0.5)
+        document["materials"]["g"]["base"] = {"material": next(iter(document["materials"]))}
+        ground = Ground(document)
+        x, y = np.meshgrid(np.arange(512) * 0.05, np.arange(512) * 0.05)
+        cover = ground.weights(np.column_stack([x.ravel(), y.ravel()]))
+        grain = cover[ground.names.index("grass_leaf")].reshape(512, 512)
+        window = np.outer(np.hanning(512), np.hanning(512))
+        power = np.abs(np.fft.fft2((grain - grain.mean()) * window)) ** 2
+        cycles = np.hypot(*np.meshgrid(np.fft.fftfreq(512, 0.05), np.fft.fftfreq(512, 0.05)))
+        profile = np.array(
+            [power[(cycles >= low) & (cycles < low + 0.25)].mean()
+             for low in np.arange(0.5, 10.0, 0.25)]
+        )  # fmt: skip
+        sides = np.maximum(profile[:-4], profile[4:])
+        assert np.max(profile[2:-2] / sides) < 1.6, seed
+
+
+def test_wp113p2_a_mown_lawn_has_fine_lines_along_the_mowing_and_pale_blades() -> None:
+    document = lawn(seed=2, mowing_direction_deg=30.0)
+    layers = {layer["name"]: layer for layer in document["materials"]["lawn"]["layers"]}
+    lines = layers["mowing"]["masks"][0]["lines"]
+    assert len(lines) > 30  # one about every 0.6 m across 30 m
+    assert max(line["width_m"] for line in lines) < 0.8
+    assert np.median([line["width_m"] for line in lines]) < 0.4
+    for line in lines:
+        east, north = np.subtract(line["points_m"][-1], line["points_m"][0])
+        assert np.degrees(np.arctan2(north, east)) == pytest.approx(30.0, abs=3.0, rel=0)
+    assert layers["speckle"]["coverage"] < 0.1
+    assert "speckle" not in {
+        layer["name"] for layer in lawn(condition=0.0)["materials"]["lawn"]["layers"]
+    }

@@ -235,11 +235,16 @@ The lawn's turf and the grass of a car park are **open ground**
 * The spectra come as a **matched set** (lush, thin, two dry, soil) from the starter pack, chosen
   by the seed from three for each kind and season, so that "thin" is never greener than "lush".
   With a material pack that lacks one of them the scene is refused, naming the spectrum.
-* `condition` sets how much is thin, dry and bare. The lawn also takes `season` (`spring`,
-  `summer`, `drought`, `autumn`) and `wetness` (0 dry to 1 wet ground).
+* `condition` sets how much is thin, dry and bare. For a lawn, up to about 0.3 is a kept one,
+  0.5 (the default) a tired one, and 0.8 and more visibly damaged. A meadow and a verge are
+  grazed or cut ground and vary more at the same condition. The lawn also takes `season`
+  (`spring`, `summer`, `drought`, `autumn`) and `wetness` (0 dry to 1 wet ground).
+* The vivid sets are single canopies, greener than turf seen from above: only a spring lawn at
+  condition below 0.15 takes them; an otherwise spring lawn takes a summer set.
 * The largest patches are a quarter of the lawn's shorter side, so that a small garden has the
   shares that were asked for.
-* The mowing stripes are thin grass along the mower's passes.
+* The mower leaves fine lines about 0.6 m apart along its direction, wider in every second pass,
+  and short pale blades of the last cut lie on the turf.
 
 ## The ground round a car park, mowing and spectra
 
@@ -284,47 +289,59 @@ Asphalt by distance (root mean square difference of two pixels that far apart, o
 | Recipe, condition 0.5 | 0.014 | 0.021 | 0.045 | 0.058 | 0.069 |
 | Recipe, condition 0.9 (unverified) | 0.021 | 0.034 | 0.059 | 0.079 | 0.088 |
 
-Turf by distance, green band, the same measure. The photographs are three lawns; at 0.2 to
-10 m the lawn is within a factor of 1.4 of their middle one up to condition 0.5:
+Turf by distance, green band, the same measure:
 
 | Turf | 0.1 m | 0.2 m | 0.5 m | 1 m | 2 m | 5 m | 10 m |
 |---|---|---|---|---|---|---|---|
 | Photographs, lowest | 0.041 | 0.061 | 0.083 | 0.091 | 0.095 | 0.099 | 0.116 |
 | Photographs, middle | 0.052 | 0.085 | 0.131 | 0.143 | 0.153 | 0.165 | 0.163 |
 | Photographs, highest | 0.103 | 0.159 | 0.196 | 0.208 | 0.220 | 0.231 | 0.247 |
-| Lawn, condition 0.3 | 0.070 | 0.112 | 0.133 | 0.136 | 0.136 | 0.139 | 0.139 |
-| Lawn, condition 0.5 | 0.059 | 0.096 | 0.119 | 0.123 | 0.126 | 0.132 | 0.135 |
-| Lawn, condition 0.9 (unverified) | 0.045 | 0.072 | 0.098 | 0.108 | 0.121 | 0.145 | 0.143 |
-| Verge, condition 0.3 | 0.058 | 0.092 | 0.115 | 0.118 | 0.119 | 0.122 | 0.123 |
-| Verge, condition 0.5 | 0.052 | 0.083 | 0.110 | 0.114 | 0.117 | 0.122 | 0.123 |
-| Verge, condition 0.9 (unverified) | 0.039 | 0.062 | 0.088 | 0.097 | 0.112 | 0.127 | 0.132 |
+| Lawn, condition 0.3 | 0.036 | 0.056 | 0.070 | 0.076 | 0.091 | 0.110 | 0.114 |
+| Lawn, condition 0.5 | 0.040 | 0.062 | 0.074 | 0.080 | 0.093 | 0.111 | 0.116 |
+| Lawn, condition 0.9 (unverified) | 0.043 | 0.067 | 0.081 | 0.092 | 0.102 | 0.114 | 0.129 |
+| Verge, condition 0.3 | 0.055 | 0.090 | 0.118 | 0.116 | 0.119 | 0.122 | 0.124 |
+| Verge, condition 0.5 | 0.046 | 0.076 | 0.103 | 0.103 | 0.107 | 0.112 | 0.113 |
+| Verge, condition 0.9 (unverified) | 0.033 | 0.053 | 0.081 | 0.085 | 0.096 | 0.107 | 0.110 |
 
 These come from the documents' weights, so they hold no sampling noise; a render at few samples
 per pixel adds grain of its own.
 
+By band (standard deviation over mean at 8 cm, 1 m and 4 m pixels; red / green / blue / near
+infrared / red over green):
+
+| Turf | 8 cm | 1 m | 4 m |
+|---|---|---|---|
+| Photograph pitch_1 | .134 / .115 / .138 / .045 / .041 | .093 / .070 / .085 / .020 / .035 | .055 / .038 / .046 / .009 / .023 |
+| Photograph lawn_1 | .116 / .078 / .089 / .080 / .064 | .094 / .054 / .058 / .059 / .058 | .065 / .033 / .034 / .046 / .036 |
+| Photograph lawn_2 | .201 / .168 / .192 / .137 / .068 | .122 / .092 / .091 / .089 / .062 | .093 / .070 / .070 / .074 / .044 |
+| Lawn, condition 0.3 | .096 / .080 / .101 / .082 / .075 | .073 / .060 / .068 / .066 / .057 | .053 / .042 / .045 / .050 / .035 |
+| Lawn, condition 0.5 | .112 / .081 / .114 / .084 / .079 | .088 / .059 / .078 / .069 / .066 | .062 / .041 / .054 / .051 / .046 |
+
+At 8 cm, 25 cm, 1 m and 4 m every figure of the lawn at condition 0.1 to 0.8 is within a factor
+of 1.5 of that of the nearest photograph. The photographs are display images, so this is
+indicative.
+
 | Turf, luminance | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.084 to 0.178 | 0.073 to 0.139 | 0.061 to 0.095 | 0.044 to 0.064 |
-| Recipe, condition 0.1 | 0.114 | 0.065 | 0.029 | 0.017 |
-| Recipe, condition 0.5 | 0.105 | 0.083 | 0.066 | 0.052 |
-| Recipe, condition 0.9 (unverified) | 0.117 | 0.106 | 0.094 | 0.075 |
+| Recipe, condition 0.1 | 0.075 | 0.064 | 0.056 | 0.046 |
+| Recipe, condition 0.5 | 0.082 | 0.069 | 0.060 | 0.047 |
+| Recipe, condition 0.8 (unverified) | 0.100 | 0.089 | 0.077 | 0.058 |
 
 | Turf, red over green | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.041 to 0.068 | 0.040 to 0.067 | 0.035 to 0.062 | 0.027 to 0.056 |
-| Recipe, condition 0.1 | 0.087 | 0.081 | 0.067 | 0.046 |
-| Recipe, condition 0.3 | 0.124 | 0.118 | 0.101 | 0.076 |
-| Recipe, condition 0.5 | 0.146 | 0.140 | 0.121 | 0.093 |
-| Recipe, condition 0.9 (unverified) | 0.151 | 0.144 | 0.118 | 0.088 |
+| Recipe, condition 0.1 | 0.080 | 0.075 | 0.055 | 0.029 |
+| Recipe, condition 0.3 | 0.075 | 0.071 | 0.057 | 0.038 |
+| Recipe, condition 0.5 | 0.079 | 0.077 | 0.066 | 0.048 |
+| Recipe, condition 0.8 (unverified) | 0.092 | 0.090 | 0.079 | 0.061 |
 
 Turf is measured with the default spectra and without the worn lines people walk, which the
-photographed lawns do not have. Its red over green varies about twice as much as the
-photographs' (dry and thin grass among the green, which three kept spring lawns hardly have), and
-its luminance at 1 to 3 m less on a kept lawn (0.1). No photograph
-shows ground as neglected as condition 0.9, so nothing checks it. The photographs show car parks
-mostly as broad, soft changes of tone with faint thin lines and hardly any sharp cracks. At condition 0.9 the
-recipe's asphalt varies more than the photographs' at 10 cm (0.021 against 0.013 to 0.014 by
-distance); that is kept, since no photograph shows a lot so neglected.
+photographed lawns do not have. No photograph shows ground as neglected as condition 0.8 or
+more, so nothing checks it. The photographs show car parks mostly as broad, soft changes of tone
+with faint thin lines and hardly any sharp cracks. At condition 0.9 the recipe's asphalt varies
+more than the photographs' at 10 cm (0.021 against 0.013 to 0.014 by distance); that is kept,
+since no photograph shows a lot so neglected.
 
 What the figures hold for, and what they do not:
 
@@ -335,10 +352,8 @@ What the figures hold for, and what they do not:
   asphalts differ in colour.
 * **Near infrared:** the grain of single leaves changes green and red and hardly near infrared,
   but the turf's shade between tufts is one grey factor, the same at every wavelength. At 8 cm the
-  contrast at 850 nm is about 0.12 at condition 0.5 and 0.075 at 0.1 (median of five seeds, flat
-  ground); the colour-infrared photographs show 0.045 on the lawn the old grain was fitted to and
-  0.080 to 0.137 on the two others. Studies of infrared texture should not rely on it. No asphalt
-  figure has been checked outside the visible.
+  contrast at 850 nm is about 0.08 (table above); the colour-infrared photographs show 0.045 to
+  0.137. No asphalt figure has been checked outside the visible.
 
 ## Car park layouts
 

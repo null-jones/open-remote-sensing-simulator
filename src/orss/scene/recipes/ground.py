@@ -109,9 +109,9 @@ SETS: Mapping[tuple[str, str], tuple[SpectrumSet, ...]] = MappingProxyType(
             (_L3, _T2, _BROWN, _STRAW, _SOIL3),
         ),
         ("lawn", "summer"): _sets(
-            (_L2, _T2, _DULL, _STRAW, _SOIL1),
-            (_L3, _T3, _BROWN, _GOLD, _SOIL2),
-            (_L1, _T4, _BROWN, _STRAW, _SOIL4),
+            (_M3, _T7, _DULL, _STRAW, _SOIL1),
+            (_M2, _T9, _BROWN, _GOLD, _SOIL2),
+            (_M1, _T7, _BROWN, _STRAW, _SOIL4),
         ),
         ("lawn", "drought"): _sets(
             (_M4, _T7, _DULL, _STRAW, _SOIL4),
@@ -171,11 +171,11 @@ _SCALES_M: Mapping[str, list[float]] = MappingProxyType(
     {
         "lawn": [48.0, 16.0, 5.0, 1.6, 0.5],
         "meadow": [64.0, 20.0, 6.0, 2.0, 0.6],
-        "verge": [32.0, 10.0, 3.2, 1.0, 0.3],
+        "verge": [44.0, 13.0, 3.6, 1.0, 0.3],
     }
 )
-_STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 2.0, "meadow": 1.6, "none": 1.2})
-_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.35, "meadow": 0.2, "none": 0.23})
+_STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 4.0, "meadow": 3.5, "none": 1.2})
+_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.12, "meadow": 0.3, "none": 0.3})
 _MOWING: Mapping[str, Mowing] = MappingProxyType(
     {"lawn": "lawn", "meadow": "meadow", "verge": "meadow"}
 )
@@ -184,11 +184,34 @@ _DRY_SEASON: Mapping[str, float] = MappingProxyType(
     {"spring": 0.4, "summer": 1.0, "drought": 2.2, "autumn": 1.3}
 )
 _MOST_DRY = 0.75
-_BRIGHT_SCALES_M = [1.2, 0.3, 0.1]
-_GREY = (0.18, 0.2, 0.07)
+_BRIGHT_SCALES_M = [14.0, 5.0]
+# The shares at condition 0.5, 1 and 0 of dry grass, thatch, bare soil and thin grass (in the
+# green). A lawn is kept: at 0.5 it looks tired, as aerial photographs of pitches do. A meadow and
+# a verge are grazed or cut ground, with the spread between pixels of pasture.
+_SHARES: Mapping[bool, Mapping[str, tuple[float, float, float]]] = MappingProxyType(
+    {
+        True: {
+            "dry": (0.09, 0.45, 0.0),
+            "thatch": (0.03, 0.1, 0.0),
+            "soil": (0.02, 0.15, 0.0),
+            "thin": (0.3, 0.6, 0.08),
+        },
+        False: {
+            "dry": (0.2, 0.45, 0.0),
+            "thatch": (0.05, 0.1, 0.0),
+            "soil": (0.04, 0.15, 0.0),
+            "thin": (0.4, 0.6, 0.25),
+        },
+    }
+)
+_MIX: Mapping[str, tuple[float, float, float]] = MappingProxyType(
+    {"lawn": (0.55, 0.4, 0.6), "meadow": (0.55, 0.4, 0.75), "verge": (0.6, 0.4, 0.8)}
+)
+_GREY = (0.16, 0.2, 0.11)
+_GREY_PASTURE = (0.1, 0.15, 0.06)
 """The variation of brightness of the greenest grass at condition 0.5, 1 and 0."""
-_LEAF_SPREAD = 0.3
-_LEAF_SCALES_M = [0.4, 0.12]
+_LEAF_SPREAD = 0.7
+_LEAF_SCALES_M = [0.53, 0.23, 0.1]
 _ROLES = ("grass_lush", "grass_thin", "grass_dry", "thatch", "soil")
 
 
@@ -253,6 +276,7 @@ def shares_of(
     dry: float | None = None,
     thatch: float | None = None,
     soil: float | None = None,
+    kind: Kind = "lawn",
 ) -> dict[str, float]:
     """The mean share of each role in the ramp; the shares add to 1.
 
@@ -264,21 +288,27 @@ def shares_of(
     nothing at condition 0.
     """
     c = condition
+    of = _SHARES[kind == "lawn"]
+
+    def at(name: str) -> float:
+        at_half, at_one, new = of[name]
+        return curve(c, at_half, at_one, new=new)
+
     wet = 1.6 - 1.2 * wetness
     season_dry = _DRY_SEASON[season] * wet
-    a = curve(c, 0.20, 0.45) * season_dry if dry is None else dry
-    b = curve(c, 0.05, 0.10) * season_dry if thatch is None else thatch
+    a = at("dry") * season_dry if dry is None else dry
+    b = at("thatch") * season_dry if thatch is None else thatch
     if dry is None and thatch is None and a + b > _MOST_DRY:
         a, b = a * _MOST_DRY / (a + b), b * _MOST_DRY / (a + b)
     bare = soil
     if bare is None:
-        bare = curve(c, 0.05, 0.15) * min(season_dry, 1.6)
+        bare = at("soil") * min(season_dry, 1.6)
     bare = min(bare, 0.6)
     over = a + b + bare
     if over > 0.99:
         a, b, bare = (value * 0.99 / over for value in (a, b, bare))
     green = 1.0 - a - b - bare
-    thin = curve(c, 0.4, 0.6, new=0.25) if thin_share is None else thin_share
+    thin = at("thin") if thin_share is None else thin_share
     values = (green * (1.0 - thin), green * thin, a, b, bare)
     return dict(zip(_ROLES, values, strict=True))
 
@@ -343,7 +373,8 @@ def open_ground(
         :class:`OpenGround`. A stop with no share is left out.
     """
     cut = _MOWING[kind] if mowing is None else mowing
-    options = SETS[(kind, season)]
+    # the vivid sets are single canopies: only a spring lawn that nobody walks on is so green
+    options = SETS[(kind, "summer" if season == "spring" and condition >= 0.15 else season)]
     chosen = options[int(stream(seed, "ground_set").integers(len(options)))]
     shares = shares_of(
         condition,
@@ -353,6 +384,7 @@ def open_ground(
         dry=dry,
         thatch=thatch,
         soil=soil,
+        kind=kind,
     )
     ids = (chosen.lush, chosen.thin, chosen.dry, chosen.thatch, chosen.soil)
     materials = {role: _bind(use, role, i) for role, i in zip(_ROLES, ids, strict=True)}
@@ -360,7 +392,7 @@ def open_ground(
     if len(used) < 2:  # a ramp has two stops or more
         used, shares = ["grass_lush", "grass_thin"], {"grass_lush": 0.5, "grass_thin": 0.5}
     parts = _rounded([shares[role] for role in used])
-    at_half, at_one, new = _GREY
+    at_half, at_one, new = _GREY if kind == "lawn" else _GREY_PASTURE
     grey = curve(condition, at_half, at_one, new=new)
     stops: list[Document] = []
     for role, share in zip(used, parts, strict=True):
@@ -380,7 +412,7 @@ def open_ground(
         "type": "ramp",
         "stops": stops,
         "scales_m": scales_of(kind, size_m),
-        "mix": round(curve(condition, 0.45, 0.3, new=0.6), 4),
+        "mix": round(curve(condition, *_MIX[kind][:2], new=_MIX[kind][2]), 4),
         "stretch": _STRETCH[cut],
         "direction_deg": round(direction, 2),
     }

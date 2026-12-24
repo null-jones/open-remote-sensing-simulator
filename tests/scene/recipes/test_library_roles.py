@@ -37,10 +37,10 @@ def _hash(library: AssetLibrary, case: str) -> str:
 
 # the text each case had before libraries could mark categories (recipes as of 661b9828)
 BEFORE: dict[str, str] = {
-    "rows": "2caa2ef537672afb16a4571ece33a83914f665035f0084f51580126914d900d1",
-    "ring": "360c7f77b1685771017a937225e550d022e86114aa9c2df2403fdf922787c954",
-    "roadside": "7404828f26c7aeb70277250afbd68d4a236cb3978ad700b0f2c3c808f342931b",
-    "lawn": "8f0dee31bd9b9e067a6bd974e6e62fea3163d0f595e8878ca2ff663238e2f130",
+    "rows": "5559b81f6f160696f67ac15928719c728a55ec34253c29c547bcc1544272b176",
+    "ring": "e9f126a89eedb5fda9c69f20b14d514ae1e8638abb76cbd0f73534f5c358af6d",
+    "roadside": "c85077630b0a4efcb69e24c99b16014fdae1a2d9ba6ea1b243337e1bee5bfc16",
+    "lawn": "1111c793ca12e5a2ee9b0782db98fdd03828cc9cc357d56380c2fdc269ac6d7d",
 }
 
 

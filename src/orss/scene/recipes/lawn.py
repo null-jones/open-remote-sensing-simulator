@@ -5,11 +5,13 @@ with a paved walk along its south and east sides, a building with a door in the 
 north side, a gate at the south-west corner, a bench near the east walk and a few trees in the
 northern half. Desire lines run from the gate to the door and from the east walk to the door.
 
-Amounts follow the "lawn" table of docs/science/research/surface-variation.md (section 4) at
-condition 0.5 and 1, and are zero at 0: dry grass 0.20 and 0.45, thatch 0.05 and 0.10, desire
-line 0.6 m and 1.0 m wide with 0.5 and 0.9 bare. The rest is the author's choice. The turf
-itself is :func:`~orss.scene.recipes.ground.open_ground`. Broad trampled ground at the door
-fades over several metres and the edge of a desire line over less than one, as in the airborne
+Condition: up to about 0.3 a kept lawn, 0.5 (the default) a tired one, 0.8 and more visibly
+damaged. Dry grass is 0.09 of the turf at 0.5 and 0.45 at 1, thatch 0.03 and 0.10, both zero at
+0: less than the "lawn" table of docs/science/research/surface-variation.md (section 4) gives, to
+match aerial photographs of lawns. Desire lines follow that table: 0.6 m and 1.0 m wide with 0.5
+and 0.9 bare. The rest is the author's choice. The turf itself is
+:func:`~orss.scene.recipes.ground.open_ground`. Broad trampled ground at the door fades over
+several metres and the edge of a desire line over less than one, as in the airborne
 images of docs/guides/recipes.md.
 """
 
@@ -39,6 +41,7 @@ from orss.scene.recipes.ground import OpenGround, Season, open_ground
 
 PATH_M = 1.8
 _STRIPE_M = 1.5
+_ROW_M = 0.6  # between the fine lines of clippings and wheel tracks a mower leaves
 """Width of one pass of the mower (chosen); each differs by up to a fifth."""
 _SOIL_STRENGTH = 0.6
 """Most bare soil shows through turf this far; only a neglected lawn or a path is barer."""
@@ -143,20 +146,22 @@ def _mown(params: LawnParams, start: float, end: float, first: float, last: floa
     return points
 
 
-def _passes(params: LawnParams) -> list[list[Any]]:
-    """Every second pass of the mower, of uneven width: a wide one is two lines side by side."""
+def _passes(params: LawnParams) -> list[tuple[list[Any], float]]:
+    """The fine lines a mower leaves, each with its width in metres: wider in every second pass,
+    where the blades lie away from the sensor."""
     _, _, half, across, _ = _mowing(params)
     rng = stream(params.seed, "mowing")
     out = []
-    edge, toned = -across - float(rng.uniform(0.0, _STRIPE_M)), True
+    edge = -across - float(rng.uniform(0.0, _STRIPE_M))
+    stripe_end, toned = edge, False
     while edge < across:
-        wide = _STRIPE_M * float(rng.uniform(0.8, 1.2))
-        if toned:
-            spare = (wide - 0.8 * _STRIPE_M) / 2
-            for side in (-spare, spare) if spare > 0.05 else (0.0,):
-                middle = edge + wide / 2 + side
-                out.append(_mown(params, -half - 1.0, half + 1.0, middle, middle))
-        edge, toned = edge + wide, not toned
+        if edge >= stripe_end:  # the next pass of the mower, the other way round
+            stripe_end, toned = edge + _STRIPE_M * float(rng.uniform(0.8, 1.2)), not toned
+        gap = _ROW_M * float(rng.uniform(0.6, 1.4))
+        wide = round((0.6 if toned else 0.3) * gap * float(rng.uniform(0.6, 1.4)), 3)
+        middle = edge + gap / 2
+        out.append((_mown(params, -half - 1.0, half + 1.0, middle, middle), wide))
+        edge += gap
     return out
 
 
@@ -179,10 +184,14 @@ def _layers(
     # single green leaves over the ramp, then the passes of the mower, lighter where the blades
     # lie away from the sensor
     layers.append(ground.grain("leaves"))
+    # short blades of last week's cut, pale
+    pale = round(curve(c, 0.04, 0.08), 4)
+    if pale > 0:
+        layers.append(_grass.noise("speckle", use("thatch"), pale, [0.17], softness=0.5))
     if stripes > 0:
-        passes = [{"points_m": p, "width_m": round(0.8 * _STRIPE_M, 3)} for p in _passes(params)]
+        passes = [{"points_m": p, "width_m": w} for p, w in _passes(params)]
         layers.append(
-            _grass.noise("mowing", use("grass_thin"), round(0.5 * stripes, 4), [1.0, 0.3],
+            _grass.noise("mowing", use("grass_thin"), round(min(0.2 + stripes, 1.0), 4), [5.0, 0.8],
                          masks=[{"type": "inside_areas", "lines": passes}])
             | {"spread": 3.0}
         )  # fmt: skip

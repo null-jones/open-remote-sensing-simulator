@@ -236,6 +236,12 @@ lawn and car park use it, and the streak, swathe and dry-area layers go.
 - Whole lawn at most a third of today's time per point (4.8 to 5.3 µs), measured in the same run.
 - Faults: grey factor back at 0.35; largest scale cut to 4 m; two stops swapped; a reddish spectrum in a set.
 
+As built: the pasture bounds above (red against NIR, NDVI, correlation, semivariance) hold for a meadow and a verge at
+`condition` 0.5. A photographed lawn does not vary as pasture does, so a lawn has its own, smaller shares of dry and bare
+ground, and its bound is measured on aerial photographs of lawns: red, green, NIR and red over green at 1 m and 4 m within
+a factor of 1.5 of the nearest one (`validation/turf_contrast.py` also reads blue, 8 cm and 25 cm). For a lawn `condition`
+up to 0.3 is kept, 0.5 (the recipe's default) tired, 0.8 and more damaged.
+
 **1.13p-3 Cover follows terrain.** Depends on p-1. Wetness, slope and height grids, `follow`, the terrain mask; the elevation
 model reaches the surface compiler.
 - The index equals ln(a / tan β) on a plane, relative 1e-9; on a cone within 20 % of the closed form for `a`.
