@@ -24,6 +24,7 @@ export function Water(props: {
     <NumberField
       key={label}
       label={label}
+      hideLabel
       unit="m"
       min={0.1}
       // A zone may not be deeper than the rest, nor the rest shallower than a zone.
@@ -40,7 +41,10 @@ export function Water(props: {
       title="Water"
       note={
         <Info title="Water">
-          <p>Depth is straight down from the surface. No zone may be deeper than the rest.</p>
+          <p>
+            Depth is straight down from the surface: the zones in order, then the rest of the
+            bottom, which no zone may be deeper than.
+          </p>
           <p>
             Flat, clear water that only absorbs: no waves and nothing in it. Below 700 nm its
             absorption is illustrative.
@@ -50,6 +54,10 @@ export function Water(props: {
       }
     >
       <div className="setup-fields setup-water">
+        {/* One word for the row: each field has its own name for those who cannot see it. */}
+        <span className="ui-label" aria-hidden="true">
+          Depth
+        </span>
         {zones.map((z, i) => depth(`Zone ${i + 1}`, z.depth_m, i))}
         {depth(zones.length ? 'Rest' : 'Depth', rest, undefined)}
       </div>
