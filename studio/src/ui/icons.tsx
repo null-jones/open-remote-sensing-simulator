@@ -22,6 +22,12 @@ export const StopIcon = icon(
 export const TickIcon = icon(<path d="M2.500 8.500l3.500 3.500 7.500-8" />);
 export const CloseIcon = icon(<path d="M3.500 3.500l9 9M12.500 3.500l-9 9" />);
 export const DownIcon = icon(<path d="M3.500 6l4.500 4.500L12.500 6" />);
+export const AdjustIcon = icon(
+  <>
+    <path d="M2 4.500h6M11 4.500h3M2 11.500h3M8 11.500h6" />
+    <path d="M8 2.500h3v4H8zM5 9.500h3v4H5z" />
+  </>,
+);
 export const PlusIcon = icon(<path d="M8 2.500v11M2.500 8h11" />);
 export const ThemeIcon = icon(
   <>

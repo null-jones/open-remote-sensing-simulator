@@ -1,19 +1,21 @@
 /** The water of a scene document, as Set up shows and changes it. */
+import type { Schema } from '../api/client';
+
 export type Depth = number | { type: 'constant'; depth_m: number };
 
+export type Preset = Schema<'WaterKind'>['preset'];
+export type Content = Record<string, unknown>;
+
 export type Water = {
-  preset?: string;
-  content?: object | null;
+  preset?: Preset;
+  salinity?: string | null;
+  content?: Content | null;
   bottom: {
     depth: Depth;
     material?: string;
     zones?: { depth_m: number; material?: string; areas: unknown }[];
   };
 };
-
-/** Whether the document puts anything in the water, by its content or a preset. */
-export const stuffed = ({ preset, content }: Water) =>
-  Boolean(content) || (preset ?? 'pure_water') !== 'pure_water';
 
 export const restDepthM = (depth: Depth) => (typeof depth === 'number' ? depth : depth.depth_m);
 
@@ -41,3 +43,26 @@ export function materialPatch({ bottom }: Water, material: string) {
 
 export const summary = ({ bottom }: Water) =>
   `${[...(bottom.zones ?? []).map((z) => z.depth_m), restDepthM(bottom.depth)].join(' · ')} m`;
+
+/** Another kind of water: the preset alone, so that what it stands for is all there is in it. */
+export const kindPatch = (preset: Preset) => ({
+  water: { preset, content: null, salinity: null },
+});
+
+/** One amount of the content, by its key (`cyanobacteria.chlorophyll_mg_m3` is nested). */
+export function amount(key: string, value: number): Content {
+  return key
+    .split('.')
+    .reduceRight<unknown>((inner, part) => ({ [part]: inner }), value) as Content;
+}
+
+export const amountPatch = (key: string, value: number) => ({
+  water: { content: amount(key, value) },
+});
+
+/** The content of a water with one amount changed, to ask the service about before saving. */
+export function contentWith({ content }: Water, key: string, value: number): Content {
+  const [part, rest] = key.split('.') as [string, string | undefined];
+  if (!rest) return { ...content, [part]: value };
+  return { ...content, [part]: { ...(content?.[part] as Content | null), [rest]: value } };
+}

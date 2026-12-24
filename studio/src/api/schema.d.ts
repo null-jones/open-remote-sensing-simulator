@@ -1262,6 +1262,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/water/describe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Water
+         * @description How far down you can see in a water, its amounts, and what the document would refuse of
+         *     them. Nothing is saved.
+         */
+        post: operations["describeWater"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/water/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waters
+         * @description The waters a scene can have, each with a name and the colour of it deep.
+         */
+        get: operations["listWaterKinds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4629,6 +4670,107 @@ export interface components {
             /** Project */
             project: string;
         };
+        /**
+         * WaterAmount
+         * @description One of the amounts in the water that a person may adjust.
+         */
+        WaterAmount: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Maximum */
+            maximum: number;
+            /** Minimum */
+            minimum: number;
+            /** Preset Value */
+            preset_value: number;
+            /** Step */
+            step: number;
+            /** Unit */
+            unit: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * WaterChoice
+         * @description Part of a scene document's ``water``, as it is written there.
+         */
+        WaterChoice: {
+            /** Content */
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Preset
+             * @default pure_water
+             * @enum {string}
+             */
+            preset: "pure_water" | "clear_sea" | "coastal" | "river_mouth" | "green_lake" | "cyanobacteria_bloom" | "bog_lake";
+            /** Salinity */
+            salinity?: string | null;
+            /**
+             * Sun Zenith Deg
+             * @description The run's sun, degrees from the zenith, for the Secchi depth; default 30.
+             */
+            sun_zenith_deg?: number | null;
+        };
+        /**
+         * WaterDescription
+         * @description What a choice of water means. With ``problems``, the choice is not valid and the other
+         *     fields are those of the preset alone.
+         */
+        WaterDescription: {
+            /** Adjusted */
+            adjusted: boolean;
+            /** Amounts */
+            amounts: components["schemas"]["WaterAmount"][];
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "pure_water" | "clear_sea" | "coastal" | "river_mouth" | "green_lake" | "cyanobacteria_bloom" | "bog_lake";
+            /**
+             * Problems
+             * @default []
+             */
+            problems: components["schemas"]["WaterProblem"][];
+            /** Secchi M */
+            secchi_m: number;
+            /** Seeing */
+            seeing: string;
+            /** Sun Zenith Deg */
+            sun_zenith_deg: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * WaterKind
+         * @description One preset, as a choice.
+         */
+        WaterKind: {
+            /** Colour */
+            colour: string;
+            /** Name */
+            name: string;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "pure_water" | "clear_sea" | "coastal" | "river_mouth" | "green_lake" | "cyanobacteria_bloom" | "bog_lake";
+        };
+        /** WaterKinds */
+        WaterKinds: {
+            /** Kinds */
+            kinds: components["schemas"]["WaterKind"][];
+        };
+        /** WaterProblem */
+        WaterProblem: {
+            /** Key */
+            key: string;
+            /** Message */
+            message: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -7916,6 +8058,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SunPath"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    describeWater: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaterChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaterDescription"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listWaterKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaterKinds"];
                 };
             };
             /** @description The request was refused. */
