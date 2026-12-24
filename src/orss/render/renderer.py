@@ -213,8 +213,10 @@ _SUBMERGED_M = 0.01
 #: traced as four quarters. A constant, never the machine's memory, so that the tiles and with
 #: them the bytes of a run are the same everywhere
 TABLE_LIMIT_BYTES = 288 * 2**20
-#: what merging and shading a table takes, as a multiple of the table itself
-_HISTORY_COPIES = 3
+#: what merging and shading a table takes, as a multiple of the table itself. The Python tracer
+#: takes more where a pixel has many samples (6.8 measured at 1024), so it splits those sooner
+_HISTORY_COPIES, _PYTHON_COPIES = 3, 7
+_PYTHON_MANY_SAMPLES = 256
 #: the merged table of a camera sample, bytes: the most a record of one can take, and what the
 #: median tile of the example scenes takes
 _RECORD_TABLE_BYTES, _LIKELY_SAMPLE_BYTES = 200, 64
@@ -399,7 +401,7 @@ def tile_figures(
 
     As many as the workers, the tiles of the image and the fixed parts in
     :func:`memory_budget` allow. The histories of all get the most one tile may take and what
-    the others are likely to, up to :func:`history_budget`: a tile that needs more waits.
+    they are all likely to, up to :func:`history_budget`: a tile that needs more waits.
     """
     fixed = water_bytes + tile_bytes(
         settings, rows, cols, n_sky_bases, n_wavelengths, spectra_per_hit, specular
@@ -409,7 +411,11 @@ def tile_figures(
     workers = settings.workers or min(os.cpu_count() or 1, 8)
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // fixed))
     most, likely = history_bytes(settings, min(size, rows) * min(size, cols), spectra_per_hit)
-    held = max(most, min(history_budget(settings), most + (in_flight - 1) * likely))
+    # the oldest may take the most; what the others are granted is counted with what it holds,
+    # so the budget beside its limit is what all of them are likely to take
+    held = most
+    if in_flight > 1:
+        held = max(most, min(history_budget(settings), most + in_flight * likely))
     return TileFigures(in_flight, fixed, held, most)
 
 
@@ -1099,12 +1105,14 @@ class Renderer:
         table passes ``limit`` bytes."""
         settings, key = self._trace_settings(), self._key()
 
+        copies = self._copies
+
         def hold(table_bytes: int, waiting_records: int, coming_bytes: int = 0) -> None:
             waiting = (
                 _RECORD_BYTES * min(waiting_records, self.settings.buffer_limit) + coming_bytes
             )
             # no more than a tile may take: a table past its limit is given up at once
-            share.hold(min(_HISTORY_COPIES * table_bytes + waiting, share.limit_bytes))
+            share.hold(min(copies * table_bytes + waiting, share.limit_bytes))
 
         if self._core is None or self._compiled is None:
             return trace_block(
@@ -1136,6 +1144,18 @@ class Renderer:
             hold=hold,
         )
 
+    @property
+    def _copies(self) -> int:
+        python = self._core is None or self._compiled is None
+        many = self.settings.samples_per_pixel > _PYTHON_MANY_SAMPLES
+        return _PYTHON_COPIES if python and many else _HISTORY_COPIES
+
+    @property
+    def table_limit_bytes(self) -> int:
+        """The table past which the loop in use splits a block: :data:`TABLE_LIMIT_BYTES` for
+        the Rust loop, and for the Python tracer up to 256 samples a pixel; less above."""
+        return TABLE_LIMIT_BYTES * _HISTORY_COPIES // self._copies
+
     def _leaves(
         self, block: tuple[int, int, int, int], noise_spectra: np.ndarray | None, share: Share
     ) -> Iterator[tuple[tuple[int, int, int, int], TraceResult]]:
@@ -1144,7 +1164,7 @@ class Renderer:
         row, col, rows, cols = block
         result = None
         try:
-            result = self._traced(block, noise_spectra, TABLE_LIMIT_BYTES, share)
+            result = self._traced(block, noise_spectra, self.table_limit_bytes, share)
         except HistoryLimitError:
             _LOG.debug("orss: splitting the block %s", block)
         # outside the handler: the stopped block's memory is free before the next is traced
@@ -1402,7 +1422,7 @@ class Renderer:
             **terrain,
             "renderer": "orss-path-histories",
             "settings": asdict(self.settings),
-            "table_limit_bytes": TABLE_LIMIT_BYTES,
+            "table_limit_bytes": self.table_limit_bytes,
             "intersector": self.intersector.name,
             "tracer": self._tracer_provenance(),
             "image_shape": list(self.image_shape),

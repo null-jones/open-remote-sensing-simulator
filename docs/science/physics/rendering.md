@@ -173,7 +173,8 @@ at most 2.5 GiB) limits it, and with the processors it gives the tiles in flight
 grow: the bytes of the merged table, from the numbers of (pixel, history) pairs and histories,
 and of the records waiting to be merged.
 
-**One tile.** A table past `TABLE_LIMIT_BYTES` (288 MiB) stops the block, which is traced as four
+**One tile.** A table past `TABLE_LIMIT_BYTES` (288 MiB; 123 MiB in the Python tracer above 256
+samples a pixel, where its working copies are larger) stops the block, which is traced as four
 quarters under the same rule, down to one pixel; a pixel alone over the limit is traced whole and
 `renderer.issues` says so. The limit is a constant (in the provenance, `table_limit_bytes`), so
 which tiles are split depends on the scene, the view, the seed and the settings alone.

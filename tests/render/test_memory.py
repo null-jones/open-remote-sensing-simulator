@@ -316,7 +316,17 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     assert estimate.tiles_in_flight == figures.in_flight == 2  # the image has two tiles
     assert figures.history_bytes >= figures.most_bytes
     assert estimate.peak_bytes > figures.total_bytes
-    assert made.provenance()["table_limit_bytes"] == renderer_module.TABLE_LIMIT_BYTES
+    assert made.provenance()["table_limit_bytes"] == made.table_limit_bytes
+
+
+def test_c3_only_the_python_tracer_splits_sooner_and_only_at_many_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tile of an example scene (tables up to 261 MiB at 64 samples) is whole in either loop."""
+    _loop("python", monkeypatch)
+    assert _renderer(_leaves(), samples_per_pixel=256).table_limit_bytes == 288 * 2**20
+    many = _renderer(_leaves(), samples_per_pixel=257)
+    assert many.table_limit_bytes == 288 * 2**20 * 3 // 7
 
 
 def test_c3_the_tiles_in_flight_do_not_count_their_histories_at_their_worst() -> None:
