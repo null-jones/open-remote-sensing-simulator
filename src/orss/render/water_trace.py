@@ -479,11 +479,14 @@ class WaterTrace:
                 break
             away[narrow] /= 2.0
         place = bed.vertical(xy + away[:, None] * out)
+        # in a crack narrower than 1/256 of that, the place is up on the far side: the floor
+        # that a wall sees is never above the point of the wall itself
+        depth = np.maximum(place.depth_m, hit.depth_m)
         point = on_wall.copy()
         point[:, :2] += away[:, None] * out
-        point[:, 2] += hit.depth_m - place.depth_m
+        point[:, 2] += hit.depth_m - depth
         lit = self.sunlit_bottom(tracer, point, place)
-        return self.shares(place.material, xy + away[:, None] * out), seen * lit, place.depth_m
+        return self.shares(place.material, xy + away[:, None] * out), seen * lit, depth
 
     def direction_nodes(self, direction: np.ndarray) -> tuple[IntArray, FloatArray]:
         """Nodes and weights of the light seen along the rays ``direction`` (in air, down):
@@ -861,12 +864,18 @@ class WaterTrace:
         n_s = len(self.bottom_symbols)
         w = wall_sky_share()
         node, weight = directions
-        pair, other = np.nonzero(shares[hit])
-        of = hit[pair]
-        share = value[pair] * shares[of, other]
+        pairs = np.nonzero(shares[hit])
 
-        def gathered(depth_node: IntArray, depth_weight: FloatArray) -> _Gathered:
-            """The histories' pixels, nodes and spectra over these depths, and a sum."""
+        def gathered(
+            depth_node: IntArray,
+            depth_weight: FloatArray,
+            pair: IntArray,
+            other: IntArray,
+        ) -> _Gathered:
+            """The histories' pixels, nodes and spectra of these pairs over these depths, and a
+            sum."""
+            of = hit[pair]
+            share = value[pair] * shares[of, other]
             values = depth_weight[of][:, :, None] * weight[of][:, None, :]
             values *= share[:, None, None]
             number = (
@@ -897,7 +906,7 @@ class WaterTrace:
 
         wall = m_z == 0.0  # a slope is at most 45 degrees, so no slope is taken for a wall
         sky_weight = self.sky_weight[None, :]
-        grouped, depth, direction, own, other_spectrum, summed = gathered(*depths)
+        grouped, depth, direction, own, other_spectrum, summed = gathered(*depths, *pairs)
         direct, slope = (self._beside_symbol(k, depth, other_spectrum) for k in (0, 2))
         sky_b = self._symbol(2 + _BOTTOM, depth, direction)
         records = [
@@ -911,17 +920,23 @@ class WaterTrace:
             path = self._symbol(2 + _PATH, depth, direction)
             above = -(1.0 - w) * summed(1.0 * wall)[:, None] * sky_weight
             records.append((grouped, [path, own], 1, above))
-        # by way of the bed beside: B_z of its depth
-        grouped, depth, direction, own, other_spectrum, summed = gathered(*depth_weights(beside_m))
-        reflected = self._beside_symbol(1, depth, other_spectrum)
-        bed = (1.0 - w) * summed(beside_lit * wall)[:, None]
-        records.append((grouped, [self._symbol(_BOTTOM, depth, direction), own, reflected], 0, bed))
-        below = (1.0 - w) * summed(1.0 * wall)[:, None] * sky_weight
-        sky_b = self._symbol(2 + _BOTTOM, depth, direction)
-        records.append((grouped, [sky_b, own, reflected], 1, below))
-        if self.scatters:
-            path = self._symbol(2 + _PATH, depth, direction)
-            records.append((grouped, [path, own], 1, below))
+        on_walls = tuple(x[wall[hit[pairs[0]]]] for x in pairs)
+        if len(on_walls[0]):  # a slope has nothing by way of a bed beside
+            # by way of the bed beside: B_z of its depth
+            grouped, depth, direction, own, other_spectrum, summed = gathered(
+                *depth_weights(beside_m), *on_walls
+            )
+            reflected = self._beside_symbol(1, depth, other_spectrum)
+            bed = (1.0 - w) * summed(beside_lit * wall)[:, None]
+            records.append(
+                (grouped, [self._symbol(_BOTTOM, depth, direction), own, reflected], 0, bed)
+            )
+            below = (1.0 - w) * summed(1.0 * wall)[:, None] * sky_weight
+            sky_b = self._symbol(2 + _BOTTOM, depth, direction)
+            records.append((grouped, [sky_b, own, reflected], 1, below))
+            if self.scatters:
+                path = self._symbol(2 + _PATH, depth, direction)
+                records.append((grouped, [path, own], 1, below))
         for group, factors, channel, scale in records:
             if not scale.shape[1]:
                 continue

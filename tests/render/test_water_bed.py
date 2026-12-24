@@ -45,7 +45,7 @@ from orss.render.water_column import (
 )
 from orss.render.water_document import compile_water, document_optics
 from orss.render.water_phase import FournierForandPhase
-from orss.render.water_trace import WaterTrace, water_tile_bytes
+from orss.render.water_trace import _PATH, WaterTrace, water_tile_bytes
 from orss.render.water_truth import SUBRAYS, water_depths
 from orss.scene.spec.water import WaterBody
 from orss.scene.surface.areas import InsideAreas
@@ -730,6 +730,99 @@ def test_wp89a_light_by_way_of_the_bed_in_front_has_the_depth_of_that_bed(
         (False, 0), (False, 1), (True, 0), (True, 1)
     }  # fmt: skip
     assert all(depths <= of_the_bed for _, _, depths in seen)
+
+
+def bounced_records(monkeypatch: pytest.MonkeyPatch, water: Water) -> list[tuple[Any, ...]]:
+    """``(tracer, symbols, weights, m_z)`` of every record written after a bounce, over a white
+    box in ``water``; ``m_z`` is that of the record's own hits."""
+    box = [(box_mesh(), transform_matrix((0.0, 0.0, 0.4), scale=(0.8, 0.8, 0.8)), [0])]
+    scene = with_water(parts_scene(box, [grey(1.0)], grey(1.0)), water)
+    found: list[tuple[Any, ...]] = []
+    upright: list[np.ndarray] = []
+    below, write = WaterTrace._below, WaterTrace._write
+
+    def spy_below(self: WaterTrace, *args: Any) -> Any:
+        out = below(self, *args)
+        upright[:] = [out[6][0]]
+        return out
+
+    def spy_write(self: WaterTrace, *args: Any) -> None:
+        paths, index, symbols, _, weight = args[2:]
+        if hasattr(paths, "length") and len(index) and np.any(paths.length[index] > 0):
+            found.append((self, symbols, weight, upright[0][index]))
+        write(self, *args)
+
+    monkeypatch.setattr(WaterTrace, "_below", spy_below)
+    monkeypatch.setattr(WaterTrace, "_write", spy_write)
+    image(
+        look(scene, 35.0, 0.0, sun=(20.0, 90.0), rows=6, cols=6, gsd=0.5, max_depth=8,
+             samples_per_pixel=64)
+    )  # fmt: skip
+    return found
+
+
+def test_wp89a_after_a_bounce_walls_get_the_path_light_between(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``P(D) - P(d)`` of the sky after a bounce: records of the path light times the wall's own
+    spectrum, of the bed's nodes and of the wall point's, that all but cancel in their sum of
+    weights (each half sums to the same share of the light)."""
+    water = Water((BottomZone(10.0, 0),), turbid(), rectangle(-2, -2, 2, 2))
+    total, size = 0.0, 0.0
+    for trace, symbols, weight, _ in bounced_records(monkeypatch, water):
+        first = trace._symbol(2 + _PATH, 0, 0)
+        end = trace._symbol(2 + _PATH, len(DEPTH_NODES_M), 0)
+        if len(symbols) == 2 and first <= symbols[0][0] < end:
+            total += float(weight.sum())
+            size += float(np.abs(weight).sum())
+    assert size > 0
+    assert abs(total) < 0.2 * size
+
+
+def test_wp89a_after_a_bounce_a_slope_has_nothing_by_way_of_a_bed_beside(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    water = Water(
+        (BottomZone(1.0, 0),), turbid(), rectangle(-2, -2, 2, 2), slope=Slope((0, 0), 20.0, 90.0)
+    )
+    on_slopes, on_walls = 0, 0
+    for trace, symbols, _, m_z in bounced_records(monkeypatch, water):
+        on_slopes += int(((m_z > 0) & (m_z < 1)).sum())
+        if len(symbols) == 3:
+            every = np.arange(len(DEPTH_NODES_M))
+            floor = np.isin(symbols[2], trace._beside_symbol(1, every, np.zeros_like(every)))
+            assert np.all(m_z[floor] == 0)
+            on_walls += int(floor.sum())
+    assert on_slopes > 0
+    assert on_walls > 0
+
+
+def test_wp89a_a_crack_in_the_bed_lights_its_walls_from_no_higher_than_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A trench 3 mm wide and 2 m deep in a 0.5 m pool: the floor in front of a wall point is
+    never taken above the point, which would light the wall as at the surface."""
+    sides = (rectangle(-2.0, -2.0, 0.0, 2.0), rectangle(0.003, -2.0, 2.0, 2.0))
+    bottom = (*(BottomZone(0.5, 0, side) for side in sides), BottomZone(2.0, 0))
+    water = Water(bottom, optics(), rectangle(-2, -2, 2, 2))
+    scene = with_water(parts_scene([], [grey(0.4)], grey(0.0)), water)
+    beside = WaterTrace._beside
+    seen: list[tuple[np.ndarray, np.ndarray]] = []
+
+    def spy(self: WaterTrace, tracer: Any, on_wall: np.ndarray, hit: Any) -> Any:
+        out = beside(self, tracer, on_wall, hit)
+        seen.append((hit.depth_m, out[2]))
+        return out
+
+    monkeypatch.setattr(WaterTrace, "_beside", spy)
+    image(
+        look(scene, 30.0, sun=(20.0, 90.0), rows=1, cols=1, gsd=0.0005,
+             target=(0.5 * tan_water(30.0) + 0.0015, 0.0))
+    )  # fmt: skip
+    assert seen
+    for own, floor in seen:
+        assert np.all(own > 0.5)
+        assert np.all(floor >= own)
 
 
 def test_wp89a_after_a_bounce_a_shaded_wall_gets_no_sun_from_the_side(
