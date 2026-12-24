@@ -17,6 +17,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 
 ### Added

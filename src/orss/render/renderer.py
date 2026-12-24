@@ -14,7 +14,6 @@ A tile keeps its histories, so new spectra need only shading.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import math
 import os
@@ -45,7 +44,7 @@ from orss.render.terrain import TerrainMesh
 from orss.render.tracer import SurfaceShares, TraceScene, TraceSettings, trace_block
 from orss.render.transfer import TransferBlock
 from orss.render.water import water_shape_sha256
-from orss.render.water_column import DEEPEST_NODE_M, pure_water
+from orss.render.water_column import DEEPEST_NODE_M
 from orss.render.water_trace import WaterTrace, scene_water_bytes
 
 __all__ = ["RenderSettings", "Renderer", "Tile", "TruthBlock", "transfer_grid"]
@@ -707,16 +706,34 @@ class Renderer:
             origin,
             scene.labels.materials,
             scene.labels.classes,
+            self.settings.workers or min(os.cpu_count() or 1, 8),
         )
         if geometry.instance_id.size and geometry.bounds()[0][2] < water.level_m - _SUBMERGED_M:
             self._notes.append(
                 "parts of objects below the water are not seen through it; they only cast "
                 "shadows on the bottom"
             )
-        self._notes.append(
-            "water: flat and clear, absorption only (no scattering, waves or walls yet)"
-        )
-        if water.optics is pure_water():
+        if water.optics.scatters:
+            self._notes.append(
+                "water: flat, level layers without end: it scatters, but no waves or walls yet"
+            )
+            self._notes.append(
+                "water: scattered light does not spread sideways: a dark patch as wide as the "
+                "water is deep comes out 1 to 62 % too dark, and edges and depth steps too sharp "
+                "(an even bottom is not affected)"
+            )
+            self._notes.append(
+                "water: the sky lights the water as an even sky would: at most about 5 % of the "
+                "light from below off nadir and 1.5 % at nadir (if the sky gives 40 % of the light)"
+            )
+            self._notes.append(
+                "water: shadows on the light scattered in the water are tested at the surface only"
+            )
+        else:
+            self._notes.append(
+                "water: flat and clear, absorption only (no scattering, waves or walls yet)"
+            )
+        if water.optics.illustrative_below_nm > water.optics.wavelength_nm[0]:
             self._notes.append("water: its absorption below 700 nm is illustrative, not measured")
         self._notes.append(
             "water: the sky on the bottom is that of endless water; walls, hulls and other "
@@ -1088,7 +1105,6 @@ class Renderer:
         if water is None:
             return {}
         optics = water.optics
-        numbers = (optics.wavelength_nm, optics.absorption_per_m, optics.n, optics.k)
         materials, names = self.scene.materials, self.labels.spectra
         return {
             "water": {
@@ -1101,7 +1117,12 @@ class Renderer:
                     for zone in water.bottom
                 ],
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
-                "optics_sha256": hashlib.sha256(np.concatenate(numbers).tobytes()).hexdigest(),
+                "optics_sha256": optics.digest(),
+                **(
+                    {"phase_functions": [repr(s.phase) for s in optics.scatterers]}
+                    if optics.scatters
+                    else {}
+                ),
             }
         }
 

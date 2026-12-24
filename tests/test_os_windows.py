@@ -596,3 +596,11 @@ def test_a_directory_in_the_way(windows: Any, tmp_path: Path) -> None:
 
 def _any(_path: Path) -> str | None:
     return None
+
+
+def test_a_command_to_paste_has_the_quotes_its_terminal_knows(windows: Any) -> None:
+    # the real one, on any system
+    windows.subprocess.list2cmdline = subprocess.list2cmdline
+    words = ["orss", "check", "my files\\park.yaml"]
+    assert windows.command_line(words) == 'orss check "my files\\park.yaml"'
+    assert _os.command_line(["orss", "check", "my files/a.yaml"]) == "orss check 'my files/a.yaml'"

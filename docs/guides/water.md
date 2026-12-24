@@ -34,9 +34,9 @@ overlap or lie wholly outside the outline, an outline without area, a depth of 0
 level that is not below the sensor are refused with the field's path. A depth under 1 mm is
 warned of: depths are in metres.
 
-`pure_water` means the optics of real, pure fresh water. So far only its absorption is
-simulated, not water's own scattering, so results with it will change when scattering comes
-(WP-8.4). Below 700 nm its absorption is still **illustrative**: it is not measured.
+`pure_water` means the optics of real, pure fresh water: it absorbs light, and its own molecules
+scatter it (Morel, 1974), mostly in the blue. Below 700 nm its absorption is still
+**illustrative**: it is not measured.
 
 ## What is modelled
 
@@ -44,6 +44,7 @@ simulated, not water's own scattering, so results with it will change when scatt
   moves with the viewing angle, and the sun is mirrored in it.
 - Water that absorbs light on the way down and back up. Red goes first: at a metre it has already
   lost about half; at 750 nm and longer the water is nearly black.
+- Water that scatters light back up, so that deep water has a faint blue glow of its own.
 - Objects in or above the water.
 - Beside an outline, under the bank, the bottom goes on as it is at the nearest point of the
   outline: same depth, same material. A zone drawn past the outline changes nothing.
@@ -52,6 +53,22 @@ simulated, not water's own scattering, so results with it will change when scatt
 Dark strips beside the pool's edges and at steps in a picture are no fault: they are the edge's
 shadow on the bottom (on the side the sun comes from, wider the deeper it is) and the step seen
 without a wall.
+
+## How far to trust it
+
+The water is solved as level layers without end, so:
+
+- **Light does not spread sideways.** A dark patch on a bright bottom, as wide as the water is
+  deep, comes out 1 to 62 % too dark (1 % in pure water, 26 to 35 % in clear water 5 to 10 m
+  deep, 49 to 62 % in coastal water). Edges and depth steps are too sharp. This matters for
+  mapping a patchy bottom at pixels of 1 to 5 m and for depth near a step; an even bottom is not
+  affected.
+- **The sky lights the water as an even sky would.** At most about 5 % of the light from below
+  off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
+- **Shadows** on the light scattered in the water are tested at the surface only: all of it or
+  none. In truth a narrow shadow dims turbid water less.
+
+[The physics notes](../science/physics/water.md) give the figures.
 
 ## A pool has no walls yet
 
@@ -66,9 +83,8 @@ is darker than the bottom beside it, and it is not what a wall would look like. 
 
 Asked for, each of these is refused with "not there yet" and is never silently ignored:
 
-- **Scattering.** Water does not glow blue or green of its own; deep water is dark.
 - **Waves, wind, ripples.** The surface is a mirror.
-- **Turbidity, sediment, algae, chlorophyll, salinity, tides.**
+- **Turbidity, sediment, algae, chlorophyll, salinity, tides.** The water is pure.
 - **Sloping or gridded bottoms.** A bottom is flat, stepped by zones; there are no walls down the
   step or round the water, so neither shows a side. At a step, a slanted view that passes the
   edge of the shallower part and reaches the next depth only beyond the next zone lands on the
@@ -83,8 +99,9 @@ that the rest is illustrative, in its notes and its `ATTRIBUTION.md`.
 ## In the Studio
 
 The 3D view draws the water at its level inside the outline, over its bottom, one colour per part
-of the bottom: the colour of that bottom seen through that much water. It is an estimate for
-looking at (no sky, shadow on the bottom or ripple), not the simulation. Clicking it says how deep
+of the bottom: the colour of that bottom seen through that much water. It is worked out from the same
+water as a run, under an even sky seen from straight above (no sun, shadow or ripple): a colour to
+look at, not the simulation. Clicking it says how deep
 it is there. No walls are
 drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material. In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.

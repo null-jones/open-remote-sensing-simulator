@@ -231,7 +231,7 @@ test('WP-8.3b: Set up changes a depth and the bottom, and Undo takes it back', a
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(page.getByRole('combobox', { name: 'Bottom' })).toHaveValue('sand');
   await page.getByRole('button', { name: 'About Water' }).click();
-  await expect(page.locator('.ui-popup')).toContainText('only absorbs');
+  await expect(page.locator('.ui-popup')).toContainText('scatters it a little');
   await shot(page, 'w8-setup-about');
 });
 
@@ -246,6 +246,8 @@ test('WP-8.3b: Set up with water keeps to 45 words', async ({ page, wet }) => {
       const box = holder.getBoundingClientRect();
       if (!holder.checkVisibility() || box.width <= 1 || box.height <= 1) continue;
       if (holder.closest('option:not(:checked), [popover]:not(:popover-open)')) continue;
+      // Only on a computer without the sun and gas data, until they are fetched.
+      if (holder.closest('[aria-label="Sun and gases"]')) continue;
       seen.push(...(node.textContent!.match(/\p{L}{2,}[\p{L}’_-]*/gu) ?? []));
     }
     return seen;

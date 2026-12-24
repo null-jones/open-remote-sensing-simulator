@@ -121,7 +121,7 @@ def test_review_m3_water_counts_in_the_estimate_and_in_the_tiles_at_once() -> No
     wet, dry = compiled(document(shelf())), compiled(document(None))
     camera = Camera(960, 1280, 0.02)
     each = tile_bytes(RenderSettings(tile_size=128), 960, 1280, 9, 95)
-    more = water_tile_bytes(128 * 128, 9, 1, 95)
+    more = water_tile_bytes(128 * 128, 9, 1, 95, scatters=True)
     assert more > 4e8
     settings = RenderSettings(tile_size=128, workers=8, memory_budget_bytes=3 * (each + more))
     one = estimate_render(wet, camera, settings, 9, 95)
@@ -159,9 +159,9 @@ def test_review_l2_millimetres_below_the_water_are_not_called_under_it(
     assert any("below the water are not seen" in n for n in notes) is noted
 
 
-def test_review_l7_pure_water_says_that_scattering_is_still_to_come() -> None:
+def test_review_l7_pure_water_says_what_is_not_there() -> None:
     from orss.scene.spec.water import WaterBody
 
     said = WaterBody.model_fields["preset"].description
     assert said is not None
-    assert all(part in said for part in ("real, pure", "will change", "WP-8.4"))
+    assert all(part in said for part in ("real, pure", "scatters", "turbidity", "illustrative"))

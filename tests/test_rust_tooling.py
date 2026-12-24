@@ -7,6 +7,7 @@ test needs Rust.
 import importlib.util
 import shutil
 import subprocess
+import sys
 import tomllib
 import zipfile
 from pathlib import Path
@@ -15,6 +16,10 @@ from typing import Any
 
 import pytest
 import yaml
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32", reason="the pretended toolchain is shell scripts"
+)
 
 _IDENTITY = (
     "-c",

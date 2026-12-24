@@ -138,8 +138,8 @@ def pool(library: object = None, **parameters: object) -> Document:
         "metadata": metadata(
             "Pool over sand",
             f"Clear water over sand, 1 m, 3 m and {p.deep_m:g} m deep from west to east, in a "
-            "12 m square with a deck round it. The water only absorbs light: no scattering, "
-            "waves or walls.",
+            "12 m square with a deck round it. The water is pure: it absorbs light and "
+            "scatters it a little, with no particles, waves or walls.",
             objects,
             None,
         ),

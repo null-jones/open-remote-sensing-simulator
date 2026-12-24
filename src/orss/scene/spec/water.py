@@ -1,7 +1,8 @@
 """The optional ``water`` block of a scene document (ADR-0009, section 5; WP-8.3).
 
-Only what the renderer does today is in: level clear water that only absorbs, over a bottom of
-level zones. Everything else that ADR-0009 names (scattering and turbidity, algae, waves, scum,
+Only what the renderer does today is in: level clear water (pure water, which absorbs and
+scatters), over a bottom of
+level zones. Everything else that ADR-0009 names (turbidity and other particles, algae, waves, scum,
 tides, sloping or gridded depths, datums) is refused by name, never ignored.
 
 Water is level. Depths are metres below :attr:`WaterBody.level_m`; where there is an outline
@@ -43,7 +44,7 @@ MAX_BOTTOM_ZONES = 64
 MAX_DEPTH_M = 10_000.0
 LOWEST_WAVELENGTH_NM = 350.0
 """Shortest wavelength the water's optics are known at."""
-_NOT_YET = "not there yet (water is level and clear and only absorbs light, ADR-0009). Remove it"
+_NOT_YET = "not there yet (water is level and clear, ADR-0009). Remove it"
 _NOT_YET_FIELDS = {
     "waves": "waves and wind",
     "scum": "surface scum",
@@ -218,14 +219,14 @@ class WaterOutline(SpecModel):
 
 
 class WaterBody(SpecModel):
-    """A level body of clear water (ADR-0009). Absorption is the only thing it does to light so
-    far: no scattering, waves, or walls."""
+    """A level body of clear water (ADR-0009). It absorbs light and scatters it a little, as
+    pure water does: no particles, waves or walls."""
 
     preset: Literal["pure_water"] = Field(
         default="pure_water",
         description="Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. "
-        "So far only its absorption is simulated, not its own scattering, so results with it "
-        "will change when scattering comes (WP-8.4). Below 700 nm its absorption is still "
+        "It absorbs light and scatters it as pure water does; turbidity and algae are not there "
+        "yet. Below 700 nm its absorption is still "
         "illustrative, not measured.",
     )
     outline: WaterOutline | None = Field(
@@ -257,7 +258,7 @@ class WaterBody(SpecModel):
                         ("preset",),
                         IssueCode.NOT_YET_SUPPORTED,
                         f"the preset '{preset}' is water with particles or algae, which is "
-                        "not there yet (no scattering so far): use 'pure_water'",
+                        "not there yet (only pure water so far): use 'pure_water'",
                         preset,
                     )
                 ]
