@@ -416,10 +416,11 @@ def test_a_stated_height_is_the_ridge_and_the_ridge_runs_along_the_house() -> No
 
 
 def test_a_house_too_large_for_windows_keeps_its_roof() -> None:
-    way = (_box(-60, -30, 120, 14), {"building": "house", "building:levels": "100",
-                                     "roof:shape": "gabled"})  # fmt: skip
+    way = (_box(-35, -6, 72, 13), {"building": "house", "building:levels": "100",
+                                   "roof:shape": "gabled"})  # fmt: skip
     geometry = _one(_build([way]))["geometry"]
-    assert "facade" not in geometry or "window_m" not in geometry["facade"]
+    assert geometry["roof"]["form"] == "gabled"
+    assert "window_m" not in geometry.get("facade", {})
 
 
 def test_the_shares_of_roofs_and_parts_are_as_stated() -> None:

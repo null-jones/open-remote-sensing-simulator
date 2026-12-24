@@ -712,6 +712,7 @@ house:
       spacing_m: 2.8
       doors: [[0, 3.1]]             # [edge of outer_m, metres along it]
       blank: [1]                    # edges without openings or overhang: party walls
+      glass: false                  # true: panes of glass, see below
   material: brick
   slots: {roof: tiles, windows: glass, doors: paint, trim: paint, chimneys: brick}
   semantic_class: building
@@ -723,8 +724,27 @@ house:
 | Roof | Covers the smallest rectangle along `ridge_deg` that holds the outline, plus the overhangs, at one pitch; it is a slab 0.12 m thick. `gabled` and `hipped` need an outline without courtyards |
 | Edges | Numbered as in `outer_m`: edge `i` runs from point `i` to the next |
 | Windows | A wall of length `l` has `floor((l - 0.8) / spacing_m)` a storey, spread equally. One too high for its storey is made lower, or left out under 0.3 m. At most 5 000 openings |
-| Panes | Flush in the wall: no recess and no frame |
+| Panes | Flush in the wall: no recess and no frame. They take the `windows` slot's material |
+| `glass: true` | The panes (roof windows too) are clear glass that mirrors sun and sky, whatever the slot says: it needs more samples (rare bright specks at the default 64) and traces the whole run in Python, which is slower |
+| Chimneys, roof windows | The whole foot lies inside the outline, on the roof; a roof window in one slope; no two share ground |
+| Corners under a roof | A gabled or hipped roof, or one with an overhang, takes an outline of at most 1960 points |
+| A scene | At most 200 000 windows and doors asked for, and 5 000 000 triangles (by an upper bound) of objects with a roof or facade, both checked before anything is built |
 | Seats | Not `drape` |
+
+#### Houses of map scenes
+
+`orss scene new osm` builds a house (a house value, or `building=yes` of 40 to 1000 m²) as one object with a roof and facade, unless `--buildings plain` (`options: {buildings: plain}`).
+
+| | |
+|---|---|
+| Roof | A mapped `gabled`, `hipped` or `flat`; else 70 % gabled, 25 % hipped, 5 % flat (guesses), one draw for a row of joined houses. A pitched roof fits an outline that fills 95 % of its rectangle and is 4.5 to 14 m deep; else the house is flat and the report says why |
+| Walls | Three colours of brick (measured), painted render (`illustrative_render`, hand drawn) and some timber. Party walls are blank; the door faces the nearest mapped road. Garages and sheds get one door and no windows |
+| Windows | Dark matt panes (a black plastic stands in); `glass_windows` (`--glass-windows`) makes them `facade.glass` |
+| Chimneys, roof windows | On about half and a third of houses, only where their whole foot is on the house; none at a `pixel_m` of 5 m or more |
+| Slate | Drawn with a slate-grey concrete tile: the material pack has no slate |
+| Limits | A scene over its limits gives up chimneys and roof windows, then windows and doors, then pitched roofs |
+
+The summary says how many windows and doors are invented, that painted render is hand drawn, and that slate is drawn as concrete tile.
 
 ### Material slots of a mesh
 

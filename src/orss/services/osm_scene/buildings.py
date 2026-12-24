@@ -859,8 +859,8 @@ def _say_detail(made: Mapping[str, int], style: Style | None, report: BuildRepor
         )
     # roof windows count among the windows
     invented = [
-        f"{made[key]} {what}"
-        for key, what in (("windows", "windows"), ("doors", "doors"), ("chimney", "chimneys"))
+        f"{made[key]} {what}{'' if made[key] == 1 else 's'}"
+        for key, what in (("windows", "window"), ("doors", "door"), ("chimney", "chimney"))
         if made.get(key)
     ]
     if invented:

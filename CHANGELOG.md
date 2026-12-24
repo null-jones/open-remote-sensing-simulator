@@ -62,7 +62,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
-- `extruded_polygon` takes an optional `roof` (flat, gabled or hipped, with overhangs, chimneys and roof windows) and `facade` (flush windows, doors and blank walls).
+- `extruded_polygon` takes an optional `roof` (flat, gabled or hipped, with overhangs, chimneys and roof windows) and `facade` (flush windows, doors and blank walls, `glass` panes); a scene is limited to 200 000 windows and doors.
 - Scenes from a map honour a mapped `roof:shape=hipped` (it was built flat) and `roof:material=slate` (it was replaced by an assumed one).
 - A sloping bottom of water: `bottom.depth: {type: slope, depth_m, at_m, slope_deg, down_toward_deg}`, and `bottom.wall_material` for the walls.
 - Labels at size: boxes, areas and masks of all objects come from one pass over the image (20,000 objects in 2000 x 2000 pixels: 0.3 s instead of 150). A chip's masks number only the objects seen, and `instances.csv` names them (chip format 2; older chips can still be checked). COCO ids stay the same when a set grows. `orss outlines` writes the objects' outlines of a nadir run as GeoJSON.
