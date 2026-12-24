@@ -190,7 +190,8 @@ def notes(
     """The text of the release page: a warning, how to verify, then the changelog entry if
     there is one."""
     head = (
-        "Pre-alpha. No image has been compared with field or satellite measurements. "
+        "Pre-alpha. Compared with a satellite measurement only once: one flat desert site on one "
+        "day. "
         f"{_unsigned(windows, mac_signed)} Check a download against SHA256SUMS."
     )
     if not windows:

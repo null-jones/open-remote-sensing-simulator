@@ -716,7 +716,7 @@ class Renderer:
             )
         if water.optics.scatters:
             self._notes.append(
-                "water: flat, level layers without end: it scatters, but no waves or walls yet"
+                "water: flat, level layers without end: it scatters, but no waves yet"
             )
             self._notes.append(
                 "water: scattered light does not spread sideways: a dark patch as wide as the "
@@ -732,7 +732,7 @@ class Renderer:
             )
         else:
             self._notes.append(
-                "water: flat and clear, absorption only (no scattering, waves or walls yet)"
+                "water: flat and clear, absorption only (no scattering or waves yet)"
             )
         if water.optics.illustrative_below_nm > water.optics.wavelength_nm[0]:
             self._notes.append("water: its absorption below 700 nm is illustrative, not measured")
@@ -743,14 +743,48 @@ class Renderer:
         self._notes.append(
             "water: sunlight mirrored by the surface onto walls and hulls is left out"
         )
+        self._note_walls(trace)
         self._notes.append(
             "water: polarisation is ignored; the reflected sky can be wrong by tens of per cent"
         )
-        if max(zone.depth_m for zone in water.bottom) > DEEPEST_NODE_M:
+        if water.bed.deepest_m > DEEPEST_NODE_M:
             self._notes.append(
                 f"water: a bottom deeper than {DEEPEST_NODE_M:.0f} m is not seen; no bottom there"
             )
         return trace, water.level_m
+
+    def _note_walls(self, trace: WaterTrace) -> None:
+        """Says that walls are approximate, and how many of the pixels with water show one:
+        those whose middle sees it, of at most 256 rows and columns of the frame."""
+        if not trace.water.bed.walled:
+            return
+        rows, cols = self.image_shape
+        step = math.ceil(max(rows, cols) / 256)
+        u, v = np.meshgrid(np.arange(0, cols, step) + 0.5, np.arange(0, rows, step) + 0.5)
+        origin = np.array([*trace.origin_xy_m, 0.0])
+        starts, directions = self.camera.rays(u.ravel(), v.ravel(), origin)
+        t = (trace.water.level_m - starts[:, 2]) / directions[:, 2]
+        point = starts + t[:, None] * directions
+        wet = t > 0
+        if trace.water.outline is not None:
+            wet &= trace.water.outline.evaluate(point[:, :2] + trace.origin_xy_m) > 0
+        found = self.intersector.intersect(
+            np.ascontiguousarray(starts, np.float32),
+            np.ascontiguousarray(directions, np.float32),
+        )
+        wet[found.index[found.t < t[found.index]]] = False
+        if not wet.any():
+            return
+        walls = trace.bottom_point(point[wet], directions[wet])[1].wall
+        if walls.any():
+            self._notes.append(
+                f"water: approximated: walls show in {100 * walls.mean():.2g} % of the pixels "
+                "with water. Their light is that of level layers and of the floor in front; "
+                "against Monte Carlo, walls to 20 m, half were within 10 % under a clear sky "
+                "(8 % overcast), nine in ten within 36 % (25 %), from 97 % too dark to 69 % too "
+                "bright (79 % to 34 %); a second wall close by adds errors, and walls do not "
+                "hide the sky from the floor"
+            )
 
     def _choose_loop(self) -> None:
         """Which loop traces the tiles, decided once: the core's (ADR-0006) if it is in use and
@@ -1113,6 +1147,7 @@ class Renderer:
                 "outline": water.outline is not None,
                 "depths_m": [zone.depth_m for zone in water.bottom],
                 "shapes_sha256": water_shape_sha256(water),
+                **({} if water.slope is None else {"slope": asdict(water.slope)}),
                 "bottom": [
                     {"material": zone.material, "spectrum": names[materials.first[zone.material]]}
                     for zone in water.bottom

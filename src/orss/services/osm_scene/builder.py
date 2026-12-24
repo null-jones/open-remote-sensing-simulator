@@ -28,10 +28,11 @@ from orss.scene.recipes._common import RecipeParams
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.spec.common import MAX_SEED
 from orss.scene.spec.models import MAX_OBJECTS
-from orss.services.osm_scene import assumptions, geometry
+from orss.services.osm_scene import assumptions, geometry, houses
 from orss.services.osm_scene.buildings import (
     ElementKey,
     Solid,
+    Style,
     build_objects,
     prepare_buildings,
     rows_of,
@@ -81,6 +82,8 @@ class _Detail:
     kerbs: bool = True
     scatter: bool = True
     pitched: bool = True
+    parts: bool = True
+    openings: bool = True
 
     def less(self, costly: bool, worn: bool) -> "tuple[_Detail, str] | None":
         """The next step down, with what it gives up; ``None`` at the end."""
@@ -102,6 +105,10 @@ class _Detail:
             return None
         if self.scatter:
             return dataclasses.replace(self, scatter=False), "the assumed trees are left out"
+        if self.parts:
+            return dataclasses.replace(self, parts=False), "chimneys and roof windows are left out"
+        if self.openings:
+            return dataclasses.replace(self, openings=False), "windows and doors are left out"
         if self.pitched:
             return dataclasses.replace(self, pitched=False), "pitched roofs are built flat"
         if self.ids:
@@ -218,9 +225,23 @@ def _build(
     )  # fmt: skip
     if not detail.pitched:
         solids = [
-            dataclasses.replace(s, gable=None, top_m=s.flat_top_m) if s.gable else s for s in solids
+            dataclasses.replace(s, gable=None, roof=None, top_m=s.flat_top_m)
+            if s.gable or s.roof
+            else s
+            for s in solids
         ]
-    objects, object_sources = build_objects(solids, seed, use, report, detail.tolerance_m, shared)
+    style = None
+    if options.buildings == "detailed":
+        style = Style(
+            houses.road_segments([road.line for road in features.roads]),
+            detail.parts,
+            detail.openings,
+            options.pixel_m,
+            options.glass_windows,
+        )
+    objects, object_sources = build_objects(
+        solids, seed, use, report, detail.tolerance_m, shared, style
+    )
     recipe = RecipeMaterials(
         RecipeParams(seed=seed, condition=options.wear, pixel_m=options.pixel_m)
     )
@@ -274,7 +295,10 @@ def _build(
             "Species and sizes of plants are assumed, as are trees in woods and gardens that "
             "are not mapped one by one."
         )
-    lines.append("Rooflights and roof plant are not mapped: none are drawn.")
+    if any("facade" in e["geometry"] or "roof" in e["geometry"] for e in objects.values()):
+        lines.append("Windows, doors, chimneys and roof windows are invented, not mapped.")
+    else:
+        lines.append("Rooflights and roof plant are not mapped: none are drawn.")
     if use.illustrative:
         lines.append(
             "Spectra of materials whose id starts with 'illustrative_' were drawn by hand: they "
@@ -382,7 +406,8 @@ def build_scene(
             f"{len(solids)} buildings and {cars} cars are above the limit of {MAX_OBJECTS} "
             "objects a scene: use a smaller bbox"
         )
-    detail = _Detail()
+    detailed = options.buildings == "detailed"
+    detail = _Detail(parts=detailed, openings=detailed)
     given_up: list[str] = []
     if len(solids) + cars + 3 * sum(s.gable is not None for s in solids) > MAX_OBJECTS:
         detail = dataclasses.replace(detail, pitched=False)

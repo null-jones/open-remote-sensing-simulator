@@ -59,7 +59,7 @@ def water_depths(
         pixel = pixel.ravel()[at]
         down = np.broadcast_to([0.0, 0.0, -1.0], (len(at), 3))
         for k, direction in enumerate((directions[at], down)):
-            _, depth, _ = water.bottom_point(point[at], direction)
+            depth = water.bottom_point(point[at], direction)[1].depth_m
             out[k, i] = np.bincount(pixel, weights=depth, minlength=cols)
         count[i] = np.bincount(pixel, minlength=cols)
     with np.errstate(invalid="ignore", divide="ignore"):

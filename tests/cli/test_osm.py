@@ -42,7 +42,7 @@ def test_it_writes_the_scene_of_the_service_and_says_what_was_assumed(name: str)
         assert json.loads(Path(name).read_text("utf-8")) == json.loads(
             json.dumps(expected.document)
         )
-    assert result.stdout.startswith("32 objects from 8 ways\n")
+    assert result.stdout.startswith("29 objects from 8 ways\n")
     for line in expected.report:
         assert line in result.stdout
     assert "Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/" in (
@@ -170,7 +170,7 @@ def test_a_scene_too_large_for_a_document_is_not_written(monkeypatch: pytest.Mon
 def test_the_report_is_short_unless_all_of_it_is_asked_for() -> None:
     whole = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml", "--verbose").stdout.splitlines()
     short = osm("area.osm", "--bbox", BBOX, "-o", "b.yaml").stdout.splitlines()
-    assert len(short) <= 8 < len(whole)
+    assert len(short) <= 11 < len(whole)
     assert short[0] == whole[0]
     assert short[1].startswith("the bbox reaches past the extract's data")
     assert short[2].startswith("assumed for buildings: ")
@@ -189,7 +189,7 @@ def test_the_short_report_says_how_much_is_not_drawn() -> None:
     short = osm("area.osm", "--bbox", BBOX, "-o", "a.yaml").stdout.splitlines()
     # they stand on the road: none is drawn
     assert "not drawn: 30 mapped things (30 trees)" in short
-    assert len(short) <= 8
+    assert len(short) <= 11
 
 
 def test_an_asset_library_gives_the_scene_of_python_with_the_same_library(here: Path) -> None:
@@ -211,3 +211,15 @@ def test_an_asset_library_gives_the_scene_of_python_with_the_same_library(here: 
     assert meshes
     assert all(Path("out", path).is_file() for path in meshes)
     assert check_file(Path("out/scene.json"), "scene").ok
+
+
+def test_buildings_plain_writes_the_scene_without_roofs_and_facades() -> None:
+    """WP-2.10e: ``--buildings plain``; another word is refused with what would do."""
+    result = osm("area.osm", "--bbox", BBOX, "--buildings", "plain", "-o", "plain.json")
+    assert result.exit_code == 0, result.output
+    objects = json.loads(Path("plain.json").read_text("utf-8"))["objects"].values()
+    assert not any({"roof", "facade"} & set(o["geometry"]) for o in objects)
+    refused = osm("area.osm", "--bbox", BBOX, "--buildings", "grand", "-o", "no.json")
+    assert refused.exit_code != 0
+    assert "detailed" in refused.output
+    assert "plain" in refused.output

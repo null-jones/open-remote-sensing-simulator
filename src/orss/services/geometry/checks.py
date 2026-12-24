@@ -22,6 +22,7 @@ from orss.scene.footprints import contains
 from orss.scene.placement import GROUND_CONTACT_M, Placement, footprint, seat_scene
 from orss.scene.scatter import Bounds, Tables, expand_scatter
 from orss.scene.spec.models import SceneSpec, TableLayout, TerrainGround
+from orss.scene.spec.surfaces import InsideAreasMask, LayeredMaterial
 from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import coarse_shoulder, resolution_statement
 from orss.services.geometry.camera import Camera, azimuth_deg
@@ -190,14 +191,44 @@ def _over_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
     return out
 
 
+def _on_painted_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
+    """Objects whose middle is on ground painted as water.
+
+    A scene may draw water as an opaque ground: a layer of the ground's surface with
+    ``semantic_class: water``, as the container terminal's harbour is. What floats there has its
+    hull below z = 0 on purpose. Only layers with hard outlines that cover fully are read, in
+    their order, so that a later quay or road over the water is not water.
+    """
+    out = np.zeros(len(items), bool)
+    surface = scene.materials.get(scene.ground.material)
+    if not isinstance(surface, LayeredMaterial):
+        return out
+    middles = items.center[:, :2]
+    for layer in surface.layers:
+        masks: Sequence[object] = getattr(layer, "masks", ())
+        if getattr(layer, "coverage", None) != 1.0 or len(masks) != 1:
+            continue
+        mask = masks[0]
+        if not isinstance(mask, InsideAreasMask) or mask.invert:
+            continue
+        area = InsideAreas(
+            [(a.outer_m, a.holes_m) for a in mask.areas],
+            [(line.points_m, line.width_m) for line in mask.lines],
+        )
+        out[area.evaluate(middles) > 0] = layer.semantic_class == "water"
+    return out
+
+
 def _below_ground(
     items: Instances,
     z_of: Mapping[str, float],
     found: _Found,
     wet: NDArray[np.bool_],
     level_m: float,
+    afloat: NDArray[np.bool_],
 ) -> None:
-    """``wet`` objects are over water at ``level_m``: the water is their ground."""
+    """``wet`` objects are over water at ``level_m``: the water is their ground. ``afloat``
+    ones are on ground painted as water: part of them may be below it."""
     # heights above what is under each object
     base = np.where(wet, level_m, 0.0)
     low, high = items.low[:, 2] - base, items.high[:, 2] - base
@@ -231,7 +262,7 @@ def _below_ground(
         )
     tolerance = np.maximum(BURIED_M, BURIED_FRACTION * height)
     wholly = (high <= BURIED_M) & (low < -BURIED_M) & ~wet
-    partly = (low < -tolerance) & ~wholly & ~wet
+    partly = (low < -tolerance) & ~wholly & ~wet & ~afloat
     for code, chosen, words, short in (
         (
             "below_ground",
@@ -841,7 +872,7 @@ def check_geometry(
         z_of = {n: scene.objects[n].transform.translation_m[2] for n in items.names}
         wet = _over_water(items, scene)
         level_m = 0.0 if scene.water is None else scene.water.level_m
-        _below_ground(items, z_of, found, wet, level_m)
+        _below_ground(items, z_of, found, wet, level_m, _on_painted_water(items, scene))
         i, j, looked = near_pairs(items, CONTACT_TOLERANCE_M)
         if looked < total:
             notes.append(
@@ -954,6 +985,7 @@ def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] 
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(x, y, float(terrain.height(x, y))),
         projection="perspective",
+        level=camera.level,
     )
     try:
         return frame_overhang(render, TerrainMesh(terrain, np.asarray(render.target_m)))

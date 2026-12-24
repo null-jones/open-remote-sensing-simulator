@@ -21,10 +21,14 @@ const COPY = 'M5.5 5.5h8v8h-8zM10.5 3V2.5h-8v8H3';
 const REMOVE = 'M3 4.5h10M6.5 4V2.5h3V4M4.5 4.5l.7 9h5.6l.7-9';
 
 function stateOf(set: Summary) {
-  if (set.state === 'running') return `${Math.floor((100 * set.made) / (set.count || 1))} %`;
-  return { draft: '', queued: 'Waiting', paused: 'Paused', failed: 'Failed', ready: 'Ready' }[
-    set.state
-  ];
+  if (set.state === 'running') return `Making ${Math.floor((100 * set.made) / (set.count || 1))} %`;
+  return {
+    draft: 'Not made',
+    queued: 'Waiting',
+    paused: 'Paused',
+    failed: 'Failed',
+    ready: 'Ready',
+  }[set.state];
 }
 
 export function Sets(props: { slug: string; sets: readonly Summary[] }) {
@@ -96,7 +100,9 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
                 </span>
                 <span className="datasets-name">{set.title}</span>
                 <span>{set.count} images</span>
-                <span>{stateOf(set)}</span>
+                <span className="datasets-state" data-state={set.state}>
+                  {stateOf(set)}
+                </span>
                 <span className="datasets-bytes">{set.bytes > 0 && size(set.bytes)}</span>
               </a>
               <IconButton

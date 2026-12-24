@@ -3,7 +3,7 @@
 Live state of the work packages in [WORK_PACKAGES.md](WORK_PACKAGES.md). Updated by the orchestrator at every merge.
 
 **Current milestone:** M2 (usable by people and by language models). M1, the first radiance cube and the L1 validation suite, was reached on 2026-12-21.
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-24
 
 **Milestones reached:** M0 on 2026-12-20. A fresh clone passes `mise run setup` and `mise run check` locally (macOS arm64) and in GitHub Actions (Ubuntu, run 50667863892).
 
@@ -159,7 +159,7 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-2.14k | The 118 published 3D models are fetched for a scene by API, MCP, command line and data sets; checked by SHA-256, with their credits | **Merged** 2026-12-23 | wp/2.14k2-models-everywhere | Security review, all findings done. Off by default until WP-2.14p |
 | WP-2.14o | Studio: the same button gets the 3D models of a scene | **Merged** 2026-12-23 | wp/2.14o-studio-models | 211 browser journeys; the orchestrator fetched the real 121 MB of the car park by clicks from an empty home folder and simulated it |
 | WP-2.13k | Container terminal training sets: right labels, more variety | **Merged** 2026-12-24 | wp/2.13k-fixes | Combined review, findings done |
-| WP-8.3a, b | Water in scene documents, as a pool recipe, in Set up, the 3D view, the plan and the results | **Merged** 2026-12-24 | wp/8.3b-studio-water | Review; browser journeys; used by the orchestrator. Known: a thin line of wrong depth at depth steps, since pools have no walls yet (WP-8.9) |
+| WP-8.3a, b | Water in scene documents, as a pool recipe, in Set up, the 3D view, the plan and the results | **Merged** 2026-12-24 | wp/8.3b-studio-water | Review; browser journeys; used by the orchestrator. The thin line of wrong depth at depth steps went with the walls (WP-8.9a) |
 | WP-8.1b | Water scatters light: molecules and particles, solved in depth | **Merged** 2026-12-24 | wp/8.1b-solver | Scientific review; Mobley's problems 2 and 6 met within twice the published spread. Light does not yet spread sideways (WP-8.10a) |
 | WP-1.17 | Images up to very large sizes, piece by piece on disk | **Merged** 2026-12-24 | wp/1.17-fixes | Combined review; the memory plan is being replaced by a counted bound (WP-1.16h) |
 | WP-2.15d | A detector's fixed pattern noise | **Merged** 2026-12-24 | wp/2.15d-fixed-pattern | Combined review |
@@ -167,14 +167,26 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-2.14g | ORSS.app and its disk image for macOS | **Merged** 2026-12-24 | wp/2.14g-fixes | Review; built and tried on GitHub's Mac without a network. Not signed by Apple; not yet tried by hand with a downloaded copy |
 | WP-1.4m | The atmosphere's profile sets temperatures, pressures, gas heights and columns | **Merged** 2026-12-24 | wp/1.4m-profiles | Follows Beer-Lambert within 1e-3. Scientific review running; not compared with another radiative transfer program |
 | WP-2.4g1 to g4 | Datasets as documents, plan, preview and data, as services | **Merged** 2026-12-24 | wp/2.4g4-preview | Combined review, findings done; the page itself is WP-2.4g5 to g10 |
-| WP-2.16 design | Comparison with real Sentinel-2 images: design and pass criteria | **Merged** 2026-12-24 | wp/2.16-sentinel2-design | Downloads wait for the owner |
+| WP-2.16 design | Comparison with real Sentinel-2 images: design and pass criteria | **Merged** 2026-12-24 | wp/2.16-sentinel2-design | Downloads approved by the owner on 2026-12-24 |
+| WP-2.16a, b | Sentinel-2B against ORSS at a desert site, and a dark lake | **Merged** 2026-12-24 | wp/2.16ab-desert | 0 to 4 % brighter in ten bands, inside the limits; scientific review done; one site and one day only. The town (WP-2.16c) is in progress |
 | WP-2.17 design | Documentation: audit, structure, README, first three concept plots | **Merged** 2026-12-24 | wp/2.17-docs | Writers at work on the pages (WP-2.17a to d) and on what stumbles in the program (e) |
-| WP-2.17a, c, e | Install and First image pages, Learn pages with seven figures and a glossary, seven stumbling blocks in the program | **Merged** 2026-12-24 | `integrate/sixth` | b (How to) and d (more Learn pages) in progress; `air` figure is recomputed after WP-1.4n |
-| WP-1.13p-2 | Lawns, meadows and verges on one ramp | **Merged** 2026-12-24 | `integrate/sixth` | Lawns close to photographs; meadows too smooth (p-2b in progress) |
+| WP-2.17a, c, e | Install and First image pages, Learn pages with seven figures and a glossary, seven stumbling blocks in the program | **Merged** 2026-12-24 | `integrate/sixth` | b and d are done as well |
+| WP-1.13p-2 | Lawns, meadows and verges on one ramp | **Merged** 2026-12-24 | `integrate/sixth` | Lawns close to photographs; meadows continued in p-2b and p-6 |
 | WP-2.10d | Images on a map grid, GeoTIFF | **Merged** 2026-12-24 | `integrate/sixth` | Position confirmed with GDAL |
 | WP-8.5a | Turbidity, algae, cyanobacteria, dissolved matter | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review passed after fixes. Attenuation of algae 50 to 64 % below Morel's sea average, stated in the physics page |
-| WP-8.2b | Mirrored sky without steps | In progress | `wp/8.2b-mirrored-sky` | Defect in main: brightness of dark smooth water wrong by up to about 20 % (560 nm) and 50 % (865 nm) at nadir |
-| WP-8.9a | Side walls and sloping bottoms of water | In progress | `wp/8.9a-bed-shape` | |
+| WP-8.2b | Mirrored sky without steps | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review. With a gas table the reflected sky is still off at some wavelengths (WP-1.4o) and over bright ground (WP-1.4p) |
+| WP-8.9a | Side walls and sloping bottoms of water | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review by an independent simulation; fixes rechecked. Light on walls is approximate: about 10 % on walls facing the sun, up to 40 % too dark near their foot, not reliable on walls turned away |
+| WP-8.5b | Water in Set up and as presets: visibility, algae, bottom | **Merged** 2026-12-24 | `integrate/sixth` | Browser journeys; used by the orchestrator |
+| WP-8.4a | Reference solution for scattering water | **Merged** 2026-12-24 | `integrate/sixth` | |
+| WP-1.4n | Aerosol albedo and asymmetry per wavelength, as measured air gives them; the US Standard's gas shapes from AFGL table 1f | **Merged** 2026-12-24 | `integrate/sixth` | |
+| WP-2.4g5 to g7 | The Datasets page: choose, preview, make, pause, resume; Quick and Full | **Merged** 2026-12-24 | `integrate/sixth` | Combined review, findings done. Full quality not yet checked on a whole finished set |
+| WP-2.10c2 | Scene and run of a place from a map file, as a job | **Merged** 2026-12-24 | `integrate/sixth` | Combined review; the page for it is WP-2.10c7 |
+| WP-2.10m | Exact map grid for tilted views | **Merged** 2026-12-24 | `integrate/sixth` | Fault found by the Utrecht work; results of tilted map grids change |
+| WP-2.9c | Terrain for objects, scatter and the 3D view | **Merged** 2026-12-24 | `integrate/sixth` | |
+| WP-1.13p-2b, p-3 | Structure of open ground; ground cover that follows the terrain | **Merged** 2026-12-24 | `integrate/sixth` | Reviewed. Close up, grass still looks too even (WP-1.13p-6) |
+| WP-2.11c, h, k | Scatter on named layers; labels at size; training sets of one's own scene | **Merged** 2026-12-24 | `integrate/sixth` | Reviewed |
+| WP-2.17b, d, f to j | How-to pages, more Learn pages, and the stumbling blocks two newcomers met | **Merged** 2026-12-24 | `integrate/sixth` | Two reviewers followed the pages as new users |
+| WP-2.9d design | Realistic buildings in map scenes | **Merged** 2026-12-24 | `integrate/sixth` | First part (WP-2.10e, walls and roofs) merged into the next batch |
 | Windows | The standard tests on GitHub's Windows machine | **Merged** 2026-12-24 | integrate/sixth | About 16,500 passed; 27 failures explained and fixed or skipped with a reason |
 
 ## Unverified or deferred
@@ -232,3 +244,4 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | 2026-12-23 | The Datasets page (WP-2.4g) starts with 100 images, has its own place in the rail, and writes YOLO beside COCO; decided by the orchestrator, the owner may change it |
 | 2026-12-23 | Owner: every picture and example in the README and the documentation shows actual models, not simple primitives, and is visually interesting. WP-2.13g part 1 |
 | 2026-12-23 | Owner: compare ORSS with a real Sentinel-2 image (WP-2.16), and bring the README and documentation up to date, easier to follow and find, with plots that explain concepts (WP-2.17) |
+| 2026-12-24 | Owner: publish the desert comparison (WP-2.16a, b) with credit: results in whole percent and the air measurements; the mast's own values stay out of the repository because its two licences disagree |

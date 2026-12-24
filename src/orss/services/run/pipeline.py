@@ -51,6 +51,7 @@ from orss.io import (
     write_geotiff,
     write_zarr,
 )
+from orss.io._json import MAX_JSON_INT
 from orss.render.assembly import (
     DIFFUSE_LIMIT_SR,
     ClippedTransfer,
@@ -1563,7 +1564,11 @@ def _warning_texts(plan: RunPlan, environment: Environment) -> list[str]:
 
 
 def _clean(value: Any) -> Any:
-    """Line breaks and control characters are not allowed in provenance text."""
+    """What provenance cannot hold, made to fit: line breaks and control characters in text
+    become spaces, and a whole number beyond +-(2**53 - 1), such as a seed of 2**63 - 1, is
+    written as its digits, since a JavaScript reader would change it. ``int()`` gives it back."""
+    if isinstance(value, int) and abs(value) > MAX_JSON_INT:
+        return str(value)
     if isinstance(value, str):
         return "".join(ch if ch.isprintable() else " " for ch in value)
     if isinstance(value, dict):

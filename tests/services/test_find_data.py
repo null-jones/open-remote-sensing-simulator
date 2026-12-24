@@ -742,3 +742,24 @@ def test_what_is_missing_is_to_be_had_with_orss_data_get(
         assert command in said
         assert any(command in d for d in details)
     assert not any("set ORSS_" in d or "serve" in d for d in details)
+
+
+@pytest.mark.parametrize("variable", ["ORSS_OPENSPECLIB_DIR", "ORSS_GAS_TABLE"])
+def test_wp217j_the_line_of_a_set_variable_does_not_say_there_is_none(
+    package: Path, variable: str
+) -> None:
+    """The user's own setting is used, so "no spectra (set by ...)" was untrue."""
+    findings = find_data({variable: "/somewhere"}, package, load=False)
+    assert findings is not None
+    line = next(line for line in findings.lines() if line.endswith(f"[{variable}]"))
+    assert " as " in line
+    assert "no " not in line
+
+
+def test_wp217j_an_empty_variable_still_says_there_is_none(package: Path) -> None:
+    findings = find_data({"ORSS_OPENSPECLIB_DIR": ""}, package, load=False)
+    assert findings is not None
+    assert any(
+        line.startswith("Data: no spectra (turned off by ORSS_OPENSPECLIB_DIR)")
+        for line in findings.lines()
+    )

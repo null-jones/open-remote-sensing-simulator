@@ -87,11 +87,14 @@ def write_osm_scene(
     overwrite: bool = False,
     allow_empty: bool = False,
     library: AssetLibrary | None = None,
+    buildings: str = "detailed",
+    glass_windows: bool = False,
 ) -> OsmSceneFile:
     """Build the scene of ``bbox`` ``(south, west, north, east)``, degrees, and write it to
     ``out`` as YAML or JSON, by its suffix. An existing file is replaced only with
     ``overwrite``, and the extract never. With a ``library``, cars and plants are its models,
-    copied beside ``out``.
+    copied beside ``out``. ``buildings`` is ``detailed`` or ``plain``; ``glass_windows`` makes
+    the panes of detailed houses glass (see :class:`~orss.services.osm_scene.BuilderOptions`).
 
     Raises:
         InvalidArgumentError: ``out`` has another suffix or is the extract.
@@ -113,7 +116,11 @@ def write_osm_scene(
         if not overwrite:
             raise TargetExistsError(taken)
     extract = read_osm(extract_path)
-    options = BuilderOptions(allow_empty=True) if allow_empty else None
+    if buildings not in ("detailed", "plain"):
+        raise InvalidArgumentError(f"buildings: must be detailed or plain; got {buildings[:40]!r}")
+    options = BuilderOptions.model_validate(
+        {"allow_empty": allow_empty, "buildings": buildings, "glass_windows": glass_windows}
+    )
     extent = _extent(extract)
     remedy = "Check the box, or give --allow-empty for bare ground"
     if extent is not None and not allow_empty and _outside(bbox, extent):

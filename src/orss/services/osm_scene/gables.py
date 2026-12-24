@@ -1,4 +1,5 @@
-"""Gable roofs for houses whose roof shape the map does not give. All of it is assumed.
+"""Gable roofs for houses whose roof shape the map does not give (``buildings: plain``), and
+the rectangle fit, pitch and tile both kinds of building use. All of it is assumed.
 
 A house is a building of a house value, or a plain ``yes`` of a house's size, whose outline is
 close to a rectangle 4.5 to 14 m deep. The ridge of a house with party walls runs across them
@@ -17,8 +18,8 @@ from orss.services.osm_scene import geometry
 HOUSE_VALUES = frozenset(["house", "detached", "semidetached_house", "terrace", "residential"])
 _SHAPES = (None, "gabled")
 PITCH_DEG = (35.0, 45.0)
-_HALF_M = (2.25, 7.0)
-_AREA_M2 = (40.0, 1000.0)
+HALF_M = (2.25, 7.0)
+AREA_M2 = (40.0, 1000.0)
 _RECTANGULAR = 0.95
 _OVERHANG_M = 0.15
 _LIFT_M = 0.04
@@ -41,7 +42,7 @@ class Gable:
 
 
 def house_like(value: str, roof_shape: str | None, area_m2: float) -> bool:
-    if roof_shape not in _SHAPES or not _AREA_M2[0] <= area_m2 <= _AREA_M2[1]:
+    if roof_shape not in _SHAPES or not AREA_M2[0] <= area_m2 <= AREA_M2[1]:
         return False
     return value in HOUSE_VALUES or value == "yes"
 
@@ -82,7 +83,7 @@ def fit(
     deg = ridge_direction(outline, party)
     low, high, right, left = extent(outline, deg)
     half, length = (left - right) / 2, high - low
-    if not _HALF_M[0] <= half <= _HALF_M[1]:
+    if not HALF_M[0] <= half <= HALF_M[1]:
         return None
     if geometry.ring_area(outline) < _RECTANGULAR * 2 * half * length:
         return None

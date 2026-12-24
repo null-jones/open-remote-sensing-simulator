@@ -151,6 +151,11 @@ MAX_OBJECTS = 5_000
 """Most objects listed in ``objects`` of one scene document."""
 MAX_SCENE_OBJECTS = 20_000
 """Most objects in one scene in all: those listed and the copies of its scatter entries."""
+MAX_SCENE_OPENINGS = 200_000
+"""Most windows and doors the facades of a scene may ask for: 5 000 houses of 40 each."""
+MAX_SCENE_BUILDING_TRIANGLES = 5_000_000
+"""Most triangles (by their upper bound) of the objects that have a roof or facade: about
+2.8 GB of render memory."""
 MAX_MATERIALS = 1_000
 MAX_SPECTRUM_POINTS = 10_000
 MAX_LIBRARY_IDS = 1_000
@@ -650,8 +655,119 @@ POLYGON_SLOTS = ("walls", "roof")
 """Material slots of an extruded polygon."""
 
 
+class Chimney(SpecModel):
+    """A chimney: an upright block on a roof."""
+
+    type: Literal["chimney"] = Field(description="Selects a chimney.")
+    at_m: Point2 = Field(description="Its centre [x, y] in the object's frame, metres.")
+    size_m: Size2 = Field(
+        default=(0.6, 0.45), description="Plan size [along the ridge, across it], metres."
+    )
+    height_m: float = Field(
+        default=0.7,
+        gt=0,
+        le=20,
+        allow_inf_nan=False,
+        description="Height above the highest point of the roof under it, metres.",
+    )
+
+
+class RoofWindow(SpecModel):
+    """A pane of the ``windows`` material standing 4 cm proud of one slope."""
+
+    type: Literal["roof_window"] = Field(description="Selects a roof window.")
+    at_m: Point2 = Field(description="Its centre [x, y] in the object's frame, metres.")
+    size_m: Size2 = Field(
+        default=(0.8, 0.9), description="Plan size [along the ridge, across it], metres."
+    )
+
+
+RoofPart = Annotated[Chimney | RoofWindow, Field(discriminator="type")]
+
+
+class Roof(SpecModel):
+    """The roof of an extruded polygon, over the smallest rectangle along ``ridge_deg`` that
+    holds its outline. ``top_m`` of the polygon is the eaves, the ridge ``rise_m`` above."""
+
+    form: Literal["flat", "gabled", "hipped"] = Field(description="The shape of the roof.")
+    ridge_deg: Angle = Field(
+        default=0.0, description="Direction of the ridge, degrees counter-clockwise from east."
+    )
+    rise_m: float = Field(
+        default=0.0,
+        ge=0,
+        le=50,
+        allow_inf_nan=False,
+        description="Height of the ridge above the eaves, metres: above 0 for gabled and "
+        "hipped, left out for flat.",
+    )
+    eave_m: float = Field(
+        default=0.0,
+        ge=0,
+        le=3,
+        allow_inf_nan=False,
+        description="Overhang of the roof past the walls at the eaves (and hipped ends), "
+        "metres. Walls named in facade.blank get none.",
+    )
+    verge_m: float = Field(
+        default=0.0,
+        ge=0,
+        le=3,
+        allow_inf_nan=False,
+        description="Overhang past the walls at gable ends, metres.",
+    )
+    parts: tuple[RoofPart, ...] = Field(
+        default=(), max_length=32, description="Chimneys and roof windows, each at its place."
+    )
+
+
+class Facade(SpecModel):
+    """Windows and doors, flush in the walls. Edges are numbered as in ``outer_m``."""
+
+    storeys: int = Field(
+        default=1, ge=1, le=100, description="Rows of windows, equal shares of the wall's height."
+    )
+    window_m: Size2 | None = Field(
+        default=None, description="Size [width, height] of a window, metres; left out, none."
+    )
+    sill_m: float = Field(
+        default=0.9,
+        ge=0.05,
+        le=10,
+        allow_inf_nan=False,
+        description="Height of a window's sill above its storey's floor, metres.",
+    )
+    spacing_m: float = Field(
+        default=2.8,
+        ge=0.5,
+        le=50,
+        allow_inf_nan=False,
+        description="A wall gets one window a storey for every whole spacing_m of its length "
+        "less 0.8 m.",
+    )
+    doors: tuple[tuple[int, float], ...] = Field(
+        default=(),
+        max_length=16,
+        description="Each door as [edge of outer_m, distance of its centre along that edge "
+        "from its start, metres].",
+    )
+    door_m: Size2 = Field(default=(1.0, 2.1), description="Size [width, height] of the doors.")
+    blank: tuple[int, ...] = Field(
+        default=(),
+        max_length=MAX_CORNERS,
+        description="Edges of outer_m without openings or overhang, such as party walls.",
+    )
+    glass: bool = Field(
+        default=False,
+        description="Render the panes (the 'windows' slot, roof windows too) as clear glass "
+        "that mirrors sun and sky, not with the slot's material: it needs more samples (rare "
+        "bright specks at the default 64) and traces the whole run in Python, which is slower.",
+    )
+
+
 class ExtrudedPolygon(SpecModel):
-    """A solid with vertical walls and a flat roof over an outline, such as a building."""
+    """A solid with vertical walls over an outline, such as a building: a flat top, or a
+    ``roof`` and a ``facade``."""
 
     type: Literal["extruded_polygon"] = Field(description="Selects an extruded polygon.")
     outer_m: Ring = Field(
@@ -669,8 +785,14 @@ class ExtrudedPolygon(SpecModel):
         default=0.0, description="Height of the underside above the object's origin, metres."
     )
     top_m: Coordinate = Field(
-        description=f"Height of the flat roof above the object's origin, metres; at least "
-        f"{MIN_HEIGHT_M} above base_m."
+        description=f"Height of the flat roof, or of the eaves of 'roof', above the object's "
+        f"origin, metres; at least {MIN_HEIGHT_M} above base_m."
+    )
+    roof: Annotated[Roof | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description="The roof; left out, a flat top."
+    )
+    facade: Annotated[Facade | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description="Windows and doors; left out, plain walls."
     )
 
     @model_validator(mode="after")
@@ -698,8 +820,45 @@ class ExtrudedPolygon(SpecModel):
             if error.point is not None:
                 where = (*where, error.point)
             problems.append(Problem(where, IssueCode.INVALID_VALUE, str(error)))
+        if not problems and (self.roof is not None or self.facade is not None):
+            from orss.scene.building import building_problems
+
+            problems += [
+                Problem(where, IssueCode.INVALID_VALUE, message)
+                for where, message in building_problems(self)
+            ]
         raise_problems(problems)
         return self
+
+    @property
+    def slot_names(self) -> tuple[str, ...]:
+        """The material slots of the solid: ``walls`` and ``roof``, and those its roof and
+        facade add."""
+        if self.roof is None and self.facade is None:
+            return POLYGON_SLOTS
+        from orss.scene.building import slot_names
+
+        return slot_names(self)
+
+    @property
+    def extent_m(self) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """``(lowest, highest)`` corner of the box along the axes that just holds the solid,
+        metres in the object's frame: overhangs, ridge and chimneys included."""
+        if self.roof is None:
+            xs, ys = [p[0] for p in self.outer_m], [p[1] for p in self.outer_m]
+            return (min(xs), min(ys), self.base_m), (max(xs), max(ys), self.top_m)
+        from orss.scene.building import extent_of
+
+        return extent_of(self)
+
+    @property
+    def highest_m(self) -> float:
+        """The top of the solid above the object's origin, metres."""
+        if self.roof is None:
+            return self.top_m
+        from orss.scene.building import highest_m
+
+        return highest_m(self)
 
 
 ObjectGeometry = Annotated[
@@ -871,23 +1030,28 @@ def _surface_problems(
             )
         ]
     if slots is not None and isinstance(geometry, ExtrudedPolygon):
+        own = geometry.slot_names
+        listed = " and ".join(repr(s) for s in own)
+        if len(own) > 2:
+            listed = f"{', '.join(repr(s) for s in own[:-1])} and {own[-1]!r}"
         unknown = [
             Problem(
                 ("slots", name),
                 IssueCode.INVALID_VALUE,
-                "is not a slot of an extruded polygon; its slots are 'walls' and 'roof'",
+                f"is not a slot of an extruded polygon; its slots are {listed}",
                 name,
             )
             for name in slots
-            if name not in POLYGON_SLOTS
+            if name not in own
         ]
-        if unknown or material is not None or all(name in slots for name in POLYGON_SLOTS):
+        if unknown or material is not None or all(name in slots for name in own):
             return unknown
+        both = "both " if len(own) == 2 else "all of "
         return [
             Problem(
                 ("material",),
                 IssueCode.REQUIRED,
-                "is required unless slots names both 'walls' and 'roof'",
+                f"is required unless slots names {both}{listed}",
             )
         ]
     if slots is not None and not isinstance(geometry, Mesh):
@@ -1618,6 +1782,10 @@ def _drape_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
                 "transform",
                 "rotation_deg",
             )
+        if isinstance(geometry, Mapping) and (
+            geometry.get("roof") is not None or geometry.get("facade") is not None
+        ):
+            refuse("a draped solid has no roof or facade: omit them, or use another seat", "seat")
         if obj.get("group") is not None:
             refuse("a draped object follows the ground by itself: omit group or seat", "group")
         if obj.get("level_with") is not None or key in levels:
@@ -1847,24 +2015,29 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
         geometry, slots = obj.get("geometry"), obj.get("slots")
         if not isinstance(geometry, Mapping) or geometry.get("type") != "extruded_polygon":
             return
-        own = isinstance(slots, Mapping) and "walls" in slots
-        name = slots["walls"] if own else obj.get("material")  # type: ignore[index]
-        entry = materials.get(name) if isinstance(materials, Mapping) else None
-        if (
-            isinstance(name, str)
-            and isinstance(entry, Mapping)
-            and _material_tag(entry) == "layered"
-        ):
-            problems.append(
-                Problem(
-                    ("objects", key, "slots", "walls") if own else ("objects", key, "material"),
-                    IssueCode.INVALID_VALUE,
-                    f"material {name[:80]!r} is a layered surface, which walls cannot have "
-                    "yet; give the walls a material with a 'reflectance' "
-                    "(slots: {walls: <id>}); the roof may be layered",
-                    name,
+        given = slots if isinstance(slots, Mapping) else {}
+        upright = ["walls"]
+        if geometry.get("roof") is not None or geometry.get("facade") is not None:
+            upright += [s for s in ("windows", "doors", "trim", "chimneys") if s in given]
+        for slot in upright:
+            own = slot in given
+            name = given[slot] if own else obj.get("material")
+            entry = materials.get(name) if isinstance(materials, Mapping) else None
+            if (
+                isinstance(name, str)
+                and isinstance(entry, Mapping)
+                and _material_tag(entry) == "layered"
+            ):
+                problems.append(
+                    Problem(
+                        ("objects", key, "slots", slot) if own else ("objects", key, "material"),
+                        IssueCode.INVALID_VALUE,
+                        f"material {name[:80]!r} is a layered surface, which {slot} cannot have "
+                        "yet; give them a material with a 'reflectance' "
+                        f"(slots: {{{slot}: <id>}}); the roof may be layered",
+                        name,
+                    )
                 )
-            )
 
     for key, entry in _items(materials):
         if len(problems) > limit:
@@ -1879,6 +2052,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     if isinstance(bottom, Mapping):
         if bottom.get("material") is not None:
             check_material(("water", "bottom", "material"), bottom.get("material"))
+        if bottom.get("wall_material") is not None:
+            check_material(("water", "bottom", "wall_material"), bottom.get("wall_material"))
         zones = bottom.get("zones")
         for number, zone in enumerate(zones if isinstance(zones, list | tuple) else ()):
             if len(problems) <= limit and isinstance(zone, Mapping) and zone.get("material"):
@@ -2049,6 +2224,40 @@ class SceneSpec(SpecModel):
                 IssueCode.TOO_MANY,
                 f"the extruded polygons have {total} corners together; a scene may have at "
                 f"most {MAX_SCENE_CORNERS}: simplify the outlines or cut the area",
+            )
+        return value
+
+    @field_validator("objects")
+    @classmethod
+    def _building_budget(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Counted from the documents' numbers, before anything is built."""
+        detailed = [
+            (name, o.geometry)
+            for name, o in value.items()
+            if isinstance(o.geometry, ExtrudedPolygon)
+            and (o.geometry.roof is not None or o.geometry.facade is not None)
+        ]
+        if not detailed:
+            return value
+        from orss.scene.building import asked_openings, triangle_bound
+
+        openings = {name: asked_openings(g) for name, g in detailed}
+        total = sum(openings.values())
+        if total > MAX_SCENE_OPENINGS:
+            worst = max(openings, key=openings.__getitem__)
+            raise custom_error(
+                IssueCode.TOO_MANY,
+                f"the facades ask for {total} windows and doors together; a scene may have at "
+                f"most {MAX_SCENE_OPENINGS}: give a larger facade.spacing_m or fewer "
+                f"facade.storeys (the most, {openings[worst]}, in {worst[:60]!r})",
+            )
+        triangles = sum(triangle_bound(g) for _, g in detailed)
+        if triangles > MAX_SCENE_BUILDING_TRIANGLES:
+            raise custom_error(
+                IssueCode.TOO_MANY,
+                f"the roofs and facades may make {triangles} triangles; a scene may have at "
+                f"most {MAX_SCENE_BUILDING_TRIANGLES}: fewer objects with a roof or facade, "
+                "fewer facade.storeys or roof.parts, or simpler outlines",
             )
         return value
 
