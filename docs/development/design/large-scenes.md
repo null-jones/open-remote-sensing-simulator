@@ -122,8 +122,9 @@ a few named) and gains:
   chip** from 1, with `instances.csv` beside them (number, id, name, class, pixels, box).
 - The names of all instances are written into every product (5.3 MB at 200,000). Write
   `entry, first id, count` for rules, and names only for what is seen.
-- COCO annotation ids are `image * 65536 + instance` today and would collide: count them up, and
-  keep `instance_id` as a field.
+- COCO annotation ids are `image * 65536 + number`, the number being the chip's own (WP-2.11h):
+  below 65536 they cannot collide, and they stay when a set grows, which counting up over a set
+  would not give. `scene_instance_id` keeps the scene's.
 - Labelling costs 11 ms a visible vehicle, as it scans the whole mask and all objects for each. One
   pass over the mask gives all boxes and areas.
 - GeoJSON: outlines of what is in the image, in latitude and longitude, only when asked for.

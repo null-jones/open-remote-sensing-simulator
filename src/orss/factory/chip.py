@@ -9,6 +9,7 @@ The files of a chip (``docs/guides/datasets.md``) open with tifffile, Pillow, Nu
 They have no georeference.
 """
 
+import csv
 import hashlib
 import importlib
 import json
@@ -52,13 +53,26 @@ from orss.instrument.spec.models import FramingCamera, SensorSpec
 from orss.io import read_zarr
 from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
+from orss.truth.instances import Instances, instance_statistics
 
-__all__ = ["RGB_WHITE", "draw_overlay", "export_chip", "value_digest"]
+__all__ = [
+    "CHIP_FORMAT_VERSION",
+    "INSTANCES_NAME",
+    "RGB_WHITE",
+    "draw_overlay",
+    "export_chip",
+    "value_digest",
+]
 
 # the package's ``car_park`` is the function; the module has the vehicle models
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 _MAX_INSTANCE = np.iinfo(np.uint16).max
 _ANNOTATION_IDS = _MAX_INSTANCE + 1  # per image
+CHIP_FORMAT_VERSION = 2
+"""``chip.json``'s ``format_version``. 2: ``mask_instance.png`` numbers the instances the chip
+shows from 1 and ``instances.csv`` says what each number is. Chips without the field (1) hold
+the scene's instance ids in the mask."""
+INSTANCES_NAME = "instances.csv"
 _CATEGORIES = [{"id": i, "name": n} for i, n in enumerate(INSTANCE_CLASSES, 1)]
 _VEHICLES = ("vehicle", "truck")
 _ATTRIBUTION = "ATTRIBUTION.md"
@@ -272,6 +286,7 @@ def draw_overlay(
     the edge, grey where ``iscrowd``), ``scale`` times as large."""
     tinted = rgb.astype(np.float64)
     boxes = []
+    of_colour: dict[tuple[int, int, int], list[int]] = {}
     for vehicle in vehicles:
         colour = (
             (160, 160, 160)
@@ -280,9 +295,11 @@ def draw_overlay(
             if vehicle["truncated"]
             else (255, 220, 0)
         )
-        mask = instance == vehicle["instance_id"]
-        tinted[mask] = 0.6 * tinted[mask] + 0.4 * np.array(colour)
+        of_colour.setdefault(colour, []).append(vehicle["instance_id"])
         boxes.append((vehicle, colour))
+    for colour, numbers in of_colour.items():  # one pass of the image for each colour
+        mask = np.isin(instance, numbers)
+        tinted[mask] = 0.6 * tinted[mask] + 0.4 * np.array(colour)
     picture = Image.fromarray(tinted.astype(np.uint8))
     picture = picture.resize(
         (picture.width * scale, picture.height * scale), Image.Resampling.NEAREST
@@ -342,7 +359,9 @@ def export_chip(
         chip_id: written into ``chip.json``.
         facts: more for ``chip.json`` (the draw, the split).
         image_id: the COCO image id, unique in the dataset; annotation ids are
-            ``image_id * 65536 + instance_id``.
+            ``image_id * 65536 + number``, ``number`` being the object's in this chip's
+            ``mask_instance.png``: they depend on the chip alone, so they never collide
+            between chips and do not change when a set grows.
         input_hash: the hash of the run's input documents, if known; a run with another one
             is refused. Without it the documents are compared by object names, bands, image
             size and ground pixel only, so a run that differs in view or sun passes, and
@@ -362,16 +381,22 @@ def export_chip(
 
     Raises:
         OrssError: ``out`` exists, the run does not belong to the documents, lacks a layer, or
-            has a class, material or instance id the dataset cannot hold.
+            has a class or material the dataset cannot hold, or shows more than 65535 instances.
     """
     exists = OrssError(f"{out} already exists; a chip is written into a new folder")
     if out.exists():
         raise exists
     layers, extra, centres, made = _load(run_dir)
     _refuse_other_documents(scene, sensor, extra, centres, made, input_hash)
-    if int(layers["instance_mask"].max()) > _MAX_INSTANCE:
+    if scene.scatter:
+        from orss.services.specs.crosscheck import expand_scene
+
+        scene = expand_scene(scene, assets_dir)
+    seen = instance_statistics(layers["instance_mask"])
+    if len(seen.ids) > _MAX_INSTANCE:
         raise OrssError(
-            f"instance ids above {_MAX_INSTANCE} do not fit mask_instance.png (16 bits)"
+            f"the chip shows {len(seen.ids)} instances; mask_instance.png (16 bits) numbers at "
+            f"most {_MAX_INSTANCE}"
         )
     camera = _camera(extra)
     table = sensor.band_table()
@@ -404,15 +429,25 @@ def export_chip(
     classes = ground_classes(
         class_map(layers["class_mask"], labels["class_mask"]), surfaces, ground
     )
-    instance = np.maximum(layers["instance_mask"], 0).astype(np.uint16)
+    # the chip's own numbers, 1 to the count seen, in the order of the scene's ids
+    instance = np.where(
+        layers["instance_mask"] > 0,
+        np.searchsorted(seen.ids, layers["instance_mask"]) + 1,
+        0,
+    ).astype(np.uint16)
     if extent is not None:
         beyond = ground & _beyond(camera, extent)
         classes[beyond] = NO_LABEL
         surfaces[beyond] = NO_LABEL
         grouped[beyond] = 0.0
     annotated = [
-        _annotation(v, image_id, *_vehicle(v.name, scene))
-        for v in vehicle_labels(instance, scene, assets_dir, camera)
+        _annotation(
+            v,
+            image_id,
+            int(np.searchsorted(seen.ids, v.instance_id)) + 1,
+            *_vehicle(v.name, scene),
+        )
+        for v in vehicle_labels(layers["instance_mask"], scene, assets_dir, camera, seen)
     ]
     vehicles = [a for a in annotated if INSTANCE_CLASSES[a["category_id"] - 1] in _VEHICLES]
     rgb = _rgb(image, centres)
@@ -428,7 +463,11 @@ def export_chip(
         ),
     }
     shadow = layers["shadow_fraction"].astype(np.float32)
-    masks = {"mask_class": classes, "mask_surface": surfaces, "mask_instance": instance}
+    masks: dict[str, NDArray[Any]] = {
+        "mask_class": classes,
+        "mask_surface": surfaces,
+        "mask_instance": instance,
+    }
     hashes = {name: value_digest(data) for name, (data, _, _) in spectral.items()}
     hashes |= {name: value_digest(data) for name, data in masks.items()}
     hashes |= {
@@ -456,25 +495,19 @@ def export_chip(
         },
         "saturated_share": float(layers["saturated"].any(axis=2).mean()),
         "noise": _noise(
-            layers, signal, params, centres, [v["instance_id"] for v in vehicles], classes
+            layers, signal, params, centres, [v["scene_instance_id"] for v in vehicles], classes
         ),
         # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
         "blur": _blur(sensor),
         # only for a detector with a fixed pattern, so that other chips are as before. The
         # pattern is the camera's: every chip of a set has the same one
         **_fixed_pattern(params),
+        "format_version": CHIP_FORMAT_VERSION,
         "vehicles": len(vehicles),
         "instances": len(annotated),
+        "seen_instances": len(seen.ids),
         # pixels of a vehicle in mask_instance where mask_class says something else
-        "vehicle_pixels_of_another_class": sum(
-            int(
-                (
-                    (instance == v["instance_id"])
-                    & (classes != CLASSES.index(INSTANCE_CLASSES[v["category_id"] - 1]))
-                ).sum()
-            )
-            for v in vehicles
-        ),
+        "vehicle_pixels_of_another_class": _of_another_class(instance, classes, vehicles),
         "material_share": {
             name: round(float(np.mean(layers["abundance"][:, :, i])), 6)
             for i, name in enumerate(labels["abundance"])
@@ -515,6 +548,7 @@ def export_chip(
         for name, data in masks.items():
             Image.fromarray(data).save(staging / f"{name}.png")
         _json(staging / "annotations.json", coco)
+        _instances_table(staging / INSTANCES_NAME, seen, scene)
         _json(staging / "attributions.json", attributions)
         _json(staging / "chip.json", chip)
         if (run_dir / _ATTRIBUTION).is_file():
@@ -533,6 +567,35 @@ def export_chip(
     finally:
         _os.remove_tree(staging, ignore_errors=True)
     return chip
+
+
+def _of_another_class(
+    instance: NDArray[Any], classes: NDArray[np.uint8], vehicles: Sequence[Mapping[str, Any]]
+) -> int:
+    """Pixels of a vehicle in the instance mask where the class mask says something else."""
+    wanted = np.full(_ANNOTATION_IDS, -1, np.int16)  # by the chip's number
+    for vehicle in vehicles:
+        name = INSTANCE_CLASSES[vehicle["category_id"] - 1]
+        wanted[vehicle["instance_id"]] = CLASSES.index(name)
+    expected = wanted[instance]
+    return int(((expected >= 0) & (classes != expected)).sum())
+
+
+def _instances_table(path: Path, seen: Instances, scene: SceneSpec) -> None:
+    """``instances.csv``: what each number of ``mask_instance.png`` is. The objects of a group
+    share an instance, and the last of them in the scene names it, as in the run's product."""
+    names = {o.instance_id: k for k, o in scene.objects.items()}
+    with path.open("w", encoding="utf-8", newline="") as out:
+        table = csv.writer(out, lineterminator="\n")
+        table.writerow(["number", "instance_id", "name", "class", "pixels"])
+        for number, (instance_id, pixels) in enumerate(
+            zip(seen.ids.tolist(), seen.counts.tolist(), strict=True), 1
+        ):
+            name = names.get(instance_id)
+            if name is None:
+                raise OrssError(f"the scene has no object with instance id {instance_id}")
+            kind = scene.objects[name].semantic_class
+            table.writerow([number, instance_id, name, kind, pixels])
 
 
 def _fixed_pattern(params: Any) -> dict[str, Any]:
@@ -564,15 +627,18 @@ def _sources_section(sources: Mapping[str, str]) -> str:
 
 
 def _annotation(
-    label: VehicleLabel, image_id: int, asset_id: str | None, kind: str | None
+    label: VehicleLabel, image_id: int, number: int, asset_id: str | None, kind: str | None
 ) -> dict[str, Any]:
+    """``number`` is the object's in this chip's mask. It is below :data:`_ANNOTATION_IDS`, so
+    ``id`` is unique over all images and depends on this image only."""
     return {
-        "id": image_id * _ANNOTATION_IDS + label.instance_id,
+        "id": image_id * _ANNOTATION_IDS + number,
         "image_id": image_id,
         "category_id": INSTANCE_CLASSES.index(label.category) + 1,
         "asset_id": asset_id,
         "kind": kind,
-        "instance_id": label.instance_id,
+        "instance_id": number,
+        "scene_instance_id": label.instance_id,
         "name": label.name,
         "bbox": list(label.bbox),
         "segmentation": dict(label.segmentation),
