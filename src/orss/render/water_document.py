@@ -8,7 +8,7 @@ import numpy as np
 
 from orss.errors import RenderError
 from orss.render.geometry import TriangleMesh
-from orss.render.water import BottomZone, Water
+from orss.render.water import BottomZone, Slope, Water
 from orss.render.water_column import pure_water
 from orss.scene.spec.models import ExtrudedPolygon, SceneObject, SceneSpec
 from orss.scene.spec.water import WaterBody
@@ -27,18 +27,20 @@ __all__ = [
 OPTICS_NOTE = (
     "Water: pure fresh water, which absorbs light and scatters it a little (its own molecules, "
     "Morel 1974). Its absorption below 700 nm is illustrative, not measured; from 700 nm and its "
-    "refractive index it is Segelstein's (1981). Level layers without end: no turbidity, algae, "
-    "waves or walls."
+    "refractive index it is Segelstein's (1981). The light is that of level layers without end, "
+    "also on walls and slopes (approximate): no turbidity, algae or waves."
 )
 
 
 def bottom_materials(scene: SceneSpec) -> tuple[str, ...]:
-    """The materials of the bottom, the rest first, then each zone's; none without water."""
+    """The materials of the bottom, the rest first, then each zone's, then the walls' where
+    one is stated; none without water."""
     water = scene.water
     if water is None:
         return ()
     rest = water.bottom.material or scene.ground.material
-    return (rest, *(z.material or rest for z in water.bottom.zones))
+    walls = () if water.bottom.wall_material is None else (water.bottom.wall_material,)
+    return (rest, *(z.material or rest for z in water.bottom.zones), *walls)
 
 
 def compile_water(water: WaterBody, materials: Sequence[int]) -> Water:
@@ -49,6 +51,11 @@ def compile_water(water: WaterBody, materials: Sequence[int]) -> Water:
         return InsideAreas([(a.outer_m, a.holes_m) for a in areas])  # type: ignore[attr-defined]
 
     rest, *steps = materials
+    wall = steps.pop() if water.bottom.wall_material is not None else None
+    depth = water.bottom.depth
+    slope = None
+    if depth.type == "slope":
+        slope = Slope(depth.at_m, depth.slope_deg, depth.down_toward_deg)
     zones = [
         BottomZone(zone.depth_m, material, inside(zone.areas))
         for zone, material in zip(water.bottom.zones, steps, strict=True)
@@ -59,6 +66,8 @@ def compile_water(water: WaterBody, materials: Sequence[int]) -> Water:
         pure_water(),
         None if water.outline is None else inside(water.outline.areas),
         water.level_m,
+        slope,
+        wall,
     )
 
 
