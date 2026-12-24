@@ -26,10 +26,10 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 __all__ = [
+    "SUN_RADIUS_DEG",
     "Bottom",
     "FournierForand",
     "Molecular",
-    "SUN_RADIUS_DEG",
     "Water",
     "beam_in_water",
     "estimate",
@@ -363,7 +363,7 @@ def trace(
         if not alive.size:
             return out
         size = alive.size
-        z, down = position[:, 2], heading[:, 2]
+        z, down = position[:, 2], heading[:, 2].copy()  # a turn must not count twice
         with np.errstate(divide="ignore", invalid="ignore"):
             length = np.where(down > 0, (depth - z) / down, np.where(down < 0, -z / down, np.inf))
         length = np.maximum(length, 0.0)
@@ -467,7 +467,7 @@ def light_on_bottom(
     for _ in range(100_000):
         if not weight.size:
             return out + total / photons
-        down = heading[:, 2]
+        down = heading[:, 2].copy()
         with np.errstate(divide="ignore", invalid="ignore"):
             length = np.where(down > 0, (depth - z) / down, np.where(down < 0, -z / down, np.inf))
         length = np.maximum(length, 0.0)

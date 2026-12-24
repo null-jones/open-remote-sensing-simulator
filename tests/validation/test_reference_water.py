@@ -40,7 +40,9 @@ def test_wp84a_tracer_imports_nothing_of_orss() -> None:
     """Its worth is that it shares no code with the product."""
     for module in (rw, spread_table):
         tree = ast.parse(Path(module.__file__).read_text("utf-8"))
-        names = [a.name for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names]
+        names = [
+            a.name for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names
+        ]
         names += [node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
         assert not [n for n in names if n.split(".")[0] == "orss"]
 
@@ -69,7 +71,9 @@ def test_wp84a_closed_beam_keeps_the_flux() -> None:
         irradiance, mu, direction = rw.beam_in_water(sun, N)
         c = math.cos(math.radians(sun))
         assert irradiance * mu == pytest.approx((1 - rw.fresnel(c, N)) * c, rel=1e-12, abs=0)
-        assert N * math.hypot(*direction[:2]) == pytest.approx(math.sin(math.radians(sun)), abs=1e-12)
+        assert N * math.hypot(*direction[:2]) == pytest.approx(
+            math.sin(math.radians(sun)), abs=1e-12
+        )
 
 
 def test_wp84a_closed_n_squared_law() -> None:
@@ -323,11 +327,9 @@ def test_wp84a_mobley_problem_1() -> None:
 def test_wp84a_mobley_every_published_value() -> None:
     for i, ((albedo, tau), expected) in enumerate(MOBLEY_1.items()):
         got, error = fields(albedo, tau, None, 640_000, (1, i))
-        print("problem 1", albedo, tau, got, error)
         check_published(got, error, *expected)
     for tau, expected in MOBLEY_6.items():
         got, error = fields(0.2, tau, 0.5, 640_000, (2, tau))
-        print("problem 6", tau, got, error)
         check_published(got, error, *expected)
 
 
@@ -404,7 +406,6 @@ def traced_factors(
 def check_column(water: str, depth: float, view: float, azimuth: float, photons: int) -> None:
     expected = column_factors(water, depth, view, azimuth)
     got, error = traced_factors(water, depth, view, azimuth, photons)
-    print(water, depth, view, azimuth, got, error, expected, expected / got - 1)
     z = (expected - got) / error
     assert np.all(np.abs(z) < 5), (z, expected, got)
     assert np.all(np.abs(expected - got) <= RELATIVE * got + ABSOLUTE), (expected, got)
@@ -417,7 +418,7 @@ def test_wp84a_column_agrees_quick() -> None:
 
 
 @pytest.mark.slow  # 48 cases, about 15 minutes on one core
-@pytest.mark.parametrize("view,azimuth", VIEWS)
+@pytest.mark.parametrize(("view", "azimuth"), VIEWS)
 @pytest.mark.parametrize("depth", DEPTHS_M)
 @pytest.mark.parametrize("water", list(WATERS))
 def test_wp84a_column_agrees(water: str, depth: float, view: float, azimuth: float) -> None:
