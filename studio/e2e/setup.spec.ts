@@ -604,6 +604,9 @@ test('Set up shows at most 45 words', async ({ page, request }) => {
   await flat(request, 'su-words');
   await page.goto('/p/su-words');
   await expect(page.getByRole('radio', { name: /^Full · / })).toBeAttached();
+  // the model loaded, the run prepared and checked: progress text is not the page's words
+  await still(page, 'su-words');
+  await expect(page.getByText(/^(Preparing|Checking)/)).toHaveCount(0);
   const words = await page.evaluate(() => {
     const seen: string[] = [];
     const walk = window.document.createTreeWalker(window.document.body, NodeFilter.SHOW_TEXT);

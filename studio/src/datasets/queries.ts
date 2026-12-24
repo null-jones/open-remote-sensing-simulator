@@ -1,7 +1,7 @@
 /** What the Datasets page asks the server. */
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { api, unwrap } from '../api/client';
+import { api, unwrap, type Schema } from '../api/client';
 import { POLL } from '../lib/poll';
 import { ACTIVE } from '../lib/states';
 
@@ -76,4 +76,60 @@ export const useChips = (job: string | null | undefined, beat: string) =>
       unwrap(
         api.GET('/api/v1/jobs/{job_id}/dataset/chips', { params: { path: { job_id: job! } } }),
       ),
+  });
+
+type Chip = Schema<'ChipSummary'>;
+
+const PAGE = 500;
+
+async function chipsFrom(job: string, after: string | undefined) {
+  const found: Chip[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await unwrap(
+      api.GET('/api/v1/jobs/{job_id}/dataset/chips', {
+        params: { path: { job_id: job }, query: { limit: PAGE, after, cursor } },
+      }),
+    );
+    found.push(...(page.chips ?? []));
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor);
+  return found;
+}
+
+/** Images are made in the order of their numbers, so only those above the last are asked for;
+ * all again where one is missing below it, which a resumed build may still make. */
+const inOrder = (chips: readonly Chip[]) =>
+  chips.every((c, i) => Number(c.id) === i && c.state !== 'failed');
+
+/** Every image of a build, kept up to date while it works; `state` asks again when it changes. */
+export function useBuildChips(job: string | undefined, state: string, working: boolean) {
+  const client = useQueryClient();
+  const key = ['dataset-build-chips', job];
+  return useQuery({
+    queryKey: [...key, state],
+    enabled: !!job,
+    placeholderData: (before, query) => (query?.queryKey[1] === job ? before : undefined),
+    refetchInterval: working ? AT_WORK_MS : false,
+    queryFn: async () => {
+      const known = client
+        .getQueriesData<readonly Chip[]>({ queryKey: key })
+        .map(([, data]) => data ?? [])
+        .sort((a, b) => b.length - a.length)[0];
+      if (!working || !known?.length || !inOrder(known)) return chipsFrom(job!, undefined);
+      const more = await chipsFrom(job!, known.at(-1)!.id);
+      return more.length ? [...known, ...more] : known;
+    },
+  });
+}
+
+/** The counts of a build so far. */
+export const useReport = (job: string | undefined, state: string, working: boolean) =>
+  useQuery({
+    queryKey: ['dataset-report', job, state],
+    enabled: !!job,
+    placeholderData: (before, query) => (query?.queryKey[1] === job ? before : undefined),
+    refetchInterval: working ? 3 * AT_WORK_MS : false,
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/jobs/{job_id}/dataset', { params: { path: { job_id: job! } } })),
   });

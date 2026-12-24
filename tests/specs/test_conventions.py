@@ -20,6 +20,8 @@ from orss.specs.base import SpecModel
 DIMENSIONLESS = {
     "value",  # fraction 0-1
     "factor",  # ratio of reflectances
+    "from_rank",  # fraction 0-1 (WP-1.13p-3)
+    "to_rank",  # fraction 0-1
     "roughness",  # GGX alpha (WP-1.15d)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1

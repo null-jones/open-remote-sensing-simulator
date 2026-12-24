@@ -29,6 +29,7 @@ message: codes do not change once released.
 | `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `busy`, `cancelled` or `other`. A failed job of `models.fetch` has it in `error.details`. |
 | `data_space` | `DataSpaceError` | There is not enough free space. |
 | `data_verification` | `DataVerificationError` | A file does not have the size or SHA-256 the catalogue states. |
+| `disk_full` | `DiskSpaceError` | There is not enough free disk space for what was asked. |
 | `mesh_format` | `MeshFormatError` | A mesh file cannot be read for its material names or its extent. |
 | `model_archive_refused` | `ModelArchiveError` | A model archive holds other files than the index states: another name, a link, a path out of the folder, a different size or content, or more files. Nothing of it is used. |
 | `orss_error` | `OrssError` | Base class for all errors raised by ORSS. Every subclass has a stable machine-readable `code` (snake_case; the table is in `docs/guides/error-codes.md`) and may carry structured data in `details`; `orss.services.errors_info.error_info` turns any of them into a serialisable model. |

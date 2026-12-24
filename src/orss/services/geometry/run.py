@@ -15,7 +15,7 @@ from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.scatter import Bounds, expand_scatter
 from orss.scene.spec.models import SceneSpec, TerrainGround
-from orss.scene.terrain import load_terrain
+from orss.scene.terrain import load_terrain, scatter_heights
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
@@ -456,7 +456,7 @@ def check_project_run(
         atmosphere,
         effective_grid(run, sensor),
         effective_acquisition(run.acquisition, scene, sensor),
-        expand_scatter(scene, bounds, tables),
+        expand_scatter(scene, bounds, tables, scatter_heights(scene, base_dir / "scenes")),
         _warnings(issues),
     )
     return check_run(bundle, base_dir, "scenes")

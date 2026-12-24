@@ -73,7 +73,6 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   transfer grid: 430 to 900 nm, step 5 nm (95 points)
   sun: zenith 40, azimuth 160; shadows fall towards azimuth 340, 0.839 m per metre of height
   outputs: radiance
-  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 29 (29 in view, 0 partly, 0 out of view)
   extent: east -68.6349 to 62.108, north 7.45225 to 58.9687, up 0 to 7.03979 m
   note: meshes are judged by their oriented bounding box, so approximately

@@ -103,7 +103,9 @@ def class_forecast(
     """``(scenes drawn, forecast per class of the set's kind)``. The same document gives the
     same figures; a set of up to 400 images is counted scene by scene, a larger one from its
     first 400. Only the kind's main class is given a number of images that would do, for which
-    only scenes of the test and train splits are drawn."""
+    only scenes of the test and train splits are drawn. Nothing is forecast for a site."""
+    if spec.recipe == "site":
+        return 0, ()
     kind = next(k for k in dataset_kinds() if k.id == kind_of(spec))
     memo: dict[int, dict[str, int]] = {}
     has_test = spec.splits.test > 0

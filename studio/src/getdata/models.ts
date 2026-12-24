@@ -24,11 +24,13 @@ export interface Needed {
   unknown: readonly string[];
   /** The scene can be written again with simple shapes. */
   simple: boolean;
+  /** Not yet known which models are lacking. */
+  pending: boolean;
 }
 
 export function useNeeded(slug: string, scene: string | undefined): Needed {
   const { adopt, key } = useData();
-  const found = useQuery({
+  const { data: found, isPending } = useQuery({
     queryKey: ['models-needed', slug, scene],
     enabled: !!scene,
     meta: POLL,
@@ -39,7 +41,7 @@ export function useNeeded(slug: string, scene: string | undefined): Needed {
           params: { query: { project: slug, scene: scene! } },
         }),
       ),
-  }).data;
+  });
   const job = found?.job ?? undefined;
   useEffect(() => {
     if (job) adopt(job);
@@ -54,6 +56,7 @@ export function useNeeded(slug: string, scene: string | undefined): Needed {
         : undefined,
     unknown: (scene && found?.unknown_paths) || [],
     simple: !!scene && !!found?.simple_shapes,
+    pending: !scene || isPending || old,
   };
 }
 

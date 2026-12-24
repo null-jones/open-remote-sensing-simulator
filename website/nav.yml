@@ -64,6 +64,7 @@
     - Building the gas table: gas-table-build.md
     - Instrument: instrument.md
     - Optics: optics.md
+    - Cover that follows terrain: physics/terrain-cover.md
     - Water: physics/water.md
     - Reference tracer of water: physics/water-reference.md
     - Spectral core: spectral.md

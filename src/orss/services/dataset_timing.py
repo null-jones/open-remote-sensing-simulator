@@ -17,11 +17,12 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from orss import _os
 from orss._folders import cache_dir
 from orss._fsutil import atomic_write
-from orss.factory.draws import draw_scene
+from orss.factory.draws import split_and_recipe
 from orss.factory.spec import DatasetSpec
 
 __all__ = [
@@ -53,6 +54,13 @@ _NEAR = 1.5  # shares of per-sample work closer than this factor are the same
 _WIDEST = 6.0  # a measured range is never wider than this factor
 
 
+Basis = Literal["guess", "preview", "images"]
+# slack on the two limits a preview gives: a build's image takes no less time than the same scene
+# at fewer samples, and no more than in proportion to the samples
+_SLOWER = 1.25
+_FASTER = 0.8
+
+
 @dataclass(frozen=True)
 class Timing:
     recipe: str
@@ -68,6 +76,8 @@ class Estimate:
     central_s: float
     high_s: float
     measured_here: bool
+    basis: Basis = "guess"
+    """What was timed: nothing, preview images (fewer samples) or images of builds."""
 
 
 def timings_file() -> Path | None:
@@ -157,7 +167,7 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
     and a range around it. ``timed`` are the computer's images, the newest last."""
     numbers = list(missing)
     looked = numbers[:_RECIPE_SCENES]
-    recipes = Counter(draw_scene(spec, i).recipe for i in looked)
+    recipes = Counter(split_and_recipe(spec, i)[1] for i in looked)
     scale = len(numbers) / len(looked) if looked else 0.0
     builds = [t for t in timed if not t.preview]
     # once the builds have been timed, previews (at fewer samples) only blur the figure
@@ -166,8 +176,11 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
     total = 0.0
     spread: list[float] = []
     stand_in = extrapolated = False
+    # what previews of the same scenes and size allow, when every kind of scene has them
+    least = most = 0.0
+    bounded = bool(recipes)
     for recipe, count in recipes.items():
-        spp = getattr(spec.samples_per_pixel, recipe)
+        spp = spec.samples_of(recipe)
         model = CHIP_FIXED_S + _work_s(px, spp)
         if len(pool) < _MIN_TIMED:
             total += count * model
@@ -196,11 +209,16 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
                 _work_s(px, spp) / _NEAR <= w <= _work_s(px, spp) * _NEAR for w in work
             )
         total += count * one
+        if rank == 0 and all(t.spp <= spp for t in used):
+            least += count * min(t.seconds for t in used)
+            most += count * max(t.seconds * spp / t.spp for t in used)
+        else:
+            bounded = False
         spread += [t.seconds / p for t, p in zip(used, predicted, strict=True) if p > 0]
     total *= scale
     if len(pool) < _MIN_TIMED:
         low, high = _UNTIMED
-        return Estimate(total * low, total, total * high, False)
+        return Estimate(total * low, total, total * high, False, "guess")
     spread.sort()
     bounds = (spread[0], spread[-1]) if spread else (1.0, 1.0)
     if len(spread) >= _PERCENTILES_FROM:
@@ -212,4 +230,10 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
         low, high = min(low, _EXTRAPOLATED[0]), max(high, _EXTRAPOLATED[1])
     else:
         high = min(high, low * _WIDEST)
-    return Estimate(total * low, total, total * high, not extrapolated)
+    low_s, high_s = total * low, total * high
+    if all(not t.preview for t in pool):
+        return Estimate(low_s, total, high_s, not extrapolated, "images")
+    if bounded:
+        low_s = min(total, max(low_s, _FASTER * least * scale))
+        high_s = max(total, min(high_s, _SLOWER * most * scale))
+    return Estimate(low_s, total, high_s, not extrapolated, "preview")

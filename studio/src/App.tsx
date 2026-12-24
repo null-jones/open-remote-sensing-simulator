@@ -236,7 +236,13 @@ export function App() {
                 </div>
               )}
               {route.page === 'datasets' && !gone && projectId && (
-                <Datasets key={route.slug} slug={route.slug} name={route.name} kind={route.kind} />
+                <Datasets
+                  key={route.slug}
+                  slug={route.slug}
+                  name={route.name}
+                  kind={route.kind}
+                  fresh={route.fresh}
+                />
               )}
               {route.page === 'runs' && !gone && (
                 <Runs key={route.slug} slug={route.slug} job={route.job} />
