@@ -82,6 +82,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_blur",
     "run_needs_spectra",
     "spectra_issues",
 ]
