@@ -41,6 +41,7 @@ DIMENSIONLESS = {
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "pattern_seed",  # which specimen of a sensor (WP-2.15d)
+    "options",  # importer options by name; the name of each carries its unit (WP-2.10c2)
     "columns",
     "rows",
     "instance_id",

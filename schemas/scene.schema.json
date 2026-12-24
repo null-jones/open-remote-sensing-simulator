@@ -778,6 +778,108 @@
       "title": "BrightnessDetail",
       "type": "object"
     },
+    "BuildRecord": {
+      "additionalProperties": false,
+      "description": "What a scene was built from, so that it can be built again. With the same map file, box,\nseed, options, builder and models the scene is the same.",
+      "properties": {
+        "map_file": {
+          "description": "The map file that is kept beside the scene, relative to the scene.",
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Map file",
+          "type": "string"
+        },
+        "map_sha256": {
+          "description": "SHA-256 of that file.",
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Map sha256",
+          "type": "string"
+        },
+        "bbox_deg": {
+          "description": "South, west, north and east edge of the box, degrees.",
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Bbox (degrees)",
+          "type": "array"
+        },
+        "seed": {
+          "description": "Seed of the build.",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "options": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "maxLength": 60,
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "maxProperties": 60,
+                "propertyNames": {
+                  "maxLength": 60
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "description": "The importer's options that are not at their default.",
+          "maxProperties": 40,
+          "propertyNames": {
+            "maxLength": 60
+          },
+          "title": "Options",
+          "type": "object"
+        },
+        "builder": {
+          "description": "The program and version that built it; another may build another scene.",
+          "maxLength": 100,
+          "title": "Builder",
+          "type": "string"
+        },
+        "models": {
+          "description": "Where its 3D models were chosen from.",
+          "maxLength": 100,
+          "title": "Models",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map_file",
+        "map_sha256",
+        "bbox_deg",
+        "seed",
+        "builder",
+        "models"
+      ],
+      "title": "BuildRecord",
+      "type": "object"
+    },
     "ClassSpectrum": {
       "additionalProperties": false,
       "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
@@ -5599,6 +5701,19 @@
           },
           "title": "Layers",
           "type": "object"
+        },
+        "build": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BuildRecord"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it was built from, for a scene made from a map file.",
+          "title": "Build"
         }
       },
       "required": [

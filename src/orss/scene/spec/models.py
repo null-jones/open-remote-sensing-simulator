@@ -28,6 +28,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    StrictBool,
     Tag,
     field_validator,
     model_validator,
@@ -204,6 +205,39 @@ class ProvenanceEntry(SpecModel):
     )
 
 
+class BuildRecord(SpecModel):
+    """What a scene was built from, so that it can be built again. With the same map file, box,
+    seed, options, builder and models the scene is the same."""
+
+    map_file: Annotated[str, Field(min_length=1, max_length=200)] = Field(
+        description="The map file that is kept beside the scene, relative to the scene."
+    )
+    map_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = Field(
+        description="SHA-256 of that file."
+    )
+    bbox_deg: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+        description="South, west, north and east edge of the box, degrees."
+    )
+    seed: StrictInt = Field(ge=0, le=MAX_SEED, description="Seed of the build.")
+    options: dict[
+        Annotated[str, Field(max_length=60)],
+        StrictBool
+        | FiniteFloat
+        | Annotated[str, Field(max_length=60)]
+        | Annotated[dict[Annotated[str, Field(max_length=60)], FiniteFloat], Field(max_length=60)],
+    ] = Field(
+        default_factory=dict,
+        max_length=40,
+        description="The importer's options that are not at their default.",
+    )
+    builder: Annotated[str, Field(max_length=100)] = Field(
+        description="The program and version that built it; another may build another scene."
+    )
+    models: Annotated[str, Field(max_length=100)] = Field(
+        description="Where its 3D models were chosen from."
+    )
+
+
 class SceneProvenance(SpecModel):
     """Where the scene's content comes from. It changes nothing in the image or in the hash
     that caches use; it is credited in the products made from the scene."""
@@ -223,6 +257,9 @@ class SceneProvenance(SpecModel):
     objects: dict[Id, ProvenanceEntry] = Field(default_factory=dict, description="By object id.")
     layers: dict[Id, ProvenanceEntry] = Field(
         default_factory=dict, description="By the name of a ground layer."
+    )
+    build: Annotated[BuildRecord | None, NOT_IN_IMAGE] = Field(
+        default=None, description="What it was built from, for a scene made from a map file."
     )
 
 

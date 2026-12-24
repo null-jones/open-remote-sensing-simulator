@@ -100,6 +100,34 @@ Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
 over a map of the same place.
 
+## The scene of a place, in a project
+
+From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run. No network is used.
+
+<!-- run -->
+```python
+from orss.services.place_job import PlaceParameters, make_place_scene
+from orss.services.place_map import PlaceBox, keep_map, summarise_place
+from orss.services.projects import create_project
+
+create_project("town", "town")
+kept = keep_map("town", "area.osm")  # a copy in documents/scenes/maps, named by its hash
+box = PlaceBox(latitude_deg=45.0, longitude_deg=-30.0, width_m=200, height_m=200)
+print(summarise_place("town", kept.name, box).counts)  # nothing is built
+result = make_place_scene("town", PlaceParameters(map=kept.name, box=box, seed=7))
+print(result.objects, f"{result.heights_guessed} of {result.buildings} heights guessed")
+```
+
+- **The box:** four corners (`south_deg` and so on) or a centre with `width_m` and `height_m`; 300 m a side unless said, 100 to 600 m. `box.shrunk()` makes a smaller one.
+- **The summary** counts what the box holds and says how long building may take, without building.
+- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one. Submitting a job does not read the map, so its range is wider. Past a minute it names a quicker box.
+- **The same scene:** the same input gives the same bytes; `provenance.build` records it.
+- **All or nothing:** a job that fails or is cancelled leaves nothing; a killed one is undone when the project is next opened or checked. A name that is taken needs `replace: true`, which adds a revision.
+- **The run** looks down at 10:30 on 21 June (December in the south) with a drone camera, at the part with the most mapped buildings, then other mapped things, then roads and water, avoiding one that a single building fills. It is at least 150 m across; `sensor_altitude_m` changes the height. See `result.camera`, `simplified` and `warnings`.
+- **3D models** not fetched are counted in `models_missing`. With none, there are no cars and trees are simple shapes (`orss data get models`).
+
+As a job: `start_place_scene(runner, PlaceParameters(...), project=slug)`, with progress and cancel.
+
 ## Credit OpenStreetMap
 
 The data is © OpenStreetMap contributors, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Say so wherever you show or share what is made from it. The scene records the source, licence and extract time, and the run's products carry the credit. What the licence asks of your own product is for you to decide ([ADR-0003](../development/adr/0003-georeferencing-and-terrain.md), section 7).
@@ -126,7 +154,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- A Studio button, HTTP route or MCP tool: the command and Python build the scene.
+- A Studio button, an MCP tool, or a command for the scene of a place: the command writes a scene file, and Python and the job build one in a project.
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 
