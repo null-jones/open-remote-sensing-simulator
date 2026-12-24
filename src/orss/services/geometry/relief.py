@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
+from scipy.ndimage import distance_transform_edt
 
 from orss.geo import TerrainSurface
 
@@ -60,6 +61,14 @@ class Relief:
             return None
         return max(_step(rise / _LINES), 0.1)
 
+    def filled(self) -> FloatArray:
+        """The heights with the nearest known one where there is no ground, so that the edge
+        of the ground draws no cliff and no contour lines."""
+        nearest = distance_transform_edt(
+            ~np.isfinite(self.height_m), return_distances=False, return_indices=True
+        )
+        return np.asarray(self.height_m[tuple(nearest)])
+
     def point(self, row: int, column: int) -> tuple[float, float]:
         """``(east, north)`` of a sample, scene metres."""
         cell = self.span_m / self.height_m.shape[0]
@@ -73,7 +82,7 @@ class Relief:
         ground."""
         cell = self.span_m / self.height_m.shape[0]
         known = np.isfinite(self.height_m)
-        height = np.where(known, self.height_m, self.lowest_m)
+        height = self.filled()
         down, east = np.gradient(height, cell)
         # twice as steep, so that gentle ground still reads; row numbers grow to the south
         normal = np.dstack([-2 * east, 2 * down, np.ones_like(height)])
@@ -95,7 +104,7 @@ class Relief:
         interval = self.interval_m
         if interval is None:
             return []
-        image = Image.fromarray(np.nan_to_num(self.height_m, nan=self.lowest_m).astype(np.float32))
+        image = Image.fromarray(self.filled().astype(np.float32))
         height = np.asarray(image.resize((size, size), Image.Resampling.BILINEAR), np.float64)
         known = Image.fromarray(np.isfinite(self.height_m).astype(np.uint8) * 255)
         inside = np.asarray(known.resize((size, size), Image.Resampling.NEAREST)) > 0
