@@ -19,7 +19,7 @@ as explicit objects are. The rows come from the caller (``tables``, read by
 
 Obstacles are the explicit boxes, spheres, cylinders and meshes (their bounding
 box on the ground). Planes, and meshes flatter than 1 cm, are painted patches
-and not obstacles. Mesh extents come from the files: pass ``mesh_bounds`` (see
+and not obstacles. They are found through :mod:`orss.scene.obstacle_index`. Mesh extents come from the files: pass ``mesh_bounds`` (see
 :func:`orss.services.specs.crosscheck.expand_scene`).
 
 Determinism: each entry draws from ``numpy.random.default_rng`` seeded with a
@@ -35,10 +35,11 @@ Work is bounded: at most :data:`MAX_ATTEMPTS` placement attempts and
 import hashlib
 import math
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from orss.errors import SpecValidationError
+from orss.scene.obstacle_index import ObstacleIndex
 from orss.scene.spec.common import polygon_area_m2
 from orss.scene.spec.models import (
     MAX_INSTANCE_ID,
@@ -370,6 +371,11 @@ def _copies(entry: Scatter, area: _Area) -> int:
     return round(entry.density_per_ha * area.area / 10_000)
 
 
+def _reach(shape: _Shape) -> float:
+    """Half side of a square round the centre that holds the shape."""
+    return math.hypot(shape.half_x, shape.half_y) + shape.radius
+
+
 @dataclass(slots=True)
 class _Placer:
     cell: float
@@ -377,6 +383,11 @@ class _Placer:
     obstacles: list[_Shape]
     checks: int = 0
     """Distance comparisons left to make, counted down from :data:`MAX_CHECKS`."""
+    index: ObstacleIndex = field(init=False)
+
+    def __post_init__(self) -> None:
+        boxes = [(o.x, o.y, _reach(o)) for o in self.obstacles]
+        self.index = ObstacleIndex(boxes, self.cell)
 
     def apart(self, x: float, y: float, spacing: float) -> bool:
         """Whether a copy here keeps its distance from the copies placed so far."""
@@ -392,7 +403,8 @@ class _Placer:
 
     def outside(self, x: float, y: float, clearance: float) -> bool:
         """Whether a point is at least ``clearance`` from every obstacle."""
-        for obstacle in self.obstacles:
+        for number in self.index.near(x, y, clearance):
+            obstacle = self.obstacles[number]
             self.checks -= 1
             if obstacle.corner_cost:
                 # nothing is nearer than the box round it
@@ -405,14 +417,11 @@ class _Placer:
 
     def clear(self, shape: _Shape) -> bool:
         """Whether a footprint overlaps no obstacle."""
-        for obstacle in self.obstacles:
+        own = _reach(shape)
+        for number in self.index.near(shape.x, shape.y, own):
+            obstacle = self.obstacles[number]
             self.checks -= 1
-            reach = (
-                math.hypot(shape.half_x, shape.half_y)
-                + shape.radius
-                + math.hypot(obstacle.half_x, obstacle.half_y)
-                + obstacle.radius
-            )
+            reach = own + math.hypot(obstacle.half_x, obstacle.half_y) + obstacle.radius
             near = math.hypot(shape.x - obstacle.x, shape.y - obstacle.y) < reach
             if near:
                 self.checks -= obstacle.corner_cost
