@@ -394,3 +394,16 @@ for (const scheme of ['dark', 'light'] as const)
       await expect(side(page)).toContainText('Stopped.', { timeout: LONG });
     }
   });
+
+test('wp210c7a.1 the start page makes a project for a place', async ({ page }) => {
+  const server = await served();
+  try {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'A place' }).click();
+    await expect(page).toHaveURL(/\/p\/place\/place$/);
+    await expect(page.getByRole('button', { name: 'Choose a file' })).toBeVisible();
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});
