@@ -4,7 +4,7 @@ This page lists the server's options and tools. To have a model make a picture, 
 
 `orss mcp` lets a language model build, check and correct simulations through the
 [Model Context Protocol](https://modelcontextprotocol.io). It is a thin adapter over
-`orss.services` (`src/orss/mcp/`). `start_run` simulates a saved run ([running.md](running.md)).
+`orss.services` (`src/orss/mcp/`). `start_run` simulates a saved run ([Running a simulation](running.md)).
 
 ## Running it
 
@@ -66,7 +66,8 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `open_project` | List projects, or one project's documents with revision numbers and hand-edited files |
 | `create_project` | Make an empty project |
 | `fetch_models` | Which published 3D models a scene lacks and their size (`dry_run`), or a job that downloads them. Offered where `models.fetch` is registered (`orss mcp` registers it) |
-| `new_scene` | A car park, lawn, pool or container terminal scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
+| `new_scene` | A car park, lawn, pool or container terminal scene from a few numbers ([Recipes](recipes.md)), returned or saved |
+| `import_terrain` | A scene on real terrain from an elevation GeoTIFF that you put in the project folder ([Terrain](terrain.md)). Downloads nothing |
 | `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
 | `describe_preset` | The shipped sensors and atmospheres |
 | `sun_path` | The sun through a day at a place: hourly angles, sunrise, sunset |
@@ -81,7 +82,7 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
 | `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
-| `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([datasets.md](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
+| `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([Datasets](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
 (`runs_checked`), those that are now invalid (`runs_now_invalid`; `was_already_invalid` when the
@@ -112,7 +113,7 @@ more reliably than a flag.
 
 **Comments.** `write_document` stores YAML text as written and `patch_document` changes only what
 the patch names, so comments survive; content given as an object holds none
-([projects.md](projects.md#comments-and-layout)).
+([Projects](projects.md#comments-and-layout)).
 
 **Results** are compact JSON, followed by documents as plain YAML. Text read from a project is
 labelled as stored data: documents (their comments included), descriptions and messages are
@@ -130,7 +131,7 @@ error for a material class that is neither in the shipped taxonomy nor in the pa
 `ORSS_MATERIAL_PACK` names.
 
 **Hand edits** of `documents/*.yaml` are never overwritten: saving is refused until the edit is
-taken in or discarded ([projects.md](projects.md#hand-edits)).
+taken in or discarded ([Projects](projects.md#hand-edits)).
 
 **Resources:** `orss://guide`, `orss://schemas/<kind>`, `orss://examples/<kind>/<minimal|full>`,
 `orss://presets/<sensor|atmosphere>/<id>`. **Prompts:** `build_scene(description)`,

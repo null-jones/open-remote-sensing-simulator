@@ -379,7 +379,7 @@ uniformly) times diffraction of a circular aperture, Gaussian aberrations and ji
 Nyquist. A kernel on each band's pixel image applies it to the at-sensor radiance before noise and
 quantisation. A band with `native_gsd_m` is then averaged over its own pixels (aligned to the
 frame's top left corner), detected once per such pixel, and repeated on the image grid. Labels and
-`surface_reflectance` are not blurred. Design: [sensor-blur.md](../../development/design/sensor-blur.md).
+`surface_reflectance` are not blurred. Design: [The sensor blur design](../../development/design/sensor-blur.md).
 
 **One error remains, and its cause.** The pixel image is sampled *before* the optical blur, so
 detail finer than two pixels aliases more than in a real camera, which blurs first and samples

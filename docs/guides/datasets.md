@@ -28,6 +28,23 @@ or wrong field is refused with its path and what would be valid.
 None of these distributions is a measurement of real car parks or weather, and the look of a
 car park near condition 0.9 is not checked against photographs.
 
+## Licence and credit
+
+ORSS itself sets no licence for a training set; the set's `README.md` asks you not to publish it
+until the project's owner has chosen one. What you must do with credits today:
+
+* Keep each chip's `ATTRIBUTION.md` with the chip. It names who to credit for the chip's 3D
+  models and spectra, and what cites the sun and the gas table.
+* Read **Licence** and **Credits** in the set's `README.md`: they list the sources used in the
+  whole set and what each licence asks.
+* Follow those terms in whatever you publish that is made from the set. CC-BY (and EcoSIS's):
+  credit the author, link the licence, say what was changed. ODC-By: credit the source wherever
+  the data, or works made from it, are used publicly. ECOSTRESS terms: cite its publications
+  wherever the spectra, or results derived from them, are published. CC0 and USGS public domain
+  ask nothing (USGS asks to be credited).
+
+This is not legal advice.
+
 ## Splits
 
 `train`, `val`, `test` and `test_assets`, 14 : 2 : 2 : 2 in every block of 20 scene numbers, so
@@ -99,7 +116,7 @@ and `json` read them.
 | `ATTRIBUTION.md` | the run's credits, and what cites the sun and the gas table: keep it with the chip |
 
 `mask_class.png` and `mask_instance.png` agree on ties (a pixel half a car is a car in both,
-[running.md](running.md)). Where another class is strictly more abundant than the vehicle's, a
+[Running a simulation](running.md)). Where another class is strictly more abundant than the vehicle's, a
 vehicle's pixel keeps that class; `chip.json` counts them
 (`vehicle_pixels_of_another_class`).
 
@@ -432,15 +449,6 @@ quotes are in `orss/factory/noise.py`; measure them again, there and here, when 
 noise changes. A trap when doing so: **the run's seed also draws the lawn's grass**, so renders
 that differ only in it differ by much more than noise; build the scene with one seed and vary
 only that of the light paths.
-
-## Licence
-
-**The licence of a set has not been decided. Do not publish one before the owner has chosen one.**
-The card lists what the terms of the sources in the set ask: CC0 and the USGS public-domain
-spectra ask nothing (USGS asks to be credited); CC-BY and EcoSIS's CC-BY ask for credit, a link to
-the licence and a note of changes; ODC-By asks for credit wherever the data or works made from it
-are used publicly; the ECOSTRESS terms ask that its publications be cited wherever the spectra, or
-results derived from them, are published. This is not legal advice.
 
 ## Through the server (HTTP and MCP)
 

@@ -147,6 +147,7 @@ __all__ = [
     "PatchPathError",
     "PatchTestFailedError",
     "PickleRefusedError",
+    "PlaceMapError",
     "PreviewNotAvailableError",
     "ProductAccessError",
     "ProductClosedError",
@@ -306,6 +307,13 @@ class SceneBuildError(OrssError, ValueError):
     something a scene cannot hold, or the builder is wrong."""
 
     code = "osm_scene_invalid"
+
+
+class PlaceMapError(OrssError, ValueError):
+    """A map file that a scene of a place was to be made from cannot be used: not there, not a
+    regular file, too large or changed since it was kept."""
+
+    code = "place_map"
 
 
 class SpectralError(OrssError, ValueError):

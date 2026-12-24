@@ -54,9 +54,13 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **Labels** | colour the pixels by object, class or material |
 | **Display** | choose the picture, the layer, the bands and the brightness. **Reset contrast** puts it back |
 | **Caveats** | what to keep in mind about this picture |
-| **CSV** | save the chosen spectra as a table |
+| **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
+
+### The CSV file
+
+The file is plain text that a spreadsheet opens: one row for each wavelength, one column for each pixel or area. Reflectance is written as 0 to 1, marked `[1]` in the first line: 0.35 is the 35 % on the screen.
 
 ## Datasets
 
