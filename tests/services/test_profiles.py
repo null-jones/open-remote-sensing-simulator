@@ -6,11 +6,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.atmosphere.gas.fascode_rfm import FASCODE
 from tests.services.test_atmosphere_runs import FLAT, MU0, MUV, acquisition, resolve, spec
 
 from orss.atmosphere.analytic import rayleigh_optical_depth
 from orss.atmosphere.discrete_ordinates import default_backend
 from orss.atmosphere.gas import GasTable, load_gas_table, profile_columns
+from orss.atmosphere.gas.afgl import ALTITUDE_KM
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
 from orss.services.atmosphere import describe_air, resolve_atmosphere
@@ -246,3 +248,50 @@ def test_wp14m_ac5_a_cache_never_returns_another_profiles_tables(
     assert np.array_equal(again.two_way_direct_w_m2_nm, made.two_way_direct_w_m2_nm)
     versions = {standard.backend.version, tropical.backend.version}
     assert len(versions) == 2
+
+
+def test_wp14n_absorption_is_the_sum_over_the_profile_s_layers() -> None:
+    """A cross-section that depends on pressure and temperature, against a sum over the layers
+    of table 1a written out here (from the second transcription)."""
+    s0, p_exponent, t_slope = 1.0e-24, 0.7, 0.012
+
+    def sigma(p_hpa: np.ndarray, t_k: np.ndarray) -> np.ndarray:
+        return s0 * (p_hpa / 500.0) ** p_exponent * np.exp(t_slope * (t_k - 250.0))
+
+    table = water_table()
+    p_nodes, t_nodes = table.pressure_hpa, table.temperature_k
+    # ln sigma is linear in ln p and in T, which the table's interpolation reproduces exactly
+    values = np.where(
+        table.cross_section_cm2["H2O"] > 0,
+        sigma(p_nodes[:, np.newaxis], t_nodes[np.newaxis, :])[np.newaxis, :, :, np.newaxis],
+        0.0,
+    )
+    table = replace(table, cross_section_cm2={"H2O": values})
+
+    column_cm = 2.0
+    p, t, x, _ = (np.array(c.split(), dtype=np.float64) for c in FASCODE["tropical"])
+    x = x * 1e-6
+    z = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
+    gravity = 9.80665 * (6356766.0 / (6356766.0 + 0.5 * (z[:-1] + z[1:]))) ** 2
+    scale = 1.0
+    for _ in range(8):  # the factor on x that gives the column (moist air weighs less)
+        mean = scale * 0.5 * (x[:-1] + x[1:])
+        molar = 0.0289644 * (1 - mean) + 0.01801528 * mean
+        water = -np.diff(p) * 100.0 / (gravity * molar) * 6.02214076e23 * 1e-4 * mean
+        scale *= column_cm * 6.02214076e23 / 18.01528 / water.sum()
+    # absorber-weighted mean pressure and temperature of each layer, x and T linear in p
+    weight = (2 * x[:-1] + x[1:]) / (3 * (x[:-1] + x[1:]))
+    p_mean = weight * p[:-1] + (1 - weight) * p[1:]
+    t_mean = weight * t[:-1] + (1 - weight) * t[1:]
+    tau = float(water @ sigma(p_mean, t_mean))
+
+    dry, wet = (
+        resolve(spec(profile="tropical", water_vapour_cm=w), GRID, gas_table=table).compute_tables()
+        for w in (0.0, column_cm)
+    )
+    ratio = wet.two_way_direct_w_m2_nm[WET] / dry.two_way_direct_w_m2_nm[WET]
+    measured = -np.log(ratio) / (1 / MU0 + 1 / MUV)
+    assert tau > 0.05
+    # 5e-3: the two transcriptions round the mixing ratios to 3 digits, and the solver's layer
+    # boundaries split some of the table's layers
+    assert measured == pytest.approx(tau, rel=5e-3, abs=0)

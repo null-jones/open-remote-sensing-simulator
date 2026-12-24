@@ -1,17 +1,19 @@
 """WP-1.4n: measured aerosol in a document, and air that follows the ground and the profile."""
 
 import math
+import re
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 import yaml
+from tests.atmosphere.gas.fascode_rfm import FASCODE
 from tests.services.test_atmosphere_runs import FLAT, acquisition, resolve, spec
 from tests.services.test_profiles import GRID, PROFILES, water_table
 
-from orss.atmosphere.gas import profile_columns, standard_profile
-from orss.atmosphere.gas.afgl import afgl_table
+from orss.atmosphere.gas import profile_columns, saturation_vapour_pressure_hpa
+from orss.atmosphere.gas.afgl import ALTITUDE_KM, afgl_table
 from orss.atmosphere.spec.models import AtmosphereSpec
 from orss.core import SpectralGrid
 from orss.errors import SpecValidationError
@@ -174,15 +176,17 @@ def test_wp14n_ground_above_the_profile_s_range_is_refused() -> None:
 def test_wp14n_us_standard_loses_column_over_high_ground(elevation_m: float) -> None:
     pressure = _pressure(surface_elevation_m=elevation_m)
     water, ozone = profile_columns("us_standard_1976", surface_pressure_hpa=pressure)
-    # the profile's water is 8e-3 exp(-z / 2 km) + 4e-6 in mole fraction: its column above z,
-    # integrated here over its own pressures, against that above sea level
-    sea = standard_profile()
+    # table 1f (second transcription) above the ground, integrated here over its own
+    # pressures, against that above sea level
+    p, _, fraction, _ = (np.array(c.split(), dtype=float) for c in FASCODE["us_standard_1976"])
     z = np.linspace(0.0, 30_000.0, 30_001)
-    log_p = np.interp(z, sea.altitude_m, np.log(sea.pressure_hpa))
-    fraction = 8e-3 * np.exp(-z / 2000.0) + 4e-6
-    weight = fraction[:-1] * -np.diff(np.exp(log_p))
+    height = np.array(ALTITUDE_KM) * 1e3
+    pressures = np.exp(np.interp(z, height, np.log(p)))
+    x = np.interp(pressures, p[::-1], fraction[::-1])
+    weight = 0.5 * (x[:-1] + x[1:]) * -np.diff(pressures)
     share = weight[z[:-1] >= elevation_m - 1.0].sum() / weight.sum()
-    assert water == pytest.approx(1.42 * share, rel=0.03, abs=0)
+    assert water == pytest.approx(1.42 * share, rel=0.01, abs=0)
+    assert water == pytest.approx({1000.0: 0.92, 2000.0: 0.569}[elevation_m], rel=0.01, abs=0)
     assert water < 1.42 * 0.75
     assert 0.97 * 344 < ozone < 344
     assert profile_columns("us_standard_1976", surface_pressure_hpa=1013.25) == (1.42, 344.0)
@@ -201,3 +205,41 @@ def test_wp14n_a_cache_entry_of_fixed_columns_is_not_returned() -> None:
         gas_table=water_table(),
     )
     assert setup.backend.version.endswith("+g2")
+
+
+@pytest.mark.parametrize(
+    ("name", "limit_cm"),
+    [
+        # sea-level saturation limits found in review, over liquid water
+        ("tropical", 5.48),
+        ("midlatitude_summer", 3.86),
+        ("subarctic_summer", 2.80),
+        ("midlatitude_winter", 1.11),
+        ("subarctic_winter", 0.52),
+    ],
+)
+def test_wp14n_water_above_saturation_is_warned_with_the_largest_column(
+    name: str, limit_cm: float
+) -> None:
+    def warnings(column_cm: float) -> list[str]:
+        setup = resolve(
+            spec(profile=name, water_vapour_cm=column_cm), GRID, gas_table=water_table()
+        )
+        return [w.message for w in setup.warnings if "relative humidity" in w.message]
+
+    assert warnings(0.98 * limit_cm) == []
+    (message,) = warnings(1.05 * limit_cm)
+    found = re.search(r"stays below 100 % is ([0-9.]+) cm", message)
+    assert found is not None
+    assert float(found.group(1)) == pytest.approx(limit_cm, rel=0.02, abs=0)
+
+
+@pytest.mark.parametrize(
+    ("temperature_k", "pressure_hpa"),
+    # IAPWS-IF97 saturation pressures at 0.01, 20 and 30 degrees C
+    [(273.16, 6.11657), (293.15, 23.393), (303.15, 42.470)],
+)
+def test_wp14n_saturation_pressure_of_water(temperature_k: float, pressure_hpa: float) -> None:
+    assert float(saturation_vapour_pressure_hpa(temperature_k)) == pytest.approx(
+        pressure_hpa, rel=1e-3, abs=0
+    )

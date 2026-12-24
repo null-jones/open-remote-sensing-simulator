@@ -202,7 +202,6 @@ def _input_hash(
     samples_per_pixel: int,
     gas_sha256: str | None,
     solar: SolarSpectrum,
-    surface_pressure_hpa: float = 1013.25,
 ) -> str:
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
@@ -216,20 +215,13 @@ def _input_hash(
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
     if isinstance(model, StandardProfileAtmosphere):
-        # The marks of what changed the image of unchanged documents. The gases took the US
-        # Standard atmosphere whatever the profile, and so did the surface pressure, until the
-        # profile took effect; us_standard_1976 kept its sea-level columns over high ground.
-        if model.profile != "us_standard_1976":
-            if model.surface_pressure_hpa is None:
-                digest.update(b"|surface-pressure:profile")
-            if gas_sha256 is not None:
-                digest.update(b"|gas-profile:2")
-        elif (
-            gas_sha256 is not None
-            and surface_pressure_hpa != 1013.25
-            and (model.water_vapour_cm is None or model.ozone_du is None)
-        ):
-            digest.update(b"|us-columns:height")
+        # The marks of what changed the image of unchanged documents: the gases took ORSS's own
+        # US Standard shapes whatever the profile, and so did the surface pressure, until the
+        # profile took effect and us_standard_1976 took the shapes of the AFGL table.
+        if model.profile != "us_standard_1976" and model.surface_pressure_hpa is None:
+            digest.update(b"|surface-pressure:profile")
+        if gas_sha256 is not None:
+            digest.update(b"|gas-profile:2")
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
@@ -850,7 +842,6 @@ def plan_run(
             samples,
             atmosphere.gas_table_sha256,
             solar_1au,
-            atmosphere.state.surface_pressure_hpa,
         ),
         estimate,
         solar_1au,

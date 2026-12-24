@@ -183,7 +183,7 @@ def describe(
         )
     )
     air = (
-        "US Standard 1976 temperatures"
+        "US Standard 1976 temperatures, heights of water vapour and ozone of AFGL table 1f"
         if name == "us_standard_1976"
         else f"temperatures, pressures and heights of water vapour and ozone of AFGL {name}"
     )

@@ -77,15 +77,18 @@ The atmosphere document's `profile` sets what the gases of a run with a gas tabl
 | `midlatitude_winter` | AFGL table 1c | 0.85 | 377 |
 | `subarctic_summer` | AFGL table 1d | 2.08 | 345 |
 | `subarctic_winter` | AFGL table 1e | 0.42 | 376 |
-| `us_standard_1976` | US Standard 1976 with ORSS's parametric gases (`standard_profile`) | 1.42 | 344 |
+| `us_standard_1976` | US Standard 1976 (its formula); H2O and O3 of AFGL table 1f | 1.42 | 344 |
 
 The columns are above sea level and apply when the document gives no `water_vapour_cm` or
 `ozone_du`; a value in the document always wins.
 
-**Sources.** The heights, pressures, temperatures and mole fractions are tables 1a to 1e of
+**Sources.** The heights, pressures, temperatures and mole fractions are tables 1a to 1f of
 Anderson, Clough, Kneizys, Chetwynd and Shettle (1986), AFGL-TR-86-0110, a US Air Force report
 approved for public release, read from the electronic copy
-<https://github.com/rayference/afgl1986> (MIT licence). The columns are those listed for the
+<https://github.com/rayference/afgl1986> (MIT licence). The report itself could not be opened. Every value was compared with the FASCODE
+model atmospheres of the Reference Forward Model (<https://eodg.atm.ox.ac.uk/RFM/atm/>), a second
+transcription; two temperatures of the first were wrong and are corrected (subarctic winter at
+8 km 220.6 K, not 220.9; subarctic summer at 27.5 km 231.0 K, not 231.1). The columns are those listed for the
 model atmospheres in the MODTRAN 6 help page "Model Atmosphere"
 (<http://modtran.spectral.com/static/modtran6/html/help_atmosphere_model.html>, read through a
 web search, in atm-cm; water converted by 18.015 / 22414). Integrating the AFGL tables with
@@ -100,9 +103,8 @@ table's value (1013, 1013, 1018, 1010 and 1013 hPa for tables 1a to 1e); for `us
 the standard's formula (1013.25 hPa at sea level). A given pressure puts the ground where the
 profile has it. The AFGL atmosphere is cut at the ground, and the default columns are the
 tabulated ones times the share of the profile's column above it: at 3000 m tropical has 0.77 cm
-of water vapour left. `us_standard_1976` does the same with the shapes of `standard_profile`
-over sea level (water exponential with a 2 km scale height, so about 0.87 cm at 1000 m and
-0.52 cm at 2000 m; these are ORSS's shapes, not measurements).
+of water vapour left. `us_standard_1976` does the same with table 1f: 0.92 cm at 1000 m, 0.57 cm
+at 2000 m.
 
 **What does not follow the profile.** The vertical distribution of molecules and aerosol for
 scattering (US Standard 1976, from the site the surface pressure gives), and CO2 420, CH4 1.9,
@@ -111,14 +113,19 @@ with height in the stratosphere, so their columns are a few percent high.
 
 **The table's axes.** With their own columns all profiles over ground from 0 to 3000 m lie inside
 the shipped table (170 to 340 K, water mole fraction up to 0.08, up to 1100 hPa). A column that
-takes the water vapour beyond the table is refused with the largest one that fits. The table
-was fitted to atmospheres with the water-vapour shape of `standard_profile`
-([gas-table-build.md](gas-table-build.md)); its accuracy for the AFGL shapes has not been
-compared line by line.
+takes the water vapour beyond the table is refused with the largest one that fits.
 
-The US Standard gas profiles are ORSS approximations: water vapour exponential (2 km) plus
-4 ppm; ozone in Green's form (peak 22 km, width 4.5 km) plus 30 ppb. Its default columns (1.42 cm,
-344 DU) are the nominal US Standard values.
+**Saturation.** A column that takes the relative humidity of a level above 100 % (over liquid
+water, Murphy and Koop 2005, doi:10.1256/qj.04.94) is used as asked and warned about, with the
+largest column that stays below it. At sea level that is about 5.5 cm (`tropical`), 3.9 and 1.1
+(mid-latitude summer, winter), 2.8 and 0.52 (subarctic summer, winter).
+
+**Accuracy for these shapes.** The table was fitted to atmospheres with a simple water-vapour
+shape (exponential, 2 km; [gas-table-build.md](gas-table-build.md)). An independent line-by-line
+sum for the AFGL atmospheres, made in review from the same HITRAN lines, agreed with ORSS within
+0.1 % in the window bands and 0.5 % in B09 for Sentinel-2 bands B05 to B12. Using the same lines,
+it cannot show their errors; neither has a water-vapour continuum, so the windows of humid air
+are too clear in both.
 
 ## Not included
 

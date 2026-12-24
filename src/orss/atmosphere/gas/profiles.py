@@ -1,7 +1,7 @@
 """Vertical profiles of pressure, temperature and gases, and layer column amounts.
 
 :func:`standard_profile` has the pressure and temperature of the U.S. Standard Atmosphere,
-1976, with gas profiles that are **parametric approximations chosen by ORSS**. The other five
+1976, with water vapour and ozone shaped as table 1f of Anderson et al. (1986). The other five
 atmospheres of :func:`profile_atmosphere` take pressure, temperature, water vapour and ozone
 against height from the AFGL tables of Anderson et al. (1986)
 (:mod:`orss.atmosphere.gas.afgl`). See ``docs/science/physics/gas-absorption.md``.
@@ -32,7 +32,9 @@ __all__ = [
     "profile_columns",
     "profile_pressure_hpa",
     "profile_sea_level_pressure_hpa",
+    "saturation_vapour_pressure_hpa",
     "standard_profile",
+    "wettest_level",
 ]
 
 FloatArray = NDArray[np.float64]
@@ -87,12 +89,6 @@ PROFILE_COLUMNS: Mapping[str, tuple[float, float]] = MappingProxyType(
         "us_standard_1976": (_DEFAULT_WATER_CM, _DEFAULT_OZONE_DU),
     }
 )
-
-_WATER_SCALE_HEIGHT_M = 2000.0
-_WATER_FLOOR = 4e-6  # stratospheric mole fraction
-_OZONE_PEAK_M = 22_000.0  # Green (1964) form of the ozone number density, above sea level
-_OZONE_WIDTH_M = 4_500.0
-_OZONE_FLOOR = 3e-8  # tropospheric mole fraction
 
 _DEFAULT_LEVELS_M = np.concatenate(
     [np.arange(0.0, 5000.0, 500.0), np.arange(5000.0, 30000.0, 1000.0),
@@ -338,11 +334,11 @@ def standard_profile(
     80 km above it (the standard's geopotential height is used as the geometric height, a
     1.3 % difference at 80 km, and extrapolated below sea level).
 
-    Gases (ORSS approximations, see the module docstring): water vapour exponential with a
-    2 km scale height above the surface plus 4 ppm; ozone the Green form
-    ``e^u / (1 + e^u)^2``, ``u = (z - 22 km) / 4.5 km``, in number density above sea level plus
-    30 ppb; CO2 420, CH4 1.9, N2O 0.335, CO 0.1 ppm and O2 20.946 % at all heights. Water and
-    ozone are then scaled to the requested columns (cm of precipitable water, Dobson units).
+    Water vapour and ozone have the shapes of table 1f of Anderson et al. (1986) against height
+    above sea level (:func:`orss.atmosphere.gas.afgl.afgl_table`; mole fraction linear in
+    pressure between its levels), so high ground has less of them above it. CO2 420, CH4 1.9,
+    N2O 0.335, CO 0.1 ppm and O2 20.946 % are at all heights. Water and ozone are then scaled
+    to the requested columns (cm of precipitable water, Dobson units).
 
     Raises:
         InvalidGasProfileError: surface pressure outside [300, 1100] hPa, or a bad column.
@@ -355,13 +351,12 @@ def standard_profile(
     pressure = np.array([s[0] for s in states])
     temperature = np.array([s[1] for s in states])
 
-    air_density = pressure / temperature  # up to a constant
-    u = (ground + z - _OZONE_PEAK_M) / _OZONE_WIDTH_M
-    shape = np.exp(-np.abs(u)) / (1 + np.exp(-np.abs(u))) ** 2
-    ozone = shape / air_density
-    ozone = 8e-6 * ozone / ozone.max() + _OZONE_FLOOR
-    water = 8e-3 * np.exp(-z / _WATER_SCALE_HEIGHT_M) + _WATER_FLOOR
-
+    height = np.array(ALTITUDE_KM, dtype=np.float64) * 1e3
+    table_p, _, table_water, table_ozone = afgl_table("us_standard_1976")
+    # the table's pressure at each level's height, then mole fraction linear in pressure
+    at = np.exp(np.interp(ground + z, height, np.log(table_p)))
+    water = np.interp(at, table_p[::-1], table_water[::-1]) * 1e-6
+    ozone = np.interp(at, table_p[::-1], table_ozone[::-1]) * 1e-6
     fractions = {gas: np.full(z.size, value) for gas, value in _WELL_MIXED.items()}
     fractions["H2O"] = water
     fractions["O3"] = ozone
@@ -563,3 +558,52 @@ def profile_atmosphere(
         ground,
     )
     return scaled.scaled(water_vapour_cm=water, ozone_du=ozone)
+
+
+#: Levels up to this height above the surface are looked at for saturation: the troposphere,
+#: where the water is. Above it the profiles hold a few ppm.
+_SATURATION_TOP_M = 12_000.0
+
+
+def saturation_vapour_pressure_hpa(temperature_k: ArrayLike) -> FloatArray:
+    """Saturation pressure of water vapour over a flat surface of liquid water, hPa.
+
+    Equation (Pa, K): ``ln e = 54.842763 - 6763.22/T - 4.210 ln T + 0.000367 T +
+    tanh(0.0415 (T - 218.8)) (53.878 - 1331.22/T - 9.44523 ln T + 0.014025 T)``.
+    Supercooled water is meant below 273.15 K, not ice.
+
+    Args:
+        temperature_k: K, in [123, 332].
+
+    Reference: Murphy, D.M. and Koop, T. (2005), Q. J. R. Meteorol. Soc. 131, 1539, eq. (10),
+    doi:10.1256/qj.04.94.
+    """
+    t = np.asarray(temperature_k, dtype=np.float64)
+    ln_t = np.log(t)
+    log_e = (
+        54.842763 - 6763.22 / t - 4.210 * ln_t + 0.000367 * t
+        + np.tanh(0.0415 * (t - 218.8))
+        * (53.878 - 1331.22 / t - 9.44523 * ln_t + 0.014025 * t)
+    )  # fmt: skip
+    result: FloatArray = np.exp(log_e) / 100.0
+    return result
+
+
+def wettest_level(profile: AtmosphereProfile) -> tuple[float, float]:
+    """The highest relative humidity (fraction, over liquid water) of the levels of ``profile``
+    up to 12 km above the surface, and that level's height above the surface, m.
+
+    ``RH = x p / e_s(T)`` with ``x`` the mole fraction of water vapour in moist air
+    (:func:`saturation_vapour_pressure_hpa`). A profile without water gives ``(0, 0)``.
+    """
+    water = profile.mole_fraction.get("H2O")
+    if water is None:
+        return 0.0, 0.0
+    low = profile.altitude_m <= _SATURATION_TOP_M
+    humidity = (
+        water[low]
+        * profile.pressure_hpa[low]
+        / saturation_vapour_pressure_hpa(profile.temperature_k[low])
+    )
+    worst = int(np.argmax(humidity))
+    return float(humidity[worst]), float(profile.altitude_m[low][worst])

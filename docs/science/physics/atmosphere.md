@@ -931,7 +931,7 @@ smooth in wavelength).
 
 Ozone enters only through the gas table: the Rayleigh depth is molecular scattering and the
 aerosol depth is the document's particle depth, so neither holds it. With no `ozone_du` the
-profile's column is used (344 DU for US Standard at sea level) (300 DU gives an optical depth of 0.0415 at 603 nm with
+profile's column is used (344 DU for US Standard at sea level; 300 DU gives an optical depth of 0.0415 at 603 nm with
 the HITRAN-based table). What the table says it does not hold (`absent`) is in the run's
 warnings, key notes and provenance.
 

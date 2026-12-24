@@ -34,6 +34,7 @@ from orss.atmosphere.gas import (
     profile_columns,
     profile_pressure_hpa,
     profile_sea_level_pressure_hpa,
+    wettest_level,
 )
 from orss.atmosphere.gas_tables import covering, gas_optical_depth
 from orss.atmosphere.model import (
@@ -570,6 +571,32 @@ def _water_limit(
     )
 
 
+def _saturation_warning(model: StandardProfileAtmosphere, pressure_hpa: float) -> Issue | None:
+    """The warning for more water vapour than the profile's air can hold: its column takes
+    the relative humidity above 100 % (over liquid water) at some level."""
+    profile = profile_atmosphere(
+        model.profile,
+        surface_pressure_hpa=pressure_hpa,
+        water_vapour_cm=model.water_vapour_cm,
+        ozone_du=model.ozone_du,
+    )
+    humidity, height_m = wettest_level(profile)
+    if humidity <= 1.0:
+        return None
+    column = profile.water_vapour_cm()
+    largest = math.floor(100.0 * column / humidity) / 100.0
+    return _warning(
+        "atmosphere",
+        "/model/water_vapour_cm" if model.water_vapour_cm is not None else "/model/profile",
+        IssueCode.APPROXIMATED,
+        f"{column:.3g} cm of water vapour is more than the air of profile {model.profile} can "
+        f"hold: relative humidity {100.0 * humidity:.0f} % at {height_m / 1000.0:.1f} km above "
+        f"the ground (over liquid water); the largest column that stays below 100 % is "
+        f"{largest:.2f} cm",
+        model.water_vapour_cm,
+    )
+
+
 def _state(
     model: StandardProfileAtmosphere, surface_pressure_hpa: float, warnings: list[Issue]
 ) -> AtmosphereState:
@@ -760,6 +787,8 @@ def resolve_atmosphere(
                     f"{state.surface_pressure_hpa:.0f} hPa: {exc}",
                     model.profile,
                 ) from None
+            if saturated := _saturation_warning(model, state.surface_pressure_hpa):
+                warnings.append(saturated)
     if solar_1au.is_synthetic:
         warnings.append(
             _warning(

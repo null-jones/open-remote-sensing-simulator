@@ -90,7 +90,8 @@ def test_wp14m_ac5_the_input_hash_is_new_for_the_profiles_that_changed(
 
     standard = run_of(write_run, "us_standard_1976", "standard")
     tropical = run_of(write_run, "tropical", "tropical")
-    for path, same in ((standard, True), (tropical, False)):
+    # WP-1.4n changed the US Standard's gas shapes, so its hash is new as well
+    for path, same in ((standard, False), (tropical, False)):
         current = plan_run(load_run_bundle(path), path.parent).input_hash
         assert (current == old_hash(path)) is same
 
@@ -98,14 +99,9 @@ def test_wp14m_ac5_the_input_hash_is_new_for_the_profiles_that_changed(
 @pytest.mark.parametrize(
     ("profile", "model", "gas", "same"),
     [
-        ("us_standard_1976", {}, True, True),
-        ("us_standard_1976", {"surface_elevation_m": 2000.0}, True, False),
-        (
-            "us_standard_1976",
-            {"surface_elevation_m": 2000.0, "water_vapour_cm": 1.0, "ozone_du": 300.0},
-            True,
-            True,
-        ),
+        # with gases every profile's image changed, us_standard_1976's too
+        ("us_standard_1976", {}, True, False),
+        ("us_standard_1976", {"water_vapour_cm": 1.0, "ozone_du": 300.0}, True, False),
         ("us_standard_1976", {"surface_elevation_m": 2000.0}, False, True),
         ("tropical", {}, False, False),
         ("tropical", {"surface_pressure_hpa": 900.0}, False, True),

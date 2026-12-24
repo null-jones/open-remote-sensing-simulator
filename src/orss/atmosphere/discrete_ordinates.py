@@ -389,11 +389,7 @@ class DiscreteOrdinatesBackend:
         )
         if self.gas_table is None:
             return base
-        profile = (
-            ""  # as before profiles took effect, so that those tables stay valid
-            if self.gas_profile == "us_standard_1976"
-            else f"+p{self.gas_profile}"
-        )
+        profile = "" if self.gas_profile == "us_standard_1976" else f"+p{self.gas_profile}"
         return (
             f"{base}+gas{self.gas_table.content_sha256[:16]}"
             f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}{profile}+g2"
