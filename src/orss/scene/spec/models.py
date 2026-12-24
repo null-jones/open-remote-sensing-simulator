@@ -1210,13 +1210,15 @@ class Scatter(SpecModel):
     on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="Copies stand only where one of these named layers of the ground's "
-        "material shows, their whole footprint on it. The layers need hard edges. With "
+        "material shows (covers at least half a point). Judged by what of a copy stands on "
+        "the ground, below 0.5 m above its lowest point: a tree's trunk, not its crown. With "
         "density_per_ha the density holds on that ground.",
     )
     not_on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
-        description="No part of a copy's footprint stands where one of these named layers of "
-        "the ground's material shows. The layers need hard edges.",
+        description="No part of what of a copy stands on the ground (below 0.5 m above its "
+        "lowest point) is where one of these named layers of the ground's material shows "
+        "(covers at least half a point).",
     )
 
     @model_validator(mode="after")

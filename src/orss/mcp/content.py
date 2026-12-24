@@ -43,8 +43,9 @@ EXAMPLE_NOTES: dict[str, str] = {
     "roughness: 0.2} (weathered metal stays a spectrum). A scatter "
     "block places many copies "
     "(rows or random): see detail=json_schema. Trees on grass, not on paths, with 'lawn' and "
-    "'paths' hard-edged layers of the ground's material (roofs and other objects are avoided "
-    "anyway): scatter: {trees: {density_per_ha: 150, region: {type: rectangle, center_m: "
+    "'paths' layers of the ground's material (judged by what stands on the ground, so a crown "
+    "may reach over a path; roofs and other objects are avoided anyway): scatter: {trees: "
+    "{density_per_ha: 150, region: {type: rectangle, center_m: "
     "[0, 0], size_m: [80, 50]}, on: [lawn], not_on: [paths], choices: [{geometry: {type: "
     "sphere, radius_m: 2}, material: leaves, semantic_class: tree}]}}.",
     "sensor": _SHARED_NOTE

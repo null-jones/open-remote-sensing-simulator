@@ -4425,7 +4425,7 @@
             }
           ],
           "default": null,
-          "description": "Copies stand only where one of these named layers of the ground's material shows, their whole footprint on it. The layers need hard edges. With density_per_ha the density holds on that ground.",
+          "description": "Copies stand only where one of these named layers of the ground's material shows (covers at least half a point). Judged by what of a copy stands on the ground, below 0.5 m above its lowest point: a tree's trunk, not its crown. With density_per_ha the density holds on that ground.",
           "title": "On"
         },
         "not_on": {
@@ -4446,7 +4446,7 @@
             }
           ],
           "default": null,
-          "description": "No part of a copy's footprint stands where one of these named layers of the ground's material shows. The layers need hard edges.",
+          "description": "No part of what of a copy stands on the ground (below 0.5 m above its lowest point) is where one of these named layers of the ground's material shows (covers at least half a point).",
           "title": "Not on"
         }
       },
