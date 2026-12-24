@@ -434,6 +434,7 @@ class _Surface:
                 ((area.outer_m, area.holes_m), area.from_place, area.to_place)
                 for area in cover.areas
             ),
+            (Warp(cover.warp.amplitude_m, cover.warp.scale_m),) if cover.warp else (),
         )
         return replace(self.paint(cover.stops, seed, label=label), ramp=ramp)
 
@@ -605,6 +606,9 @@ def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) 
             modulation=None
             if layer.modulation is None
             else Cluster(layer.modulation.scale_m, layer.modulation.contrast),
+            stretch=layer.stretch,
+            direction_deg=layer.direction_deg,
+            offset_m=layer.offset_m,
         )
     if isinstance(layer, BlendLayer | RampLayer):
         field = Uniform(layer.coverage)

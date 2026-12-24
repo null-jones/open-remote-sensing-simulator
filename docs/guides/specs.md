@@ -535,7 +535,7 @@ Each layer covers a fraction of every point and hides that much of what lies bel
 |---|---|---|
 | `noise` | `coverage`, `scales_m`, `softness`, `warp` | Dirt, moss, bare patches |
 | `blend` | `blend`, `coverage`, `scales_m` | Mixtures that drift |
-| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `areas` | Materials in an order: grass, thin, dry, soil |
+| `ramp` | `stops`, `scales_m`, `mix`, `stretch`, `direction_deg`, `warp`, `areas` | Materials in an order: grass, thin, dry, soil |
 | `patches` | `coverage` or `density_per_m2`, `size_m`, `shape`, `seam` | Repairs. A coverage near 0.6 can come out up to 0.006 short |
 | `cracks` | `pattern` (`linear` or `block`), `spacing_m`, `width_m` | Cracks, sealed joints |
 | `markings` | `strokes`, `wear` or `paint_left`, `factor` | Paint |
@@ -583,6 +583,10 @@ Further options, all off by default:
 | `strength` | noise, patches | Below 1, the ground shows through |
 | `grain_m`, `edge_m` | noise; patches, spots | Soft edges that break into grain |
 | `spread`, `modulation` | noise | Cover that varies smoothly, not on or off |
+| `stretch`, `direction_deg` | noise | Streaks: longer along the direction than across |
+| `offset_m` | noise | The pattern moved, for a lit and a shaded side from one seed |
+| `factor` | noise | The same material, darker |
+| `warp` | noise, ramp | Ragged shapes; in a ramp, a direction that drifts |
 | `fade_m`, `vary`, `wander_m` | paths | Fading ends, uneven width, a curved track |
 | `semantic_class` | any layer | Labels what the layer covers, for example `road_marking` |
 | `name`, `seed` | any layer | Keeps the random pattern while you tune or insert layers. Changing density or size still moves patches, spots and cracks |

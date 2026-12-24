@@ -263,7 +263,7 @@ def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
 
 
 def _ramp_seconds(ramp: RampBase | RampLayer) -> float:
-    seconds = 0.15 * len(ramp.scales_m) + 0.1
+    seconds = 0.15 * len(ramp.scales_m) + 0.1 + (0.3 if ramp.warp else 0.0)
     if ramp.areas:
         seconds += 0.1 + 0.03 * _edge_tests(_as_mask(ramp.areas))
     return seconds
