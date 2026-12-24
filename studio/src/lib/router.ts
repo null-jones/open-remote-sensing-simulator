@@ -28,6 +28,8 @@ export type Route =
   | { page: 'runs'; slug: string; job?: string }
   | { page: 'images'; slug: string; product?: string }
   | { page: 'view3d'; slug: string; kind?: string; name?: string }
+  /** `kind`: the scene chosen for a set that is not written yet; `fresh`: a new one. */
+  | { page: 'datasets'; slug: string; name?: string; kind?: string; fresh?: boolean }
   | { page: 'missing' };
 
 export function parseRoute(location: string): Route {
@@ -43,6 +45,14 @@ export function parseRoute(location: string): Route {
   if (p !== 'p' || !slug) return { page: 'missing' };
   if (section === 'runs') return { page: 'runs', slug, job: a };
   if (section === 'images') return { page: 'images', slug, product: a };
+  if (section === 'datasets')
+    return {
+      page: 'datasets',
+      slug,
+      name: a,
+      kind: new URLSearchParams(query).get('kind') ?? undefined,
+      fresh: new URLSearchParams(query).has('new') || undefined,
+    };
   if (section === 'view3d') return { page: 'view3d', slug, kind: a, name: b };
   if (section === undefined || section === 'documents')
     return {

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 392" width="480" height="392" role="img" font-family="'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif">
 <title>Why are edges soft in a sharp image?</title>
-<desc>A row of nine pixels across a white line one pixel wide, three times. Without blur only the middle pixel is white and holds all of the line's light. With the blur of Sentinel-2A and of Dragonette-004 the middle pixel is grey and its neighbours are lighter than the asphalt: the light of the line is spread over several pixels.</desc>
+<desc>A row of nine pixels across a white line one pixel wide, three times. Without blur only the middle pixel is white and holds all of the line's light. With the blur of Sentinel-2A and of a softer made-up camera the middle pixel is grey and its neighbours are lighter than the asphalt: the light of the line is spread over several pixels.</desc>
 <rect width="480" height="392" rx="8" fill="#f6f6f6"/>
 <text x="24" y="26" font-size="16" fill="#1a1a1a" font-weight="600">A white line, one pixel wide, on asphalt</text>
 <text x="24" y="48" font-size="15" fill="#595959">The numbers: percent of the line's light in each pixel</text>
@@ -8,20 +8,16 @@
 <image x="24" y="92" width="432" height="48" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAABCAAAAAApqduhAAAAEklEQVR42mN0Z2BgWBXGwMAAAAc9AUlb3E34AAAAAElFTkSuQmCC"/>
 <rect x="24" y="92" width="432" height="48" fill="none" stroke="#d2d2d2" stroke-width="1"/>
 <text x="240" y="160" font-size="15" fill="#1a1a1a" text-anchor="middle">100</text>
-<text x="24" y="186" font-size="16" fill="#1a1a1a" font-weight="600">Sentinel-2A, pixels of 10 m</text>
+<text x="24" y="186" font-size="16" fill="#1a1a1a" font-weight="600">Sentinel-2A in ORSS</text>
 <image x="24" y="196" width="432" height="48" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAABCAAAAAApqduhAAAAEklEQVR42mN0Z2BQLphwl4EBAApsAkmzHUDEAAAAAElFTkSuQmCC"/>
 <rect x="24" y="196" width="432" height="48" fill="none" stroke="#d2d2d2" stroke-width="1"/>
 <text x="192" y="264" font-size="15" fill="#1a1a1a" text-anchor="middle">10</text>
 <text x="240" y="264" font-size="15" fill="#1a1a1a" text-anchor="middle">79</text>
 <text x="288" y="264" font-size="15" fill="#1a1a1a" text-anchor="middle">10</text>
-<text x="24" y="290" font-size="16" fill="#1a1a1a" font-weight="600">Dragonette-004, pixels of 5.3 m</text>
-<image x="24" y="300" width="432" height="48" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAABCAAAAAApqduhAAAAEklEQVR42mN0ZxVTF3lz89VvAA2tBEk79xw3AAAAAElFTkSuQmCC"/>
+<text x="24" y="290" font-size="16" fill="#1a1a1a" font-weight="600">A softer camera (made up)</text>
+<image x="24" y="300" width="432" height="48" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAkAAAABCAAAAAApqduhAAAAEklEQVR42mN0Z2Cwctp3jIEBAAqDAkn0bQx7AAAAAElFTkSuQmCC"/>
 <rect x="24" y="300" width="432" height="48" fill="none" stroke="#d2d2d2" stroke-width="1"/>
-<text x="96" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">1</text>
-<text x="144" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">8</text>
-<text x="192" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">24</text>
-<text x="240" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">35</text>
-<text x="288" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">24</text>
-<text x="336" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">8</text>
-<text x="384" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">1</text>
+<text x="192" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">20</text>
+<text x="240" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">60</text>
+<text x="288" y="368" font-size="15" fill="#1a1a1a" text-anchor="middle">20</text>
 </svg>

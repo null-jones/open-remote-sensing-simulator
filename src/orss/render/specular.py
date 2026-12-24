@@ -68,6 +68,8 @@ IntArray = NDArray[np.int64]
 CAUSTIC_ALPHA = 0.1
 #: symbols a term has at most (a pane's interior: through twice, and the interior)
 TERM_SYMBOLS = 3
+#: the terms of :func:`terms` that are the lobe itself: the first two, one for each angle node
+LOBE_TERMS = 2
 _NONE = -1
 #: share of samples that a pane sends to its interior
 _PANE_DIFFUSE = 0.5

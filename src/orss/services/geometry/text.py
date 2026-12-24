@@ -16,18 +16,19 @@ def _pixel(size: PixelSize | None) -> str:
     return "none" if size is None else f"{size.horizontal_m:g} x {size.vertical_m:g} m"
 
 
-def _air(check: RunCheck) -> list[str]:
+def _air(check: RunCheck, verbose: bool) -> list[str]:
     model = check.bundle.atmosphere.model
     if not isinstance(model, StandardProfileAtmosphere):
         return []
     stated = model.surface_pressure_hpa is not None or model.surface_elevation_m is not None
     unknown = check.terrain is not None and not stated
     pressure = None if unknown else surface_pressure_of(model, check.bundle.acquisition)
-    return [describe_air(model, pressure)]
+    return [describe_air(model, pressure, verbose=verbose)]
 
 
-def render_check(check: RunCheck) -> str:
-    """The summary, the problems and any document warnings, one fact a line."""
+def render_check(check: RunCheck, *, verbose: bool = False) -> str:
+    """The summary, the problems and any document warnings, one fact a line; with ``verbose``
+    what is behind them too."""
     s, g = check.summary, check.geometry
     c, image, bands = s.camera, s.image, s.bands
     lines = [
@@ -59,7 +60,7 @@ def render_check(check: RunCheck) -> str:
             f"  {name} grid: {grid.start_nm:g} to {grid.stop_nm:g} nm, step {grid.step_nm:g} nm "
             f"({grid.count} points)"
         )
-    lines += [f"  {line}" for line in _air(check)]
+    lines += [f"  {line}" for line in _air(check, verbose)]
     sun = s.sun
     if sun is None:
         lines.append("  sun: unknown (a time without a place)")
@@ -74,10 +75,6 @@ def render_check(check: RunCheck) -> str:
             f"  sun: zenith {sun.solar_zenith_deg:g}, azimuth {sun.solar_azimuth_deg:g}; {shadow}"
         )
     lines.append(f"  outputs: {', '.join(s.outputs)}")
-    lines.append(
-        f"  size: {s.samples_per_pixel} samples per pixel, {s.camera_rays:.3g} camera rays "
-        "(no cost estimate yet)"
-    )
     counts = g.counts
     lines.append(
         f"Objects: {counts.total} ({counts.in_view} in view, {counts.partly_in_view} partly, "
@@ -93,6 +90,8 @@ def render_check(check: RunCheck) -> str:
             f"  extent: east {low[0]:g} to {high[0]:g}, north {low[1]:g} to {high[1]:g}, "
             f"up {low[2]:g} to {high[2]:g} m"
         )
+    if (terrain := check.terrain_text()) is not None:
+        lines.append(f"  {terrain}")
     lines += [f"  note: {note}" for note in g.notes]
     if not g.problems:
         lines.append("No geometry problems.")

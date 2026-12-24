@@ -8,13 +8,16 @@
  "atmospheres/high_altitude_site.yaml": {
   "content": "e8e86e5ab2c6014dc0cc1ae0ede2773f8936e8bcaf926a9452f2172514d7579a"
  },
+ "atmospheres/measured_aerosol.yaml": {
+  "content": "73b3d1f03f51829a6e45a34bba42cddebba491ae8c8983eec15039024f2eae28"
+ },
  "car_park.run.yaml": {
   "content": "c7b183c1379978df420cdeae2a6dab71551582a423527ccecde1ba1d1b0d79b0",
-  "input": "sha256:726882b254a9584c2bbc697636eb023dcc029b6fc9d7fdddb83ccba32ed36c06"
+  "input": "sha256:55b93023555735b8cd73e6f0fa1675906c7df1902499480e4aeb1e52e9b4b444"
  },
  "car_park_demo.run.yaml": {
-  "content": "bbef5d46bc06c34fdf94050cd627445aa92cb817f3a5e45a90299be7a7173fa5",
-  "input": "sha256:a9f873962a2b47708f9927a1671f5991f32ebce57b5ef0be03d9918f0b3417e8"
+  "content": "1840b693a50ec667c6b42e8a3cc84a059e0b54445ccbffa2d0be7fec0bbf1337",
+  "input": "sha256:2f7e9d977a9e94c7c89b8f13d9d2c31e820ec06b73db00d65b6b7137d7cc6ef5"
  },
  "field_spectrometer.run.yaml": {
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
@@ -22,19 +25,19 @@
  },
  "flat_site_sentinel2.run.yaml": {
   "content": "473efe182a1d8c1fae7e2facb7e7abc2439ab53ed3418133cac45a78ac1f3de0",
-  "input": "sha256:113f343f21626c29f0091a11a4c8166897b2ebe624b7e0e4640c8e1f36cf8262"
+  "input": "sha256:0347ec5d5c81ae478708d7690f3d954e864d84e2e3057b7ac29578a0d3b957af"
  },
  "orchard.run.yaml": {
   "content": "76485c79f2a97ab5d012487d2a29486eb84980e40f0ae8e8d10313b3641de14d",
-  "input": "sha256:3ec8c47bdde35c63f892d17b2fc412691b5757872a841296f719294e34615fd9"
+  "input": "sha256:2336cd2a10c66f6592b7e2b754201b58b4bfc7536b2f285f8141550a49679e29"
  },
  "pool.run.yaml": {
   "content": "6d40ef1406f75f3d34c17b42867b14efce568de77592890e4a460026326116d5",
-  "input": "sha256:c332ff1e1d25ef7109c5c3ee7ee6e65ea97a4aa4bcf51d8950cc9441cc5d0740"
+  "input": "sha256:73f42596dce33e684f8117859ef48ceea448bab1039a9cc0a15d9302906c9065"
  },
  "recipe:car_park-default": {
-  "content": "706962c40127a9888112e598d78c92941ca9d8191dcccfd33141fbbdbc93428c",
-  "input": "sha256:6f12cc69737f21c56c340f8275f6295978618047683f187ba0e0c018d2d52576",
+  "content": "3ecd49aa64c9b987e12006fadfe151ae850cb1639129d4365f7a06e6882ba0cb",
+  "input": "sha256:7e8abde62f1ce4b0b9359c67c3775ce16e9b4945bf968a5864e43d77f9ab7df5",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -64,6 +67,7 @@
     "name:weeds",
     "name:litter",
     "name:verge",
+    "name:verge_drifts",
     "name:verge_leaves",
     "name:verge_edge",
     "name:verge_soil",
@@ -201,8 +205,8 @@
   }
  },
  "recipe:car_park-other": {
-  "content": "4944f195f2852f727f7385c1c7db622fd8986b1862b849016389e74107aba670",
-  "input": "sha256:af32f1b11edcb63dddd374ce3149ab090b2935844959e385c72da750c07d9f0d",
+  "content": "ac7541bf45c2702a04b0e822a135aba4d0ed1b1542a319059a3b89483b58b3c7",
+  "input": "sha256:2dd607a69c90d832816303150cd58cf808331e8e4c23a801330a874bd0cab48c",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -232,6 +236,7 @@
     "name:weeds",
     "name:litter",
     "name:verge",
+    "name:verge_drifts",
     "name:verge_leaves",
     "name:verge_edge",
     "name:verge_soil",
@@ -369,13 +374,15 @@
   }
  },
  "recipe:lawn-default": {
-  "content": "db960990d93bafb827a6381d7a11b86265841a8df6532fa087f080979845b76a",
-  "input": "sha256:3c3708b692035233b9d855fb84606be24f490b19df2fb2b88aa10f35c36f058b",
+  "content": "82bab564013a4063c57ae67db043776a75a731f2650e094f08e9a7a04c77eaa0",
+  "input": "sha256:b46a15bdc44cb39b72992e364e250ab031b75fb1e79d35c81488fbffff23ef55",
   "layers": {
    "lawn": [
     "name:leaves",
     "name:speckle",
     "name:mowing",
+    "name:wear",
+    "name:wear_soil",
     "name:weeds",
     "name:trampled",
     "name:under_trees",
@@ -389,13 +396,15 @@
   }
  },
  "recipe:lawn-other": {
-  "content": "6ef95952417f471471c1d81f9263e51d91b949df0025e401a06eb70c83f9fea9",
-  "input": "sha256:df5747a66f1967dab3926d697096d47d15b86d6d2ea548b7a74d339494474a5f",
+  "content": "dd99635d86e6d73f4219f49882325b2f14c44fae2e07d7f3e584e210db041b07",
+  "input": "sha256:3ff99432310604e81a70b20d7a08df7f0a13610b001ec1876fa63ead8017b6fd",
   "layers": {
    "lawn": [
     "name:leaves",
     "name:speckle",
     "name:mowing",
+    "name:wear",
+    "name:wear_soil",
     "name:weeds",
     "name:trampled",
     "name:under_trees",
@@ -413,7 +422,7 @@
   "layers": {}
  },
  "scenes/car_park_demo.yaml": {
-  "content": "4eed0015daba584894c09198f762a136a61e1024bf9dbc9a8a08ce5c8488d016",
+  "content": "d82f0adbd909496d8695e38d6d81170676707257d3cdfe9e33b95745c56fda14",
   "layers": {}
  },
  "scenes/car_park_worn.yaml": {
@@ -559,6 +568,6 @@
  },
  "vehicles_uav.run.yaml": {
   "content": "0a6dcc6eefaeb36b6f27742b2ab6b4052dbfcc7ae1ec907f738c1b51355bd4d3",
-  "input": "sha256:2789354067304ec16614f46f52738e4c9bfcbee4c1227413c9b66b2457df2f86"
+  "input": "sha256:90fa68dc88bed2829868dc39eec1f59d5c4d6f9233fd22c8e65f1608fed52a44"
  }
 }

@@ -24,7 +24,7 @@ const getModels = (page: Page) => page.getByRole('button', { name: /^Get models/
 const region = (page: Page) => page.getByRole('region', { name: 'Data' });
 const simulate = (page: Page) => page.getByRole('button', { name: 'Simulate', exact: true });
 const view = (page: Page) => page.locator('.view3d .toolbar').first();
-const gets = (page: Page) => page.getByRole('button', { name: /^Get (data|models)/ });
+const gets = (page: Page) => page.getByRole('button', { name: /^Get (data|models|spectra)/ });
 
 /** Every file of the made-up release served as `how` says. */
 const archives = (how: { mode?: string; rate?: number }) =>
@@ -179,7 +179,7 @@ base('3D models without a network: simple shapes, with Undo', async ({ page }) =
   });
 });
 
-base('data and 3D models: one click gets both, one can fail alone', async ({ page }) => {
+base('wp217f: data and 3D models: one click gets both, one can fail alone', async ({ page }) => {
   base.skip(!CAN_RENDER || !HAS_DATA_V1, 'needs Mitsuba and the data-v1 files');
   base.setTimeout(600_000);
   await withServer({ shipped: true, models: true }, async (server) => {
@@ -204,8 +204,9 @@ base('data and 3D models: one click gets both, one can fail alone', async ({ pag
     await page.keyboard.press('Escape');
 
     server.control = { ...archives({ mode: 'offline' }), '*': { rate: 6_000_000 } };
+    // WP-2.17f: not the start page's name, which fetches less.
     await both(page)
-      .getByRole('button', { name: /^Get data · 2[23] MB$/ })
+      .getByRole('button', { name: /^Get data and models · 2[23] MB$/ })
       .click();
     await expect(page.getByRole('progressbar')).toHaveCount(1);
     await looks(page, 'm4-running');

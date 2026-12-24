@@ -196,3 +196,11 @@ def test_a_run_too_large_only_at_full_quality_says_so_per_quality(project: Call)
     assert qualities["preview"] == {"can_run": True}
     assert not qualities["full"]["can_run"]
     assert "for one layer" in qualities["full"]["reason"]
+
+
+def test_wp217h_check_documents_refuses_a_sun_too_low_for_the_atmosphere(project: Call) -> None:
+    low = {"sun": {"type": "angles", "solar_zenith_deg": 75, "solar_azimuth_deg": 220}}
+    _patch(project, "scene", low)
+    run = project("check_documents", project="demo").data["runs"][0]
+    assert not run["valid"]
+    assert any("zenith angles up to 70 degrees" in i["message"] for i in run["issues"])

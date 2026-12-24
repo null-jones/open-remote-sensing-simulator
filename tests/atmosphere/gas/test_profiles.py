@@ -61,8 +61,10 @@ def test_wp14m_tables_are_transcribed_consistently(name: str) -> None:
 
 
 def test_wp14m_us_standard_is_what_it_was() -> None:
-    for kwargs in ({}, {"water_vapour_cm": 2.5}, {"ozone_du": 290.0}):
+    for kwargs in ({}, {"water_vapour_cm": 2.5, "ozone_du": 290.0}):
         for pressure in (1013.25, 700.0, 1040.0):
+            if pressure != 1013.25 and len(kwargs) < 2:
+                continue  # default columns follow the height (WP-1.4n)
             old = standard_profile(surface_pressure_hpa=pressure, **kwargs)
             new = profile_atmosphere("us_standard_1976", surface_pressure_hpa=pressure, **kwargs)
             for name in ("altitude_m", "pressure_hpa", "temperature_k"):
@@ -73,15 +75,13 @@ def test_wp14m_us_standard_is_what_it_was() -> None:
 
 @pytest.mark.parametrize("name", sorted(AFGL_PROFILES))
 def test_wp14m_high_ground_has_less_water_and_the_surface_pressure_asked_for(name: str) -> None:
-    sea, high = (profile_atmosphere(name, surface_pressure_hpa=p) for p in (1013.25, 701.2))
+    sea, high = (profile_atmosphere(name, surface_pressure_hpa=p) for p in (None, 701.2))
     assert high.pressure_hpa[0] == pytest.approx(701.2, rel=1e-12, abs=0)
     water, ozone = profile_columns(name, surface_pressure_hpa=701.2)
     assert high.water_vapour_cm() == pytest.approx(water, rel=1e-9, abs=0)
     assert high.ozone_du() == pytest.approx(ozone, rel=1e-9, abs=0)
     assert water < 0.4 * sea.water_vapour_cm()
     assert 0.9 * sea.ozone_du() < ozone < 0.999 * sea.ozone_du()
-    # the US Standard atmosphere keeps its columns at any height, as before
-    assert profile_columns("us_standard_1976", surface_pressure_hpa=701.2) == (1.42, 344.0)
 
 
 def test_wp14m_below_sea_level_the_lowest_layer_continues() -> None:

@@ -21,8 +21,8 @@ import { useQuality, useTimes } from './quality';
 import { Simulate } from './Simulate';
 import { Start } from './Start';
 import { sunOf } from './sun';
-import { summary as depths, type Water as Body } from './waterBody';
-import { Water } from './Water';
+import type { Water as Body } from './waterBody';
+import { Water, WaterSummary } from './Water';
 import './setup.css';
 
 // three.js comes with this chunk, so it is loaded only when Set up is opened.
@@ -200,11 +200,12 @@ function Controls(props: {
           </Fold>
         )}
         {wet?.water && (
-          <Fold title="Water" summary={depths(wet.water)}>
+          <Fold title="Water" summary={<WaterSummary water={wet.water} />}>
             <Water
               water={wet.water}
               materials={Object.keys(wet.materials)}
               ground={wet.ground.material}
+              sunZenithDeg={report.data?.summary.sun?.solar_zenith_deg}
               disabled={disabled}
               onChange={(make) => {
                 const now = latest('scene', sceneName!) as SceneData | undefined;
@@ -223,6 +224,7 @@ function Controls(props: {
           report={report.data}
           scene={sceneName}
           broken={!!report.error && !onlyModels(report.error)}
+          checking={report.isPending || report.isPlaceholderData}
           times={times.data}
           quality={quality}
           onQuality={setQuality}

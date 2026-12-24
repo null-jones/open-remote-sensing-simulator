@@ -79,10 +79,13 @@ def fake_render(
     noise: float = 1e-4,
     leaves: object = None,
 ) -> Rendered:
-    if library is not None:
-        install_assets(documents.scene, library, work)
-        _real_meshes(work)
-    scene = SceneSpec.model_validate(documents.scene)
+    if documents.site is not None:  # a saved scene, already validated
+        scene = documents.site.expanded
+    else:
+        if library is not None:
+            install_assets(documents.scene, library, work)
+            _real_meshes(work)
+        scene = SceneSpec.model_validate(documents.scene)
     sensor = SensorSpec.model_validate(documents.sensor)
     optics = sensor.camera
     altitude = sensor.platform.altitude_m
@@ -181,4 +184,5 @@ def fake_render(
     run.mkdir()
     write_zarr(product, run, "product.zarr")
     (run / "ATTRIBUTION.md").write_text("# Attribution\n")
-    return Rendered(run, scene, sensor, input_hash)
+    folder = None if documents.site is None else documents.site.folder
+    return Rendered(run, scene, sensor, input_hash, assets_dir=folder)

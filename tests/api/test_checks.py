@@ -255,7 +255,10 @@ def test_serve_says_how_to_build_the_studio(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(api_server, "serve", lambda *args, **kwargs: None)
+    # no server is started, so another program's hold on the default port is nothing to this test
+    monkeypatch.setattr("orss.services.studio.port_in_use", lambda host, port: False)
     arguments = ["serve", "--workspace", str(tmp_path / "w"), "--studio", str(tmp_path / "none")]
+    arguments += ["--port", "0"]  # a port that is free whatever else runs here
     unbuilt = CliRunner().invoke(cli, arguments)
     assert unbuilt.exit_code == 0, unbuilt.output
     assert "mise run studio-setup && mise run studio-build" in unbuilt.output
@@ -263,7 +266,7 @@ def test_serve_says_how_to_build_the_studio(
     (tmp_path / "none" / "index.html").write_text("<!doctype html>")
     built = CliRunner().invoke(cli, arguments)
     assert "has not been built" not in built.output
-    assert "Web Studio: http://127.0.0.1:8000/" in built.output
+    assert "Web Studio: http://127.0.0.1:0/" in built.output
 
 
 def test_copies_and_groups_are_found_where_they_are_written() -> None:

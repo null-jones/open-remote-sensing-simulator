@@ -745,6 +745,7 @@ def install_assets(
     directory: str | os.PathLike[str],
     *,
     skip_missing: bool = False,
+    written: list[str] | None = None,
 ) -> list[str]:
     """Copy the meshes ``document`` names, their manifests and attributions, beside it.
 
@@ -792,7 +793,7 @@ def install_assets(
                         ).encode()
     if missing and not skip_missing:
         raise ModelsMissingError(missing, "for this scene")
-    written = []
+    written = [] if written is None else written  # the caller's, to know it if we fail
     try:
         to_write = []
         # the meshes last: when one appears, everything it is drawn with is there

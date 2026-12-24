@@ -44,7 +44,7 @@ are seldom drawn (0.015 % at 0.95).
 | BiLambertian (leaf) | `ρ/π` reflected, `τ/π` transmitted | `ρ + τ ≤ 1`; planes and meshes whose spectrum has a paired transmittance |
 | Mixture | `((1−w) ρ_a + w ρ_b)/π` | `w` constant or a map; abundance truth is split by `w` |
 | Gloss | Schlick GGX lobe over a coupled diffuse substrate | below |
-| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; scene documents: `glass` and `metal` ([specs.md](../../guides/specs.md#glass-and-bare-metal)) |
+| Specular | Exact Fresnel on GGX: bare metal, or a glass pane over a dark interior | below; scene documents: `glass` and `metal` ([Spec documents](../../guides/specs.md#glass-and-bare-metal)) |
 
 A mesh slot with a map (`detail` in a scene, `orss.render.detail`) is a Mixture or a scaled
 Lambertian looked up in the map with the mesh's texture coordinates. Direct sun and sky light take
@@ -406,7 +406,7 @@ hundred faces given glass or metal would have dark rims.
 
 `F` and `T` are read between 24 angle nodes, each a spectrum in the path histories, with weights
 that do not depend on wavelength. So `f` is reciprocal and one trace still serves every
-wavelength. The error against exact Fresnel is at most 0.0040 for every table of the package ([optics.md](optics.md)).
+wavelength. The error against exact Fresnel is at most 0.0040 for every table of the package ([the optics notes](optics.md)).
 
 `g` is tabulated as for gloss, by a quadrature with points clustered at the ends (equally spaced
 points are off by up to 0.0035).

@@ -80,7 +80,7 @@ In order of effect:
 | Missing | Effect | Source and terms needed |
 |---|---|---|
 | 1. H2O continuum | Windows and water-band wings too clear, more in moist air | AER MT_CKD (github.com/AER-RC/MT_CKD_H2O): "scientific and research purposes only"; user-fetched only |
-| 2. NO2 | 380-500 nm: about 1 % two-way at 400 nm for a clean column, 10 % polluted ([atmosphere.md](atmosphere.md), "Near ultraviolet") | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
+| 2. NO2 | 380-500 nm: about 1 % two-way at 400 nm for a clean column, 10 % polluted ([the atmosphere notes](atmosphere.md), "Near ultraviolet") | Cross-sections (Vandaele et al. 1998); terms to be confirmed |
 | N2 CIA, O2-N2 CIA below 723 nm, line mixing | Small | HITRAN CIA files; HAPI2 line-mixing data |
 
 ## Limits of the method
@@ -89,7 +89,10 @@ In order of effect:
   5 cm of water at air mass 2.5 (T = 0.009) a 10 nm band is 6 % off (absolute 0.0006); at air
   mass 1 the same case is 1.1 % off.
 * Every training atmosphere uses **one water-vapour profile shape** (2 km scale height), scaled.
-  Accuracy for other shapes (dry layers, elevated moisture) is not measured.
+  The 12 training and 3 held-out atmospheres of the build are not the profiles a run uses; for
+  the accuracy with the AFGL shapes of a run see
+  [The gas absorption notes](gas-absorption.md). Other shapes (dry layers, elevated moisture) are not
+  measured.
 
 ## Range
 
@@ -101,7 +104,7 @@ The table runs from 399.5 to 2529.5 nm. The long end is what the lines allow: th
 0.3 % of line by line from 2440 to 2505 nm, and equals the old one in the cells both have.
 
 The lines requested end at 25060 cm-1 (399 nm). Runs take 384.5 to 399.5 nm as clear apart
-from ozone, so the preset's 400 nm band draws no warning ([atmosphere.md](atmosphere.md),
+from ozone, so the preset's 400 nm band draws no warning ([the atmosphere notes](atmosphere.md),
 "Near ultraviolet").
 
 ## Open

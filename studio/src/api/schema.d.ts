@@ -1130,6 +1130,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/terrain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Terrain
+         * @description A scene on real terrain, from an elevation file in the project's folder.
+         */
+        post: operations["importTerrain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/view3d": {
         parameters: {
             query?: never;
@@ -1254,6 +1274,47 @@ export interface paths {
         };
         /** Path */
         get: operations["getSunPath"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/water/describe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Water
+         * @description How far down you can see in a water, its amounts, and what the document would refuse of
+         *     them. Nothing is saved.
+         */
+        post: operations["describeWater"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/water/kinds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Waters
+         * @description The waters a scene can have, each with a name and the colour of it deep.
+         */
+        get: operations["listWaterKinds"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1388,6 +1449,11 @@ export interface components {
             objects_list: components["schemas"]["ImageObject"][];
             /** Recipe */
             recipe: string;
+            /**
+             * Samples Needed
+             * @description Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.
+             */
+            samples_needed?: number | null;
             /** Seconds */
             seconds?: number | null;
             /** Split */
@@ -1433,6 +1499,11 @@ export interface components {
             };
             /** Recipe */
             recipe: string;
+            /**
+             * Samples Needed
+             * @description Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.
+             */
+            samples_needed?: number | null;
             /** Seconds */
             seconds?: number | null;
             /** Split */
@@ -1720,6 +1791,27 @@ export interface components {
             drawn: number;
         };
         /**
+         * DatasetProblem
+         * @description Why a set's build ended before every image was made.
+         */
+        DatasetProblem: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "disk_full" | "images_failed" | "other";
+            /**
+             * Detail
+             * @description One line: the most frequent cause, or what was said.
+             */
+            detail: string;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+        };
+        /**
          * DatasetReport
          * @description A summary of bounded size. The first four fields are the answer.
          */
@@ -1843,6 +1935,12 @@ export interface components {
              * @default []
              */
             cover: string[];
+            /**
+             * Finishable
+             * @description The images a set finished now would have: those made from the first on.
+             * @default 0
+             */
+            finishable: number;
             /** Job Id */
             job_id?: string | null;
             /** Kind */
@@ -1853,8 +1951,15 @@ export interface components {
             made: number;
             /** Name */
             name: string;
+            /**
+             * Preview Changed
+             * @description The preview shows older choices: the document has changed since, in more than its number of images and its description.
+             * @default false
+             */
+            preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
+            problem?: components["schemas"]["DatasetProblem"] | null;
             /**
              * State
              * @enum {string}
@@ -2260,6 +2365,13 @@ export interface components {
             /** Count */
             count: number;
             time: components["schemas"]["TimeEstimate"];
+            /**
+             * Values
+             * @description Where each control of the kind stands, by its id.
+             */
+            values?: {
+                [key: string]: number | components["schemas"]["NumberRange"];
+            };
         };
         /**
          * Footprint
@@ -3598,6 +3710,12 @@ export interface components {
              * @default 0
              */
             scenes_looked_at: number;
+            /**
+             * Site
+             * @description For a dataset of one saved scene: blocks, placed objects and classes of each split.
+             * @default []
+             */
+            site: string[];
             /** Splits */
             splits: {
                 [key: string]: number;
@@ -3758,6 +3876,122 @@ export interface components {
              * @description Name of the project inside its workspace (workspace only).
              */
             slug?: string | null;
+        };
+        /**
+         * ProjectTerrain
+         * @description A scene of a project put on terrain.
+         */
+        ProjectTerrain: {
+            /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["IssueInfo"][];
+            /**
+             * Note
+             * @description How to take the text that comes out of files.
+             */
+            note: string;
+            report: components["schemas"]["TerrainReport"];
+            /**
+             * Revision
+             * @description The scene's revision; null if nothing was saved.
+             */
+            revision: number | null;
+            /**
+             * Summary
+             * @description The report in words, as the command line says it.
+             */
+            summary: string[];
+            /**
+             * Valid
+             * @description The scene passes validation with the terrain.
+             */
+            valid: boolean;
+        };
+        /**
+         * ProjectTerrainRequest
+         * @description :class:`TerrainImport` into a project: the elevation file and the scene.
+         */
+        ProjectTerrainRequest: {
+            /**
+             * Add To Existing
+             * @description Add the terrain to the scene of this name.
+             * @default false
+             */
+            add_to_existing: boolean;
+            /**
+             * Box
+             * @description Instead of centre and size_m: [south, west, north, east] in degrees.
+             */
+            box?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /**
+             * Centre
+             * @description [latitude, longitude] in degrees (north and east positive) of the middle of the ground; give size_m with it. A new scene has its origin here.
+             */
+            centre?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Credit
+             * @description Who made the elevation data: 'copernicus-glo-30' or 'usgs-3dep' for their notices, or the words to show.
+             */
+            credit?: string | null;
+            /**
+             * Fill Holes M
+             * @description Fill holes of missing posts up to this width, metres.
+             */
+            fill_holes_m?: number | null;
+            /**
+             * Ground Class
+             * @description Material class of a new scene's ground, such as surface.lawn (needs spectra); without it the ground is a flat 0.2 reflectance.
+             */
+            ground_class?: string | null;
+            /**
+             * Margin M
+             * @description Ground kept in the terrain file beyond the area, metres, for what a camera sees past it and the shadows cast into it.
+             * @default 500
+             */
+            margin_m: number;
+            /**
+             * Name
+             * @description The scene to make, or to add terrain to.
+             */
+            name: string;
+            /**
+             * Nodata
+             * @description Value of missing posts, for a file that does not declare one.
+             */
+            nodata?: number | null;
+            /**
+             * Size M
+             * @description [east to west, south to north] of the ground in metres, with centre.
+             */
+            size_m?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Source
+             * @description The elevation GeoTIFF, as a path inside the project folder such as 'elevation/dem.tif'. Copy the file there first; a path elsewhere on the server is refused.
+             */
+            source: string;
+            /**
+             * Unit
+             * @description Unit of the heights, for a file that does not say.
+             */
+            unit?: "m" | null;
+            /**
+             * Vertical Datum
+             * @description What the heights are measured from, for a file that does not say: 'NAVD88' for USGS 3DEP, 'EGM2008' for Copernicus GLO-30.
+             */
+            vertical_datum?: string | null;
         };
         /** Proof */
         Proof: {
@@ -3986,6 +4220,8 @@ export interface components {
              */
             simple_shapes: boolean;
             summary: components["schemas"]["RunSummary"];
+            /** Terrain */
+            terrain?: string | null;
             /** Text */
             text: string;
             /**
@@ -4135,6 +4371,8 @@ export interface components {
              */
             stored_triangles: number;
             sun: components["schemas"]["ViewSun"] | null;
+            /** @description Set for a scene on an elevation model. */
+            terrain?: components["schemas"]["ViewTerrain"] | null;
             /** Textures */
             textures: components["schemas"]["ViewTexture"][];
             /**
@@ -4297,8 +4535,81 @@ export interface components {
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
         };
+        /**
+         * TerrainReport
+         * @description What was written and what the ground is like.
+         *
+         *     ``extent_m`` is ``[x_min, y_min, x_max, y_max]`` in scene metres; ``lowest_m`` and
+         *     ``highest_m`` are heights in ``vertical_datum``; ``steepest_slope_deg`` is from
+         *     horizontal, of the triangles of the ground inside the extent; ``post_spacing_m`` is
+         *     ``(east-west, north-south)`` of the file's own posts.
+         */
+        TerrainReport: {
+            /** Added To */
+            added_to: boolean;
+            /** Credit */
+            credit: string | null;
+            /** Elevation Bytes */
+            elevation_bytes: number;
+            /** Elevation File */
+            elevation_file: string;
+            /** Extent M */
+            extent_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Filled Posts */
+            filled_posts: number;
+            /** Highest M */
+            highest_m: number;
+            /** Latitude Deg */
+            latitude_deg: number;
+            /** Longitude Deg */
+            longitude_deg: number;
+            /** Lowest M */
+            lowest_m: number;
+            /**
+             * Mostly Steep
+             * @default false
+             */
+            mostly_steep: boolean;
+            /** Post Spacing M */
+            post_spacing_m: [
+                number,
+                number
+            ];
+            /** Scene */
+            scene: string;
+            /** Source Name */
+            source_name: string;
+            /** Steepest Slope Deg */
+            steepest_slope_deg: number;
+            /**
+             * Suggested Altitude M
+             * @description Sensor altitude at which the example camera sees the area.
+             * @default 0
+             */
+            suggested_altitude_m: number;
+            /**
+             * Thinned Step
+             * @description The ground keeps every Nth post.
+             * @default 1
+             */
+            thinned_step: number;
+            /** Vertical Datum */
+            vertical_datum: string;
+        };
         /** TimeEstimate */
         TimeEstimate: {
+            /**
+             * Basis
+             * @description What the figures rest on: no timing, preview images, or images of builds.
+             * @default guess
+             * @enum {string}
+             */
+            basis: "guess" | "preview" | "images";
             /** High S */
             high_s: number;
             /** Low S */
@@ -4444,7 +4755,7 @@ export interface components {
         ViewObject: {
             /**
              * Base M
-             * @description Height of its lowest point above the ground plane.
+             * @description Height of its lowest point above the ground plane; on terrain, z in the scene's frame.
              */
             base_m: number;
             /**
@@ -4551,6 +4862,40 @@ export interface components {
             /** Zenith Deg */
             zenith_deg: number;
         };
+        /**
+         * ViewTerrain
+         * @description The drawn ground of a scene on an elevation model.
+         */
+        ViewTerrain: {
+            /**
+             * Edge M
+             * @description The outline of the ground drawn, anticlockwise seen from above.
+             */
+            edge_m: [
+                number,
+                number,
+                number
+            ][];
+            /**
+             * Height Error M
+             * @description Largest vertical distance between the drawn ground and the simulation's.
+             */
+            height_error_m: number;
+            /** Highest M */
+            highest_m: number;
+            /**
+             * Lowest M
+             * @description Lowest and highest drawn ground, z in the scene's frame.
+             */
+            lowest_m: number;
+            /**
+             * Step
+             * @description Every how many vertices of the simulation's mesh is drawn.
+             */
+            step: number;
+            /** Triangles */
+            triangles: number;
+        };
         /** ViewTexture */
         ViewTexture: {
             /** Height */
@@ -4628,6 +4973,107 @@ export interface components {
             left_s?: number | null;
             /** Project */
             project: string;
+        };
+        /**
+         * WaterAmount
+         * @description One of the amounts in the water that a person may adjust.
+         */
+        WaterAmount: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Maximum */
+            maximum: number;
+            /** Minimum */
+            minimum: number;
+            /** Preset Value */
+            preset_value: number;
+            /** Step */
+            step: number;
+            /** Unit */
+            unit: string;
+            /** Value */
+            value: number;
+        };
+        /**
+         * WaterChoice
+         * @description Part of a scene document's ``water``, as it is written there.
+         */
+        WaterChoice: {
+            /** Content */
+            content?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Preset
+             * @default pure_water
+             * @enum {string}
+             */
+            preset: "pure_water" | "clear_sea" | "coastal" | "river_mouth" | "green_lake" | "cyanobacteria_bloom" | "bog_lake";
+            /** Salinity */
+            salinity?: string | null;
+            /**
+             * Sun Zenith Deg
+             * @description The run's sun, degrees from the zenith, for the Secchi depth; default 30.
+             */
+            sun_zenith_deg?: number | null;
+        };
+        /**
+         * WaterDescription
+         * @description What a choice of water means. With ``problems``, the choice is not valid and the other
+         *     fields are those of the preset alone.
+         */
+        WaterDescription: {
+            /** Adjusted */
+            adjusted: boolean;
+            /** Amounts */
+            amounts: components["schemas"]["WaterAmount"][];
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "pure_water" | "clear_sea" | "coastal" | "river_mouth" | "green_lake" | "cyanobacteria_bloom" | "bog_lake";
+            /**
+             * Problems
+             * @default []
+             */
+            problems: components["schemas"]["WaterProblem"][];
+            /** Secchi M */
+            secchi_m: number;
+            /** Seeing */
+            seeing: string;
+            /** Sun Zenith Deg */
+            sun_zenith_deg: number;
+            /** Title */
+            title: string;
+        };
+        /**
+         * WaterKind
+         * @description One preset, as a choice.
+         */
+        WaterKind: {
+            /** Colour */
+            colour: string;
+            /** Name */
+            name: string;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "pure_water" | "clear_sea" | "coastal" | "river_mouth" | "green_lake" | "cyanobacteria_bloom" | "bog_lake";
+        };
+        /** WaterKinds */
+        WaterKinds: {
+            /** Kinds */
+            kinds: components["schemas"]["WaterKind"][];
+        };
+        /** WaterProblem */
+        WaterProblem: {
+            /** Key */
+            key: string;
+            /** Message */
+            message: string;
         };
     };
     responses: never;
@@ -7626,6 +8072,50 @@ export interface operations {
             };
         };
     };
+    importTerrain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectTerrainRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTerrain"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     getSceneView: {
         parameters: {
             query?: {
@@ -7916,6 +8406,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SunPath"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    describeWater: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WaterChoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaterDescription"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listWaterKinds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaterKinds"];
                 };
             };
             /** @description The request was refused. */

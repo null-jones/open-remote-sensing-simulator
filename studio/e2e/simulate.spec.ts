@@ -537,9 +537,11 @@ test('a quick run shows its picture while it works, and is marked in the strip',
     await expect(item.locator('img')).toHaveJSProperty('complete', true);
     // The line under a finished picture: what it was made with, from the run's own record.
     await expect(bar(page)).toContainText(
-      /Car park, .+ · Drone camera, 5 bands · 21 Jun 10:30 UTC/,
+      /Test scene, car park .+ · Drone camera, 5 bands · 21 Jun 10:30 UTC/,
     );
-    expect((await words(page)).length).toBeLessThanOrEqual(30);
+    // At most thirty words, of which four are left to the scene's name: that is its owner's.
+    const name = 'Test scene, car park with cars as boxes'.split(' ');
+    expect((await words(page)).length - name.length).toBeLessThanOrEqual(26);
     await shot(page, '82-simulate-quick-finished');
     await page.request.delete(`${server.url}/api/v1/jobs/${job_id}`);
   } finally {

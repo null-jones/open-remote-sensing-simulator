@@ -1,6 +1,10 @@
 # A scene from OpenStreetMap
 
-You bring an OpenStreetMap extract of a place; you get a scene of its ground, roads, buildings, trees and car parks, and a spectral image of it.
+**At the end:** you have the roads and buildings of a real place as a scene, with the credit the map asks for.
+
+![A simulated view from above of a made-up hamlet: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+
+You bring an extract of OpenStreetMap, a file cut from the free world map. ORSS builds its ground, roads, buildings, trees and car parks.
 
 ## Do this first
 
@@ -69,7 +73,6 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   transfer grid: 430 to 900 nm, step 5 nm (95 points)
   sun: zenith 40, azimuth 160; shadows fall towards azimuth 340, 0.839 m per metre of height
   outputs: radiance
-  size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
 Objects: 29 (29 in view, 0 partly, 0 out of view)
   extent: east -68.6349 to 62.108, north 7.45225 to 58.9687, up 0 to 7.03979 m
   note: meshes are judged by their oriented bounding box, so approximately
@@ -93,12 +96,36 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
-For the made-up hamlet it looks like this:
-
-![A simulated view from above: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
-
 The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
 over a map of the same place.
+
+## The scene of a place, in a project
+
+From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run. No network is used.
+
+<!-- run -->
+```python
+from orss.services.place_job import PlaceParameters, make_place_scene
+from orss.services.place_map import PlaceBox, keep_map, summarise_place
+from orss.services.projects import create_project
+
+create_project("town", "town")
+kept = keep_map("town", "area.osm")  # a copy in documents/scenes/maps, named by its hash
+box = PlaceBox(latitude_deg=45.0, longitude_deg=-30.0, width_m=200, height_m=200)
+print(summarise_place("town", kept.name, box).counts)  # nothing is built
+result = make_place_scene("town", PlaceParameters(map=kept.name, box=box, seed=7))
+print(result.objects, f"{result.heights_guessed} of {result.buildings} heights guessed")
+```
+
+- **The box:** four corners (`south_deg` and so on) or a centre with `width_m` and `height_m`; 300 m a side unless said, 100 to 600 m. `box.shrunk()` makes a smaller one.
+- **The summary** counts what the box holds and says how long building may take, without building.
+- **Time** is a range: 5 to 6 s for a 300 m box of a town, 34 to 43 s for a full 600 m one. Submitting a job does not read the map, so its range is wider. Past a minute it names a quicker box.
+- **The same scene:** the same input gives the same bytes; `provenance.build` records it.
+- **All or nothing:** a job that fails or is cancelled leaves nothing; a killed one is undone when the project is next opened or checked. A name that is taken needs `replace: true`, which adds a revision.
+- **The run** looks down at 10:30 on 21 June (December in the south) with a drone camera, at the part with the most mapped buildings, then other mapped things, then roads and water, avoiding one that a single building fills. It is at least 150 m across; `sensor_altitude_m` changes the height. See `result.camera`, `simplified` and `warnings`.
+- **3D models** not fetched are counted in `models_missing`. With none, there are no cars and trees are simple shapes (`orss data get models`).
+
+As a job: `start_place_scene(runner, PlaceParameters(...), project=slug)`, with progress and cancel.
 
 ## Credit OpenStreetMap
 
@@ -111,7 +138,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **From the map**
 
 - The flat ground, painted: land use, parks, paved and green areas, water, pavements, paths and roads.
-- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat.
+- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
 - Hedges, mapped trees, tree rows and street lamps.
 - Parking areas, with bays limited by `capacity` and turned by `orientation`.
 
@@ -126,11 +153,14 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- A Studio button, HTTP route or MCP tool: the command and Python build the scene.
+- A Studio button, an MCP tool, or a command for the scene of a place: the command writes a scene file, and Python and the job build one in a project.
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 
 **Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then all the assumed trees at once, the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
+
+<details markdown="1">
+<summary>Reading extracts</summary>
 
 ## Reading extracts
 
@@ -139,3 +169,7 @@ A car, stem or hedge does not stand on a building, water, a road, a path or a pa
 The files are treated as untrusted: there are size and count limits (file size 256 MiB, 2 million elements; see `orss.osm.limits`). Escape tag text before you show it, and never use it in file names. Cut a large area down first, for example with `osmium extract`.
 
 OSM XML has been read from one real extract. PBF has not been read from a file that other software wrote, and Overpass JSON not from a real reply.
+
+</details>
+
+**Next:** [Terrain from an elevation file](terrain.md)

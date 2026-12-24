@@ -15,6 +15,10 @@
 :is(.ui, #ui) .data-get {
   font-variant-numeric: tabular-nums;
 }
+/* The names are long with their sizes: a second button goes below rather than off the panel. */
+:is(.ui, #ui) .data-actions {
+  flex-wrap: wrap;
+}
 .data-list {
   display: grid;
   gap: var(--ui-1);

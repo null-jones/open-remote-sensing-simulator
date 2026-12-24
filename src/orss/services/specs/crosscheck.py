@@ -36,12 +36,12 @@ import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.errors import RenderError, SpecError, SpecLoadError, SpecValidationError
+from orss.errors import OrssError, RenderError, SpecError, SpecLoadError, SpecValidationError
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
@@ -50,6 +50,7 @@ from orss.instrument.spec.models import (
     SensorSpec,
 )
 from orss.scene.catalog import MaterialCatalog
+from orss.scene.contact import Contact, MeshExtent
 from orss.scene.mesh_slots import (
     MeshFormatError,
     read_mesh_bounds,
@@ -110,9 +111,11 @@ __all__ = [
     "MAX_MESH_BYTES",
     "RunBundle",
     "check_mesh_slots",
+    "effective_acquisition",
     "effective_grid",
     "expand_scene",
     "load_run_bundle",
+    "map_pixels_of",
     "read_mesh_extents",
     "validate_run_documents",
 ]
@@ -477,7 +480,7 @@ def _aerosol_profile_issues(altitude_m: float, atmosphere: AtmosphereSpec) -> li
     model = atmosphere.model
     if (
         not isinstance(model, StandardProfileAtmosphere)
-        or model.aod_550nm <= HAZY_AOD_550NM
+        or model.effective_aod_550nm() <= HAZY_AOD_550NM
         or altitude_m >= LOW_SENSOR_ALTITUDE_M
         or model.aerosol_scale_height_m is not None
     ):
@@ -488,7 +491,8 @@ def _aerosol_profile_issues(altitude_m: float, atmosphere: AtmosphereSpec) -> li
             "/model/aerosol_scale_height_m",
             IssueCode.AEROSOL_PROFILE_SENSITIVE,
             f"the sensor is at {_g(altitude_m)} m, inside an aerosol of optical "
-            f"depth {_g(model.aod_550nm)}: the assumed scale height (2000 m) can change the "
+            f"depth {_g(model.effective_aod_550nm())}: the assumed scale height (2000 m) "
+            "can change the "
             "radiance at the sensor by up to 14 %; give the scale height you mean (stating "
             "2000 also removes this warning)",
             None,
@@ -559,7 +563,7 @@ class RunBundle:
     """Pixels of the distinct maps (``detail``) of the scene to render, from their headers."""
 
 
-def _map_pixels(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
+def map_pixels_of(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
     """The pixels of the distinct maps the scene's objects name (files already checked)."""
     from orss.render.detail import png_shape  # imports NumPy: only a scene with maps pays
 
@@ -719,7 +723,49 @@ def read_mesh_extents(
         for i, c in enumerate(entry.choices)
         if isinstance(c.geometry, Mesh)
     ]
-    return _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+    found, issues = _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+    return _with_contacts(scene, found, issues, base_dir, scene_dir)
+
+
+def _with_contacts(
+    scene: SceneSpec,
+    found: dict[str, Bounds],
+    issues: list[Issue],
+    base_dir: Path,
+    scene_dir: str,
+) -> tuple[dict[str, Bounds], list[Issue]]:
+    """``found`` with the ground outline of each mesh that an entry with ``on`` or ``not_on``
+    places (:mod:`orss.scene.contact`), which needs its vertices."""
+    wanted = {
+        c.geometry.path: ("scatter", k, "choices", i)
+        for k, entry in scene.scatter.items()
+        if entry.on is not None or entry.not_on is not None
+        for i, c in enumerate(entry.choices)
+        if isinstance(c.geometry, Mesh) and c.geometry.path in found
+    }
+    if not wanted:
+        return found, issues
+    import numpy as np
+
+    from orss.render.meshio import load_mesh
+
+    for path, where in wanted.items():
+        relative = PurePosixPath(scene_dir, path)
+
+        def read(name: str, folder: PurePosixPath = relative.parent) -> bytes:
+            return read_relative_file(base_dir, str(folder / name), MAX_MESH_BYTES + 1)
+
+        try:
+            data = read_relative_file(base_dir, str(relative), MAX_MESH_BYTES + 1)
+            mesh = load_mesh(data, path, read)
+        except (FileProblem, RenderError) as exc:
+            message = exc.message if isinstance(exc, FileProblem) else f"the mesh {exc}"
+            pointer = json_pointer((*where, "geometry", "path"))
+            issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))
+            continue
+        used = mesh.vertices[np.unique(mesh.faces)]
+        found[path] = MeshExtent(found[path], Contact(used))
+    return found, issues
 
 
 def _expand(
@@ -732,8 +778,16 @@ def _expand(
     tables, wrong = read_tables(scene, base_dir, scene_dir)
     if issues or wrong:
         return None, [*issues, *wrong]
+    # Imported here: it loads numpy, which opening a document without scatter does not need.
+    from orss.scene.terrain import scatter_heights
+
     try:
-        return expand_scatter(scene, bounds, tables), []
+        heights = scatter_heights(scene, base_dir / scene_dir)
+    except OrssError as exc:
+        pointer = "/ground/elevation"
+        return None, [Issue("scene", pointer, IssueCode.INVALID_VALUE, str(exc), None)]
+    try:
+        return expand_scatter(scene, bounds, tables, heights), []
     except SpecValidationError as exc:
         return None, list(exc.issues)
 
@@ -873,7 +927,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
                 effective_acquisition(run.acquisition, scene, sensor),
                 expanded,
                 tuple(_sorted(issues)),
-                _map_pixels(expanded, base_dir, scene_dir),
+                map_pixels_of(expanded, base_dir, scene_dir),
             )
     if isinstance(scene, SceneSpec):
         folder = base_dir / run.scene.path.rpartition("/")[0]

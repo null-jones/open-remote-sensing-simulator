@@ -62,6 +62,8 @@ HELD = {
     "car_park": ("sunlit_ground", "shadowed_ground", "vehicles"),
     "lawn": ("sunlit_ground",),
     "terminal": ("sunlit_ground",),
+    # what a saved scene holds is not known: only its ground holds a set back
+    "site": ("sunlit_ground",),
 }
 """The regions that keep a set from release. A lawn's shade, and trees and shrubs anywhere, stay
 noisier than the sensor at any sample count that can be afforded, so they are named and

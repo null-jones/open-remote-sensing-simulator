@@ -19,11 +19,11 @@ from orss.geo import TerrainSurface
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.footprints import contains
-from orss.scene.placement import Placement, seat_scene
+from orss.scene.placement import GROUND_CONTACT_M, Placement, footprint, seat_scene
 from orss.scene.scatter import Bounds, Tables, expand_scatter
 from orss.scene.spec.models import SceneSpec, TableLayout, TerrainGround
 from orss.scene.surface.areas import InsideAreas
-from orss.scene.terrain import coarse_shoulder, post_spacing_m
+from orss.scene.terrain import coarse_shoulder, resolution_statement
 from orss.services.geometry.camera import Camera, azimuth_deg
 from orss.services.geometry.instances import (
     CYLINDER,
@@ -78,6 +78,8 @@ SCENE_MUCH_SMALLER = 50.0
 """Objects span less than one part in this of the footprint's shorter side."""
 STEEP_DEG = 30.0
 """Terrain steeper than this stretches what is painted on it by more than 15%."""
+UNEVEN_M = 0.5
+"""On terrain, an object with a side farther than this above or below the ground is said."""
 SHADOW_COVER = 0.9
 """A shadow that crosses this share of the image (and reaches past it) goes right across."""
 _EXAMPLES = 3
@@ -739,7 +741,8 @@ def check_geometry(
         table_ids = tuple(
             name for name, e in scene.scatter.items() if isinstance(e.layout, TableLayout)
         )
-        scene = expand_scatter(scene, meshes, tables)
+        heights = None if terrain is None else terrain.heights
+        scene = expand_scatter(scene, meshes, tables, heights)
     items = instances_of(scene, meshes)
     # A copy is ``<entry>-<number or row id>``, and neither of those holds a '-'.
     found = _Found([], {}, frozenset(n for n in scene.objects if n.rpartition("-")[0] in table_ids))
@@ -754,7 +757,7 @@ def check_geometry(
     seats: dict[str, Placement] = {}
     if terrain is not None:
         seats = seat_scene(scene, terrain, meshes)
-        _terrain_checks(scene, items, terrain, seats, found)
+        _terrain_checks(scene, items, terrain, seats, meshes, found)
         notes.extend(
             f"ground.graded.{i} cuts up to {cut:.1f} m and fills up to {fill:.1f} m"
             for i, (cut, fill) in enumerate(terrain.earthworks_m)
@@ -770,7 +773,12 @@ def check_geometry(
         if terrain is not None or not on_terrain:
             camera = replace(Camera.of(sensor, acquisition), terrain=terrain)
     if camera is not None and terrain is not None:
-        camera = _camera_over(camera, terrain, found, notes)
+        # a caller may give terrain of its own to a scene whose ground names no file
+        ground = scene.ground
+        elevation = "the terrain given"
+        if isinstance(ground, TerrainGround):
+            elevation = ground.elevation.path
+        camera = _camera_over(camera, terrain, elevation, found, notes)
     sun = None
     if acquisition is not None:
         sun = sun_angles(acquisition)
@@ -953,30 +961,95 @@ def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] 
         return None
 
 
+def _uneven(
+    scene: SceneSpec,
+    seats: Mapping[str, Placement],
+    meshes: Mapping[str, Bounds],
+    buried: frozenset[str],
+    found: _Found,
+) -> None:
+    """Objects that keep their shape on ground too uneven for them: one side hangs above it or
+    cuts into it by more than :data:`UNEVEN_M`. A thing already said to be ``buried`` is not
+    also said to sink."""
+    reach: dict[str, tuple[float, float]] = {}  # thing -> (gap below it, depth into it)
+    for name, seat in seats.items():
+        if seat.seat not in ("lowest", "centre"):
+            continue  # tilted, draped and plinthed objects follow the ground by design
+        obj = scene.objects[name]
+        base = footprint(name, obj, meshes).base_m
+        if base > GROUND_CONTACT_M:
+            continue  # raised on purpose; `floating` judges it
+        bottom = float(seat.pivot[2]) + base
+        thing = obj.group or name
+        gap, depth = reach.get(thing, (0.0, 0.0))
+        reach[thing] = (
+            max(gap, bottom - seat.ground_low_m),
+            max(depth, seat.ground_high_m - bottom),
+        )
+    for code, side, one, many, which in (
+        (
+            "floats_over_terrain",
+            0,
+            "hangs above the ground on one side",
+            "hang above the ground on one side",
+            "floats {0} m above the ground on its low side",
+        ),
+        (
+            "sinks_into_terrain",
+            1,
+            "cuts into the ground on one side",
+            "cut into the ground on one side",
+            "sinks {0} m into the ground on its high side",
+        ),
+    ):
+        names = [
+            t
+            for t, far in reach.items()
+            if far[side] > UNEVEN_M and not (code == "sinks_into_terrain" and t in buried)
+        ]
+        if not names:
+            continue
+        names.sort(key=lambda t: -reach[t][side])
+        lines = [f"{t} {which.format(_n(reach[t][side]))}" for t in names]
+        found.add(
+            code,
+            f"{_plural(len(names))} {one if len(names) == 1 else many} by more than {UNEVEN_M:g} m",
+            names,
+            lines[:_EXAMPLES],
+            "Move it to gentler ground, give it seat: plinth, drape or tilt, or level the "
+            "ground under it with ground.graded",
+            lines=[(line, (t,)) for t, line in zip(names, lines, strict=True)][:_NAMED],
+        )
+
+
 def _terrain_checks(
     scene: SceneSpec,
     items: Instances,
     terrain: TerrainSurface,
     seats: Mapping[str, Placement],
+    meshes: Mapping[str, Bounds],
     found: _Found,
 ) -> None:
     """Objects that the slope buries, and ground too steep for what is painted on it."""
-    buried: list[str] = []
-    examples: list[str] = []
+    deepest: dict[str, tuple[float, str]] = {}  # thing -> (ground above its top, in words)
     for name, seat in seats.items():
         if seat.seat in ("lowest", "plinth") and seat.ground_high_m > seat.pivot[2] + seat.top_m:
-            buried.append(scene.objects[name].group or name)
-            if len(examples) < _EXAMPLES:
-                rise = seat.ground_high_m - float(seat.pivot[2])
-                examples.append(f"{name} (top at {_n(seat.top_m)} m, ground rises {_n(rise)} m)")
+            thing = scene.objects[name].group or name
+            rise = seat.ground_high_m - float(seat.pivot[2])
+            over = rise - seat.top_m
+            if thing not in deepest or over > deepest[thing][0]:
+                words = f"{name} (top at {_n(seat.top_m)} m, ground rises {_n(rise)} m)"
+                deepest[thing] = (over, words)
+    buried = sorted(deepest, key=lambda thing: -deepest[thing][0])
     if buried:
         found.add(
             "buried_by_slope",
             "the ground under an object rises above its top",
-            list(dict.fromkeys(buried)),
-            examples,
+            buried,
+            [deepest[thing][1] for thing in buried[:_EXAMPLES]],
             "Make it taller, move it to gentler ground or split it into shorter parts",
         )
+    _uneven(scene, seats, meshes, frozenset(buried), found)
     if not len(items):
         return
     low, high = items.low.min(axis=0), items.high.max(axis=0)
@@ -996,7 +1069,7 @@ def _terrain_checks(
 
 
 def _camera_over(
-    camera: Camera, terrain: TerrainSurface, found: _Found, notes: list[str]
+    camera: Camera, terrain: TerrainSurface, elevation: str, found: _Found, notes: list[str]
 ) -> Camera | None:
     """The camera, or ``None`` with the problem that keeps it from seeing the terrain."""
     if np.isnan(terrain.height(*camera.target_m, outside_nan=True)):
@@ -1024,19 +1097,7 @@ def _camera_over(
         return None
     if (shoulder := coarse_shoulder(terrain)) is not None:
         notes.append(shoulder)
-    cell = post_spacing_m(terrain)
-    if terrain.subdivision > 1:
-        notes.append(
-            f"elevation posts are {_n(cell)} m apart and pixels {_n(camera.nadir_gsd_m)} m: "
-            f"the ground between posts is smoothed, and banks or ditches narrower than "
-            f"{_n(2 * cell)} m are not in it"
-        )
-    elif cell > 4 * camera.nadir_gsd_m:
-        notes.append(
-            f"elevation cells are {_n(cell)} m and pixels {_n(camera.nadir_gsd_m)} m: slopes "
-            "and shadows are uniform over each facet, and banks or ditches narrower than "
-            f"{_n(2 * cell)} m are not in the ground"
-        )
+    notes.append(resolution_statement(terrain, elevation, camera.nadir_gsd_m))
     return camera
 
 

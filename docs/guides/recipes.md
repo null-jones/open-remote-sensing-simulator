@@ -4,8 +4,9 @@
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
-The asset library of 3D models is not public yet. Everything on this page works without it, with
-simple shapes: cars are boxes and trees are spheres.
+The recipes place real 3D models, from the [published set](#published-models) that ORSS knows of.
+With `ORSS_PUBLISHED_MODELS=off` everything on this page works with simple shapes instead: cars are
+boxes and trees are spheres.
 
 ```bash
 orss scene new car-park --bays 60 --condition 0.6 --seed 3 --out car_park.yaml
@@ -13,7 +14,7 @@ orss scene new lawn --width-m 30 --depth-m 22 --set bare_soil=0.15 --project dem
 orss scene new pool --out pool.yaml
 ```
 
-The MCP tool `new_scene` does the same ([mcp.md](mcp.md)). From Python:
+The MCP tool `new_scene` does the same ([MCP server](mcp.md)). From Python:
 `orss.services.recipes.recipe_document("car_park", {...})`.
 
 `condition` runs from 0 (new: paint whole, no cracks, stains, dirt or worn ground) to 1
@@ -62,8 +63,9 @@ densest at the trunk and gone before the edge of the crown.
 ## Real vehicles and plants
 
 The asset library's repository (Open Remote Sensing Assets) is not public yet; its models are
-published as a release of this one (below). Without a library the
-recipes work and place simple shapes: boxes for cars and spheres for trees.
+published as a release of this one ([below](#published-models)), and the recipes use them by
+default. With `ORSS_PUBLISHED_MODELS=off` and no library of your own they place simple shapes:
+boxes for cars and spheres for trees.
 
 With an asset library (the `assets` directory of Open Remote Sensing Assets, its third-party
 files fetched) the recipes place real models instead of boxes and balls:
@@ -172,7 +174,8 @@ changed, or written by `new_scene` or the command line, is written again with
 
 A scene drawn with published models that are not here yet can be saved, checked and changed, but
 not simulated: the run is refused when it is submitted, with the ids and the size
-(`missing_models`). That holds for the car park example too. A model counts as there only when
+(`missing_models`). Models fetched by id already are on the computer but not beside the scene:
+the refusal says so, and the same command copies them without a download. That holds for the car park example too. A model counts as there only when
 its meshes, its manifest, its credit and its maps are all beside the scene. A dataset build is
 refused before it writes anything, and stops, rather than leaving chips out, if a model goes
 missing while it runs. A fetch reads every file already on the computer and replaces a damaged
@@ -244,7 +247,15 @@ The lawn's turf and the grass of a car park are **open ground**
 * The largest patches are a quarter of the lawn's shorter side, so that a small garden has the
   shares that were asked for.
 * The mower leaves fine lines about 0.6 m apart along its direction, wider in every second pass,
-  and short pale blades of the last cut lie on the turf.
+  and short pale blades of the last cut lie on the turf. The lines wander by a few centimetres,
+  differ in width and stop in places.
+* A lawn that is used has one broad worn area, its edge ragged and fading: dead grass, and bare
+  earth in its middle. A new lawn has none.
+* Rough grass (meadow, verge) is mostly light and shade of one hue from 0.15 to 0.8 m, so that
+  red and near infrared rise and fall together. Over it lie soft broad bands of straw, soft on
+  one side, patches of another mix of species with their own density, streaks and swathes, soft
+  tussocks with a shaded side away from a southern sun (flat: tone, not height) and a few pale
+  stems.
 
 ## The ground round a car park, mowing and spectra
 
@@ -296,12 +307,12 @@ Turf by distance, green band, the same measure:
 | Photographs, lowest | 0.041 | 0.061 | 0.083 | 0.091 | 0.095 | 0.099 | 0.116 |
 | Photographs, middle | 0.052 | 0.085 | 0.131 | 0.143 | 0.153 | 0.165 | 0.163 |
 | Photographs, highest | 0.103 | 0.159 | 0.196 | 0.208 | 0.220 | 0.231 | 0.247 |
-| Lawn, condition 0.3 | 0.034 | 0.054 | 0.067 | 0.073 | 0.088 | 0.109 | 0.111 |
-| Lawn, condition 0.5 | 0.036 | 0.055 | 0.069 | 0.075 | 0.090 | 0.107 | 0.113 |
-| Lawn, condition 0.9 (unverified) | 0.036 | 0.057 | 0.072 | 0.085 | 0.095 | 0.107 | 0.123 |
-| Verge, condition 0.3 | 0.044 | 0.073 | 0.097 | 0.096 | 0.099 | 0.104 | 0.107 |
-| Verge, condition 0.5 | 0.038 | 0.062 | 0.086 | 0.086 | 0.090 | 0.099 | 0.103 |
-| Verge, condition 0.9 (unverified) | 0.029 | 0.047 | 0.073 | 0.075 | 0.081 | 0.097 | 0.105 |
+| Lawn, condition 0.3 | 0.037 | 0.058 | 0.074 | 0.080 | 0.091 | 0.109 | 0.109 |
+| Lawn, condition 0.5 | 0.038 | 0.060 | 0.076 | 0.084 | 0.099 | 0.119 | 0.122 |
+| Lawn, condition 0.9 (unverified) | 0.039 | 0.062 | 0.082 | 0.098 | 0.121 | 0.162 | 0.170 |
+| Verge, condition 0.3 | 0.074 | 0.129 | 0.215 | 0.222 | 0.217 | 0.226 | 0.230 |
+| Verge, condition 0.5 | 0.082 | 0.143 | 0.237 | 0.239 | 0.236 | 0.244 | 0.248 |
+| Verge, condition 0.9 (unverified) | 0.092 | 0.161 | 0.271 | 0.267 | 0.264 | 0.272 | 0.273 |
 
 These come from the documents' weights, so they hold no sampling noise; a render at few samples
 per pixel adds grain of its own.
@@ -314,27 +325,28 @@ infrared / red over green):
 | Photograph pitch_1 | .134 / .115 / .138 / .045 / .041 | .093 / .070 / .085 / .020 / .035 | .055 / .038 / .046 / .009 / .023 |
 | Photograph lawn_1 | .116 / .078 / .089 / .080 / .064 | .094 / .054 / .058 / .059 / .058 | .065 / .033 / .034 / .046 / .036 |
 | Photograph lawn_2 | .201 / .168 / .192 / .137 / .068 | .122 / .092 / .091 / .089 / .062 | .093 / .070 / .070 / .074 / .044 |
-| Lawn, condition 0.3 | .095 / .079 / .098 / .082 / .073 | .073 / .059 / .068 / .066 / .059 | .053 / .043 / .045 / .049 / .035 |
-| Lawn, condition 0.5 | .109 / .077 / .109 / .084 / .080 | .089 / .059 / .078 / .069 / .066 | .062 / .040 / .054 / .051 / .048 |
+| Lawn, condition 0.3 | .103 / .082 / .113 / .078 / .079 | .085 / .060 / .081 / .060 / .061 | .068 / .048 / .063 / .045 / .038 |
+| Lawn, condition 0.5 | .127 / .090 / .130 / .084 / .085 | .111 / .073 / .104 / .068 / .074 | .088 / .059 / .081 / .052 / .050 |
 
 At 8 cm, 25 cm, 1 m and 4 m every figure of the lawn at condition 0.1 to 0.8 is within a factor
-of 1.5 of that of the nearest photograph. The photographs are display images, so this is
-indicative.
+of 1.5 of that of the nearest photograph, but for blue at 1 m and 4 m at condition 0.8, which is
+up to 1.8 times higher. The windows are taken without the broad worn area. The photographs are
+display images, so this is indicative.
 
 | Turf, luminance | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.084 to 0.178 | 0.073 to 0.139 | 0.061 to 0.095 | 0.044 to 0.064 |
-| Recipe, condition 0.1 | 0.074 | 0.063 | 0.056 | 0.045 |
-| Recipe, condition 0.5 | 0.079 | 0.068 | 0.059 | 0.047 |
-| Recipe, condition 0.8 (unverified) | 0.097 | 0.088 | 0.076 | 0.056 |
+| Recipe, condition 0.1 | 0.072 | 0.059 | 0.050 | 0.041 |
+| Recipe, condition 0.5 | 0.097 | 0.089 | 0.082 | 0.067 |
+| Recipe, condition 0.8 (unverified) | 0.138 | 0.131 | 0.123 | 0.101 |
 
 | Turf, red over green | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.041 to 0.068 | 0.040 to 0.067 | 0.035 to 0.062 | 0.027 to 0.056 |
-| Recipe, condition 0.1 | 0.084 | 0.078 | 0.056 | 0.030 |
-| Recipe, condition 0.3 | 0.073 | 0.070 | 0.059 | 0.039 |
-| Recipe, condition 0.5 | 0.080 | 0.078 | 0.066 | 0.048 |
-| Recipe, condition 0.8 (unverified) | 0.090 | 0.088 | 0.077 | 0.060 |
+| Recipe, condition 0.1 | 0.089 | 0.082 | 0.056 | 0.029 |
+| Recipe, condition 0.3 | 0.079 | 0.076 | 0.061 | 0.042 |
+| Recipe, condition 0.5 | 0.085 | 0.083 | 0.074 | 0.054 |
+| Recipe, condition 0.8 (unverified) | 0.090 | 0.088 | 0.080 | 0.067 |
 
 Turf is measured with the default spectra and without the worn lines people walk, which the
 photographed lawns do not have. No photograph shows ground as neglected as condition 0.8 or
@@ -498,11 +510,12 @@ invented.
 * Hand-drawn spectra reach 2600 nm, past every shipped sensor. Measured vegetation classes end
   earlier: grass at 2420 to 2445 nm, leaves at 2400 nm, and dry grassland also lacks 925 to
   950 nm. With `spectra` `natural` or `measured` a run estimates those stretches and says so
-  ([physics/gap-filling.md](../science/physics/gap-filling.md)); with `strict_spectra: true` it cannot take
+  ([gap filling](../science/physics/gap-filling.md)); with `strict_spectra: true` it cannot take
   the grass or leaf classes with `generic_vnir_swir_10nm`, or dry grassland with Sentinel-2.
-* Without an asset library cars are boxes and trees are spheres. The building is always a box.
+* With `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes, trees are spheres
+  and the building is a box.
 * The preview below only marks mesh objects.
-* Repairs are rectangles, grouped where the surface failed; nothing yet clusters spots or cracks
-  or fades a path at its ends.
+* Repairs are rectangles, grouped where the surface failed. Spots can be clustered and paths can
+  fade at their ends ([layered surfaces](specs.md#layered-surfaces)); not every recipe mark uses it.
 * `crack_m_per_m2` is the cracked area over the crack width. The crack field's cracks taper, so
   their length on the ground is somewhat more than that figure.

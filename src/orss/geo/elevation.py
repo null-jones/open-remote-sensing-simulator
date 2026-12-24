@@ -18,6 +18,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, BinaryIO, Literal
 
@@ -71,14 +72,27 @@ _REFUSED_VERTICAL = {
     5715: "is a depth, positive downwards",
     6357: "is a depth, positive downwards",
 }
-_NAVD88_NAMES = {"navd88", "navd88 height", "north american vertical datum of 1988"}
 _ELLIPSOIDAL_CODES = {4979, *range(5001, 5100)}
 _UNDECLARED_NODATA = -9999.0
 """The commonest nodata value: refused when neither the file nor the caller declares it."""
 
 _METRE = 9001
+_DATUM_TEXT = re.compile(r"[A-Za-z0-9 ._-]{1,32}")
 _DEGREE = 9102
 _METRE_NAMES = {"m", "metre", "metres", "meter", "meters"}
+#: the most GDAL metadata (tag 42112) read: it holds a few short items
+MAX_METADATA_CHARS = 64 * 1024
+_ROLE = re.compile(r"""\brole\s*=\s*(["'])(scale|offset|unittype)\1""")
+#: datums known by name, after the words "height" and "geoid" and any suffix are taken off
+_DATUM_NAMES = {
+    "navd88": "NAVD88",
+    "navd 88": "NAVD88",
+    "north american vertical datum of 1988": "NAVD88",
+    "egm2008": "EGM2008",
+    "egm 2008": "EGM2008",
+    "egm96": "EGM96",
+    "egm 96": "EGM96",
+}
 #: the only tags whose values are read; others could send the parser anywhere in the file
 _TAGS = {254, 256, 257, 258, 259, 266, 273, 274, 277, 278, 279, 317, 322, 323, 324, 325, 339}
 _TAGS |= {33550, 33922, 34264, 34735, 34737, 42112, 42113}  # GeoTIFF and GDAL
@@ -221,6 +235,37 @@ class ElevationGrid:
         return from_utm(x, y, zone=self.crs.zone, south=self.crs.south)
 
 
+def vertical_of(path: Path) -> tuple[bool, str | None]:
+    """Whether the GeoTIFF at ``path`` names its unit (metres) and which vertical datum it
+    names, from its header alone; no sample is read.
+
+    Raises:
+        As :func:`read_elevation` of the header.
+    """
+    limits = ElevationLimits()
+    handle, size = open_untrusted(Path(path), "elevation file")
+    with handle:
+        _tiff.check_directories(handle, size)
+        unit_named, datum, firm = _Image.read(handle, size, limits).vertical()
+    if datum is not None and not firm and not _DATUM_TEXT.fullmatch(datum):
+        datum = None
+    return unit_named, datum
+
+
+def elevation_shape(path: Path) -> tuple[int, int, float, float, bool]:
+    """``(rows, cols, x_step, y_step, geographic)`` of the GeoTIFF at ``path``, from its header
+    alone; no sample is read. The steps are degrees where ``geographic``, else metres.
+
+    Raises:
+        As :func:`read_elevation` of the header.
+    """
+    handle, size = open_untrusted(Path(path), "elevation file")
+    with handle:
+        _tiff.check_directories(handle, size)
+        image = _Image.read(handle, size, ElevationLimits())
+    return image.height, image.width, image.x_step, image.y_step, image.crs.zone is None
+
+
 def read_elevation(
     path: Path,
     *,
@@ -275,26 +320,37 @@ def read_elevation(
             raise ElevationHashError("sha256", f"does not match the file's, {digest}")
         _tiff.check_directories(handle, size)
         image = _Image.read(handle, size, limits)
-        unit_named, datum_named = image.vertical()
+        unit_named, datum_named, firm = image.vertical()
+        # free text: the caller's word wins, and what cannot be written down is not taken
+        if not firm and datum_named is not None:
+            usable = vertical_datum is None and _DATUM_TEXT.fullmatch(datum_named)
+            datum_named = datum_named if usable else None
         if not unit_named and elevation_unit is None:
-            raise ElevationFileError("unit", _unit_advice(datum_named))
+            raise ElevationFileError(
+                "unit", _unit_advice(datum_named), reason="unit_unnamed", value=datum_named
+            )
         if elevation_unit not in (None, "m"):
             raise InvalidGeoValueError("unit", f'must be "m", got {elevation_unit!r}')
-        if datum_named and vertical_datum is not None and vertical_datum != datum_named:
+        given = None if vertical_datum is None else _known_datum(vertical_datum) or vertical_datum
+        if datum_named and given is not None and given != datum_named:
             raise ElevationFileError(
-                "vertical_datum", f"is {vertical_datum!r} but the file says {datum_named!r}"
+                "vertical_datum",
+                f"is {vertical_datum!r} but the file says {datum_named!r}",
+                reason="datum_mismatch",
             )
         nodata_from_file = image.nodata is not None
         if nodata is not None:
             if image.nodata is not None and not image.same_value(image.nodata, float(nodata)):
                 raise ElevationFileError(
-                    "nodata", f"is {nodata!r} but the file declares {image.nodata!r}"
+                    "nodata",
+                    f"is {nodata!r} but the file declares {image.nodata!r}",
+                    reason="nodata_mismatch",
                 )
             image.nodata = float(nodata)
         rows, cols = image.window(crop, require_cover)
         grid = image.decode(rows, cols, limits, allow_minus_9999)
         if _state(handle) != before:
-            raise ElevationFileError("file", "changed while it was read")
+            raise ElevationFileError("file", "changed while it was read", reason="changed")
     grid.setflags(write=False)
     off = image.offset
     return ElevationGrid(
@@ -440,7 +496,9 @@ class _Image:
             try:
                 nodata = float(text)
             except ValueError as exc:
-                raise ElevationFileError("GDAL_NODATA", f"is not a number: {text[:40]!r}") from exc
+                raise ElevationFileError(
+                    "GDAL_NODATA", f"is not a number: {_shown(text)!r}"
+                ) from exc
         return cls(
             handle,
             order,
@@ -465,21 +523,15 @@ class _Image:
             y_step,
         )
 
-    def vertical(self) -> tuple[bool, str | None]:
-        """Whether the file names its unit (metres), and the vertical datum it names."""
+    def vertical(self) -> tuple[bool, str | None, bool]:
+        """Whether the file names its unit (metres), the vertical datum it names, and whether
+        that name is firm (a code or a datum known by name) or only free text."""
         unit_named = False
-        items = [
-            (role, text)
-            for _, role, text in re.findall(
-                r"""<Item[^>]*\brole\s*=\s*(["'])(scale|offset|unittype)\1[^>]*>([^<]*)</Item>""",
-                self.metadata,
-            )
-        ]
-        for role, text in items:
+        for role, text in _gdal_items(self.metadata):
             text = text.strip()
             if role == "unittype":
                 if text.lower() not in _METRE_NAMES:
-                    raise ElevationFileError("GDAL_METADATA", f"gives the unit {text[:20]!r}")
+                    raise ElevationFileError("GDAL_METADATA", f"gives the unit {_shown(text)!r}")
                 unit_named = True
             elif _number(text) != (1.0 if role == "scale" else 0.0):
                 raise ElevationFileError(
@@ -499,13 +551,14 @@ class _Image:
                 "VerticalGeoKey", f"EPSG:{code}: ellipsoidal heights are not supported"
             )
         if isinstance(code, int) and code not in (0, 32767):
-            return unit_named, _VERTICAL_DATUMS.get(code, f"EPSG:{code}")
+            return unit_named, _VERTICAL_DATUMS.get(code, f"EPSG:{code}"), True
         if citation is not None:
             if re.search(r"ftus|feet|foot|\(ft", citation, re.IGNORECASE):
-                raise ElevationFileError("VerticalCitationGeoKey", f"{citation[:40]!r} is in feet")
-            if citation.lower() in _NAVD88_NAMES:
-                citation = "NAVD88"
-        return unit_named, citation
+                shown = _shown(citation)
+                raise ElevationFileError("VerticalCitationGeoKey", f"{shown!r} is in feet")
+            if (known := _known_datum(citation)) is not None:
+                return unit_named, known, True
+        return unit_named, citation, False
 
     def window(
         self, crop: GeographicBox | None, require_cover: bool
@@ -653,6 +706,8 @@ class _Image:
                 f"{undeclared} of {out.size} samples are exactly -9999, which is not declared "
                 "as missing: if it marks missing data, say so with nodata: -9999 (beside the "
                 "file's other settings)",
+                reason="undeclared_nodata",
+                value=_UNDECLARED_NODATA,
             )
         return out
 
@@ -685,6 +740,8 @@ class _Image:
                 "elevation_m",
                 f"holds {worst:.6g}, outside {MIN_ELEVATION_M:g} to {MAX_ELEVATION_M:g} m "
                 "(a nodata value the file does not declare?)",
+                reason="out_of_range",
+                value=worst,
             )
         return values
 
@@ -704,6 +761,38 @@ def _unit_advice(datum_named: str | None) -> str:
         "metres (vertical_datum: NAVD88), Copernicus GLO-30 is metres "
         "(vertical_datum: EGM2008)"
     )
+
+
+@lru_cache(maxsize=4)
+def _gdal_items(metadata: str) -> tuple[tuple[str, str], ...]:
+    """The ``(role, text)`` items of GDAL's metadata that change what a sample means. The time
+    taken is proportional to the text, which is refused beyond :data:`MAX_METADATA_CHARS`."""
+    if len(metadata) > MAX_METADATA_CHARS:
+        raise ElevationFileError(
+            "GDAL_METADATA", f"holds {len(metadata)} characters; the limit is {MAX_METADATA_CHARS}"
+        )
+    found = []
+    for piece in metadata.split("<Item")[1:]:
+        head, closed, rest = piece.partition(">")
+        role = _ROLE.search(head) if closed else None
+        body = rest.partition("<")[0]
+        if role is not None and rest.startswith("</Item>", len(body)):
+            found.append((role[2], body))
+    return tuple(found)
+
+
+def _known_datum(text: str) -> str | None:
+    """The usual name of a datum written as "NAVD88 height (m)", "NAVD88/Geoid12B" and such."""
+    plain = text.lower().split("(")[0].split("/")[0]
+    words = [w for w in plain.split() if w not in ("height", "geoid", "heights")]
+    return _DATUM_NAMES.get(" ".join(words))
+
+
+def _shown(text: str) -> str:
+    """Text out of a file, fit to be quoted: short, one line, no markup or control characters."""
+    return "".join(c if c.isascii() and (c.isalnum() or c in " ._/()+-") else "?" for c in text)[
+        :40
+    ]
 
 
 def _number(text: str) -> float:

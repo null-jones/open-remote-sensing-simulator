@@ -27,6 +27,7 @@ from orss.errors import InvalidGeoValueError, OutsideTerrainError, TerrainError
 from orss.geo._values import FloatArray, broadcast, finite, scalar, wrap_longitude_deg
 from orss.geo.elevation import ElevationGrid, GeographicBox, GridCrs
 from orss.geo.frames import LocalFrame, from_utm, utm_projection
+from orss.geo.heights import HeightGrid
 
 MAX_TRIANGLES = 4_000_000
 """Default limit of the mesh: about 0.8 GB at the renderer's 200 bytes a triangle
@@ -110,6 +111,9 @@ class TerrainSurface:
     #: ``(largest cut, largest fill)`` of each graded area, metres
     #: (:func:`~orss.scene.grading.grade_terrain`)
     earthworks_m: tuple[tuple[float, float], ...] = ()
+    #: the file's heights on square cells, for cover that follows terrain; ``None`` where
+    #: the scene asks for none
+    heights: HeightGrid | None = None
 
     @cached_property
     def _bounds_m(self) -> tuple[FloatArray, FloatArray]:
@@ -672,6 +676,7 @@ def _without_holes(
             "fill_holes_m",
             f"is not set and {told} are missing: set it to the widest hole to fill, or use a "
             "complete elevation file",
+            reason="holes_unset",
         )
     limit = scalar("fill_holes_m", fill_holes_m, 0.0, 1e5)
     row_m, col_m = _spacing_m(grid, frame, rows, cols)
@@ -711,6 +716,7 @@ def _without_holes(
             "fill_holes_m",
             f"of {limit:g} m does not fill the {int(too_wide.sum())} holes that are wider or "
             f"reach the edge of the grid ({told})",
+            reason="holes_unfilled",
         )
     unknown = np.isin(labels, wanted)
     if (count := int(unknown.sum())) > MAX_FILLED_POSTS:

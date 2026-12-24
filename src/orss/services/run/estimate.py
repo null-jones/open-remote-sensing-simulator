@@ -32,6 +32,7 @@ from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGr
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.scene.surface.areas import InsideAreas
+from orss.scene.terrain import follow_memory_bytes
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
@@ -189,6 +190,8 @@ class RunEstimate:
     terrain_bytes: int = 0
     """Part of ``memory_bytes`` the terrain takes: its limit before the file is read, its
     mesh after."""
+    follow_bytes: int = 0
+    """Part of ``memory_bytes`` the wetness grid of cover that follows terrain takes."""
     streamed: bool = False
     """The image is assembled and written as its tiles come, with no scratch files."""
     beside_bytes: int = 0
@@ -587,6 +590,8 @@ def estimate_run(
         if bundle.expanded_scene.objects:
             terrain_bytes += SEATING_BYTES  # finding the ground under them
         memory += terrain_bytes
+    follow_bytes = follow_memory_bytes(bundle.expanded_scene, scene_dir)
+    memory += follow_bytes
     if scene_dir is not None:
         memory += mesh_memory_bytes(bundle, scene_dir)
     return RunEstimate(
@@ -600,6 +605,7 @@ def estimate_run(
         frame_pixels * output + _METADATA_BYTES,
         surfaces,
         terrain_bytes=terrain_bytes,
+        follow_bytes=follow_bytes,
         streamed=streamed,
         beside_bytes=beside,
     )

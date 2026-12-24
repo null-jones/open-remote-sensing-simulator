@@ -42,7 +42,12 @@ EXAMPLE_NOTES: dict[str, str] = {
     "{type: glass, glass: green}; polished, unweathered metal is {type: metal, metal: aluminium, "
     "roughness: 0.2} (weathered metal stays a spectrum). A scatter "
     "block places many copies "
-    "(rows or random): see detail=json_schema.",
+    "(rows or random): see detail=json_schema. Trees on grass, not on paths, with 'lawn' and "
+    "'paths' layers of the ground's material (judged by what stands on the ground, so a crown "
+    "may reach over a path; roofs and other objects are avoided anyway): scatter: {trees: "
+    "{density_per_ha: 150, region: {type: rectangle, center_m: "
+    "[0, 0], size_m: [80, 50]}, on: [lawn], not_on: [paths], choices: [{geometry: {type: "
+    "sphere, radius_m: 2}, material: leaves, semantic_class: tree}]}}.",
     "sensor": _SHARED_NOTE
     + " Hyperspectral sensors give evenly spaced bands with the regular form instead of a list: "
     "bands: {type: regular, start_nm: 400, stop_nm: 2500, step_nm: 10, fwhm_nm: 10} (stop_nm "
@@ -126,7 +131,7 @@ semantic_class on a layer (road_marking on paint) gives that share of a pixel it
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
 ## Water
-A scene may hold one level body of clear water: water: {outline: {areas: [...]}, bottom:
+A scene may hold one level body of water, pure or not: water: {outline: {areas: [...]}, bottom:
 {depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It mirrors, absorbs and
 scatters as pure water: no turbidity, algae, waves or sloping bottoms (asking is refused).
 Pool walls are not drawn: a slanted view sees bottom under the far bank, without direct sun.
@@ -177,6 +182,11 @@ from an extract they saved. Its credit to OpenStreetMap must stay with what is p
 - One thing made of several primitives (a boat of hull, bow and cabin; a crane): give each
   object the same group (a name, such as boat_1), instance_id and semantic_class. Parts of a
   group may overlap without a warning, and are counted, named and labelled as one.
+
+## Real terrain
+Ask the user to copy an elevation GeoTIFF into the project folder, then import_terrain (place
+and size in metres). Read its summary back to the user, credit line included. ORSS downloads no
+elevation data. view_plan shows the relief with contour lines and says it in words.
 
 ## Making images
 start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and

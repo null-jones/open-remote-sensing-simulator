@@ -1,12 +1,15 @@
 """Pressure, temperature, water vapour and ozone of the AFGL reference atmospheres.
 
-Tables 1a to 1e of Anderson, G.P., Clough, S.A., Kneizys, F.X., Chetwynd, J.H. and Shettle,
+Tables 1a to 1f of Anderson, G.P., Clough, S.A., Kneizys, F.X., Chetwynd, J.H. and Shettle,
 E.P. (1986), *AFGL Atmospheric Constituent Profiles (0-120 km)*, AFGL-TR-86-0110 (a report of
 the US Air Force, approved for public release), from the surface to 80 km. Transcribed from the
 electronic copy https://github.com/rayference/afgl1986 (files ``tables/1a.csv`` to
-``1e.csv``), MIT License, Copyright (c) 2021 Yvan Nollet; see ``NOTICE``. The US Standard
-atmosphere (table 1f) is not here: :func:`orss.atmosphere.gas.standard_profile` has its own
-form of it.
+``1f.csv``), MIT License, Copyright (c) 2021 Yvan Nollet; see ``NOTICE``. The report itself could
+not be opened. Every value was compared with the FASCODE model atmospheres of the Reference
+Forward Model (https://eodg.atm.ox.ac.uk/RFM/atm/), a second transcription, and agrees to
+rounding but for two temperatures where the electronic copy was wrong and is corrected here
+to RFM's value: subarctic winter at 8 km, 220.9 to 220.6 K (the air density in the same row
+of the copy agrees with 220.6), and subarctic summer at 27.5 km, 231.1 to 231.0 K.
 
 Each row is ``pressure_hpa temperature_k h2o_ppmv o3_ppmv`` at the height of :data:`ALTITUDE_KM`.
 """
@@ -78,7 +81,7 @@ _SUBARCTIC_SUMMER = """
 230 225.2 13.3 0.305; 197.7 225.2 6.00 0.410; 170 225.2 4.45 0.500; 146 225.2 4.00 0.600
 126 225.2 4.00 0.700; 108 225.2 4.00 0.850; 92.8 225.2 4.05 1.00; 79.8 225.2 4.30 1.30
 68.6 225.2 4.50 1.70; 59.0 225.2 4.60 2.10; 50.7 225.2 4.70 2.70; 43.6 225.2 4.80 3.30
-37.5 225.2 4.83 3.70; 32.28 226.6 4.85 4.20; 27.8 228.1 4.90 4.50; 19.23 231.1 4.95 5.30
+37.5 225.2 4.83 3.70; 32.28 226.6 4.85 4.20; 27.8 228.1 4.90 4.50; 19.23 231.0 4.95 5.30
 13.40 235.1 5.00 5.70; 9.40 240.0 5.00 6.90; 6.61 247.2 5.00 7.70; 4.72 254.6 5.00 7.80
 3.40 262.1 5.00 7.00; 2.48 269.5 5.00 5.40; 1.82 273.6 5.00 4.20; 1.34 276.2 5.00 3.20
 0.987 277.2 4.95 2.50; 0.537 274.0 4.85 1.70; 0.288 262.7 4.50 1.20; 0.147 239.7 4.00 0.800
@@ -88,7 +91,7 @@ _SUBARCTIC_SUMMER = """
 _SUBARCTIC_WINTER = """
 1013 257.2 1410 0.0180; 887.8 259.1 1620 0.0207; 777.5 255.9 1430 0.0234
 679.8 252.7 1170 0.0277; 593.2 247.7 790 0.0325; 515.8 240.9 431 0.0380
-446.7 234.1 237 0.0445; 385.3 227.3 147 0.0725; 330.8 220.9 33.8 0.104
+446.7 234.1 237 0.0445; 385.3 227.3 147 0.0725; 330.8 220.6 33.8 0.104
 282.9 217.2 29.8 0.210; 241.8 217.2 20.0 0.300; 206.7 217.2 10.0 0.350
 176.6 217.2 6.00 0.400; 151 217.2 4.45 0.650; 129.1 217.2 4.50 0.900; 110.3 217.2 4.55 1.20
 94.31 216.6 4.60 1.50; 80.58 216.0 4.65 1.90; 68.82 215.4 4.70 2.45; 58.75 214.8 4.75 3.10
@@ -109,6 +112,24 @@ def _parse(text: str) -> NDArray[np.float64]:
 
 
 #: Profile name (as in the atmosphere document) to its ``(n_heights, 4)`` table.
+# Table 1f. The pressure and temperature of a run come from the standard's closed form
+# (orss.atmosphere.gas.profiles); this table places its water vapour and ozone over height.
+_US_STANDARD = """
+1013 288.2 7750 0.0266; 898.8 281.7 6070 0.0293; 795.0 275.2 4630 0.0324; 701.2 268.7 3180 0.0332
+616.6 262.2 2160 0.0339; 540.5 255.7 1400 0.0377; 472.2 249.2 925 0.0411; 411.1 242.7 572 0.0501
+356.5 236.2 367 0.0597; 308.0 229.7 158 0.0917; 265.0 223.3 70.0 0.131; 227.0 216.8 36.1 0.215
+194.0 216.7 19.1 0.310; 165.8 216.7 10.9 0.385; 141.7 216.7 5.93 0.503; 121.1 216.7 5.00 0.651
+103.5 216.7 3.95 0.870; 88.50 216.7 3.85 1.19; 75.65 216.7 3.83 1.59; 64.67 216.7 3.85 2.03
+55.29 216.7 3.90 2.58; 47.29 217.6 3.98 3.03; 40.47 218.6 4.07 3.65; 34.67 219.6 4.20 4.17
+29.72 220.6 4.30 4.63; 25.49 221.6 4.43 5.12; 17.43 224.0 4.58 5.80; 11.97 226.5 4.73 6.55
+8.010 230.0 4.82 7.37; 5.746 236.5 4.90 7.84; 4.150 242.9 4.95 7.80; 2.871 250.4 5.03 7.30
+2.060 257.3 5.15 6.20; 1.491 264.2 5.23 5.25; 1.090 270.6 5.25 4.10; 0.7978 270.7 5.23 3.10
+0.4250 260.8 5.10 1.80; 0.2190 247.0 4.75 1.10; 0.1090 233.3 4.20 0.700; 0.0522 219.6 3.50 0.300
+0.0240 208.4 2.83 0.250; 0.0105 198.6 2.05 0.300
+"""
+
+_US = _parse(_US_STANDARD)
+
 AFGL_PROFILES: Mapping[str, NDArray[np.float64]] = MappingProxyType(
     {
         "tropical": _parse(_TROPICAL),
@@ -123,6 +144,7 @@ AFGL_PROFILES: Mapping[str, NDArray[np.float64]] = MappingProxyType(
 def afgl_table(
     name: str,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """``(pressure_hpa, temperature_k, h2o_ppmv, o3_ppmv)`` of a profile, surface first."""
-    table = AFGL_PROFILES[name]
+    """``(pressure_hpa, temperature_k, h2o_ppmv, o3_ppmv)`` of a profile, surface first:
+    one of :data:`AFGL_PROFILES` or ``us_standard_1976`` (table 1f)."""
+    table = _US if name == "us_standard_1976" else AFGL_PROFILES[name]
     return table[:, 0], table[:, 1], table[:, 2], table[:, 3]

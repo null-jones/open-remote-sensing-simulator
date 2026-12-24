@@ -545,7 +545,7 @@ def test_an_interrupted_server_leaves_no_record(
 
     monkeypatch.setattr(launcher.server.Server, "run", interrupted)
     for name in ("use_found_data", "warm_material_library", "start_renderer_check"):
-        monkeypatch.setattr(launcher, name, lambda *_: None)
+        monkeypatch.setattr(launcher, name, lambda *_, **__: None)
     with listening_socket(0) as sock, pytest.raises(KeyboardInterrupt):
         launcher._serve(
             instance,

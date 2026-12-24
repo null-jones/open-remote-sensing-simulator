@@ -17,7 +17,7 @@ version; a package of another version is not used.
 
 | `ORSS_CORE` | Behaviour |
 |---|---|
-| unset or `auto` | Rust where `orss-core` is installed, else Python, said once for a workspace and by `orss doctor` |
+| unset or `auto` | Rust where `orss-core` is installed, else Python, which `orss doctor` says (a source checkout also says it once for a workspace) |
 | `python` | Python |
 | `rust` | Rust, or an error that says why not |
 

@@ -29,6 +29,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from orss import _os, rust_core
 from orss.atmosphere.model import IsotropicSky, SkyBasis
+from orss.atmosphere.sky import provenance_spec
 from orss.core import SpectralGrid
 from orss.errors import RenderError
 from orss.geo import TerrainSurface
@@ -1505,7 +1506,7 @@ class Renderer:
             "sun_zenith_deg": self.sun_zenith_deg,
             "sun_azimuth_deg": self.sun_azimuth_deg,
             "camera": asdict(self.camera),
-            "sky": [{"name": b.name, "spec": b.to_spec()} for b in self.sky_bases],
+            "sky": [{"name": b.name, "spec": provenance_spec(b)} for b in self.sky_bases],
             "spectra": list(self.labels.spectra),
             "files": dict(self.files),
             "issues": self.issues,

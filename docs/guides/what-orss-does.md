@@ -27,9 +27,9 @@ You can choose all four in the **Studio**, the part of ORSS that you use in a we
 ## What it cannot do
 
 - **It is not a measurement.** No ORSS picture has been compared with a real satellite or field measurement. It is in an early stage (pre-alpha).
-- Not yet: cameras that scan line by line, heat images (thermal infrared), LiDAR, radar, clouds, and rendering on a graphics card.
-- Water is flat and perfectly clean: no waves, mud or algae. A pool has no walls ([Water](water.md)).
+- Not yet: cameras that scan line by line, heat images (thermal infrared), LiDAR, radar, clouds, and rendering on a graphics card (GPU): ORSS uses the processor.
+- Water is flat: no waves. It may be pure or hold mud, algae or brown matter. A pool has no walls yet ([Water](water.md)).
 
-The longer list is in [the limits of a run](running.md#limits), and what has been tested is in [the science pages](../science/README.md#validation-and-what-is-not-validated).
+The longer list is in [the limits of a run](running.md#limits), and what has been tested is in [Can I trust the numbers?](../science/trust.md).
 
 **Next:** [Install ORSS](install.md)

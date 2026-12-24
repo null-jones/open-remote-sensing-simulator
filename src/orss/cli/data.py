@@ -160,7 +160,7 @@ def _run(work: Callable[[], None], unreachable: str = _IMPORT_HINT) -> None:
         raise typer.Exit(code=1) from None
     except (DataError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
-        if getattr(exc, "reason", "") == "unreachable":
+        if unreachable and getattr(exc, "reason", "") == "unreachable":
             typer.echo(unreachable, err=True)
         raise typer.Exit(code=2) from None
     except OrssError as exc:
@@ -428,9 +428,12 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         if name == "models":
             if build:
                 raise typer.BadParameter("--build is for the gas table")
+            from orss.services.models import written_by_orss
+
+            # simple shapes come with writing a scene, which a hand-written one has no way to do
             _run(
                 lambda: _get_models(ids or [], scene, dataset, fine=fine, yes=yes, as_json=as_json),
-                _SHAPES_HINT,
+                _SHAPES_HINT if scene is None or written_by_orss(scene) else "",
             )
             return
         if ids or scene is not None or dataset is not None or fine:

@@ -1,6 +1,10 @@
 import { Failure } from '../components/ui';
-import { useExample, useServerMaterials, type ExampleName } from '../components/useExample';
+import { useExample, type ExampleName } from '../components/useExample';
 import { Button } from '../ui';
+
+// The one the getting-started guide uses comes first. Where its data is missing, Set up says so
+// and has the button that gets it, or the flat site.
+const ORDER: readonly ExampleName[] = ['carPark', 'flatSite'];
 
 const LABELS: Record<ExampleName, string> = {
   carPark: 'Car park example',
@@ -10,12 +14,9 @@ const LABELS: Record<ExampleName, string> = {
 /** The two examples as buttons; the first is the next step when `main`. */
 export function Examples({ taken, main }: { taken: string[]; main?: boolean }) {
   const example = useExample(taken);
-  // The car park takes spectra from a material pack: without one the flat site comes first.
-  const withoutSpectra = !!useServerMaterials();
-  const order: ExampleName[] = withoutSpectra ? ['flatSite', 'carPark'] : ['carPark', 'flatSite'];
   return (
     <>
-      {order.map((which, i) => (
+      {ORDER.map((which, i) => (
         <Button
           key={which}
           kind={main && i === 0 ? 'main' : 'plain'}

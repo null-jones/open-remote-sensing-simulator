@@ -1,6 +1,6 @@
 # Jobs: running long operations without blocking
 
-A job runs something slow (a render, a material pack) in another process, so that your program can ask how far it is.
+This page lists how to run slow work from your own Python program. A job runs something slow (a render, a material pack) in another process, so that your program can ask how far it is. To run a simulation yourself, see [Run from the command line](command-line.md).
 
 ## Do this first
 

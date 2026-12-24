@@ -358,8 +358,10 @@ test('each sensor card shows the ground at its own pixel size', async ({ page, r
     ['landsat8_oli', 2],
   ] as const)
     await expect(card(page, file).locator('canvas')).toHaveAttribute('width', `${columns}`);
-  await expect(page.locator('.setup-strip')).toContainText('Preview');
   await still(page, '73-cards');
+  // That they are previews is said behind the information mark.
+  await page.getByRole('button', { name: 'About Sensor' }).click();
+  await expect(page.getByRole('group', { name: 'Sensor' })).toContainText('No air, blur or noise');
 });
 
 test('choosing a sensor copies it in, writes the run, and Undo takes it back', async ({
@@ -602,6 +604,9 @@ test('Set up shows at most 45 words', async ({ page, request }) => {
   await flat(request, 'su-words');
   await page.goto('/p/su-words');
   await expect(page.getByRole('radio', { name: /^Full · / })).toBeAttached();
+  // the model loaded, the run prepared and checked: progress text is not the page's words
+  await still(page, 'su-words');
+  await expect(page.getByText(/^(Preparing|Checking)/)).toHaveCount(0);
   const words = await page.evaluate(() => {
     const seen: string[] = [];
     const walk = window.document.createTreeWalker(window.document.body, NodeFilter.SHOW_TEXT);

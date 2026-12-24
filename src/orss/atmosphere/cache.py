@@ -11,7 +11,7 @@ trusted only after it has been validated against the request (see :meth:`TableCa
 1. text ``"orss.atmosphere.cache.v3"`` (the cache format version),
 2. text backend name, text backend version, text backend class (``"<module>.<qualname>"`` of
    the backend's class, see :func:`backend_class_name`),
-3. the five :class:`AtmosphereState` fields in declaration order, each a little-endian
+3. the :class:`AtmosphereState` numbers (``canonical_bytes``), each a little-endian
    float64,
 4. the :class:`SunViewGeometry` (:meth:`SunViewGeometry.canonical_bytes`): five
    little-endian float64, then ``sensor_altitude_m`` as a presence byte and, if present, a
@@ -217,8 +217,13 @@ def cache_key(
     return digest.hexdigest()
 
 
-def _group_dict(group: AtmosphereState | SunViewGeometry) -> dict[str, float | None]:
-    return {f.name: getattr(group, f.name) for f in fields(group)}
+def _group_dict(group: AtmosphereState | SunViewGeometry) -> dict[str, Any]:
+    """The fields as JSON holds them (measurements as lists)."""
+    values = {f.name: getattr(group, f.name) for f in fields(group)}
+    for name in ("aod_measured", "ssa_spectrum", "asymmetry_spectrum"):
+        if values.get(name) is not None:
+            values[name] = [list(pair) for pair in values[name]]
+    return values
 
 
 def _write_npz(file: IO[bytes], arrays: dict[str, NDArray[Any]]) -> None:

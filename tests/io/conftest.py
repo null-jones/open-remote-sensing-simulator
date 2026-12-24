@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -12,6 +13,9 @@ import numpy as np
 import pytest
 
 from orss.io import BandTable, Layer, LayerKind, Product, Provenance, SpectrumSource
+
+if sys.platform != "win32":
+    import fcntl
 
 
 def make_provenance(seed: int = 7) -> Provenance:
@@ -89,11 +93,26 @@ def peak_allocation() -> Iterator[Callable[[], int]]:
         tracemalloc.stop()
 
 
-def open_fd_count() -> int:
-    """Number of open file descriptors of this process (skips the test where it cannot count)."""
-    for root in ("/dev/fd", "/proc/self/fd"):
-        if Path(root).is_dir():
-            return len(list(Path(root).iterdir()))
+def open_fd_count(under: Path) -> int:
+    """Number of file descriptors of this process open at ``under`` or inside it (skips the test
+    where it cannot count). Others are not counted: what else the process opens and closes, a
+    test before this one or a thread of a library, says nothing about a store."""
+    root = os.path.realpath(under)
+    count = 0
+    for folder in ("/proc/self/fd", "/dev/fd"):
+        if not Path(folder).is_dir():
+            continue
+        for entry in list(Path(folder).iterdir()):
+            try:
+                if sys.platform == "darwin":
+                    found = fcntl.fcntl(int(entry.name), fcntl.F_GETPATH, bytes(1024))
+                    path = os.fsdecode(found.rstrip(b"\0"))
+                else:
+                    path = str(entry.readlink())
+            except OSError:  # a pipe, or the listing's own descriptor, closed by now
+                continue
+            count += path == root or path.startswith(root + os.sep)
+        return count
     pytest.skip("cannot count descriptors")
 
 

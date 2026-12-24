@@ -24,13 +24,7 @@ INDEXES = {"documentation.md", "guides/README.md"}
 
 #: Pages that do not have the shape yet, and the package that gives it to them. A package is done
 #: when its pages are gone from here; a page that has the shape must not be listed.
-PENDING = {
-    "guides/studio.md": "WP-2.17b",
-    "guides/water.md": "WP-2.17b",
-    "guides/osm.md": "WP-2.17b",
-    "guides/terrain.md": "WP-2.17b",
-    "guides/data.md": "WP-2.17b",
-}
+PENDING: dict[str, str] = {}
 
 #: Addresses that people, the program's messages and other sites already link to.
 ADDRESSES = (
@@ -88,7 +82,7 @@ def _reader_pages() -> list[str]:
 
 def words(text: str) -> int:
     """Words a reader reads: no code blocks, comments, addresses of links or folded details."""
-    text = re.sub(r"<details>.*?</details>", "", text, flags=re.S)
+    text = re.sub(r"<details[^>]*>.*?</details>", "", text, flags=re.S)
     text = re.sub(r"^ *(```|~~~).*?^ *\1", "", text, flags=re.S | re.M)
     text = re.sub(r"<!--.*?-->|<[^>]+>", " ", text, flags=re.S)
     text = re.sub(r"\]\([^)]*\)", "]", text)
@@ -123,6 +117,16 @@ def test_a_page_says_what_you_will_have_and_what_comes_next(page: str) -> None:
         assert problems, f"{page} has the shape now: take it out of PENDING"
     else:
         assert problems == []
+
+
+def test_folded_markdown_is_rendered_on_the_site() -> None:
+    """Without ``markdown="1"`` the site shows the text inside ``<details>`` as written."""
+    bare = [
+        str(page.relative_to(DOCS))
+        for page in DOCS.rglob("*.md")
+        if "development" not in page.parts and "\n<details>\n" in page.read_text("utf-8")
+    ]
+    assert bare == []
 
 
 def test_the_shape_is_checked() -> None:
@@ -161,10 +165,7 @@ def test_the_readme_is_short_and_puts_the_downloads_first() -> None:
 
 
 #: Button names that the Studio puts together from parts, as its source writes them.
-COMPOSED = {
-    "Get data": "Get {chosen.length ? 'data' : 'models'}",
-    "Get models": "Get {chosen.length ? 'data' : 'models'}",
-}
+COMPOSED = dict.fromkeys(("Get data", "Get models", "Get data and models"), "nameOf(data.items")
 
 
 def test_every_name_in_the_first_image_is_in_the_studio() -> None:
@@ -319,3 +320,16 @@ def test_the_first_use_of_a_word_is_found() -> None:
     words_of = {"radiance": ("Radiance",), "path-radiance": ("Path radiance",)}
     text = "The path radiance. [Radiance](glossary.md#radiance) and radiance."
     assert first_uses(text, words_of) == {"path-radiance": False, "radiance": True}
+
+
+def test_the_table_of_scene_fields_names_every_field() -> None:
+    """``specs.md`` against the models: a field added to a scene or an object is added there."""
+    from orss.scene.spec.models import SceneObject, SceneSpec
+
+    text = (DOCS / "guides/specs.md").read_text("utf-8")
+    section = text.split("### Scene fields", 1)[1].split("**Groups:**", 1)[0]
+    rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    scene = {name for row in rows for name in re.findall(r"`(\w+)`", row)}
+    assert set(SceneSpec.model_fields) - scene == set()
+    paragraph = next(p for p in section.split("\n\n") if p.startswith("An **object** has"))
+    assert set(SceneObject.model_fields) - set(re.findall(r"`(\w+)`", paragraph)) == set()

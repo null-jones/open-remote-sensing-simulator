@@ -20,11 +20,17 @@ from orss.specs.base import SpecModel
 DIMENSIONLESS = {
     "value",  # fraction 0-1
     "factor",  # ratio of reflectances
+    "from_rank",  # fraction 0-1 (WP-1.13p-3)
+    "to_rank",  # fraction 0-1
     "roughness",  # GGX alpha (WP-1.15d)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
+    "aod",  # optical depth
+    "angstrom_exponent",
+    "single_scattering_albedo",  # fraction 0-1
+    "asymmetry_parameter",
     "scale",  # ratio
     "max_change",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
@@ -37,6 +43,7 @@ DIMENSIONLESS = {
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "pattern_seed",  # which specimen of a sensor (WP-2.15d)
+    "options",  # importer options by name; the name of each carries its unit (WP-2.10c2)
     "columns",
     "rows",
     "instance_id",

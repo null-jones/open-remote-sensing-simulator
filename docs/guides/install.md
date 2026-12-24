@@ -83,7 +83,7 @@ mise exec -- uv run orss studio
 
 Your browser opens with the **Studio**, the part of ORSS you work in. You see **No projects yet**. If no browser opens, copy the address that the terminal prints into one.
 
-The terminal also prints lines that start with `Data: no ...`. They are normal: you have not fetched the data yet. The first picture does that with one button.
+The terminal also prints one line that starts with `Data not here yet:`. It is normal: you have not fetched the data yet. The first picture does that with one button.
 
 **Leave the terminal open** while you use ORSS. To stop, press Ctrl and C in the terminal, or press the ⓘ button at the top right and then **Quit ORSS**.
 
