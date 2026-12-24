@@ -91,11 +91,25 @@ dataset** opens it in a project of its own.
    in the dataset document; **Undo** (or Ctrl+Z) takes it back. **Objects** says how many to
    expect, and offers a larger set when there are too few of the main class to test on.
 3. **Preview**: four images of the set, with more noise, and their label layers.
-4. **Make**: builds the set. **Pause** and **Resume** keep what is made.
+4. **Make**: builds the set, and the page shows its images as they are made.
 
-Without the data a set needs, one button gets it. The times are a guess (`≈`) until images have
-been made on this computer. The documents, jobs and files are those of
-[the dataset guide](datasets.md), so the terminal and MCP can continue a set begun here.
+While a set is built, the line under the images says how long is left and how many are made. The
+page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a
+second one waits and says for which.
+
+- **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images
+  there are.
+- A build that stops says why (a full disk, failed images); the icon beside it says what to do.
+- Pressing an image shows it large, with what was drawn for it. In a finished set the labels
+  (objects, classes, materials, shadow) can be laid over every image.
+- **Choices** goes back to what the set was made from; **Images** returns.
+
+With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
+
+Without the data a set needs, one button gets it. The time is a guess (`≈`) until a preview or a
+build has been timed on this computer; the information icon says which. The documents, jobs and
+files are those of [the dataset guide](datasets.md), so the terminal and MCP can continue a set
+begun here.
 
 ## Set up
 
