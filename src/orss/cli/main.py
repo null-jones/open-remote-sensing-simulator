@@ -18,6 +18,7 @@ from rich.text import Text
 
 from orss import __version__, _os
 from orss._folders import workspace_dir
+from orss._site import doc_url
 from orss.cli.data import add_data_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
@@ -415,6 +416,31 @@ def build_app(
         for text in report.lines(verbose=verbose):
             _print_plain(out, text)
 
+    @app.command()
+    def geotiff(
+        output_dir: Annotated[
+            Path, typer.Argument(metavar="OUTPUT", help="The directory a run wrote.")
+        ],
+        layer: Annotated[str, typer.Argument(help="A layer of the product, such as radiance.")],
+        to: Annotated[
+            Path | None, typer.Option("--to", help="The file; default OUTPUT_<layer>.tif.")
+        ] = None,
+        overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace --to.")] = False,
+    ) -> None:
+        """Write one layer of a run as a GeoTIFF with its place on the map, for QGIS.
+
+        Needs a run of a scene with an ``origin``. Exits 2 if it cannot.
+        """
+        from orss.errors import OrssError
+        from orss.services.geotiff import export_geotiff
+
+        try:
+            written = export_geotiff(output_dir, layer, to, overwrite=overwrite)
+        except (OrssError, OSError, MemoryError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        _print_plain(Console(), f"wrote {written}")
+
     scene_app = typer.Typer(
         name="scene",
         help="Scene documents.",
@@ -433,6 +459,7 @@ def build_app(
     scene_app.add_typer(new_app)
     _add_recipe_commands(new_app)
     _add_osm_command(new_app)
+    _add_terrain_command(new_app)
 
     @scene_app.command("import-table")
     def import_table_command(
@@ -461,7 +488,7 @@ def build_app(
 
     dataset_app = typer.Typer(
         name="dataset",
-        help="Datasets of labelled chips: plan, build, check (docs/guides/datasets.md).",
+        help="Datasets of labelled chips: plan, build, check.\n\n" + doc_url("guides/datasets.md"),
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
@@ -752,7 +779,7 @@ def build_app(
 
     data_app = typer.Typer(
         name="data",
-        help="Data ORSS can use: see what is there and fetch it (docs/guides/data.md).",
+        help="Data ORSS can use: see what is there and fetch it.\n\n" + doc_url("guides/data.md"),
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
@@ -840,17 +867,23 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
     def plan(
         document: Annotated[Path, _DOCUMENT],
         assets: Annotated[list[Path] | None, _ASSETS] = None,
+        verbose: Annotated[
+            bool, typer.Option("--verbose", "-v", help="Also the names of the missing models.")
+        ] = False,
     ) -> None:
         """Say what a build would make, without rendering."""
 
         def work() -> bool:
+            from orss.services.dataset_jobs import describe_build_time, forecast_build
             from orss.services.datasets import input_gaps, load_dataset, plan_dataset
             from orss.services.recipes import asset_library
 
             _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
-            found = plan_dataset(spec, asset_library(assets))
+            library = asset_library(assets)
+            found = plan_dataset(spec, library)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
+            typer.echo(describe_build_time(*forecast_build(spec, library), spec.count))
             typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
             typer.echo("held out: " + ", ".join(found.held_out_assets))
@@ -859,12 +892,16 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                 typer.echo(line)
             if found.missing_models:
                 total = sum(m.download_bytes for m in found.missing_models)
-                typer.echo(f"models to fetch before the build ({total / 1e6:.1f} MB):")
-                for m in found.missing_models:
-                    typer.echo(f"  {m.id}  {m.download_bytes / 1e6:.1f} MB")
-                fine = any(m.fine for m in found.missing_models)
-                ids = [m.id for m in found.missing_models]
-                typer.echo(f"`{_models_command(ids, fine)}` fetches them")
+                command = _os.command_line([str(document)])
+                number = len(found.missing_models)
+                what = "models" if number > 1 else "model"
+                typer.echo(
+                    f"{number} {what} to fetch before the build ({total / 1e6:.1f} MB): "
+                    f"`orss data get models --dataset {command}` fetches them"
+                )
+                if verbose:
+                    for m in found.missing_models:
+                        typer.echo(f"  {m.id}  {m.download_bytes / 1e6:.1f} MB")
                 typer.echo(_NO_NETWORK)
                 if found.scenes_looked_at < found.count:
                     typer.echo(f"(from {found.scenes_looked_at} scenes; later ones may need more)")
@@ -1097,6 +1134,148 @@ def _add_osm_command(new_app: typer.Typer) -> None:
         if made.unfetched.models:
             _print_plain(console, _missing_models_line(made.unfetched, made.path))
         typer.echo(f"wrote {made.path}", err=True)
+
+
+def _numbers(text: str, field: str, counts: tuple[int, ...], words: str) -> list[float]:
+    from orss.errors import InvalidArgumentError
+
+    try:
+        found = [float(part) for part in text.replace("x", ",").split(",")]
+        if len(found) not in counts:
+            raise ValueError
+    except ValueError:
+        raise InvalidArgumentError(f"{field}: takes {words}; got {text[:60]!r}") from None
+    return found
+
+
+#: the flags and argument of ``orss scene new terrain`` that set each field of its request
+_TERRAIN_FLAGS = {
+    "source": "ELEVATION",
+    "centre": "--centre",
+    "size_m": "--size-m",
+    "box": "--box",
+    "unit": "--unit",
+    "vertical_datum": "--vertical-datum",
+    "nodata": "--nodata",
+    "fill_holes_m": "--fill-holes-m",
+    "margin_m": "--margin-m",
+    "credit": "--credit",
+    "ground_class": "--ground-class",
+    "overwrite": "--overwrite",
+    "out": "-o",
+    "into": "--into",
+}
+
+
+def _terrain_flag(field: str, value: str | None = None) -> str:
+    flag = _TERRAIN_FLAGS.get(field, field)
+    return flag if value is None else f"{flag} {value}"
+
+
+def _add_terrain_command(new_app: typer.Typer) -> None:
+    @new_app.command("terrain")
+    def terrain_command(
+        elevation: Annotated[
+            Path, typer.Argument(help="An elevation GeoTIFF you have. Nothing is downloaded.")
+        ],
+        centre: Annotated[
+            str | None,
+            typer.Option("--centre", help="Middle of the ground: latitude,longitude in degrees."),
+        ] = None,
+        size_m: Annotated[
+            str | None,
+            typer.Option("--size-m", help="Metres: 2000, or 2000x1500 (east-west by north-south)."),
+        ] = None,
+        box: Annotated[
+            str | None,
+            typer.Option("--box", help="Instead of both: south,west,north,east in degrees."),
+        ] = None,
+        out: Annotated[
+            Path | None, typer.Option("--out", "-o", help="The new scene: .yaml or .json.")
+        ] = None,
+        into: Annotated[
+            Path | None,
+            typer.Option("--into", help="Instead of -o: a scene to add the terrain to."),
+        ] = None,
+        unit: Annotated[
+            str | None, typer.Option(help="m, for a file that does not name its height unit.")
+        ] = None,
+        vertical_datum: Annotated[
+            str | None,
+            typer.Option(help="What heights are from, if the file does not say: NAVD88, EGM2008."),
+        ] = None,
+        nodata: Annotated[
+            float | None, typer.Option(help="Value of missing posts, if the file declares none.")
+        ] = None,
+        fill_holes_m: Annotated[
+            float | None, typer.Option(help="Fill holes of missing posts up to this width, m.")
+        ] = None,
+        margin_m: Annotated[
+            float | None,
+            typer.Option(help="Ground kept beyond the area for views and shadows; default 500."),
+        ] = None,
+        credit: Annotated[
+            str | None,
+            typer.Option(help="copernicus-glo-30, usgs-3dep, or the words to show."),
+        ] = None,
+        ground_class: Annotated[
+            str | None,
+            typer.Option(help="Material class of a new ground, e.g. surface.lawn (needs spectra)."),
+        ] = None,
+        overwrite: Annotated[
+            bool, typer.Option("--overwrite", help="Replace --out if it exists.")
+        ] = False,
+    ) -> None:
+        """Real terrain from an elevation file: writes a terrain file and a scene that uses it.
+
+        Heights are metres above the file's vertical datum; the scene's x is east, y north.
+        Exits 0 on success, 1 when something asked for or the file is not usable, and 2 when
+        a file cannot be read or written.
+        """
+        from orss.errors import OrssError, SpecValidationError
+        from orss.services.terrain_import import request_from, write_terrain_scene
+
+        try:
+            values: dict[str, object] = {}
+            if centre is not None:
+                values["centre"] = _numbers(centre, "--centre", (2,), "latitude,longitude")
+            if size_m is not None:
+                sides = _numbers(size_m, "--size-m", (1, 2), "metres: 2000 or 2000x1500")
+                values["size_m"] = (sides[0], sides[-1])
+            if box is not None:
+                values["box"] = _numbers(box, "--box", (4,), "south,west,north,east")
+            given = {
+                "unit": unit,
+                "vertical_datum": vertical_datum,
+                "nodata": nodata,
+                "fill_holes_m": fill_holes_m,
+                "margin_m": margin_m,
+                "credit": credit,
+            }
+            values |= {key: value for key, value in given.items() if value is not None}
+            request = request_from(values, _terrain_flag, elevation)
+            report = write_terrain_scene(
+                elevation,
+                request,
+                out=out,
+                into=into,
+                ground_class=ground_class,
+                overwrite=overwrite,
+                say=_terrain_flag,
+            )
+        except SpecValidationError as exc:
+            for found in exc.issues:
+                typer.echo(f"error: {found}", err=True)
+            raise typer.Exit(code=1) from None
+        except OrssError as exc:
+            typer.echo(f"error: {exc}", err=True)
+            raise typer.Exit(code=1) from None
+        except OSError as exc:
+            typer.echo(f"error: cannot write {out or into}: {exc.strerror}", err=True)
+            raise typer.Exit(code=2) from None
+        console = Console()
+        for line in report.lines():
+            _print_plain(console, line)
 
 
 def _add_recipe_commands(new_app: typer.Typer) -> None:

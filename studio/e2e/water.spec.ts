@@ -235,6 +235,43 @@ test('WP-8.3b: Set up changes a depth and the bottom, and Undo takes it back', a
   await shot(page, 'w8-setup-about');
 });
 
+test('WP-8.5a: the Water group works with sediment and algae in the water', async ({
+  page,
+  wet,
+}) => {
+  await pool(page, wet.url, 'w-lake');
+  const url = `${wet.url}/api/v1/projects/w-lake/documents/scene/pool`;
+  const read = async () => (await (await page.request.get(url)).json()).data;
+  const stored = await (await page.request.get(url)).json();
+  const patched = await page.request.patch(url, {
+    data: {
+      patch: { water: { preset: 'green_lake', content: { minerals_mg_l: 12 } } },
+      patch_format: 'merge_patch',
+      base_revision: stored.revision.revision_id,
+      author: 'test',
+    },
+  });
+  expect(patched.ok()).toBe(true);
+  await page.goto(`${wet.url}/p/w-lake`);
+  const zone = page.getByRole('textbox', { name: 'Zone 1' });
+  await expect(zone).toHaveValue('1');
+  await page.getByRole('button', { name: 'About Water' }).click();
+  await expect(page.locator('.ui-popup')).toContainText('set in the scene document');
+  await shot(page, 'w16-setup-lake');
+  await page.keyboard.press('Escape');
+  await zone.fill('2');
+  await zone.press('Enter');
+  await expect(page.locator('.ui-toast')).toContainText('Saved');
+  // Changing a depth leaves what is in the water as it was.
+  const { water } = await read();
+  expect(water.bottom.zones[0].depth_m).toBe(2);
+  expect(water.preset).toBe('green_lake');
+  expect(water.content.minerals_mg_l).toBe(12);
+  await page.goto(`${wet.url}/p/w-lake/view3d/run/pool`);
+  await drawn(page);
+  await shots(page, 'w17-view-lake');
+});
+
 test('WP-8.3b: Set up with water keeps to 45 words', async ({ page, wet }) => {
   await pool(page, wet.url, 'w-words');
   await expect(page.getByRole('radio', { name: /^Full · / })).toBeAttached({ timeout: 60_000 });

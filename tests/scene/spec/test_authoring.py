@@ -15,7 +15,7 @@ from orss.scene.mesh_slots import MeshFormatError, MeshSlots, read_mesh_slots, s
 from orss.scene.scatter import expand_scatter
 from orss.scene.spec import SceneSpec
 from orss.services.specs.crosscheck import check_mesh_slots, load_run_bundle
-from orss.services.specs.documents import check_data, check_text, dump_text
+from orss.services.specs.documents import check_data, check_text, dump_text, load_file
 from orss.specs.codes import IssueCode
 
 REPO = Path(__file__).resolve().parents[3]
@@ -431,12 +431,23 @@ def test_scatter_name_and_reference_checks() -> None:
 
 def test_car_park_example_has_200_cars() -> None:
     """WP-2.0a: the short example places 200 cars with sampled paint classes."""
-    bundle = load_run_bundle(REPO / "examples" / "car_park.run.yaml")
+    bundle = load_run_bundle(REPO / "tests" / "fixtures" / "car_park" / "car_park.run.yaml")
     out = bundle.expanded_scene
     assert out == expand_scatter(bundle.scene)
     assert len(out.objects) == 200
     assert {o.semantic_class for o in out.objects.values()} == {"vehicle", "van"}
-    assert len((REPO / "examples/scenes/car_park.yaml").read_text().splitlines()) < 40
+
+
+def test_the_shipped_car_park_places_200_models() -> None:
+    """WP-2.17e: the example is the same park with 3D models, and still short."""
+    path = REPO / "examples" / "scenes" / "car_park.yaml"
+    scene = load_file(path)
+    assert isinstance(scene, SceneSpec)
+    out = expand_scatter(scene)
+    assert len(out.objects) == 200
+    assert {o.semantic_class for o in out.objects.values()} == {"vehicle", "van"}
+    assert all(o.geometry.type == "mesh" for o in out.objects.values())
+    assert len(path.read_text().splitlines()) < 70
 
 
 # --------------------------------------------------------------------------- errors for writers

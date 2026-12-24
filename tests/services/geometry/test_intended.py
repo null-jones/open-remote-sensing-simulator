@@ -7,10 +7,15 @@ from typing import Any
 
 import pytest
 from helpers import at, box, check, codes, cylinder, plane, sphere
+from tests.example_models import needs_models
 
 from orss.services.geometry import check_run_file
 
-EXAMPLES = sorted((Path(__file__).parents[3] / "examples").glob("*.run.yaml"))
+EXAMPLES = sorted(
+    p
+    for p in (Path(__file__).parents[3] / "examples").glob("*.run.yaml")
+    if not needs_models(p.name)
+)
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[p.name for p in EXAMPLES])

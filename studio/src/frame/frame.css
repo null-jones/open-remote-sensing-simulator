@@ -320,7 +320,9 @@
     }
     & .ui-rail-end {
       display: grid;
-      flex: 1;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      flex: 2;
       margin: 0;
     }
     & li :is(a, button),

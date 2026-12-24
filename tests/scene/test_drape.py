@@ -190,7 +190,9 @@ def test_checks_on_terrain_judge_a_drape_by_its_height_above_the_ground() -> Non
     doc = SceneSpec.model_validate(data)
     ground = terrain_of(plane)  # the wall falls 18 m from end to end
     report = check_geometry(doc, terrain=ground)
-    assert [p.code for p in report.problems] == []
+    # the draped wall is not judged; the hut, which stands as it is, is cut in (WP-2.9c)
+    (cut,) = report.problems
+    assert (cut.code, cut.objects) == ("sinks_into_terrain", ("hut",))
     assert report.extent is not None
     seats = seat_scene(doc, ground)
     stood = seated(instances_of(doc, {}), seats)

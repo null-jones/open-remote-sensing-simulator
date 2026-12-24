@@ -109,7 +109,7 @@ Markers are strict: a typo in a marker name is an error. Coverage is measured on
 
 ## Licence and file headers
 
-Contributions are under Apache-2.0, the project's licence ([LICENSE](LICENSE)). After adding or updating a dependency run `mise run notices` and commit `third_party/inventory.tsv`; it fails for a package without a licence text or under a licence that is not allowed. Source files carry no licence or copyright header; [NOTICE](NOTICE) covers them. Third-party code, data or fonts added to the repository keep their own notices and are listed in `NOTICE`. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+Contributions are under Apache-2.0, the project's licence ([LICENSE](LICENSE)). After adding or updating a dependency run `mise run notices` and commit `third_party/inventory.tsv`; it fails for a package without a licence text or under a licence that is not allowed. The Studio build writes the notices of everything it put into its pages (`studio/dist/THIRD-PARTY-NOTICES.txt`, linked from **About**) and fails for a package without a licence text or under a licence that is not allowed. `mise run notices` writes the notices of a whole download (Python, its packages, the Rust crates and the Studio) to `build/notices/` and the committed list `third_party/inventory.tsv`; `mise run notices-check` fails if either is out of date. Both read what is installed, so run them on each platform a download is built for. Source files carry no licence or copyright header; [NOTICE](NOTICE) covers them. Third-party code, data or fonts added to the repository keep their own notices and are listed in `NOTICE`. Report security problems privately, as [SECURITY.md](SECURITY.md) says.
 
 ## How work is organised
 

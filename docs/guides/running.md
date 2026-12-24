@@ -1,5 +1,7 @@
 # Running a simulation
 
+This page lists what `orss run` does, which data it uses and its limits. To make a first picture from a terminal, start with [Run from the command line](command-line.md).
+
 `orss run` turns a run document and the documents it references ([specs.md](specs.md)) into a
 spectral image, a picture and labels.
 
@@ -19,10 +21,12 @@ all look in the same order: the variable, the checkout's `data/` (a git worktree
 in the main checkout), the data folder, then what came with ORSS. Each says what it uses, and
 `orss doctor` lists the same. Python code reads only what the environment names.
 
+In the data folder, a file you put there yourself (`solar/`, `hitran/`, `packs/`) comes before what `orss data get` fetched (`data-v1/`).
+
 | Kind | Looked for | Choose yourself |
 |---|---|---|
 | Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs (a git worktree without one looks in the main checkout), else the `data-v1` files fetched or brought | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
-| Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
+| Models | the [published 3D models](recipes.md#published-models), on by default and fetched when asked for (`ORSS_PUBLISHED_MODELS=off`: simple shapes). Over them, a library of your own, or `../open-remote-sensing-assets/assets` beside the checkout | `ORSS_ASSET_LIBRARY` |
 | Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout; else the one fetched or brought | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
 | Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout; else the one fetched or brought | `ORSS_GAS_TABLE` |
 
@@ -412,9 +416,9 @@ keep workspaces and outputs near the root of a drive. What differs:
 ## Limits
 
 - Results are not yet validated against field measurements.
-- Gas absorption only with a gas table (`ORSS_GAS_TABLE`), and then without the water-vapour
-  continuum, NO2 and line mixing; the solar spectrum is synthetic unless a measured one is given
-  (`ORSS_SOLAR_SPECTRUM`).
+- Gas absorption only with a gas table, and then without the water-vapour continuum, NO2 and line
+  mixing; without a measured sun the solar spectrum is synthetic. Both are found by themselves once
+  fetched ([Data ORSS finds by itself](#data-orss-finds-by-itself)).
 - Bands near 1 nm wide at strong lines are not to be trusted: spectra are held per 1 nm, and at a
   line centre a 1 nm band is off by about 33 % (Ca H and K), 8 % (H-alpha), 12 % (Ca triplet) and
   37 % (O2 A). At 5 nm these are 1 % or less.

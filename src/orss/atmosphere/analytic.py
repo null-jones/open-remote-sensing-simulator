@@ -40,6 +40,7 @@ from numpy.polynomial.legendre import leggauss
 from numpy.typing import ArrayLike, NDArray
 from scipy.special import ellipe
 
+from orss._site import doc_url
 from orss.atmosphere._common import real_scalar
 from orss.atmosphere.model import (
     AtmosphereState,
@@ -1036,7 +1037,7 @@ def _accuracy_note(slant_optical_depth: float) -> str:
     return (
         f"single-scattering; estimated accuracy (not a bound): path radiance about {percent:.0f}% "
         f"low at slant optical depth {slant_optical_depth:.2f}, the largest on this grid "
-        "(docs/science/physics/atmosphere.md section 5)"
+        f"(section 5 of {doc_url('science/physics/atmosphere.md')})"
     )
 
 

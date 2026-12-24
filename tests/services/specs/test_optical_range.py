@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.example_models import needs_models
 
 from orss.atmosphere.analytic import MAX_WAVELENGTH_NM
 from orss.atmosphere.spec import AtmosphereSpec
@@ -167,7 +168,8 @@ def test_every_built_in_and_example_sensor_is_accepted() -> None:
         assert isinstance(spec, SensorSpec)
         assert not [i for i in issues(run(), spec) if i.code is THERMAL], name
     for example in sorted((ROOT / "examples").glob("*.run.yaml")):
-        load_run_bundle(example)
+        if not needs_models(example.name):
+            load_run_bundle(example)
 
 
 def test_loading_a_run_file_refuses_it(tmp_path: Path) -> None:

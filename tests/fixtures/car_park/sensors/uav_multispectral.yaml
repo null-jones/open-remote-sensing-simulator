@@ -1,0 +1,32 @@
+# A generic five-band UAV multispectral camera (illustrative round numbers, not a product).
+kind: sensor
+schema_version: 0
+metadata:
+  name: Drone camera, 5 bands
+  description: Generic five-band frame camera flown at 120 m, about 8 cm GSD.
+bands:
+  type: list
+  items:              # order is free; the band table is returned sorted by centre
+    - {id: nir, name: Near infrared, center_nm: 840, fwhm_nm: 40}
+    - {id: blue, name: Blue, center_nm: 475, fwhm_nm: 30}
+    - {id: green, name: Green, center_nm: 560, fwhm_nm: 30}
+    - {id: red, name: Red, center_nm: 670, fwhm_nm: 20}
+    - {id: red_edge, name: Red edge, center_nm: 720, fwhm_nm: 10}
+camera:
+  type: framing
+  focal_length_mm: 5.5
+  pixel_pitch_um: 3.75
+  columns: 1280
+  rows: 960
+platform:
+  altitude_m: 120
+detector:
+  quantum_efficiency: 0.6
+  integration_time_s: 0.0005
+  full_well_electrons: 20000
+  read_noise_electrons: 5
+  bit_depth: 12
+optics:
+  aperture_diameter_mm: 2.5
+  transmission: 0.85
+  blur: {type: parts, diffraction: true, gaussian_px: 0.45}  # illustrative, not a measurement

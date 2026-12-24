@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import numpy as np
 
     from orss.scene.spec.models import SceneSpec
+    from orss.scene.spec.water import WaterBody
     from orss.scene.surface.areas import InsideAreas
 
 __all__ = ["areas_overlap", "water_errors", "water_warnings"]
@@ -222,4 +223,56 @@ def water_warnings(scene: "SceneSpec") -> list[Problem]:
         )
         for path, depth in depths
         if depth < _HARDLY_M
-    ]
+    ] + _content_warnings(water)
+
+
+#: ``(path below content, most that the fits cover, unit, what is beyond them)``
+_FIT_LIMITS = (
+    (("chlorophyll_mg_m3",), 25.0, "mg/m3", "the laws of algae are fitted below it"),
+    (("minerals_mg_l",), 100.0, "mg/L", "the laws of minerals are fitted below it"),
+    (
+        ("cyanobacteria", "chlorophyll_mg_m3"),
+        500.0,
+        "mg/m3",
+        "a bloom so dense floats as a scum, which is not modelled",
+    ),
+    (("dissolved_440_per_m",), 20.0, "1/m", "few measured waters are browner"),
+)
+
+
+#: phycocyanin over chlorophyll-a beyond which the two do not fit: a choice of ORSS
+_MOST_PHYCOCYANIN_PER_CHLOROPHYLL = 5.0
+
+
+def _content_warnings(water: "WaterBody") -> list[Problem]:
+    found = []
+    for path, most, unit, why in _FIT_LIMITS:
+        value: object = water.content
+        for name in path:
+            value = getattr(value, name, None)
+        if isinstance(value, float) and value > most:
+            found.append(
+                Problem(
+                    ("water", "content", *path),
+                    IssueCode.APPROXIMATED,
+                    f"{value:g} {unit} is above {most:g}: {why}; the result there is carried "
+                    "on, not validated",
+                    severity=Severity.WARNING,
+                )
+            )
+    cyano = None if water.content is None else water.content.cyanobacteria
+    if cyano is not None and cyano.phycocyanin_mg_m3:
+        pigment, chlorophyll = cyano.phycocyanin_mg_m3, cyano.chlorophyll_mg_m3
+        if pigment > _MOST_PHYCOCYANIN_PER_CHLOROPHYLL * chlorophyll:
+            found.append(
+                Problem(
+                    ("water", "content", "cyanobacteria", "phycocyanin_mg_m3"),
+                    IssueCode.APPROXIMATED,
+                    f"{pigment:g} mg/m3 of phycocyanin with {chlorophyll:g} mg/m3 of "
+                    f"chlorophyll: cyanobacteria rarely have more than "
+                    f"{_MOST_PHYCOCYANIN_PER_CHLOROPHYLL:g} times their chlorophyll; give "
+                    "cyanobacteria.chlorophyll_mg_m3 to match, or leave phycocyanin_mg_m3 out",
+                    severity=Severity.WARNING,
+                )
+            )
+    return found

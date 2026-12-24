@@ -2,12 +2,13 @@
 import { projectHref } from '../components/ui';
 import type { Route } from '../lib/router';
 
-export type StageId = 'setup' | 'simulate' | 'look' | 'documents';
+export type StageId = 'setup' | 'simulate' | 'look' | 'datasets' | 'documents';
 
 export const STAGE_NAMES: Record<StageId, string> = {
   setup: 'Set up',
   simulate: 'Simulate',
   look: 'Look',
+  datasets: 'Datasets',
   documents: 'Documents',
 };
 
@@ -15,6 +16,7 @@ const SECTIONS: Record<StageId, string> = {
   setup: 'view3d',
   simulate: 'runs',
   look: 'images',
+  datasets: 'datasets',
   documents: 'documents',
 };
 
@@ -28,6 +30,8 @@ export function stageOf(route: Route): StageId | undefined {
       return 'simulate';
     case 'images':
       return 'look';
+    case 'datasets':
+      return 'datasets';
     case 'documents':
       return 'documents';
     default:

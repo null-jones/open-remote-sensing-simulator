@@ -27,6 +27,7 @@ from orss.errors import RunOutputError
 
 __all__ = [
     "MARKER",
+    "PICTURE_GEOTIFF_NAME",
     "PRODUCT_NAME",
     "QUICKLOOK_NAME",
     "SUMMARY_NAME",
@@ -43,6 +44,8 @@ __all__ = [
 
 PRODUCT_NAME = "product.zarr"
 QUICKLOOK_NAME = "quicklook.png"
+PICTURE_GEOTIFF_NAME = "quicklook.tif"
+"""The picture with its place on the map; only for a scene with an ``origin``."""
 SUMMARY_NAME = "summary.json"
 #: ``kind`` of a run's summary.
 MARKER = "orss.run_output"
