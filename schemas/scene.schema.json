@@ -4981,6 +4981,48 @@
           "minimum": 0,
           "title": "Seed",
           "type": "integer"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Copies stand only where one of these named layers of the ground's material shows (covers at least half a point). Judged by what of a copy stands on the ground, below 0.5 m above its lowest point: a tree's trunk, not its crown. With density_per_ha the density holds on that ground.",
+          "title": "On"
+        },
+        "not_on": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "No part of what of a copy stands on the ground (below 0.5 m above its lowest point) is where one of these named layers of the ground's material shows (covers at least half a point).",
+          "title": "Not on"
         }
       },
       "required": [

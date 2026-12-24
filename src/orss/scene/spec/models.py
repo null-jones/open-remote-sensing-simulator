@@ -1173,6 +1173,9 @@ Layout = Annotated[RandomLayout | RowsLayout | TableLayout, Field(discriminator=
 """How a scatter arranges its copies: ``random``, ``rows`` or ``table``."""
 
 
+GroundLayers = Annotated[tuple[Id, ...], Field(min_length=1, max_length=MAX_LAYERS)]
+
+
 class Scatter(SpecModel):
     """Many copies of a few objects, placed in a region or by a table. Its id is its key."""
 
@@ -1242,10 +1245,33 @@ class Scatter(SpecModel):
         le=MAX_SEED,
         description="Seed of this entry's placement; the same scene gives the same copies.",
     )
+    on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Copies stand only where one of these named layers of the ground's "
+        "material shows (covers at least half a point). Judged by what of a copy stands on "
+        "the ground, below 0.5 m above its lowest point: a tree's trunk, not its crown. With "
+        "density_per_ha the density holds on that ground.",
+    )
+    not_on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="No part of what of a copy stands on the ground (below 0.5 m above its "
+        "lowest point) is where one of these named layers of the ground's material shows "
+        "(covers at least half a point).",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         problems: list[Problem] = []
+        problems += [
+            Problem(
+                ("not_on", index),
+                IssueCode.CONFLICTING_FIELDS,
+                f"{layer!r} is also in 'on'; remove it from one of the two",
+                layer,
+            )
+            for index, layer in enumerate(self.not_on or ())
+            if layer in (self.on or ())
+        ]
         if isinstance(self.layout, TableLayout):
             problems += self._table_problems()
         elif self.region is None:
@@ -1308,7 +1334,7 @@ class Scatter(SpecModel):
 
     def _table_problems(self) -> list[Problem]:
         """What a table layout does not use, and the names its ``choice`` column needs."""
-        unused = {
+        unused: dict[str, tuple[object, str]] = {
             "region": (self.region, "the table gives each copy's place"),
             "count": (self.count, "each row is one copy"),
             "density_per_ha": (self.density_per_ha, "each row is one copy"),
@@ -1318,6 +1344,8 @@ class Scatter(SpecModel):
                 None if self.scale == (1.0, 1.0) else self.scale,
                 "a copy from a table has the size of its choice; add a choice for another size",
             ),
+            "on": (self.on, "a table's copies stand where its rows say"),
+            "not_on": (self.not_on, "a table's copies stand where its rows say"),
         }
         problems = [
             Problem(

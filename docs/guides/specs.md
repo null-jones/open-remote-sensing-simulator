@@ -65,7 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
-  air: profile midlatitude_summer sets the gas temperatures, pressures, gas heights and default columns of a run with a gas table, and nothing without one; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
+  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
@@ -264,6 +264,67 @@ model:
 ```
 
 Presets: `midlatitude_summer_clear`, `midlatitude_summer_hazy`, `midlatitude_winter_clear`, `tropical_maritime`, `us_standard_clear` and `none`. `model: {type: none}` means no atmosphere at all.
+
+### Air that was measured
+
+A sun photometer of the AERONET network reports the aerosol optical depth at several wavelengths, and from its inversions the single-scattering albedo and asymmetry. Give those numbers instead of a preset. [`examples/atmospheres/measured_aerosol.yaml`](../../examples/atmospheres/measured_aerosol.yaml) (its numbers are invented):
+
+```yaml
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Measured aerosol (invented numbers)
+model:
+  type: standard_profile
+  profile: midlatitude_summer
+  aod_measured:                        # instead of aod_550nm
+    - {wavelength_nm: 440, aod: 0.21}
+    - {wavelength_nm: 500, aod: 0.18}
+    - {wavelength_nm: 675, aod: 0.12}
+    - {wavelength_nm: 870, aod: 0.085}
+    - {wavelength_nm: 1020, aod: 0.071}
+  single_scattering_albedo: 0.93       # one value for all wavelengths
+  asymmetry_parameter: 0.68            # likewise
+  water_vapour_cm: 1.8                 # AERONET "Precipitable_Water(cm)"
+  ozone_du: 310                        # AERONET "Ozone(Dobson)"
+```
+
+With one measurement, add the Ångström exponent AERONET gives with it:
+
+```yaml
+  aod_measured:
+    - {wavelength_nm: 500, aod: 0.18}
+  angstrom_exponent: 1.3
+```
+
+- **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
+- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation. At 1610 and 2200 nm it can be 30 to 50 % too low with coarse particles (dust, sea salt) and too high with purely fine ones. This matters over dark ground: at a reflectance of 0.02 the result is 6 to 9 % too dark, at 0.1 less than 2 %.
+- **Albedo and asymmetry** are one number for every wavelength, or a list of values as AERONET's inversions give them (below).
+- **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
+
+**Per wavelength.** Dust absorbs blue light far more than infrared, so one albedo is a real error over a desert. Give both, or either, as a list (these numbers are invented):
+
+```yaml
+  single_scattering_albedo:
+    - {wavelength_nm: 440, value: 0.89}
+    - {wavelength_nm: 675, value: 0.95}
+    - {wavelength_nm: 870, value: 0.96}
+    - {wavelength_nm: 1020, value: 0.965}
+  asymmetry_parameter:
+    - {wavelength_nm: 440, value: 0.74}
+    - {wavelength_nm: 675, value: 0.70}
+    - {wavelength_nm: 870, value: 0.69}
+    - {wavelength_nm: 1020, value: 0.69}
+```
+
+Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers, an optical depth of 0.4 at 550 nm and an Ångström exponent of 0.3, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
+
+| Wavelength, nm | 440 | 490 | 560 | 665 | 865 | 1610 | 2200 |
+|---|---|---|---|---|---|---|---|
+| Ground of reflectance 0.1 | +3.1 % | +1.9 % | -0.3 % | -3.9 % | -5.6 % | -5.1 % | -4.6 % |
+| Ground of reflectance 0.4 | +3.0 % | +1.6 % | -0.3 % | -2.8 % | -3.7 % | -3.4 % | -3.1 % |
+
+The light of the air alone, which matters over dark ground, is off by up to 21 %. Past 1020 nm the held values are a choice, not a measurement.
 
 ## Run
 
@@ -656,6 +717,7 @@ scatter:
 | `min_spacing_m` | Between copies; default the largest footprint; required for a mesh choice |
 | `rotation_deg`, `scale` | Ranges `[min, max]` |
 | `seed` | Default 0 |
+| `on`, `not_on` | [Ground layers](#trees-on-grass-not-on-paths-and-roofs) where copies may and may not stand |
 | `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `dirt` |
 | `layout` | `{type: random}` (default), `rows` or [`table`](#tables-of-places) |
 
@@ -678,6 +740,78 @@ scatter:
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
 Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+
+#### Trees on grass, not on paths and roofs
+
+`on` and `not_on` name [layers of the ground's material](#layered-surfaces). Roofs need nothing: copies keep off buildings and other solid objects anyway.
+
+<!-- file: park.yaml -->
+```yaml
+kind: scene
+schema_version: 0
+sun: {type: angles, solar_zenith_deg: 35, solar_azimuth_deg: 150}
+ground: {material: park}
+materials:
+  grass: {reflectance: 0.3}
+  gravel: {reflectance: 0.25}
+  soil: {reflectance: 0.15}
+  brick: {reflectance: 0.2}
+  leaves: {reflectance: 0.25}
+  park:
+    type: layered
+    base: {material: soil}
+    layers:
+      - type: blend
+        name: lawn
+        blend: [{material: grass, share: 0.5}, {material: grass, share: 0.5}]
+        masks: [{type: inside_polygon, polygon_m: [[-30, -20], [30, -20], [30, 20], [-30, 20]]}]
+      - type: blend
+        name: paths
+        blend: [{material: gravel, share: 0.5}, {material: gravel, share: 0.5}]
+        masks: [{type: inside_areas, lines: [{points_m: [[-40, 0], [40, 0]], width_m: 3}]}]
+objects:
+  house: {geometry: {type: box, size_m: [10, 8, 6]}, transform: {translation_m: [12, 10, 3]},
+          material: brick, semantic_class: building, instance_id: 1}
+scatter:
+  trees:
+    density_per_ha: 150
+    region: {type: rectangle, center_m: [0, 0], size_m: [80, 50]}
+    on: [lawn]
+    not_on: [paths]
+    choices:
+      - {geometry: {type: sphere, radius_m: 2}, material: leaves, semantic_class: tree}
+```
+
+<!-- run -->
+```python
+from pathlib import Path
+
+from orss.scene.scatter import expand_scatter
+from orss.services.specs.documents import load_file
+
+objects = expand_scatter(load_file(Path("park.yaml"))).objects
+trees = [o.transform.translation_m for n, o in objects.items() if n.startswith("trees")]
+# every trunk is on the lawn and off the 3 m path; crowns may reach over it
+foot = 1.32  # half width of a 2 m sphere below 0.5 m above its lowest point
+print(
+    len(trees), all(abs(x) <= 30 - foot and 1.5 + foot <= abs(y) <= 20 - foot for x, y, z in trees)
+)
+print(any(abs(y) - 2 < 1.5 for x, y, z in trees))
+```
+
+<!-- output -->
+```text
+30 True
+True
+```
+
+- A copy stands where **what of it touches the ground** is allowed: the part below 0.5 m above its lowest point, after `scale`. A tree counts with its trunk, so its crown may reach over a path; a car or a container counts with nearly its whole outline. For a mesh it is the turned rectangle around the vertices that low, for a sphere the circle its lowest half metre covers. With `on`, every point of it must be on one of those layers; with `not_on`, none on any of them. Spacing between copies and keeping clear of objects still use the whole footprint.
+- A layer *shows* at a point where its coverage (strength, softness and fades included) is at least 0.5 and no higher `blend`, `noise`, `ramp`, `patches` or `paths` layer covers as much. Cracks, markings and spots can be named but hide nothing, so a copy on one is still refused if `not_on` names the ground under it. Where no layer shows is the base, which has no name: `on` leaves it out.
+- With `density_per_ha` the places are drawn over the whole `region` and those off the ground are dropped, so the density holds on the ground where a copy fits. With `count`, and in rows, other places are tried.
+- A layer that can never reach 0.5 is refused, naming the field and the most it covers: a `strength`, or a `blend` or `ramp` `coverage`, below 0.5, or a `noise` layer whose `spread` thins it too far. So is a named layer masked by the classes of scattered copies. A higher layer that is masked that way hides the ground around the listed objects only, and the entry gets a warning: scattered copies are not counted.
+- Only what the model draws counts: a tree's roots or a building's foundations keep nothing off a path unless the model has them in its lowest 0.5 m.
+- The outline is looked at in points 0.25 m apart (coarser above about 250 m²), so a narrower strip of other ground can pass between them. `orss check` does not open mesh files and judges a mesh copy at its origin; loading a run uses its real outline.
+- `orss check` places such a scene once and keeps the result for loading it (mesh files are read only then, so a scene with meshes is placed twice). 20,000 copies take a few seconds. A scene that would need more than about 40 s of looking at the ground (many layers, many or very large copies) is refused.
 
 #### Tables of places
 
@@ -806,15 +940,20 @@ Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoi
 
 | Field of `model` (`standard_profile`) | Meaning |
 |---|---|
-| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). With a gas table: the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. Without one it changes nothing |
+| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). The surface pressure where none is given. With a gas table also the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. See the note on profiles below |
 | `aerosol_type` | `continental` (default), `maritime`, `urban`, `desert` |
 | `aod_550nm` | 0 to 5, default 0.1 |
+| `aod_measured` | 1 to 32 of `{wavelength_nm, aod}`, wavelengths increasing, 250 to 2600 nm; instead of `aod_550nm` ([measured air](#air-that-was-measured)) |
+| `angstrom_exponent` | -0.5 to 3; with one measurement or with `aod_550nm` |
+| `single_scattering_albedo`, `asymmetry_parameter` | 0 to 1 and -0.95 to 0.95, one number or a list of `{wavelength_nm, value}` (two or more, increasing); with `angstrom_exponent` or several measurements of the depth |
 | `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
-| `water_vapour_cm` | 0 to 10, above the surface; default the profile's: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`, at any height) |
+| `water_vapour_cm` | 0 to 10, above the surface; default the profile's, less over high ground: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`) |
 | `ozone_du` | 0 to 1000; default the profile's: 277, 332, 377, 345, 376 and 344 in the same order |
 | `surface_elevation_m` | -500 to 9000, above mean sea level; or `surface_pressure_hpa` (300 to 1100), not both |
 
-With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases are the same for every profile, and the surface pressure of a ground height and the scattering by molecules follow the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
+**Which profile, and the water.** Each profile is a typical air of one latitude and season: `tropical` 15° N, the year's mean; `midlatitude_summer` and `midlatitude_winter` 45° N in July and January; `subarctic_summer` and `subarctic_winter` 60° N in July and January; `us_standard_1976` a mid-latitude year's mean. The water vapour column changes a picture far more than the choice of profile, and on any one day it can be half or twice the profile's: if you know it (a weather station, a radiosonde, a sun photometer), give `water_vapour_cm`.
+
+With neither, the surface is at the scene origin's height, else sea level, and its pressure is the profile's at that height. Carbon dioxide and other well-mixed gases have the same mole fraction in every profile, and the way scattering by molecules is spread over height (which matters to a sensor inside the atmosphere) follows the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
 
 ### Run fields
 

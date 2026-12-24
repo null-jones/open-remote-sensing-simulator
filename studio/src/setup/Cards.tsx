@@ -376,7 +376,6 @@ export function Cards(props: {
             {gsd !== undefined && (
               <span>{inPixels(props.shownGsdM ?? gsd, (fresh && props.view?.classes) || [])}</span>
             )}
-            <span className="setup-preview">Preview</span>
           </header>
           <div className="setup-cards">
             {sensors.map((choice, i) => {

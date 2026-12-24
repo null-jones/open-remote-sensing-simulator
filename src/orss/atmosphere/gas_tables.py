@@ -168,10 +168,10 @@ def describe(
     table: GasTable,
     backend: DiscreteOrdinatesBackend,
     grid: SpectralGrid,
-    surface_pressure_hpa: float = 1013.25,
+    surface_pressure_hpa: float | None = None,
 ) -> str:
     """The provenance line for the gas data: the table, the profile and the columns used over
-    ground at ``surface_pressure_hpa``."""
+    ground at ``surface_pressure_hpa`` (default: the profile's sea level)."""
     name = backend.gas_profile
     own = profile_columns(name, surface_pressure_hpa=surface_pressure_hpa)
     columns = ", ".join(
@@ -183,7 +183,7 @@ def describe(
         )
     )
     air = (
-        "US Standard 1976 temperatures"
+        "US Standard 1976 temperatures, heights of water vapour and ozone of AFGL table 1f"
         if name == "us_standard_1976"
         else f"temperatures, pressures and heights of water vapour and ozone of AFGL {name}"
     )

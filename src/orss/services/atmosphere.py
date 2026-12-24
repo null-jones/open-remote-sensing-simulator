@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
 
+from orss.atmosphere.aerosol import angstrom_fit, spectral_value
 from orss.atmosphere.analytic import (
     MAX_SLANT_OPTICAL_DEPTH,
     MAX_WAVELENGTH_NM,
@@ -23,14 +24,17 @@ from orss.atmosphere.analytic import (
     AnalyticBackend,
     aerosol_optical_depth,
     rayleigh_optical_depth,
+    state_aerosol_optical_depth,
 )
 from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, default_backend
 from orss.atmosphere.gas import (
     GasTable,
-    layer_columns,
     load_gas_table,
     profile_atmosphere,
     profile_columns,
+    profile_pressure_hpa,
+    profile_sea_level_pressure_hpa,
+    wettest_level,
 )
 from orss.atmosphere.gas_tables import covering, gas_optical_depth
 from orss.atmosphere.model import (
@@ -41,7 +45,14 @@ from orss.atmosphere.model import (
     SunViewGeometry,
 )
 from orss.atmosphere.solar_irradiance import SolarSpectrum
-from orss.atmosphere.spec.models import AtmosphereSpec, NoAtmosphere, StandardProfileAtmosphere
+from orss.atmosphere.spec.models import (
+    PRESET_OPTICS,
+    AerosolAlbedoAt,
+    AerosolAsymmetryAt,
+    AtmosphereSpec,
+    NoAtmosphere,
+    StandardProfileAtmosphere,
+)
 from orss.atmosphere.sun import solar_position
 from orss.atmosphere.views import ViewNode
 from orss.core import SpectralGrid
@@ -114,20 +125,10 @@ class AerosolOptics:
     asymmetry: float
 
 
-#: Aerosol optics at 550 nm for the four aerosol types of the atmosphere document, as read by
-#: the WP-1.12 reviewer from Hess, Koepke and Schult 1998 (Bull. Amer. Meteor. Soc. 79, 831)
-#: and Dubovik et al. 2002 (J. Atmos. Sci. 59, 590). They are representative values, not the
-#: 6S models; "urban" is strongly absorbing. Plausible ranges (exponent, single-scattering
-#: albedo, asymmetry): continental 1.1-1.8, 0.89-0.98, 0.63-0.71; maritime 0.05-0.8,
-#: 0.97-1.00, 0.72-0.78; urban 1.2-1.9, 0.80-0.97, 0.60-0.70; desert 0-0.6, 0.92-0.98,
-#: 0.66-0.74.
+#: Aerosol optics of the four aerosol types of the atmosphere document
+#: (:data:`~orss.atmosphere.spec.models.PRESET_OPTICS`, with its sources).
 AEROSOL_OPTICS: Mapping[str, AerosolOptics] = MappingProxyType(
-    {
-        "continental": AerosolOptics(1.4, 0.925, 0.70),
-        "maritime": AerosolOptics(0.3, 0.99, 0.76),
-        "urban": AerosolOptics(1.4, 0.82, 0.69),
-        "desert": AerosolOptics(0.2, 0.945, 0.70),
-    }
+    {name: AerosolOptics(*values) for name, values in PRESET_OPTICS.items()}
 )
 
 
@@ -281,6 +282,8 @@ def _geometry(acquisition: EffectiveAcquisition) -> SunViewGeometry:
 def _pressure(
     model: StandardProfileAtmosphere, acquisition: EffectiveAcquisition, warnings: list[Issue]
 ) -> float:
+    """The surface pressure, hPa: the document's, else that of the document's profile at the
+    ground's height (the document's, else the scene origin's, else sea level)."""
     if model.surface_pressure_hpa is not None:
         return model.surface_pressure_hpa
     if model.surface_elevation_m is not None:
@@ -293,21 +296,31 @@ def _pressure(
         document, path = _source(acquisition, "place")
         path, elevation = f"{path}/height_m", origin.height_m
     else:
-        return _SEA_LEVEL_PRESSURE_HPA
+        return profile_sea_level_pressure_hpa(model.profile)
     # The state accepts 300 to 1100 hPa: about -500 to 9000 m.
     if not -500.0 <= elevation <= 9000.0:
         raise _refuse(document, path, "must be between -500 and 9000 m", elevation)
-    pressure = pressure_from_elevation_hpa(elevation)
-    from_place = document != "atmosphere"
-    if model.profile != "us_standard_1976" or from_place:
-        source = " (height above the ellipsoid taken as above sea level)"
+    pressure = (
+        pressure_from_elevation_hpa(elevation)
+        if model.profile == "us_standard_1976"
+        else profile_pressure_hpa(model.profile, elevation)
+    )
+    if not 300.0 <= pressure <= 1100.0:
+        raise _refuse(
+            document,
+            path,
+            f"profile {model.profile} has {pressure:.0f} hPa there; the atmosphere accepts 300 "
+            "to 1100 hPa, so give a lower height or surface_pressure_hpa",
+            elevation,
+        )
+    if document != "atmosphere":
         warnings.append(
             _warning(
                 document,
                 path,
                 IssueCode.APPROXIMATED,
-                f"surface pressure {pressure:.1f} hPa follows the US Standard 1976 atmosphere, "
-                f"not profile {model.profile}{source if from_place else ''}",
+                f"surface pressure {pressure:.1f} hPa follows the atmosphere of profile "
+                f"{model.profile} (height above the ellipsoid taken as above sea level)",
                 elevation,
             )
         )
@@ -352,7 +365,11 @@ def _check_analytic_validity(
     """Refuse now what the single-scattering backend would refuse when computing the tables."""
     wavelength = grid.wavelength_nm
     molecules = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
-    shape = aerosol_optical_depth(wavelength, 1.0, state.angstrom_exponent)
+    shape = (
+        state_aerosol_optical_depth(wavelength, state) / state.aod_550nm
+        if state.aod_550nm > 0
+        else aerosol_optical_depth(wavelength, 1.0, state.angstrom_exponent)
+    )
     # The backend's rule: (molecular + aerosol depth) / cos(zenith) <= 1 at every wavelength.
     document, path, zenith = max(angles, key=lambda item: item[2])
     limit = MAX_SLANT_OPTICAL_DEPTH * math.cos(math.radians(zenith))
@@ -442,7 +459,8 @@ def _no_gas_warnings(model: StandardProfileAtmosphere, grid: SpectralGrid) -> li
             "atmosphere",
             "/model/profile",
             IssueCode.NOT_HONOURED,
-            f"no gas absorption (the profile's gases and temperatures are ignored): {cost}. "
+            "no gas absorption (of the profile only the surface pressure is used, its gases "
+            f"are ignored): {cost}. "
             "Gas absorption needs a gas table, and none is in use",
             model.profile,
         )
@@ -502,14 +520,11 @@ def describe_air(model: StandardProfileAtmosphere, surface_pressure_hpa: float |
     ``surface_pressure_hpa`` is that of the run; ``None`` where it is not known yet (terrain),
     and the profile's columns are then those above sea level, less over high ground.
     """
-    pressure = _SEA_LEVEL_PRESSURE_HPA if surface_pressure_hpa is None else surface_pressure_hpa
-    water, ozone = profile_columns(model.profile, surface_pressure_hpa=pressure)
+    water, ozone = profile_columns(model.profile, surface_pressure_hpa=surface_pressure_hpa)
     where = " above sea level, less over high ground" if surface_pressure_hpa is None else ""
-    if model.profile == "us_standard_1976":
-        where = ""
     return (
-        f"air: profile {model.profile} sets the gas temperatures, pressures, gas heights and "
-        "default columns of a run with a gas table, and nothing without one; "
+        f"air: profile {model.profile} sets the surface pressure where none is given, and with "
+        "a gas table the gas temperatures, pressures, gas heights and default columns; "
         f"{_column_text('water vapour', 'cm', model.water_vapour_cm, water)}, "
         f"{_column_text('ozone', 'DU', model.ozone_du, ozone)}{where}"
     )
@@ -543,7 +558,8 @@ def _water_limit(
     except GasError:
         return None
     # the mole fraction is all but proportional to the column: look at a small one
-    largest = float(layer_columns(profile).mole_fraction["H2O"].max())
+    # the table is checked against the air of the thinnest layers, at most that of a level
+    largest = float(profile.mole_fraction["H2O"].max())
     limit = math.floor(100.0 * min(given, 0.01) * float(nodes[-1]) / largest * 0.99) / 100.0
     if given <= limit:
         return None
@@ -554,6 +570,146 @@ def _water_limit(
         f"profile {model.profile} at {pressure_hpa:.0f} hPa the valid range is 0 to {limit:g} cm, "
         f"got {given:g}",
         given,
+    )
+
+
+def _saturation_warning(model: StandardProfileAtmosphere, pressure_hpa: float) -> Issue | None:
+    """The warning for more water vapour than the profile's air can hold: its column takes
+    the relative humidity above 100 % (over liquid water) at some level."""
+    profile = profile_atmosphere(
+        model.profile,
+        surface_pressure_hpa=pressure_hpa,
+        water_vapour_cm=model.water_vapour_cm,
+        ozone_du=model.ozone_du,
+    )
+    humidity, height_m = wettest_level(profile)
+    if humidity <= 1.0:
+        return None
+    column = profile.water_vapour_cm()
+    # Humidity is not quite proportional to the column: scale once more from the first answer.
+    nearer = column / humidity
+    nearer_humidity, _ = wettest_level(
+        profile_atmosphere(
+            model.profile,
+            surface_pressure_hpa=pressure_hpa,
+            water_vapour_cm=nearer,
+            ozone_du=model.ozone_du,
+        )
+    )
+    largest = math.floor(100.0 * nearer / nearer_humidity) / 100.0
+    return _warning(
+        "atmosphere",
+        "/model/water_vapour_cm" if model.water_vapour_cm is not None else "/model/profile",
+        IssueCode.APPROXIMATED,
+        f"{column:.3g} cm of water vapour is more than the air of profile {model.profile} can "
+        f"hold: relative humidity {100.0 * humidity:.0f} % at {height_m / 1000.0:.1f} km above "
+        f"the ground (over liquid water); the largest column that stays below 100 % is "
+        f"{largest:.2f} cm",
+        model.water_vapour_cm,
+    )
+
+
+def _optic(
+    label: str, given: float | tuple[AerosolAlbedoAt | AerosolAsymmetryAt, ...]
+) -> tuple[float, tuple[tuple[float, float], ...] | None, str]:
+    """An aerosol optic of the document: its value at 550 nm, its spectrum (``None`` for one
+    number) and the words for the run's account."""
+    if not isinstance(given, tuple):
+        return given, None, f"{label} {given:g} at every wavelength"
+    points = tuple((p.wavelength_nm, p.value) for p in given)
+    listed = ", ".join(f"{v:g} at {w:g} nm" for w, v in points)
+    return (
+        float(spectral_value(550.0, points)),
+        points,
+        f"{label} {listed}, linear in wavelength between them and held at the nearest outside",
+    )
+
+
+def _state(
+    model: StandardProfileAtmosphere, surface_pressure_hpa: float, warnings: list[Issue]
+) -> AtmosphereState:
+    """The state of a document: its preset's aerosol optics, or its own numbers."""
+    measured: tuple[tuple[float, float], ...] | None = None
+    ssa_spectrum: tuple[tuple[float, float], ...] | None = None
+    asymmetry_spectrum: tuple[tuple[float, float], ...] | None = None
+    if not model.measured_optics:
+        optics = AEROSOL_OPTICS[model.aerosol_type]
+        aod = model.aod_550nm
+        warnings.append(
+            _warning(
+                "atmosphere",
+                "/model/aerosol_type",
+                IssueCode.APPROXIMATED,
+                f"representative optics, not the 6S model: Angstrom exponent "
+                f"{optics.angstrom_exponent}, single-scattering albedo "
+                f"{optics.single_scattering_albedo}, asymmetry {optics.asymmetry}",
+                model.aerosol_type,
+            )
+        )
+        exponent, albedo, asymmetry = (
+            optics.angstrom_exponent,
+            optics.single_scattering_albedo,
+            optics.asymmetry,
+        )
+    else:
+        # the document's validator has made sure all of these are there
+        assert model.single_scattering_albedo is not None  # noqa: S101
+        assert model.asymmetry_parameter is not None  # noqa: S101
+        albedo, ssa_spectrum, albedo_text = _optic(
+            "single-scattering albedo", model.single_scattering_albedo
+        )
+        asymmetry, asymmetry_spectrum, asymmetry_text = _optic(
+            "asymmetry", model.asymmetry_parameter
+        )
+        given = model.aod_measured
+        if given is not None and len(given) >= 2:
+            measured = tuple((m.wavelength_nm, m.aod) for m in given)
+            exponent = angstrom_fit(measured)
+            aod = model.effective_aod_550nm()
+            if not (-0.5 <= exponent <= 3.0 and aod <= 5.0):
+                raise _refuse(
+                    "atmosphere",
+                    "/model/aod_measured",
+                    f"the measurements give an Angstrom exponent of {exponent:.3g} (valid: "
+                    f"-0.5 to 3) and {aod:.3g} at 550 nm (valid: 0 to 5)",
+                    aod,
+                )
+            source = (
+                f"measured at {measured[0][0]:g} to {measured[-1][0]:g} nm, {aod:.3g} at 550 "
+                f"nm; outside that range the fitted Angstrom exponent {exponent:.3g} is used"
+            )
+        else:
+            assert model.angstrom_exponent is not None  # noqa: S101
+            exponent = model.angstrom_exponent
+            aod = model.effective_aod_550nm()
+            if given is not None and aod > 5.0:
+                raise _refuse(
+                    "atmosphere",
+                    "/model/aod_measured",
+                    f"with angstrom_exponent {exponent:g} this is {aod:.3g} at 550 nm; "
+                    "valid: 0 to 5",
+                    given[0].aod,
+                )
+            source = f"{aod:.3g} at 550 nm with Angstrom exponent {exponent:.3g}"
+        warnings.append(
+            _warning(
+                "atmosphere",
+                "/model/single_scattering_albedo",
+                IssueCode.APPROXIMATED,
+                f"aerosol of the document: optical depth {source}; {albedo_text}; "
+                f"{asymmetry_text}; Henyey-Greenstein phase function",
+                albedo,
+            )
+        )
+    return AtmosphereState(
+        surface_pressure_hpa=surface_pressure_hpa,
+        aod_550nm=aod,
+        angstrom_exponent=exponent,
+        aerosol_single_scattering_albedo=albedo,
+        aerosol_asymmetry=asymmetry,
+        aod_measured=measured,
+        ssa_spectrum=ssa_spectrum,
+        asymmetry_spectrum=asymmetry_spectrum,
     )
 
 
@@ -643,28 +799,22 @@ def resolve_atmosphere(
             warnings.extend(_no_gas_warnings(model, grid))
         else:
             warnings.extend(_gas_warnings(model, table))
-        optics = AEROSOL_OPTICS[model.aerosol_type]
-        warnings.append(
-            _warning(
-                "atmosphere",
-                "/model/aerosol_type",
-                IssueCode.APPROXIMATED,
-                f"representative optics, not the 6S model: Angstrom exponent "
-                f"{optics.angstrom_exponent}, single-scattering albedo "
-                f"{optics.single_scattering_albedo}, asymmetry {optics.asymmetry}",
-                model.aerosol_type,
-            )
-        )
-        state = AtmosphereState(
-            surface_pressure_hpa=_pressure(model, acquisition, warnings),
-            aod_550nm=model.aod_550nm,
-            angstrom_exponent=optics.angstrom_exponent,
-            aerosol_single_scattering_albedo=optics.single_scattering_albedo,
-            aerosol_asymmetry=optics.asymmetry,
-        )
+        state = _state(model, _pressure(model, acquisition, warnings), warnings)
         geometry = _geometry(acquisition)
         angles = _check_angles_and_grid(geometry, acquisition, grid)
         if single:
+            for name, spectrum in (
+                ("single_scattering_albedo", state.ssa_spectrum),
+                ("asymmetry_parameter", state.asymmetry_spectrum),
+            ):
+                if spectrum is not None:
+                    raise _refuse(
+                        "atmosphere",
+                        f"/model/{name}",
+                        "the single-scattering atmosphere takes one number for every "
+                        "wavelength; give one, or use the multiple-scattering atmosphere",
+                        "a list",
+                    )
             _check_analytic_validity(state, angles, grid)
         elif table is not None:
             assert isinstance(backend, DiscreteOrdinatesBackend)  # noqa: S101
@@ -685,6 +835,8 @@ def resolve_atmosphere(
                     f"{state.surface_pressure_hpa:.0f} hPa: {exc}",
                     model.profile,
                 ) from None
+            if saturated := _saturation_warning(model, state.surface_pressure_hpa):
+                warnings.append(saturated)
     if solar_1au.is_synthetic:
         warnings.append(
             _warning(

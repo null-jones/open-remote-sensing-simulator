@@ -133,6 +133,8 @@ The water is solved as level layers without end, so:
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
+- **The sky's reflection** is within about 3 % of the sky it mirrors down to 60° from straight
+  up, and 6 % nearer the horizon.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
   none. In truth a narrow shadow dims turbid water less.
 
@@ -169,11 +171,16 @@ Asked for, each of these is refused with "not there yet" and is never silently i
 - **Objects wholly under water** are refused: the renderer would not show them. `orss check`
   says so too (`under_water`). It judges by the object's footprint, and by the water's level.
 
+<details markdown="1">
+<summary>Where the optics come from</summary>
+
 The absorption from 700 nm and the refractive index of water are Segelstein's (1981), and the
 pigments are measured cultures (Clementson and Wojtasiewicz, 2019). A run says so, and what is
 illustrative, in its notes and its `ATTRIBUTION.md`. Beyond 900 nm water absorbs nearly
 everything: pigments are taken as 0 beyond 800 nm, and the laws of particles and dissolved matter
 are carried on.
+
+</details>
 
 <details markdown="1">
 <summary>How it compares with measured water</summary>
@@ -201,8 +208,22 @@ of the bottom: the colour of that bottom seen through that much water. It is wor
 water as a run, under an even sky seen from straight above (no sun, shadow or ripple): a colour to
 look at, not the simulation. Clicking it says how deep
 it is there. No walls are
-drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material; what is in the water is set in the scene document. In Look, the
+drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group (below). In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
+
+In **Set up**, the Water group starts with what is in the water:
+
+- **Seven squares**, one for each preset; hover for the name, or pick it from the list under them.
+  A click saves the preset in the scene document, drops what the last one had in it, and can be
+  undone. A square shows endlessly deep water of the kind from above, all seven brightened alike.
+- **Visibility** is the Secchi depth of the chosen water under the run's sun.
+- **Adjust** (the sliders button) opens sediment, algae, cyanobacteria and brown matter
+  (`minerals_mg_l`, `chlorophyll_mg_m3`, `cyanobacteria.chlorophyll_mg_m3`,
+  `dissolved_440_per_m`). A changed preset is called, for example, "Coastal, adjusted", and
+  **Set back** returns to the preset. A value outside the document's range is refused at its field.
+  Salinity, phycocyanin and the minerals' backscatter share are set in the document.
+
+Below are the depth of each part of the bottom and the bottom's material.
 
 <details markdown="1">
 <summary>The true values a run can write</summary>

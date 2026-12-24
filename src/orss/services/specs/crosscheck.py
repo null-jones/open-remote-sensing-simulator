@@ -36,7 +36,7 @@ import hashlib
 import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from pydantic import ValidationError
 
@@ -50,6 +50,7 @@ from orss.instrument.spec.models import (
     SensorSpec,
 )
 from orss.scene.catalog import MaterialCatalog
+from orss.scene.contact import Contact, MeshExtent
 from orss.scene.mesh_slots import (
     MeshFormatError,
     read_mesh_bounds,
@@ -477,7 +478,7 @@ def _aerosol_profile_issues(altitude_m: float, atmosphere: AtmosphereSpec) -> li
     model = atmosphere.model
     if (
         not isinstance(model, StandardProfileAtmosphere)
-        or model.aod_550nm <= HAZY_AOD_550NM
+        or model.effective_aod_550nm() <= HAZY_AOD_550NM
         or altitude_m >= LOW_SENSOR_ALTITUDE_M
         or model.aerosol_scale_height_m is not None
     ):
@@ -488,7 +489,8 @@ def _aerosol_profile_issues(altitude_m: float, atmosphere: AtmosphereSpec) -> li
             "/model/aerosol_scale_height_m",
             IssueCode.AEROSOL_PROFILE_SENSITIVE,
             f"the sensor is at {_g(altitude_m)} m, inside an aerosol of optical "
-            f"depth {_g(model.aod_550nm)}: the assumed scale height (2000 m) can change the "
+            f"depth {_g(model.effective_aod_550nm())}: the assumed scale height (2000 m) "
+            "can change the "
             "radiance at the sensor by up to 14 %; give the scale height you mean (stating "
             "2000 also removes this warning)",
             None,
@@ -719,7 +721,49 @@ def read_mesh_extents(
         for i, c in enumerate(entry.choices)
         if isinstance(c.geometry, Mesh)
     ]
-    return _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+    found, issues = _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
+    return _with_contacts(scene, found, issues, base_dir, scene_dir)
+
+
+def _with_contacts(
+    scene: SceneSpec,
+    found: dict[str, Bounds],
+    issues: list[Issue],
+    base_dir: Path,
+    scene_dir: str,
+) -> tuple[dict[str, Bounds], list[Issue]]:
+    """``found`` with the ground outline of each mesh that an entry with ``on`` or ``not_on``
+    places (:mod:`orss.scene.contact`), which needs its vertices."""
+    wanted = {
+        c.geometry.path: ("scatter", k, "choices", i)
+        for k, entry in scene.scatter.items()
+        if entry.on is not None or entry.not_on is not None
+        for i, c in enumerate(entry.choices)
+        if isinstance(c.geometry, Mesh) and c.geometry.path in found
+    }
+    if not wanted:
+        return found, issues
+    import numpy as np
+
+    from orss.render.meshio import load_mesh
+
+    for path, where in wanted.items():
+        relative = PurePosixPath(scene_dir, path)
+
+        def read(name: str, folder: PurePosixPath = relative.parent) -> bytes:
+            return read_relative_file(base_dir, str(folder / name), MAX_MESH_BYTES + 1)
+
+        try:
+            data = read_relative_file(base_dir, str(relative), MAX_MESH_BYTES + 1)
+            mesh = load_mesh(data, path, read)
+        except (FileProblem, RenderError) as exc:
+            message = exc.message if isinstance(exc, FileProblem) else f"the mesh {exc}"
+            pointer = json_pointer((*where, "geometry", "path"))
+            issues.append(Issue("scene", pointer, IssueCode.INVALID_VALUE, message, path))
+            continue
+        used = mesh.vertices[np.unique(mesh.faces)]
+        found[path] = MeshExtent(found[path], Contact(used))
+    return found, issues
 
 
 def _expand(

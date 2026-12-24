@@ -31,12 +31,14 @@ from PythonicDISORT.pydisort import pydisort
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from orss.atmosphere._common import real_scalar
-from orss.atmosphere._sky_fit import SkyFit, bin_sky, sample_points
+from orss.atmosphere._sky_fit import SkyFit, bin_sky, mirror_table, sample_points
 from orss.atmosphere.analytic import (
     MAX_ZENITH_DEG,
     RAYLEIGH_SECOND_MOMENT,
-    aerosol_optical_depth,
     rayleigh_optical_depth,
+    state_aerosol_optical_depth,
+    state_asymmetry,
+    state_single_scattering_albedo,
 )
 from orss.atmosphere.gas import PROFILE_COLUMNS
 from orss.atmosphere.gas.table import GasTable
@@ -263,6 +265,8 @@ class _Node:
     upward_diffuse: float | FloatArray
     spherical_albedo: float
     sky_bins: FloatArray
+    #: :func:`~orss.atmosphere._sky_fit.mirror_table` of this sky; empty without ``sky``
+    sky_mirror: FloatArray
 
 
 def _interpolate(nodes_nm: FloatArray, values: FloatArray, wavelength_nm: FloatArray) -> FloatArray:
@@ -383,20 +387,16 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         base = (
-            f"3+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"4+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
         if self.gas_table is None:
             return base
-        profile = (
-            ""  # as before profiles took effect, so that those tables stay valid
-            if self.gas_profile == "us_standard_1976"
-            else f"+p{self.gas_profile}"
-        )
+        profile = "" if self.gas_profile == "us_standard_1976" else f"+p{self.gas_profile}"
         return (
             f"{base}+gas{self.gas_table.content_sha256[:16]}"
-            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}{profile}"
+            f"+w{self.water_vapour_cm!r}+o{self.ozone_du!r}{profile}+g2"
         )
 
     def _approximation(self, sensor_altitude_m: float | None, asymmetry: float) -> str:
@@ -440,10 +440,10 @@ class DiscreteOrdinatesBackend:
                     f"{label} must be at most {MAX_ZENITH_DEG:g} degrees (plane-parallel "
                     f"atmosphere), got {zenith!r}"
                 )
-        if abs(state.aerosol_asymmetry) > MAX_ASYMMETRY:
+        if state.largest_asymmetry > MAX_ASYMMETRY:
             raise OutsideAnalyticValidityError(
                 f"aerosol_asymmetry must be in [-{MAX_ASYMMETRY}, {MAX_ASYMMETRY}] for the "
-                f"discrete-ordinates backend, got {state.aerosol_asymmetry!r}"
+                f"discrete-ordinates backend, got {state.largest_asymmetry!r}"
             )
         profile = LayeredAtmosphere(self.aerosol_scale_height_m, state.surface_pressure_hpa)
         altitude = geometry.sensor_altitude_m
@@ -547,7 +547,7 @@ class DiscreteOrdinatesBackend:
             nodes,
         )
         tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
-        tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
+        tau_a = state_aerosol_optical_depth(wavelength, state)
         down = np.exp(-(tau_r + tau_a + gas.sum(axis=1)) / geometry.cos_solar_zenith)
         below = tau_r * fine.below_r + tau_a * fine.below_a + gas @ fine.below_share
         up = (
@@ -586,7 +586,7 @@ class DiscreteOrdinatesBackend:
         profile, altitude = self._case(state, geometry)
         if self.gas_table is not None:
             return compute_with_gas(
-                self, state, geometry, grid, self._approximation(altitude, state.aerosol_asymmetry)
+                self, state, geometry, grid, self._approximation(altitude, state.largest_asymmetry)
             )
         return self._clear_tables(state, geometry, grid, profile, altitude, None)[0]
 
@@ -625,14 +625,14 @@ class DiscreteOrdinatesBackend:
             raise InvalidGeometryError("geometry must be a SunViewGeometry")
         base = replace(geometry, view_zenith_deg=0.0, view_azimuth_deg=0.0)
         profile, altitude = self._case(state, base)
-        if abs(state.aerosol_asymmetry) > MAX_VIEW_ASYMMETRY:
+        if state.largest_asymmetry > MAX_VIEW_ASYMMETRY:
             raise OutsideAnalyticValidityError(
                 f"aerosol_asymmetry must be in [-{MAX_VIEW_ASYMMETRY}, {MAX_VIEW_ASYMMETRY}] for "
-                f"compute_views, got {state.aerosol_asymmetry!r}: the streams do not resolve so "
+                f"compute_views, got {state.largest_asymmetry!r}: the streams do not resolve so "
                 "sharp a forward peak and interpolation between views is off by up to 20 percent"
             )
         if self.gas_table is not None:
-            note = self._approximation(altitude, state.aerosol_asymmetry)
+            note = self._approximation(altitude, state.largest_asymmetry)
             tables = compute_views_with_gas(self, state, base, grid, note, wanted)
         else:
             tables = self._clear_tables(state, base, grid, profile, altitude, wanted)
@@ -652,7 +652,7 @@ class DiscreteOrdinatesBackend:
         toa = self.solar_1au.on_grid(grid).values / geometry.earth_sun_distance_au**2
 
         tau_r = rayleigh_optical_depth(wavelength, state.surface_pressure_hpa)
-        tau_a = aerosol_optical_depth(wavelength, state.aod_550nm, state.angstrom_exponent)
+        tau_a = state_aerosol_optical_depth(wavelength, state)
         tau = tau_r + tau_a
         if altitude is None:
             tau_below = tau
@@ -679,6 +679,7 @@ class DiscreteOrdinatesBackend:
             np.stack([n.sky_bins for n in solved]),
             np.array([n.diffuse_irradiance for n in solved]),
             self.sky_shapes,
+            samples=np.stack([n.sky_mirror for n in solved]),
         )
         targets = fit.targets
         if nodes_nm.size != wavelength.size:
@@ -687,7 +688,10 @@ class DiscreteOrdinatesBackend:
         azimuth = geometry.solar_azimuth_deg
         bases: tuple[SkyBasis, ...] = (
             IsotropicSky(),
-            *(TabulatedSky(azimuth, shape.tolist()) for shape in fit.shapes),
+            *(
+                TabulatedSky(azimuth, shape.tolist(), mirror)
+                for shape, mirror in zip(fit.shapes, fit.mirror_shapes, strict=True)
+            ),
         )
 
         if nodes is None:
@@ -722,7 +726,7 @@ class DiscreteOrdinatesBackend:
                     backend_version=self.version,
                     solar_label=self.solar_1au.label,
                     solar_is_synthetic=self.solar_1au.is_synthetic,
-                    approximation=self._approximation(altitude, state.aerosol_asymmetry),
+                    approximation=self._approximation(altitude, state.largest_asymmetry),
                 )
             )
         return out
@@ -772,13 +776,18 @@ class _Solver:
                 [n.zenith_index * across + n.azimuth_index for n in lattice], dtype=np.int64
             )
 
-        g = state.aerosol_asymmetry
+        if state.asymmetry_spectrum is None:
+            self.moments_of = self._phase_moments(state.aerosol_asymmetry)
+
+    def _phase_moments(self, g: float) -> tuple[FloatArray, FloatArray]:
+        """Legendre moments of the aerosol's and the molecules' phase functions, as many as
+        the aerosol's need (more, the sharper its forward peak)."""
         count = self.streams + 1
         if g != 0.0:
             count = max(count, math.ceil(math.log(1e-7) / math.log(abs(g))) + 1)
-        self.chi_a = g ** np.arange(count, dtype=np.float64)
-        self.chi_r = np.zeros(count)
-        self.chi_r[0], self.chi_r[2] = 1.0, RAYLEIGH_SECOND_MOMENT
+        molecules = np.zeros(count)
+        molecules[0], molecules[2] = 1.0, RAYLEIGH_SECOND_MOMENT
+        return g ** np.arange(count, dtype=np.float64), molecules
 
     def layers(
         self, wavelength_nm: float, absorption: FloatArray | None = None
@@ -789,18 +798,26 @@ class _Solver:
         state = self.state
         at = np.array([wavelength_nm])
         tau_r = float(rayleigh_optical_depth(at, state.surface_pressure_hpa)[0])
-        tau_a = float(aerosol_optical_depth(at, state.aod_550nm, state.angstrom_exponent)[0])
+        tau_a = float(state_aerosol_optical_depth(at, state)[0])
         gas = np.zeros_like(self.share_r) if absorption is None else absorption
         layer_r = tau_r * self.share_r
         layer_a = tau_a * self.share_a
         extinction = layer_r + layer_a + gas
-        scatter_a = state.aerosol_single_scattering_albedo * layer_a
+        albedo = (
+            state.aerosol_single_scattering_albedo
+            if state.ssa_spectrum is None
+            else float(state_single_scattering_albedo(at, state)[0])
+        )
+        chi_a, chi_r = (
+            self.moments_of
+            if state.asymmetry_spectrum is None
+            else self._phase_moments(float(state_asymmetry(at, state)[0]))
+        )
+        scatter_a = albedo * layer_a
         scatter = layer_r + scatter_a
         boundaries = np.cumsum(extinction)
         omega = np.minimum(scatter / extinction, _MAX_OMEGA)
-        moments = (np.outer(layer_r, self.chi_r) + np.outer(scatter_a, self.chi_a)) / scatter[
-            :, np.newaxis
-        ]
+        moments = (np.outer(layer_r, chi_r) + np.outer(scatter_a, chi_a)) / scatter[:, np.newaxis]
         moments[:, 0] = 1.0
         forward = np.maximum(moments[:, self.streams], 0.0)
 
@@ -861,12 +878,16 @@ class _Solver:
         diffuse = max(float(np.ravel(sun[2](bottom)[0])[0]), 0.0)
         albedo = min(max(float(np.ravel(lit[2](bottom)[0])[0]) / math.pi, 0.0), 1.0)
 
-        sky_bins = np.empty(0)
+        sky_bins, sky_mirror = np.empty(0), np.empty(0)
         if sky:
             mu, from_sun, _, _ = sample_points()
             radiance = np.asarray(sun[4](-mu, bottom, from_sun), dtype=np.float64)
-            sky_bins = bin_sky(np.maximum(radiance.reshape(mu.size, from_sun.size), 0.0))
-        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins)
+            samples = np.maximum(radiance.reshape(mu.size, from_sun.size), 0.0)
+            sky_bins = bin_sky(samples)
+            # straight up, where every azimuth is the same direction
+            zenith = max(_value(sun[4](-1.0, bottom, 0.0)), 0.0)
+            sky_mirror = mirror_table(samples, zenith)
+        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins, sky_mirror)
 
     def _lattice(
         self,
