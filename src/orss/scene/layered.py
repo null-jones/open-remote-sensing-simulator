@@ -934,7 +934,7 @@ def compile_scene(
     ``heights`` is the elevation grid of a terrain scene, needed only for ``follow`` and
     ``terrain`` masks (:attr:`orss.geo.TerrainSurface.heights`).
     """
-    scene = expand_scatter(scene, mesh_bounds)  # type: ignore[arg-type]
+    scene = expand_scatter(scene, mesh_bounds, heights=heights)  # type: ignore[arg-type]
     table = _Table(scene, heights)
     surfaces: list[CompiledSurface] = []
     built: dict[tuple[str, str | None, str | None, float], int] = {}

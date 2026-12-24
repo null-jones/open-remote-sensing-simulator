@@ -741,7 +741,8 @@ def check_geometry(
         table_ids = tuple(
             name for name, e in scene.scatter.items() if isinstance(e.layout, TableLayout)
         )
-        scene = expand_scatter(scene, meshes, tables)
+        heights = None if terrain is None else terrain.heights
+        scene = expand_scatter(scene, meshes, tables, heights)
     items = instances_of(scene, meshes)
     # A copy is ``<entry>-<number or row id>``, and neither of those holds a '-'.
     found = _Found([], {}, frozenset(n for n in scene.objects if n.rpartition("-")[0] in table_ids))

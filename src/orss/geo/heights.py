@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from orss.errors import ElevationFileError
 from orss.geo._values import FloatArray
 from orss.geo.elevation import ElevationGrid
 from orss.geo.frames import LocalFrame, utm_projection
@@ -34,12 +35,15 @@ class HeightGrid:
         cell_m: spacing of the columns and of the rows, metres.
         elevation_m: ``(rows, cols)``, metres above the file's vertical datum, NaN where the
             file has no value.
+        rank_box_m: ``(x_min, y_min, x_max, y_max)`` of the ground whose values are ranked,
+            metres; ``None`` is the whole grid.
     """
 
     x0_m: float
     y0_m: float
     cell_m: float
     elevation_m: FloatArray
+    rank_box_m: tuple[float, float, float, float] | None = None
 
     def __post_init__(self) -> None:
         self.elevation_m.setflags(write=False)
@@ -78,6 +82,12 @@ def regular_heights(
     """
     values = np.asarray(grid.elevation_m, dtype=np.float64)
     rows, cols = values.shape
+    if rows < 2 or cols < 2:
+        raise ElevationFileError(
+            "file",
+            f"has {rows} rows and {cols} columns: cover that follows terrain needs at least 2 "
+            "of each",
+        )
     x_file, y_file = grid.x, grid.y
 
     def local(x: FloatArray, y: FloatArray) -> tuple[FloatArray, FloatArray]:

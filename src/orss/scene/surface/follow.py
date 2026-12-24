@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 import numpy.typing as npt
-from scipy import sparse
+from scipy import ndimage, sparse
 from scipy.sparse.linalg import spsolve_triangular
 
 from orss.errors import InvalidSurfaceParameterError
@@ -30,6 +30,14 @@ MIN_TAN_SLOPE = 1e-3
 """The least slope in the wetness index: 1 in 1000. A level cell has no ``ln(a / 0)``."""
 
 MAX_STRENGTH = 0.8
+
+_EDGE_CELLS = 4.0
+"""Outside ``rank_box_m`` the terrain's weight falls to 0 at the grid's edge over this many
+cells."""
+
+LEVEL_AREA_M2 = 10_000.0
+"""Exactly level ground of this area or more (the sea and lakes of a flattened elevation file)
+is left out of the ranking and keeps its noise."""
 
 _SAMPLES = 1 << 20
 """Points (about, at least one per cell) whose values make the distribution that ranks."""
@@ -81,6 +89,12 @@ def _drop(z: FloatArray, down: int, right: int) -> FloatArray:
     return np.asarray(out, np.float64)
 
 
+def _rise(z: FloatArray, down: int, right: int) -> FloatArray:
+    """``rise / distance`` of each cell's neighbour over it, 0 where that is not higher."""
+    out = np.fmax((_view(z, down, right) - z) / math.hypot(down, right), 0.0)  # NaN: none
+    return np.asarray(out, np.float64)
+
+
 def _receives(z: FloatArray, order: npt.NDArray[np.int32], place: npt.NDArray[np.int32]) -> Any:
     """The lower triangular matrix with a row and column for each cell, highest first: 1 on the
     diagonal, and minus the share that the column's cell gives the row's. It is filled in place
@@ -91,6 +105,10 @@ def _receives(z: FloatArray, order: npt.NDArray[np.int32], place: npt.NDArray[np
     count = np.ones(n, np.int32)  # the cell itself, and one for each higher neighbour
     for down, right in _EAST_NORTH:
         total += _drop(z, down, right)
+        # where there is no neighbour the ground is taken to fall on as it falls from the
+        # opposite one, and that share of the water leaves the grid
+        away = np.isnan(_view(z, down, right))
+        total += np.where(away, _rise(z, -down, -right), 0.0)
         count += (_view(z, down, right) > z).ravel()[order]
     ends = np.zeros(n + 1, np.int32)
     np.cumsum(count, out=ends[1:])
@@ -120,11 +138,12 @@ def specific_area_m(elevation_m: FloatArray, cell_m: float) -> FloatArray:
 
     Each cell gives the area that has collected in it, itself included, to all its lower
     neighbours in proportion to ``drop / distance``; ``a`` is that area divided by ``cell_m``.
-    A cell without a lower neighbour (a pit, a level area) keeps what it has. Water from beyond
-    the grid or from missing cells is not known, and none leaves the grid, so ``a`` is too small
-    downhill of an edge. Valid for any elevation grid; cells that are level with each other pass
-    nothing between them. The work and memory grow with the number of cells (and the sort of
-    their heights).
+    A cell without a lower neighbour (a pit, a level area) keeps what it has. At the grid's edge
+    and beside missing cells, the neighbour that is not there is taken to lie as far below as
+    the opposite one lies above, and its share leaves the grid. Water from beyond the grid or
+    from missing cells is not known, so ``a`` is too small downhill of an edge. Valid for any
+    elevation grid; cells that are level with each other pass nothing between them. The work and
+    memory grow with the number of cells (and the sort of their heights).
     """
     z = np.asarray(elevation_m, dtype=np.float64)
     rows, cols = z.shape
@@ -154,9 +173,10 @@ def wetness_grid(elevation_m: FloatArray, cell_m: float) -> FloatArray:
     """The topographic wetness index ``ln(a / tan(beta))`` of each cell, ``a`` in metres.
 
     ``tan(beta)`` is :func:`tan_slope_grid`, at least :data:`MIN_TAN_SLOPE`; ``a`` is
-    :func:`specific_area_m`. A closed hollow (every neighbour higher) holds what comes to it and
-    takes the largest index of the grid. Level ground is wet as far as its area and the floor on
-    the slope say. NaN at missing cells. Reference: Beven and Kirkby (1979).
+    :func:`specific_area_m`. A closed hollow (all eight neighbours there
+    and higher) holds what comes to it and takes the largest index of the grid. Level ground is
+    wet as far as its area and the floor on the slope say. NaN at missing cells.
+    Reference: Beven and Kirkby (1979).
     """
     z = np.asarray(elevation_m, dtype=np.float64)
     area = specific_area_m(z, cell_m)
@@ -164,16 +184,33 @@ def wetness_grid(elevation_m: FloatArray, cell_m: float) -> FloatArray:
         out = np.log(area / np.maximum(tan_slope_grid(z, cell_m), MIN_TAN_SLOPE))
     del area
     higher = np.ones(z.shape, bool)
-    any_neighbour = np.zeros(z.shape, bool)
     for down, right in _EAST_NORTH:
-        other = _view(z, down, right)
-        here = np.isfinite(other)
-        any_neighbour |= here
-        higher &= ~here | (other > z)
-    hollow = higher & any_neighbour & np.isfinite(z)
+        higher &= _view(z, down, right) > z  # false where there is none
+    hollow = higher & np.isfinite(z)
     if hollow.any():
         out[hollow] = np.nanmax(out)
     return np.asarray(out, np.float64)
+
+
+def level_areas(elevation_m: FloatArray, cell_m: float) -> npt.NDArray[np.bool_]:
+    """The cells of exactly level ground of :data:`LEVEL_AREA_M2` or more, shores included.
+
+    A cell is inside level ground where all its neighbours have exactly its height. Connected
+    (8 ways) inner cells count together; an area of at least 9 of them that covers
+    :data:`LEVEL_AREA_M2` is level, with the ring of cells round it.
+    """
+    z = np.asarray(elevation_m, dtype=np.float64)
+    inner = np.isfinite(z)
+    for down, right in _EAST_NORTH:
+        other = _view(z, down, right)
+        inner &= np.isnan(other) | (other == z)
+    square = np.ones((3, 3), bool)
+    labels, _ = ndimage.label(inner, structure=square)
+    size = np.bincount(labels.ravel())
+    large = size >= max(9.0, LEVEL_AREA_M2 / cell_m**2)
+    large[0] = False
+    out = ndimage.binary_dilation(large[labels], structure=square)
+    return np.asarray(out & np.isfinite(z), np.bool_)
 
 
 def quantity_grid(heights: HeightGrid, quantity: str) -> FloatArray:
@@ -191,10 +228,11 @@ def quantity_grid(heights: HeightGrid, quantity: str) -> FloatArray:
 class TerrainQuantity:
     """One quantity of the terrain at world positions, and where a value stands among all of it.
 
-    Values are read bilinearly from the cells; outside the grid the value at its nearest edge
-    is used, and within one cell of a missing post there is none (NaN). The rank of a value is
-    the fraction of the ground (of the grid's cells with a value) that lies below it, so the
-    rank of a uniformly drawn point is uniform on [0, 1].
+    Values are read bilinearly from the cells; more than half a cell outside the grid, and
+    within one cell of a missing post, there is none (NaN). The rank of a value is the fraction
+    of the ranked ground that lies below it: the cells with a value, inside ``rank_box_m``
+    (``x0, y0, x1, y1``) where given, without the ``level`` ones. So the rank of a point drawn
+    uniformly on that ground is uniform on [0, 1].
     """
 
     values: FloatArray
@@ -202,36 +240,84 @@ class TerrainQuantity:
     x0_m: float
     y0_m: float
     cell_m: float
+    level: npt.NDArray[np.bool_] | None = None
+    """:func:`level_areas`."""
+    rank_box_m: tuple[float, float, float, float] | None = None
 
     def at(self, points_m: npt.ArrayLike) -> FloatArray:
         """The value at each point, shape ``(n,)``."""
         points = as_points(points_m)
         rows, cols = self.values.shape
+        col = (points[:, 0] - self.x0_m) / self.cell_m
+        row = (points[:, 1] - self.y0_m) / self.cell_m
+        outside = (col < -0.5) | (col > cols - 0.5) | (row < -0.5) | (row > rows - 0.5)
+        found = self._read(np.clip(row, 0, rows - 1), np.clip(col, 0, cols - 1))
+        return np.where(outside, np.nan, found)
+
+    def within(self, points_m: npt.ArrayLike) -> FloatArray:
+        """The share of its weight the terrain keeps at each point: 1 on the ranked ground,
+        and everywhere on a grid without ``rank_box_m`` (no picture reaches past its file);
+        outside the box it falls to 0 half a cell beyond the grid, over four cells."""
+        points = as_points(points_m)
+        if self.rank_box_m is None:
+            return np.ones(len(points))
+        rows, cols = self.values.shape
+        col = (points[:, 0] - self.x0_m) / self.cell_m
+        row = (points[:, 1] - self.y0_m) / self.cell_m
+        depth = np.minimum(np.minimum(col, cols - 1 - col), np.minimum(row, rows - 1 - row))
+        fade = np.clip((depth + 0.5) / (_EDGE_CELLS + 0.5), 0.0, 1.0)
+        x0, y0, x1, y1 = self.rank_box_m
+        x, y = points[:, 0], points[:, 1]
+        ranked = (x >= x0) & (x <= x1) & (y >= y0) & (y <= y1)
+        return np.asarray(np.where(ranked, 1.0, fade), np.float64)
+
+    def levelness(self, points_m: npt.ArrayLike) -> FloatArray:
+        """How much of level ground each point is, 0 to 1: :attr:`level`, read bilinearly."""
+        points = as_points(points_m)
+        if self.level is None:
+            return np.zeros(len(points))
+        rows, cols = self.level.shape
         col = np.clip((points[:, 0] - self.x0_m) / self.cell_m, 0, cols - 1)
         row = np.clip((points[:, 1] - self.y0_m) / self.cell_m, 0, rows - 1)
-        return self._read(row, col)
+        return self._read(row, col, self.level)
 
-    def _read(self, row: FloatArray, col: FloatArray) -> FloatArray:
-        rows, cols = self.values.shape
+    def _read(
+        self, row: FloatArray, col: FloatArray, grid: npt.NDArray[Any] | None = None
+    ) -> FloatArray:
+        values = self.values if grid is None else grid
+        rows, cols = values.shape
         r = np.minimum(row.astype(np.int64), max(rows - 2, 0))
         c = np.minimum(col.astype(np.int64), max(cols - 2, 0))
         r1, c1 = np.minimum(r + 1, rows - 1), np.minimum(c + 1, cols - 1)
         tx, ty = col - c, row - r
-        flat = self.values.ravel()
+        flat = values.ravel()
 
         def mix(a: FloatArray, b: FloatArray, t: FloatArray) -> FloatArray:
             # exact where both are equal; a missing value matters only where it has a weight
             return np.where(t <= 0, a, np.where(t >= 1, b, a + t * (b - a)))
 
-        low = mix(flat.take(r * cols + c), flat.take(r * cols + c1), tx)
-        high = mix(flat.take(r1 * cols + c), flat.take(r1 * cols + c1), tx)
+        def take(at: npt.NDArray[np.int64]) -> FloatArray:
+            return np.asarray(flat.take(at), np.float64)
+
+        low = mix(take(r * cols + c), take(r * cols + c1), tx)
+        high = mix(take(r1 * cols + c), take(r1 * cols + c1), tx)
         return mix(low, high, ty)
 
     @cached_property
     def _distribution(self) -> FloatArray:
         """Sorted values at points spread evenly over the grid's cells."""
         rows, cols = self.values.shape
-        cells = max(rows - 1, 1) * max(cols - 1, 1)
+        first_row, last_row, first_col, last_col = 0, rows - 1, 0, cols - 1
+        if self.rank_box_m is not None:
+            x0, y0, x1, y1 = self.rank_box_m
+
+            def index(at: float, start: float, last: int) -> int:
+                return min(max(round((at - start) / self.cell_m), 0), last)
+
+            first_col, last_col = index(x0, self.x0_m, cols - 1), index(x1, self.x0_m, cols - 1)
+            first_row, last_row = index(y0, self.y0_m, rows - 1), index(y1, self.y0_m, rows - 1)
+        high, wide = max(last_row - first_row, 1), max(last_col - first_col, 1)
+        cells = high * wide
         each = max(1, _SAMPLES // cells)
         number = np.arange(1, cells * each + 1, dtype=np.float64)
         # an additive recurrence with the plastic number's powers spreads points over a cell
@@ -239,13 +325,16 @@ class TerrainQuantity:
         tx = np.mod(number / plastic, 1.0)
         ty = np.mod(number / plastic**2, 1.0)
         cell = np.repeat(np.arange(cells), each)
-        row = np.minimum(cell // max(cols - 1, 1) + ty, rows - 1)
-        col = np.minimum(cell % max(cols - 1, 1) + tx, cols - 1)
+        row = np.minimum(first_row + cell // wide + ty, rows - 1)
+        col = np.minimum(first_col + cell % wide + tx, cols - 1)
         found = []
         for start in range(0, len(row), CHUNK_POINTS):
             sel = slice(start, start + CHUNK_POINTS)
             values = self._read(row[sel], col[sel])
-            found.append(values[np.isfinite(values)])
+            ranked = np.isfinite(values)
+            if self.level is not None:
+                ranked &= self._read(row[sel], col[sel], self.level) <= 0
+            found.append(values[ranked])
         out = np.sort(np.concatenate(found))
         out.setflags(write=False)
         return out
@@ -294,19 +383,20 @@ def mixing_weight(strength: float) -> float:
     return 1.0 / (1.0 + ratio)
 
 
-def mix_uniform(u: FloatArray, r: FloatArray, t: float) -> FloatArray:
+def mix_uniform(u: FloatArray, r: FloatArray, t: float | FloatArray) -> FloatArray:
     """``F(t r + (1 - t) u)`` with ``F`` the distribution function of that sum of independent
     uniforms (a trapezium), so the result is uniform on [0, 1] again.
 
     ``F(w) = w**2 / (2 a b)`` for ``w < a``, ``(w - a/2) / b`` up to ``b`` and
     ``1 - (1 - w)**2 / (2 a b)`` above, with ``a = min(t, 1 - t)`` and ``b = max``.
     """
-    a, b = min(t, 1.0 - t), max(t, 1.0 - t)
-    if a <= 0.0:
-        return u if t < 0.5 else r
-    w = t * r + (1.0 - t) * u
-    low = w * w / (2.0 * a * b)
-    high = 1.0 - (1.0 - w) ** 2 / (2.0 * a * b)
+    weight = np.asarray(t, dtype=np.float64)
+    a, b = np.minimum(weight, 1.0 - weight), np.maximum(weight, 1.0 - weight)
+    w = weight * r + (1.0 - weight) * u
+    # a is 0 only where t is 0 or 1, and then every w lies between a and b
+    twice = np.where(a > 0, 2.0 * a * b, 1.0)
+    low = w * w / twice
+    high = 1.0 - (1.0 - w) ** 2 / twice
     out = np.where(w < a, low, np.where(w <= b, (w - a / 2.0) / b, high))
     return np.asarray(np.clip(out, 0.0, 1.0), np.float64)
 
@@ -327,8 +417,10 @@ class Follow:
 
     def places(self, points_m: FloatArray, u: FloatArray) -> FloatArray:
         """The ramp places ``u`` of the noise, mixed with the terrain at the points; where the
-        terrain is missing, ``u`` as it was."""
-        t = mixing_weight(self.strength)
+        terrain is missing or level (:func:`level_areas`), ``u`` as it was, with the weight of
+        the terrain falling to 0 over the cell at the shore."""
+        t = mixing_weight(self.strength) * (1.0 - self.terrain.levelness(points_m))
+        t = t * self.terrain.within(points_m)  # no seam where the grid ends
         values = self.terrain.at(points_m)
         below, upto = self.terrain.ranks(values)
         rank = below.copy()
@@ -349,7 +441,7 @@ class TerrainBand:
 
     ``start`` above ``stop`` gives the falling one. For ``wetness`` the two are ranks (0 the
     driest ground, 1 the wettest); else degrees of slope or metres of height. Coverage is 0
-    where the terrain is missing.
+    where the terrain is missing, and for ``wetness`` on level ground (:func:`level_areas`).
     """
 
     terrain: TerrainQuantity
@@ -369,6 +461,8 @@ class TerrainBand:
             out = (values >= self.stop).astype(np.float64)
         else:
             out = np.clip((values - self.start) / (self.stop - self.start), 0.0, 1.0)
+        if self.quantity == "wetness":
+            out = out * (1.0 - self.terrain.levelness(points))
         return np.asarray(np.where(found, np.nan_to_num(out), 0.0), np.float64)
 
 
@@ -378,6 +472,12 @@ class TerrainFields:
 
     heights: HeightGrid | None
     _found: dict[str, TerrainQuantity] = field(default_factory=dict)
+
+    @cached_property
+    def _level(self) -> npt.NDArray[np.bool_] | None:
+        assert self.heights is not None  # noqa: S101 - asked for by quantity
+        found = level_areas(self.heights.elevation_m, self.heights.cell_m)
+        return found if found.any() else None
 
     def quantity(self, name: str) -> TerrainQuantity:
         """The quantity ``name`` on the scene's elevation grid.
@@ -393,5 +493,7 @@ class TerrainFields:
             )
         if name not in self._found:
             h = self.heights
-            self._found[name] = TerrainQuantity(quantity_grid(h, name), h.x0_m, h.y0_m, h.cell_m)
+            self._found[name] = TerrainQuantity(
+                quantity_grid(h, name), h.x0_m, h.y0_m, h.cell_m, self._level, h.rank_box_m
+            )
         return self._found[name]

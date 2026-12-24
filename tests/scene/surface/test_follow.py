@@ -17,7 +17,7 @@ import pytest
 from pydantic import ValidationError
 from scipy.stats import rankdata
 
-from orss.errors import InvalidSurfaceParameterError
+from orss.errors import ElevationFileError, InvalidSurfaceParameterError
 from orss.geo import ElevationGrid, GridCrs, HeightGrid, LocalFrame, regular_heights, to_utm
 from orss.scene.layered import _layer_keys, compile_scene, layer_seed
 from orss.scene.recipes._common import Materials, RecipeParams
@@ -178,7 +178,7 @@ def test_a_large_file_is_averaged_down() -> None:
 
 def test_pits_flats_missing_cells_and_the_edge_have_the_stated_behaviour() -> None:
     """WP-1.13p-3: a closed hollow takes the largest index; level ground is finite; a missing
-    cell has no value and does not spoil its neighbours; outside the grid the edge counts."""
+    cell has no value and does not spoil its neighbours; outside the grid there is none."""
     cell = 2.0
     x, _ = cells(30, 40, cell)
     z = 0.1 * x
@@ -196,9 +196,10 @@ def test_pits_flats_missing_cells_and_the_edge_have_the_stated_behaviour() -> No
     assert slope[22, 29] == pytest.approx(math.degrees(math.atan(0.1)), rel=1e-9)
 
     quantity = TerrainFields(heights(z, cell)).quantity("height")
-    beyond = np.array([[1000.0, 10.0], [-50.0, -50.0]])
-    edge = np.array([[78.0, 10.0], [0.0, 0.0]])
-    assert quantity.at(beyond) == pytest.approx(quantity.at(edge), abs=1e-12)
+    beyond = np.array([[1000.0, 10.0], [-50.0, -50.0], [78.9, 10.0]])
+    assert np.isnan(quantity.at(beyond)).tolist() == [True, True, False]
+    outside = Follow(quantity, "height", 0.8, 5, SCALES).places(beyond[:2], np.array([0.2, 0.7]))
+    assert outside.tolist() == [0.2, 0.7]  # the noise, unchanged
     hole = np.array([[60.0, 44.0]])
     assert np.isnan(quantity.at(hole)[0])
     # a mask is 0 there, and follow leaves the noise as it was
@@ -461,7 +462,7 @@ def test_follow_works_with_the_warp_and_brightness_of_the_grass() -> None:
     """WP-1.13p-3 with WP-1.13p-2b: the lawn recipe's ramp (bent, stretched, light and shade)
     with 'follow'. The noise is read at the bent positions, the terrain where the point is."""
     use = Materials(RecipeParams(seed=3))
-    ground = open_ground(use, "pasture", 0.5, seed=3)
+    ground = open_ground(use, "lawn", 0.5, seed=3)
     assert {"warp", "brightness", "stretch"} <= set(ground.ramp)
     data = document(ground.ramp | {"follow": FOLLOW | {"strength": 0.8}})
     data["materials"] = {**use.table, "g": data["materials"]["g"]}
@@ -484,3 +485,206 @@ def test_follow_works_with_the_warp_and_brightness_of_the_grass() -> None:
     assert np.corrcoef(places, 1 - wet)[0, 1] == pytest.approx(0.8, abs=0.05)
     assert abs(np.corrcoef(u, 1 - wet)[0, 1]) < 0.2
     assert compiled.weights(points).sum(axis=0) == pytest.approx(1, abs=1e-12)
+
+
+# --------------------------------------------------------------------------- edges and level
+
+
+def test_the_edge_of_the_grid_makes_no_bars() -> None:
+    """WP-1.13p-3 review: on a plane falling at 22.5 degrees to the east and north, water leaves
+    over the downstream edges. The last column's area is the next columns' (it was 81 times the
+    true length), and the wetness along it is that of the interior."""
+    x, y = cells(161, 161, 2.0)
+    angle = math.radians(22.5)
+    z = -0.1 * (x * math.cos(angle) + y * math.sin(angle))
+    # over the true length from the upstream edges, along the flow
+    length = np.minimum((x + 2) / math.cos(angle), (y + 2) / math.sin(angle))
+    q = specific_area_m(z, 2.0) / length
+    assert np.median(q[90:150, -1]) == pytest.approx(np.median(q[90:150, -8]), rel=0.01)
+    # the last row, along which the flow also runs, is short of what would come from outside
+    ratio = np.median(q[-1, 90:150]) / np.median(q[-8, 90:150])
+    assert 0.65 < ratio <= 1.01
+    wet = wetness_grid(z, 2.0)
+    assert np.median(wet[90:150, -1]) - np.median(wet[90:150, -10]) == pytest.approx(0, abs=0.1)
+    assert abs(np.median(wet[-1, 90:150]) - np.median(wet[-10, 90:150])) < 0.5
+
+
+def test_a_valley_leaving_the_grid_is_not_a_closed_hollow() -> None:
+    x, y = cells(40, 41, 2.0)
+    z = 0.2 * np.abs(x - 40) + 0.05 * y  # the outlet is in the south edge
+    index = wetness_grid(z, 2.0)
+    assert index[0, 20] < index[1, 20] + 1.0
+
+
+def test_diagonal_neighbours_are_farther() -> None:
+    """One cell gives east and north-east, both 1 m down: by drop over distance."""
+    z = np.full((3, 3), np.nan)
+    z[1, 1], z[1, 2], z[2, 2] = 10.0, 9.0, 9.0
+    a = specific_area_m(z, 2.0)
+    assert a[1, 2] == pytest.approx(2.0 * (1 + 1 / (1 + 1 / math.sqrt(2))), rel=1e-12)
+    assert a[2, 2] == pytest.approx(
+        2.0 * (1 + (1 / math.sqrt(2)) / (1 + 1 / math.sqrt(2))), rel=1e-12
+    )
+
+
+def test_level_ground_takes_the_least_slope_of_1_in_1000() -> None:
+    assert wetness_grid(np.zeros((5, 6)), 2.0) == pytest.approx(math.log(2.0 / 1e-3), rel=1e-12)
+
+
+@pytest.mark.parametrize(("start", "stop"), [(10.0, 20.0), (20.0, 10.0)])
+def test_a_slope_mask_goes_from_from_to_to(start: float, stop: float) -> None:
+    """On z = x**2 / 2R the slope is atan(x / R); central differences are exact on it."""
+    x, _ = cells(5, 201, 1.0)
+    grid = heights(x**2 / 600.0, 1.0)
+    at = np.column_stack([np.arange(20.0, 180.0, 7.0), np.full(23, 2.0)])
+    degrees = np.degrees(np.arctan(at[:, 0] / 300.0))
+    band = TerrainBand(TerrainFields(grid).quantity("slope"), "slope", start, stop)
+    expected = np.clip((degrees - start) / (stop - start), 0, 1)
+    assert band.evaluate(at) == pytest.approx(expected, abs=0.01)
+
+
+def test_an_inverted_terrain_mask_covers_the_rest() -> None:
+    mask = SCREE | {"from_deg": 8, "to_deg": 8}
+    points = inside(hills(), 4000, 2)
+    found = []
+    for invert in (False, True):
+        noise = NOISE | {"coverage": 1, "masks": [mask | {"invert": invert}]}
+        spec = SceneSpec.model_validate(document(RAMP, [noise]))
+        found.append(compile_scene(spec, heights=hills()).surfaces[0].coverages(points)[0])
+    plain, inverted = found
+    steep = TerrainFields(hills()).quantity("slope").at(points) >= 8
+    assert 0.1 < steep.mean() < 0.9
+    assert np.array_equal(plain, steep.astype(np.float64))
+    assert np.array_equal(inverted, 1.0 - plain)
+
+
+def test_a_wetness_mask_is_given_in_ranks() -> None:
+    """From rank 0.9 it covers the wettest tenth of the ground, whatever the index's values."""
+    grid = hills()
+    band = TerrainBand(TerrainFields(grid).quantity("wetness"), "wetness", 0.9, 0.9)
+    points = inside(grid, 100_000, 4)
+    assert band.evaluate(points).mean() == pytest.approx(0.1, abs=0.01)
+
+
+def test_ranks_come_from_the_ground_between_the_cells() -> None:
+    x, _ = cells(2, 3, 50.0)
+    quantity = TerrainFields(heights(x, 50.0)).quantity("height")
+    points = np.column_stack([np.linspace(0, 100, 41), np.full(41, 25.0)])
+    below, upto = quantity.ranks(quantity.at(points))
+    assert 0.5 * (below + upto) == pytest.approx(points[:, 0] / 100, abs=0.01)
+
+
+def test_the_noise_that_spreads_ties_is_not_the_ramps() -> None:
+    """Stripes two cells wide of two heights: no level ground, and much of it ties. With the
+    ramp's own noise spreading the ties, the places would follow that noise almost wholly."""
+    _, y = cells(120, 120, 2.0)
+    quantity = TerrainFields(heights((y // 4) % 2, 2.0)).quantity("height")
+    assert quantity.level is None
+    points = inside(heights((y // 4) % 2, 2.0), 40_000, 8)
+    u = Ramp(5, SHARES, SCALES).places(points)
+    places = Follow(quantity, "height", 0.8, 5, SCALES).places(points, u)
+    assert np.corrcoef(places, u)[0, 1] < 0.75
+
+
+def test_follow_holds_inside_areas() -> None:
+    """An area takes its part of the ramp after the terrain has moved the places."""
+    grid = hills()
+    quantity = TerrainFields(grid).quantity("wetness")
+    follow = Follow(quantity, "wetness", 0.8, 3, SCALES)
+    square = np.array([[0.0, 0.0], [800.0, 0.0], [800.0, 600.0], [0.0, 600.0]])
+    ramp = Ramp(9, SHARES, SCALES, areas=(((square, ()), 0.5, 1.0),), follow=follow)
+    points = inside(grid, 5000, 6)
+    u = Ramp(9, SHARES, SCALES).places(points)
+    assert ramp.places(points) == pytest.approx(0.5 + 0.5 * follow.places(points, u), abs=1e-12)
+
+
+def sea_and_hills() -> HeightGrid:
+    """West of x = 400 m exactly level sea; east of it ridges rising from the shore."""
+    x, y = cells(301, 401, 2.0)
+    land = 0.05 * (x - 400) + 3 * np.sin(x / 40) * np.cos(y / 30) + 4
+    return heights(np.where(x < 400, 0.0, land), 2.0)
+
+
+def test_the_sea_keeps_its_noise_and_takes_no_ranks() -> None:
+    """WP-1.13p-3 review: half the ground level. The shares on land stay as asked, the sea's
+    places are the noise's, and the weight of the terrain grows over the cell at the shore."""
+    grid = sea_and_hills()
+    quantity = TerrainFields(grid).quantity("wetness")
+    follow = Follow(quantity, "wetness", 0.8, 3, SCALES)
+    points = inside(grid, 100_000, 12)
+    u = Ramp(21, SHARES, SCALES).places(points)
+    places = follow.places(points, u)
+    sea, land = points[:, 0] < 398, points[:, 0] > 402
+    assert np.array_equal(places[sea], u[sea])
+    for low, high in ((0.0, 0.55), (0.55, 0.88), (0.88, 1.0)):
+        share = np.mean((places[land] >= low) & (places[land] < high))
+        assert share == pytest.approx(high - low, abs=0.03)
+    across = [[398.0, 100.0], [399.0, 100.0], [400.0, 100.0]]
+    assert quantity.levelness(across) == pytest.approx([1.0, 0.5, 0.0])
+    band = TerrainBand(quantity, "wetness", 0.0, 0.0)
+    assert np.array_equal(band.evaluate(points[sea]), np.zeros(sea.sum()))
+
+
+def test_small_level_patches_are_ranked() -> None:
+    z = 0.1 * cells(100, 100, 2.0)[0]
+    z[10:40, 10:40] = 3.0  # 60 m square: 0.36 ha
+    assert TerrainFields(heights(z, 2.0)).quantity("height").level is None
+
+
+def test_a_file_of_one_row_is_refused() -> None:
+    grid, frame = utm_grid(50, 1, 2.0, 2.0, lambda x, y: x)
+    with pytest.raises(ElevationFileError, match="at least 2"):
+        regular_heights(grid, frame)
+
+
+def test_a_missing_post_is_not_a_height_of_zero() -> None:
+    """Averaged down or not, what is missing does not pull its neighbours' heights."""
+
+    def z(x: FloatArray, y: FloatArray) -> FloatArray:
+        out = np.full(x.shape, 100.0)
+        out[::7, ::5] = np.nan
+        out[:40, :40] = np.nan
+        return out
+
+    grid, frame = utm_grid(200, 160, 1.0, 1.0, z)
+    for cap in (4_000_000, 2000):
+        found = regular_heights(grid, frame, max_cells=cap).elevation_m
+        assert np.isnan(found).any()
+        assert found[np.isfinite(found)] == pytest.approx(100.0, rel=1e-12, abs=0)
+
+
+def test_outside_a_turned_file_there_is_no_height() -> None:
+    """Far from its zone's central meridian a UTM grid is turned against true north, so the
+    box round it has corners that the file does not reach."""
+    frame = LocalFrame(60.0, 0.0)  # 3 degrees from zone 30's meridian at -3
+    east, north = (float(v) for v in to_utm(60.0, 0.0, zone=30)[:2])
+    grid = ElevationGrid(
+        elevation_m=np.full((100, 100), 5.0),
+        x_first=east - 500.0,
+        y_first=north + 500.0,
+        x_step=10.0,
+        y_step=10.0,
+        crs=GridCrs(32630, "WGS 84", 30, False),
+        registration="point",
+        vertical_datum="EGM2008",
+        vertical_datum_from_file=True,
+        sha256="0" * 64,
+        window=(0, 0),
+    )
+    found = regular_heights(grid, frame).elevation_m
+    assert np.isnan(found[0, 0]) or np.isnan(found[0, -1])
+    assert np.isfinite(found).mean() > 0.8
+
+
+def test_the_terrain_fades_out_before_a_grid_that_ends_beyond_its_extent() -> None:
+    """WP-1.13p-3 review: no seam where the grid of 'extent_m' and its margin ends, and no
+    change on the ranked ground."""
+    grid = replace(hills(), rank_box_m=(100.0, 100.0, 600.0, 500.0))
+    quantity = TerrainFields(grid).quantity("height")
+    follow = Follow(quantity, "height", 0.8, 5, SCALES)
+    at = np.array([[800.9, 300.0], [801.5, 300.0], [300.0, 300.0], [796.0, 300.0]])
+    assert quantity.within(at) == pytest.approx([0.0, 0.0, 1.0, 2.5 / 4.5], abs=0.06)
+    u = np.full(4, 0.3)
+    assert follow.places(at, u)[1] == 0.3
+    assert follow.places(at, u)[0] == pytest.approx(0.3, abs=0.05)
+    assert TerrainFields(hills()).quantity("height").within(at).tolist() == [1.0] * 4

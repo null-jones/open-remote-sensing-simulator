@@ -76,6 +76,7 @@ from orss.scene.spec.models import (
     SceneSpec,
     Sphere,
     TableLayout,
+    TerrainGround,
     Transform,
 )
 from orss.scene.spec.surfaces import Dirt
@@ -88,6 +89,7 @@ if TYPE_CHECKING:  # numpy is imported when something is placed: the document ch
     import numpy as np
     from numpy.typing import NDArray
 
+    from orss.geo import HeightGrid
     from orss.scene.footprints import Rings
     from orss.scene.scatter_ground import GroundRule
 
@@ -877,7 +879,9 @@ _PLACEMENTS: "OrderedDict[str, tuple[dict[str, SceneObject], list[Problem]]]" = 
 _PLACEMENTS_LOCK = threading.Lock()
 
 
-def _placement_key(scene: SceneSpec, meshes: MeshBounds, tables: Tables | None) -> str:
+def _placement_key(
+    scene: SceneSpec, meshes: MeshBounds, tables: Tables | None, heights: "HeightGrid | None"
+) -> str:
     """A hash of everything a placement depends on."""
     from_tables = any(isinstance(e.layout, TableLayout) for e in scene.scatter.values())
     outlines = [
@@ -889,21 +893,30 @@ def _placement_key(scene: SceneSpec, meshes: MeshBounds, tables: Tables | None) 
         rows = sorted((name, repr(list(found))) for name, found in tables.items())
     limits = (MAX_ATTEMPTS, MAX_CHECKS, MAX_GROUND_NS, GROUND_BLOCK)
     text = scene.model_dump_json(exclude={"sun"}) + repr((outlines, rows, limits))
+    if isinstance(scene.ground, TerrainGround):
+        text += repr(tables is None)  # a check of the document alone judges less ground
+    if heights is not None:
+        place = (heights.x0_m, heights.y0_m, heights.cell_m, heights.elevation_m.shape)
+        text += repr((place, heights.rank_box_m))
+        text += hashlib.sha256(heights.elevation_m.tobytes()).hexdigest()
     return hashlib.sha256(text.encode()).hexdigest()
 
 
 def _place(
-    scene: SceneSpec, meshes: MeshBounds, tables: Tables | None
+    scene: SceneSpec,
+    meshes: MeshBounds,
+    tables: Tables | None,
+    heights: "HeightGrid | None" = None,
 ) -> tuple[dict[str, SceneObject], list[Problem]]:
     """:func:`_placement`, kept for scenes with ``on`` or ``not_on``: checking a scene and then
     expanding it places it once."""
     if all(e.on is None and e.not_on is None for e in scene.scatter.values()):
         return _placement(scene, meshes, tables)
-    key = _placement_key(scene, meshes, tables)
+    key = _placement_key(scene, meshes, tables, heights)
     with _PLACEMENTS_LOCK:
         found = _PLACEMENTS.get(key)
     if found is None:
-        found = _placement(scene, meshes, tables)
+        found = _placement(scene, meshes, tables, heights)
         with _PLACEMENTS_LOCK:
             _PLACEMENTS[key] = found
             while len(_PLACEMENTS) > _PLACEMENTS_KEPT:
@@ -912,7 +925,10 @@ def _place(
 
 
 def _placement(
-    scene: SceneSpec, meshes: MeshBounds, tables: Tables | None
+    scene: SceneSpec,
+    meshes: MeshBounds,
+    tables: Tables | None,
+    heights: "HeightGrid | None" = None,
 ) -> tuple[dict[str, SceneObject], list[Problem]]:
     """The copies of every entry. With ``tables`` of ``None`` (checking a document alone, which
     opens no file) the table entries are left out."""
@@ -925,7 +941,7 @@ def _placement(
     if any(e.on is not None or e.not_on is not None for e in scene.scatter.values()):
         from orss.scene.scatter_ground import ground_rules
 
-        grounds, wrong = ground_rules(scene)
+        grounds, wrong = ground_rules(scene, heights, document_only=tables is None)
         problems += wrong
         if any(p.severity is Severity.ERROR for p in wrong):
             return {}, problems
@@ -1206,7 +1222,10 @@ def scatter_problems(scene: SceneSpec, mesh_bounds: MeshBounds | None = None) ->
 
 
 def expand_scatter(
-    scene: SceneSpec, mesh_bounds: MeshBounds | None = None, tables: Tables | None = None
+    scene: SceneSpec,
+    mesh_bounds: MeshBounds | None = None,
+    tables: Tables | None = None,
+    heights: "HeightGrid | None" = None,
 ) -> SceneSpec:
     """``scene`` with every scatter entry replaced by its objects.
 
@@ -1216,7 +1235,9 @@ def expand_scatter(
     scene always gives the same result. A scene without scatter is returned
     unchanged. ``mesh_bounds`` gives the extent of every mesh path in ``objects``,
     so that copies are kept out of them; ``tables`` gives the rows of every table entry (see
-    :func:`orss.services.specs.tables.read_tables`).
+    :func:`orss.services.specs.tables.read_tables`), and ``heights`` the elevation grid where
+    ``on`` or ``not_on`` meet layers that need the terrain
+    (:func:`orss.scene.terrain.scatter_heights`).
 
     Raises:
         SpecValidationError: a region is too full, a needed spacing is missing or
@@ -1261,7 +1282,7 @@ def expand_scatter(
         ]
     if unknown:
         raise SpecValidationError(issues_from_problems(unknown, "scene"))
-    placed, problems = _place(scene, meshes, given)
+    placed, problems = _place(scene, meshes, given, heights)
     errors = [p for p in problems if p.severity is Severity.ERROR]
     if errors:
         raise SpecValidationError(issues_from_problems(errors, "scene"))

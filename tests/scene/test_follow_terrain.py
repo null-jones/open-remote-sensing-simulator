@@ -13,10 +13,13 @@ from tests.geo.tiff_writer import GeoTiff
 from tests.scene.test_terrain_document import LAT, LON, STEP_DEG, document
 
 import orss.scene.terrain
-from orss.errors import ElevationLimitError
+from orss.errors import ElevationLimitError, SpecValidationError
 from orss.render.scene import compile_scene
+from orss.scene.scatter import expand_scatter, scatter_problems
 from orss.scene.spec.models import SceneSpec
-from orss.scene.terrain import follow_memory_bytes, load_terrain
+from orss.scene.surface import TerrainFields
+from orss.scene.terrain import follow_memory_bytes, load_terrain, scatter_heights
+from orss.services.specs.crosscheck import expand_scene
 
 STOPS = [{"material": "lush", "share": 0.5}, {"material": "dry", "share": 0.5}]
 
@@ -95,6 +98,7 @@ def test_a_file_too_large_to_follow_names_extent_m(
     ``MAX_POSTS`` posts of 4 bytes."""
     spec = scene(write_dem(tmp_path), "wetness")
     monkeypatch.setattr(orss.scene.terrain, "MAX_POSTS", 1000)
+    monkeypatch.setattr(orss.scene.terrain, "FOLLOW_MARGIN_M", 30.0)
     with pytest.raises(ElevationLimitError, match=r"ground\.elevation\.extent_m"):
         load_terrain(spec, tmp_path)
     data = copy.deepcopy(spec.model_dump(mode="json", by_alias=True, exclude_defaults=True))
@@ -112,7 +116,8 @@ import resource, sys
 from pathlib import Path
 import scipy.sparse.linalg
 from orss.scene.surface.follow import TerrainFields
-from orss.scene.terrain import follow_memory_bytes, load_terrain
+from orss.scene.terrain import follow_memory_bytes, load_terrain, scatter_heights
+from orss.services.specs.crosscheck import expand_scene
 from orss.scene.spec.models import SceneSpec
 
 def peak():
@@ -162,3 +167,72 @@ def test_only_wetness_is_counted_and_an_unread_file_at_the_cap(tmp_path: Path) -
     assert follow_memory_bytes(scene(sha, "slope"), tmp_path) == 0
     small = follow_memory_bytes(scene(sha, "wetness"), tmp_path)
     assert follow_memory_bytes(scene(sha, "wetness"), None) > small + 500_000_000
+
+
+def test_missing_posts_marked_by_the_documents_nodata_have_no_height(tmp_path: Path) -> None:
+    cols, rows = 121, 61
+    values = np.full((rows, cols), 100.0, np.float32)
+    values[:, :] += np.arange(cols)[None, :]
+    values[20:40, 30:60] = -32768.0
+    origin = (LON - (cols // 2) * STEP_DEG, LAT + (rows // 2) * STEP_DEG)
+    data = GeoTiff(values, scale=(STEP_DEG, STEP_DEG), origin=origin, raster_type=2).bytes()
+    (tmp_path / "dem.tif").write_bytes(data)
+    spec = scene(hashlib.sha256(data).hexdigest(), "slope").model_dump(mode="json")
+    elevation = SceneSpec.model_validate(spec).ground.elevation  # type: ignore[union-attr]
+    heights = orss.scene.terrain._heights(
+        str(tmp_path / "dem.tif"), elevation.sha256, "m", elevation.vertical_datum,
+        -32768.0, (LAT, LON), None,
+    )  # fmt: skip
+    assert np.isnan(heights.elevation_m).any()
+    assert np.nanmin(heights.elevation_m) >= 100.0
+
+
+def with_trees(sha: str, on: dict[str, list[str]]) -> SceneSpec:
+    """Scree (all of the ground steeper than the valley floor) over grass, and trees."""
+    data = scene(sha, None).model_dump(mode="json", exclude_none=True)
+    steep = {"type": "terrain", "quantity": "slope", "from_deg": 0.4, "to_deg": 0.4}
+    data["materials"]["m"]["layers"] = [
+        {"type": "noise", "material": "lush", "coverage": 1, "name": "grass"},
+        {"type": "noise", "material": "dry", "coverage": 1, "name": "scree", "masks": [steep]},
+    ]
+    data["objects"] = {}
+    data["scatter"] = {
+        "trees": {
+            "region": {"type": "rectangle", "size_m": [1600, 600]},
+            "count": 60,
+            "choices": [
+                {
+                    "geometry": {"type": "box", "size_m": [2, 2, 3]},
+                    "material": "wall",
+                    "semantic_class": "tree",
+                    "weight": 1,
+                }
+            ],
+            **on,
+        }
+    }
+    return SceneSpec.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("on", "steep"),
+    [({"on": ["grass"]}, False), ({"on": ["scree"]}, True), ({"not_on": ["scree"]}, False)],
+)
+def test_scattered_trees_keep_to_a_layer_under_a_terrain_mask(
+    tmp_path: Path, on: dict[str, list[str]], steep: bool
+) -> None:
+    """WP-1.13p-3 review: the elevation model reaches the expansion, and each tree stands where
+    the layer shows."""
+    sha = write_dem(tmp_path)
+    spec = with_trees(sha, on)
+    assert scatter_problems(spec) == []  # the document alone, no file opened
+    with pytest.raises(SpecValidationError, match="elevation"):
+        expand_scatter(spec)
+    expanded = expand_scene(spec, tmp_path)
+    heights = scatter_heights(spec, tmp_path)
+    assert heights is not None
+    at = np.array([o.transform.translation_m[:2] for o in expanded.objects.values()])
+    assert len(at) == 60
+    slope = TerrainFields(heights).quantity("slope").at(at)
+    assert ((slope >= 0.4) == steep).all()
+    assert scatter_heights(scene(sha, "wetness"), tmp_path) is None
