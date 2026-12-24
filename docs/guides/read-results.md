@@ -2,7 +2,9 @@
 
 **At the end:** you have one pixel's values, a list of what is in the picture, and a file for other software.
 
-![Spectra of grass, concrete, asphalt and a blue car from 450 to 900 nm; the grass rises steeply near 700 nm](../images/car-park-spectra.svg)
+![Spectra of tree crowns, a concrete kerb, asphalt and a blue car from 450 to 900 nm; the trees rise steeply near 700 nm](../images/car-park-spectra.svg)
+
+*Mean apparent reflectance in the simulated car park example, 46 bands.*
 
 A run writes a **product**: `product.zarr`, a folder that holds **layers**. A [layer](../learn/glossary.md#layer) is an image: one value, or one for each band, in every pixel.
 

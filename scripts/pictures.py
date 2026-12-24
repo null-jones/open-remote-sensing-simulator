@@ -632,7 +632,7 @@ def _svg(title: str, wavelength_nm: list[float], series: list[tuple[str, str, li
 
 
 def _car_park_chart(work: Path) -> str:
-    """Mean spectra of the car park's grass, concrete and asphalt, and of its bluest car."""
+    """Mean spectra of the car park's trees, concrete kerbs and asphalt, and of its bluest car."""
     import numpy as np
 
     from orss.io import read_zarr
@@ -660,9 +660,9 @@ def _car_park_chart(work: Path) -> str:
         key=lambda c: values[c][:, blue].mean() / values[c][:, red].mean(),
     )
     series = [
-        ("grass", "#1b7f3b", mean(of("grass"))),
-        ("concrete", "#b8620a", mean(of("concrete"))),
-        ("asphalt", "#444444", mean(of("asphalt"))),
+        ("tree crowns", "#1b7f3b", mean(of("tree"))),
+        ("concrete kerb", "#b8620a", mean(of("kerb"))),
+        ("asphalt", "#444444", mean(of("ground"))),
         ("blue car", "#2456c9", mean(bluest)),
     ]
     return _svg("Spectra of a simulated car park", centres, series)
@@ -726,6 +726,7 @@ def studio_pictures(work: Path, folder: Path) -> dict[str, dict[str, Any]]:
     if not node:
         sys.exit("node is not on the PATH")
     port = _free_port()
+    work.mkdir(parents=True, exist_ok=True)
     workspace = work / "studio-workspace"
     shutil.rmtree(workspace, ignore_errors=True)
     # the app finds its data itself, as it does for a reader; a set variable would stop it

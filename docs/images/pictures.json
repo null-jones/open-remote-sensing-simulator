@@ -729,6 +729,13 @@
     ],
     "data": []
   },
+  "car-park-spectra.svg": {
+    "shows": "spectra",
+    "scene": "a chart of the runs above",
+    "models": [],
+    "credits": [],
+    "data": []
+  },
   "terminal-spectra.svg": {
     "shows": "spectra",
     "scene": "a chart of the runs above",
