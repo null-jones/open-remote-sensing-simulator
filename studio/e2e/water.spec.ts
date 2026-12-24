@@ -292,7 +292,7 @@ test('WP-8.3b: from the card to the finished picture, and its depths in Look', a
   const panel = page.getByRole('region', { name: 'Picked pixel' });
   await page.getByRole('button', { name: 'Clear' }).click();
   await stage.click();
-  await expect(panel).toContainText(/Depth[\s\S]*(1|3|10)\.0 m/);
+  await expect(panel).toContainText(/Depth[\s\S]*(1|3|10)\.0\s*m/);
   await expect(page.locator('.look-pins, .look-curves').first()).toBeVisible();
   await shots(page, 'w13-look-pick');
 });
