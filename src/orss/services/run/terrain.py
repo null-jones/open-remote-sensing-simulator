@@ -514,6 +514,7 @@ def load_run_ground(
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(x, y, target_z),
         projection="perspective",
+        level=camera.level,
     )
 
     def margined() -> RenderCamera:
@@ -568,17 +569,7 @@ def load_run_ground(
     if shading.margin_m > 0 or ground.elevation.surface != "facets":
         surface = read(final, camera.nadir_gsd_m)
         target_z = float(surface.height(x, y))
-        render = RenderCamera(
-            render.rows,
-            render.cols,
-            render.gsd_m,
-            render.altitude_m,
-            render.view_zenith_deg,
-            render.view_azimuth_deg,
-            heading_deg=render.heading_deg,
-            target_m=(x, y, target_z),
-            projection="perspective",
-        )
+        render = replace(render, target_m=(x, y, target_z))
         seen = ground_of(render, surface)
 
     position = render.position_m

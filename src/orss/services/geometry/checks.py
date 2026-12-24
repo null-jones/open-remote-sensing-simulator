@@ -954,6 +954,7 @@ def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] 
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(x, y, float(terrain.height(x, y))),
         projection="perspective",
+        level=camera.level,
     )
     try:
         return frame_overhang(render, TerrainMesh(terrain, np.asarray(render.target_m)))

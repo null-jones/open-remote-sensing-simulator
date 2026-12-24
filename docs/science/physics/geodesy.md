@@ -62,8 +62,15 @@ outer corner of the upper-left pixel.
   and `H` the height above the target, relief moves a pixel's ground by at most
   `dz (tan z + r / (H - dz))`. Added to the camera's own departure from the grid, above half a
   pixel no transform is written.
-- On a tilted view a pixel's ground sides differ by `cos z`; on a map grid their geometric mean is
-  made the grid's pixel, leaving about 0.5 % at 8 degrees.
+- **Tilted view on a map grid.** A plane square to the boresight cannot do it: a pixel's ground
+  sides differ by `cos z`, so no one pixel size fits (at 10 degrees a 420 m image of 10 m pixels
+  was 0.23 pixel off at its corners). The camera's image plane is instead level: with `u_g`, `v_g`
+  the grid's directions and `s` the slant range, the ray of image point `(u, v)` passes through
+  `target + (u - W/2) p u_g + (H/2 - v) p v_g`, `p` the grid's pixel, `W` by `H` the image. So
+  each pixel's ground cell at the target's height is its grid cell, and is what the pixel
+  averages; the transform is exact. It is the same pinhole in the same place, so raised things
+  lean, and view angles and ranges are those of the tilted view. Terrain above or below the
+  target's height moves ground as said above.
 
 Error of a UTM grid centred on the origin at 52.1 N 5.1 E, farthest point of the image, computed
 with PROJ (`tests/services/run/test_map_grid.py`):
