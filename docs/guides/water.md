@@ -169,11 +169,16 @@ Asked for, each of these is refused with "not there yet" and is never silently i
 - **Objects wholly under water** are refused: the renderer would not show them. `orss check`
   says so too (`under_water`). It judges by the object's footprint, and by the water's level.
 
+<details markdown="1">
+<summary>Where the optics come from</summary>
+
 The absorption from 700 nm and the refractive index of water are Segelstein's (1981), and the
 pigments are measured cultures (Clementson and Wojtasiewicz, 2019). A run says so, and what is
 illustrative, in its notes and its `ATTRIBUTION.md`. Beyond 900 nm water absorbs nearly
 everything: pigments are taken as 0 beyond 800 nm, and the laws of particles and dissolved matter
 are carried on.
+
+</details>
 
 <details markdown="1">
 <summary>How it compares with measured water</summary>
@@ -207,10 +212,8 @@ drawn: beside the water the bottom goes on under the bank, as it is simulated. S
 In **Set up**, the Water group starts with what is in the water:
 
 - **Seven squares**, one for each preset; hover for the name, or pick it from the list under them.
-  The colour of a square is that of endlessly deep water of the kind, seen straight down with the
-  sun 30° from the zenith, with all seven brightened by one factor so that the dark ones can be
-  told apart. A click saves the preset in the scene document, drops what the last one had in it,
-  and can be undone.
+  A click saves the preset in the scene document, drops what the last one had in it, and can be
+  undone. A square shows endlessly deep water of the kind from above, all seven brightened alike.
 - **Visibility** is the Secchi depth of the chosen water under the run's sun.
 - **Adjust** (the sliders button) opens sediment, algae, cyanobacteria and brown matter
   (`minerals_mg_l`, `chlorophyll_mg_m3`, `cyanobacteria.chlorophyll_mg_m3`,
