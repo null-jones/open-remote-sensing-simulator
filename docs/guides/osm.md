@@ -95,9 +95,9 @@ Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
 A larger village, made up and written in the same format, looks like this:
 
-![A village seen at a slant: brick houses with pitched roofs along curving streets, a church, parked cars, many trees and a pond](../images/village.webp)
+![A village seen nearly from above: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
 
-*A made-up village (not a real place), simulated: 17 cm pixels ([credits](../images/CREDITS.md)).*
+*A made-up village (not a real place), simulated: 10 cm pixels ([credits](../images/CREDITS.md)).*
 
 ## Credit OpenStreetMap
 
