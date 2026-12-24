@@ -18,6 +18,7 @@ from orss.errors import (
 )
 from orss.osm import OsmExtract, read_osm
 from orss.scene.recipes.assets import AssetLibrary, install_assets
+from orss.services.models import SceneModels, unfetched
 from orss.services.osm_scene import BuilderOptions, scene_from_extract
 from orss.services.specs.serialization import MAX_DOCUMENT_BYTES, dump_yaml
 
@@ -39,6 +40,7 @@ class OsmSceneFile:
         report: what was assumed and left out, one line each.
         brief: the same in a few lines; ``report`` itself if that is already short.
         credit: the attribution duty, from the scene's provenance.
+        unfetched: published models the scene names that are not beside it.
     """
 
     path: Path
@@ -47,6 +49,7 @@ class OsmSceneFile:
     report: tuple[str, ...]
     brief: tuple[str, ...]
     credit: str
+    unfetched: SceneModels
 
 
 type _Box = tuple[float, float, float, float]
@@ -137,7 +140,8 @@ def write_osm_scene(
         raise NotADirectoryError(errno.ENOTDIR, f"{nearest} is a file, not a folder")
     target.parent.mkdir(parents=True, exist_ok=True)
     if library is not None:
-        install_assets(built.document, library, target.parent)
+        # published models that are not here yet are left out; the caller says how to get them
+        install_assets(built.document, library, target.parent, skip_missing=True)
     try:
         with target.open("wb" if overwrite else "xb") as stream:
             stream.write(data)
@@ -150,5 +154,11 @@ def write_osm_scene(
     )
     brief = built.report if len(built.report) <= _SHORT_LINES else built.summary
     return OsmSceneFile(
-        target, len(built.document["objects"]), len(extract.ways), built.report, brief, credit
+        target,
+        len(built.document["objects"]),
+        len(extract.ways),
+        built.report,
+        brief,
+        credit,
+        unfetched(built.document, library, target.parent),
     )

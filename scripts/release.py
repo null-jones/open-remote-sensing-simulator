@@ -29,9 +29,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 #: The files of one release, one for each system.
-ARCHIVES = ("ORSS-linux-x64.tar.gz", "ORSS-macos-arm64.tar.gz", "ORSS-windows-x64.zip")
+ARCHIVES = ("ORSS-linux-x64.tar.gz", "ORSS-macos-arm64.dmg", "ORSS-windows-x64.zip")
 WINDOWS_ARCHIVE = "ORSS-windows-x64.zip"
 NO_WINDOWS = "There is no Windows file in this release."
+#: What the release page says about opening the macOS application while it is not signed.
+MACOS = (
+    "**macOS** (Apple silicon, 14 or later): open `ORSS-macos-arm64.dmg`, drag ORSS to "
+    "Applications and open it. ORSS is not signed with an Apple Developer ID and not "
+    "notarised (the project does not pay for one yet), so macOS refuses it the first time. "
+    "Choose **Done**, not Move to Trash. Within about an hour, open System Settings, Privacy & "
+    "Security, choose **Open Anyway**, then confirm again and give your password (on a managed "
+    "Mac an administrator may be needed). We have not tried this with a downloaded copy. "
+    "Do not turn Gatekeeper off."
+)
+#: The same when the application was signed and notarised.
+MACOS_SIGNED = (
+    "**macOS** (Apple silicon, 14 or later): open `ORSS-macos-arm64.dmg`, drag ORSS to "
+    "Applications and open it."
+)
 SUMS = "SHA256SUMS"
 #: What may be given as a version: it becomes part of a tag, a title and a file name.
 _VERSION = re.compile(r"\d{1,4}\.\d{1,4}\.\d{1,4}(?:(?:a|b|rc|\.dev)\d{1,4})?")
@@ -157,15 +172,30 @@ def how_to_verify(repository: str) -> str:
     )
 
 
-def notes(version: str, root: Path = ROOT, *, windows: bool = True, repository: str = "") -> str:
+def _unsigned(windows: bool, mac_signed: bool) -> str:
+    if not mac_signed:
+        return "The downloads are not signed."
+    others = "Linux and Windows downloads are" if windows else "Linux download is"
+    return f"The {others} not signed."
+
+
+def notes(
+    version: str,
+    root: Path = ROOT,
+    *,
+    windows: bool = True,
+    repository: str = "",
+    mac_signed: bool = False,
+) -> str:
     """The text of the release page: a warning, how to verify, then the changelog entry if
     there is one."""
     head = (
         "Pre-alpha. No image has been compared with field or satellite measurements. "
-        "The downloads are not signed. Check a download against SHA256SUMS."
+        f"{_unsigned(windows, mac_signed)} Check a download against SHA256SUMS."
     )
     if not windows:
         head = f"{head}\n\n**{NO_WINDOWS}**"
+    head = f"{head}\n\n{MACOS_SIGNED if mac_signed else MACOS}"
     if repository:
         head = f"{head}\n\n{how_to_verify(repository)}"
     try:
@@ -185,6 +215,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     collect.add_argument("folder", type=Path)
     collect.add_argument("--notes", type=Path, help="also write the text of the release page")
     collect.add_argument("--no-windows", action="store_true")
+    collect.add_argument("--mac-signed", action="store_true", help="signed and notarised")
     collect.add_argument("--repository", default="", help="OWNER/NAME, for the notes")
     collect.add_argument("--also", action="append", default=[], help="another released file")
     collect.add_argument("--expect", action="append", help="ARCHIVE=SHA256 of its build")
@@ -199,7 +230,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 expected = dict(pair.partition("=")[::2] for pair in options.expect)
             assemble(options.folder, windows=windows, also=options.also, expected=expected)
             if options.notes:
-                text = notes(code_version(), windows=windows, repository=options.repository)
+                text = notes(
+                    code_version(),
+                    windows=windows,
+                    repository=options.repository,
+                    mac_signed=options.mac_signed,
+                )
                 options.notes.write_text(text, encoding="utf-8")
     except ReleaseError as error:
         print(f"release:\n{error}", file=sys.stderr)  # noqa: T201

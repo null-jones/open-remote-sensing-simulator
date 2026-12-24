@@ -10,6 +10,12 @@ preview of the car park with the compiled core (``ORSS_CORE=rust``, which refuse
 it) against ``smoke_reference.json``, and ``orss-studio`` answers, serves its page and quits.
 Nothing may be written into the folder.
 
+A ``.dmg`` (macOS) is mounted and ``ORSS.app`` copied out of it, as a user does; the checks above
+Before anything runs, the application is started inside the image, where it must answer within
+a minute (:func:`check_image_start`). Then the checks above run on the folder inside the copy, and
+the application is checked itself (:func:`check_app`): its signature, a start by its executable, a
+second start, a quit after which nothing runs, and what it says when it is broken.
+
 Only the standard library, and nothing newer than Python 3.10 (the system Python of a build
 machine runs it); what needs NumPy runs in the folder's own Python.
 
@@ -29,6 +35,7 @@ import contextlib
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import signal
@@ -63,8 +70,19 @@ NOTICE_WORDS = ("CPython", "numpy", "Data that comes with ORSS")
 OUTSIDE = ("1.1.1.1", 443)
 _PROXIES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "all_proxy")
 _RULE = "orss-smoke-test-no-network"
+_DEVELOPER_TOOLS = (
+    "/usr/bin/python3",
+    "/usr/bin/git",
+    "/usr/bin/clang",
+    "/usr/bin/cc",
+    "/usr/bin/xcrun",
+    "/usr/bin/xcode-select",
+    "/usr/bin/make",
+)
 #: The longest a command of the folder may take; then it and what it started are ended.
 RUN_LIMIT_S = 300.0
+#: The first start from the disk image must answer within this (187 s with an LZMA image).
+IMAGE_START_LIMIT_S = 60.0
 #: Packages the notices do not list: ORSS itself.
 _OURS = ("orss", "orss-core")
 _MEANS = """
@@ -82,6 +100,10 @@ print(json.dumps({"centre_nm": [float(w) for w in layer.bands.centre_nm],
 
 class SmokeError(Exception):
     """The download does not work."""
+
+
+class SmokeTimeoutError(SmokeError):
+    """A program was not done in time."""
 
 
 def say(text: str) -> None:
@@ -127,6 +149,68 @@ def unpack(archive: Path, target: Path) -> Path:
         raise SmokeError(f"{archive.name} does not hold one folder 'orss'")
     check_links(folder)
     return folder
+
+
+def unpack_image(image: Path, target: Path, mount: Path) -> Path:
+    """Mount ``image`` at ``mount`` (left mounted) and copy ``ORSS.app`` to ``target``, as a
+    drag in Finder does. Returns the copy."""
+    target.mkdir(parents=True)
+    mount.mkdir()
+    run(
+        "mount the disk image",
+        [
+            "hdiutil",
+            "attach",
+            "-readonly",
+            "-nobrowse",
+            "-noautoopen",
+            "-mountpoint",
+            str(mount),
+            str(image),
+        ],
+        dict(os.environ),
+        target,
+    )
+    link = mount / "Applications"
+    if not link.is_symlink() or str(link.readlink()) != "/Applications":
+        raise SmokeError("the image has no link to Applications")
+    if missing := [n for n in NOTICE_FILES if n != "COMMIT.txt" and not _licence(mount, n)]:
+        raise SmokeError(f"the image does not show {missing}")
+    if unsigned(mount / "ORSS.app") and not (mount / "Read me first.txt").is_file():
+        raise SmokeError("the image of an unsigned application says nothing about it")
+    app = target / "ORSS.app"
+    run(
+        "copy the application",
+        ["ditto", str(mount / "ORSS.app"), str(app)],
+        dict(os.environ),
+        target,
+    )
+    check_links(app)
+    return app
+
+
+def _licence(mount: Path, name: str) -> bool:
+    return (mount / "Licences" / name).is_file()
+
+
+def unsigned(app: Path) -> bool:
+    """Whether nobody's identity signed ``app``: not at all, or ad hoc."""
+    done = subprocess.run(  # noqa: S603
+        ["codesign", "--display", "--verbose=2", str(app)],  # noqa: S607
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return done.returncode != 0 or "Signature=adhoc" in done.stderr
+
+
+def detach(mount: Path) -> None:
+    subprocess.run(  # noqa: S603
+        ["hdiutil", "detach", "-force", str(mount)],  # noqa: S607
+        capture_output=True,
+        check=False,
+    )
 
 
 def check_links(folder: Path) -> None:
@@ -278,6 +362,10 @@ def isolation_prefix(system: str, uid: int = 0, gid: int = 0) -> list[str]:
             "(version 1)(allow default)(deny network-outbound)"
             '(allow network-outbound (remote ip "localhost:*"))'
             "(allow network-outbound (remote unix-socket))"
+            # a user without developer tools: what starts one of these fails
+            "(deny process-exec "
+            + " ".join(f'(literal "{path}")' for path in _DEVELOPER_TOOLS)
+            + ' (subpath "/Library/Developer") (subpath "/Applications/Xcode.app"))'
         )
         return ["sandbox-exec", "-p", profile]
     if system == "linux":
@@ -384,7 +472,7 @@ def run(
     except subprocess.TimeoutExpired:
         end_tree(process)
         process.communicate(timeout=30)  # the pipes, now that nothing holds them
-        raise SmokeError(f"{what}: not done after {timeout:.0f} s; ended") from None
+        raise SmokeTimeoutError(f"{what}: not done after {timeout:.0f} s; ended") from None
     except BaseException:
         end_tree(process)
         raise
@@ -439,6 +527,33 @@ class _Server:
         end_tree(self.process)
 
 
+def visit(address: str) -> tuple[str, dict[str, str]]:
+    """Open the Studio's one-time address; the server's base and the headers of the session."""
+    # our requests must not go to the dead proxies of the children
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(address, timeout=60) as answer:
+        cookie = str(answer.headers["Set-Cookie"]).partition(";")[0]
+    base = address.partition("/?")[0]
+    headers = {"Cookie": cookie, "Content-Type": "application/json"}
+    front = urllib.request.Request(f"{base}/", headers=headers)  # noqa: S310 - our own
+    with opener.open(front, timeout=60) as page:
+        if b'<div id="root">' not in page.read():
+            raise SmokeError("the page of the web app is not the Studio")
+    return base, headers
+
+
+def quit_studio(base: str, headers: dict[str, str]) -> None:
+    """What "Quit ORSS" in the Studio does."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    quit_ = urllib.request.Request(  # noqa: S310 - our own server
+        f"{base}/api/v1/studio/quit", data=b"{}", method="POST", headers=headers
+    )
+    with opener.open(quit_, timeout=60) as answer:
+        said = json.loads(answer.read())
+    if said.get("quit") is not True:
+        raise SmokeError(f"the Studio did not agree to quit: {said}")
+
+
 def use_studio(folder: Path, env: dict[str, str], cwd: Path) -> None:
     """``orss-studio``: an address, the page behind it, one call of the API, a quit."""
     with socket.socket() as probe:
@@ -448,32 +563,180 @@ def use_studio(folder: Path, env: dict[str, str], cwd: Path) -> None:
     started = time.monotonic()
     command = command_line(folder, *words, launcher="orss-studio")
     server = _Server(command, env, cwd, cwd / "studio.log")
-    # our requests must not go to the dead proxies of the children
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
         address = server.address()
         say(f"studio answered after {time.monotonic() - started:.1f} s")
-        with opener.open(address, timeout=60) as answer:
-            cookie = str(answer.headers["Set-Cookie"]).partition(";")[0]
-        base = address.partition("/?")[0]
-        headers = {"Cookie": cookie, "Content-Type": "application/json"}
-        front = urllib.request.Request(f"{base}/", headers=headers)  # noqa: S310 - our own
-        with opener.open(front, timeout=60) as page:
-            if b'<div id="root">' not in page.read():
-                raise SmokeError("the page of the web app is not the Studio")
-        quit_ = urllib.request.Request(  # noqa: S310 - our own server
-            f"{base}/api/v1/studio/quit", data=b"{}", method="POST", headers=headers
-        )
-        with opener.open(quit_, timeout=60) as answer:
-            said = json.loads(answer.read())
-        if said.get("quit") is not True:
-            raise SmokeError(f"the Studio did not agree to quit: {said}")
+        quit_studio(*visit(address))
         if server.process.wait(timeout=60) != 0:
             raise SmokeError(f"the Studio ended with an error:\n{server.text()}")
     except (urllib.error.URLError, OSError, subprocess.TimeoutExpired) as error:
         raise SmokeError(f"the Studio does not answer: {error}\n{server.text()}") from None
     finally:
         server.stop()
+
+
+# ------------------------------------------------------------------ the application
+
+
+def processes_of(path: Path) -> list[str]:
+    """The process id and command line of running processes that name ``path``. With
+    ``pgrep``: ``ps`` is setuid, which the sandbox that cuts the network does not start."""
+    pattern = re.sub(r"([.^$*+?()\[\]{}|\\])", r"\\\1", str(path))
+    done = subprocess.run(  # noqa: S603
+        ["pgrep", "-lf", pattern],  # noqa: S607
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if done.returncode not in (0, 1):  # 1: none
+        raise SmokeError(f"pgrep failed with status {done.returncode}: {done.stderr}")
+    return done.stdout.splitlines()
+
+
+def wait_until_gone(path: Path, limit_s: float = 60) -> None:
+    end = time.monotonic() + limit_s
+    while left := processes_of(path):
+        if time.monotonic() > end:
+            for line in left:  # ours: they name the folder of this test
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(line.split()[0]), signal.SIGKILL)
+            raise SmokeError("still running after Quit:\n" + "\n".join(left))
+        time.sleep(0.5)
+
+
+def app_command(app: Path) -> list[str]:
+    return [str(app / "Contents" / "MacOS" / "ORSS")]
+
+
+def app_environment(env: dict[str, str], work: Path, name: str) -> dict[str, str]:
+    return {
+        **env,
+        "ORSS_APP_NO_BROWSER": "1",
+        "ORSS_APP_DIALOG_FILE": str(work / f"{name}.dialog"),
+        "ORSS_WORKSPACE": str(work / "workspace"),
+    }
+
+
+def dialog(env: dict[str, str]) -> str:
+    file = Path(env["ORSS_APP_DIALOG_FILE"])
+    return file.read_text(encoding="utf-8") if file.is_file() else ""
+
+
+def last_address(logs: Path) -> str:
+    """The address in the log of the latest start below ``logs`` that names one."""
+    for log in sorted(logs.glob("app-*.log"), reverse=True):
+        found = re.findall(r"http://127\.0\.0\.1:\d+/\?token=\S+", log.read_text("utf-8"))
+        if found:
+            return str(found[-1])
+    said = "".join(log.read_text("utf-8") for log in sorted(logs.glob("app-*.log")))
+    raise SmokeError(f"no address in the logs of {logs}:\n{said}")
+
+
+def verify_signature(app: Path) -> None:
+    run(
+        "codesign --verify --deep --strict",
+        ["codesign", "--verify", "--deep", "--strict", "--verbose=1", str(app)],
+        dict(os.environ),
+        app.parent,
+    )
+
+
+def check_app(app: Path, env: dict[str, str], work: Path, version: str) -> None:
+    """The application itself: its signature and description, a double-click's program twice,
+    Quit, and starts of broken copies."""
+    with (app / "Contents" / "Info.plist").open("rb") as stream:
+        info = plistlib.load(stream)
+    if info["CFBundleShortVersionString"] != version or not info.get("LSUIElement"):
+        raise SmokeError(f"Info.plist is not as it should be: {info}")
+    say(f"Info.plist: version {version}, macOS {info['LSMinimumSystemVersion']} or later")
+    verify_signature(app)
+    gatekeeper = subprocess.run(  # noqa: S603
+        ["spctl", "--assess", "--type", "execute", "-vv", str(app)],  # noqa: S607
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    say(f"spctl: status {gatekeeper.returncode}: {gatekeeper.stderr.strip()}")
+
+    home = Path(env["HOME"])
+    logs = home / "Library" / "Logs" / "ORSS"
+    mine = app_environment(env, work, "first")
+    started = time.monotonic()
+    run("first start of the application", app_command(app), mine, work)
+    say(f"the application had the Studio open after {time.monotonic() - started:.1f} s")
+    base, headers = visit(last_address(logs))
+    if not processes_of(app):
+        raise SmokeError("no Studio runs after the start")
+    again = app_environment(env, work, "second")
+    run("second start of the application", app_command(app), again, work)
+    second, _ = visit(last_address(logs))
+    if second != base:
+        raise SmokeError(f"the second start did not open the running Studio: {base}, {second}")
+    if said := dialog(mine) + dialog(again):
+        raise SmokeError(f"the application showed a dialog: {said}")
+    quit_studio(base, headers)
+    wait_until_gone(app)
+    say("quit: nothing is left running")
+
+    for name, broken, sentence in (
+        ("no launch script", "Contents/Resources/launch.py", "missing or damaged"),
+        ("no Python", "Contents/Resources/orss/python/bin/python3", "missing or damaged"),
+        ("workspace is a file", "", "could not start"),
+    ):
+        copy = work / f"broken {name.replace(' ', '-')}" / "ORSS.app"
+        copy_to_break(app, copy)
+        told = app_environment(env, copy.parent, "broken")
+        if broken:
+            (copy / broken).unlink()
+        else:
+            (copy.parent / "workspace").write_text("a file")
+        start_application(copy, told, work)
+        if sentence not in dialog(told):
+            raise SmokeError(f"{name}: no sentence for the user, but {dialog(told)!r}")
+        if not broken and "Library/Logs/ORSS/app-" not in dialog(told):
+            raise SmokeError(f"{name}: the dialog does not say where the log is")
+        wait_until_gone(copy)
+        set_writable(copy.parent, True)
+        shutil.rmtree(copy.parent)
+        say(f"{name}: the user is told")
+
+
+def copy_to_break(app: Path, copy: Path) -> None:
+    """A clone of ``app`` at ``copy`` that can be changed: the checked one is read-only, and a
+    clone keeps that."""
+    copy.parent.mkdir()
+    run("copy to break", ["cp", "-Rc", str(app), str(copy)], dict(os.environ), copy.parent)
+    set_writable(copy, True)
+
+
+def start_application(
+    app: Path, env: dict[str, str], cwd: Path, timeout: float = RUN_LIMIT_S
+) -> None:
+    """Start an application that is expected to fail."""
+    try:
+        run("start of the application", app_command(app), env, cwd, timeout)
+    except SmokeTimeoutError:
+        raise
+    except SmokeError:
+        return
+    raise SmokeError(f"{app}: expected the start to fail")
+
+
+def check_image_start(mount: Path, env: dict[str, str], work: Path) -> None:
+    """A double-click inside the disk image, before anything else of the application ran: macOS
+    checks a program it has not seen before it starts it, which must not take minutes."""
+    image = app_environment(env, work, "image")
+    started = time.monotonic()
+    start_application(mount / "ORSS.app", image, work, IMAGE_START_LIMIT_S)
+    if "Move ORSS to your Applications folder" not in dialog(image):
+        raise SmokeError(f"from the disk image it did not say to move it: {dialog(image)!r}")
+    wait_until_gone(mount)
+    say(
+        f"from the read-only image, after {time.monotonic() - started:.1f} s: it says to move it "
+        "to Applications, and starts nothing"
+    )
 
 
 def smoke(
@@ -487,14 +750,41 @@ def smoke(
     expect_sha256: str = "",
 ) -> None:
     verify_archive(archive, expect_sha256)
-    folder = unpack(archive, work / PLACE)
-    check_notices(folder)
+    mount = work / "image"
+    app = None
+    try:
+        if archive.suffix == ".dmg":
+            app = unpack_image(archive, work / PLACE, mount)
+            folder = app / "Contents" / "Resources" / "orss"
+        else:
+            folder = unpack(archive, work / PLACE)
+        check_notices(folder)
+        _use(folder, app, mount, work, expect_version, block, reference, write_reference)
+    finally:
+        if os.path.ismount(mount):
+            detach(mount)
+
+
+def _use(
+    folder: Path,
+    app: Path | None,
+    mount: Path,
+    work: Path,
+    expect_version: str,
+    block: bool,
+    reference: Path,
+    write_reference: bool,
+) -> None:
+    """The checks that run what was unpacked."""
+    top = app or folder
     home, temp, cwd = work / "home", work / "temp", work / "run here"
     for path in (home, temp, cwd):
         path.mkdir()
     env = empty_environment(home, temp)
     python = interpreter(folder)
     ruled = False
+    if app:
+        check_image_start(mount, env, work)
     if block and sys.platform == "win32":
         require_outside(python, env)
         _netsh("add", "rule", f"name={_RULE}", "dir=out", "action=block", f"program={python}")
@@ -505,8 +795,8 @@ def smoke(
             say("the network is cut")
         else:
             say("the network is NOT cut (--isolate none)")
-        set_writable(folder, False)
-        before = snapshot(folder)
+        set_writable(top, False)
+        before = snapshot(top)
         commit = (folder / "COMMIT.txt").read_text(encoding="utf-8", errors="replace")
         say(f"built from {commit.strip()}")
         said = run("orss --version", command_line(folder, "--version"), env, cwd).strip()
@@ -528,7 +818,10 @@ def smoke(
         else:
             say("the car park is within the tolerance of the reference")
         use_studio(folder, env, cwd)
-        after = snapshot(folder)
+        if app:
+            check_app(app, env, work, expect_version)
+            verify_signature(app)
+        after = snapshot(top)
         if after != before:
             changed = sorted(set(before) ^ set(after)) or sorted(
                 name for name in before if before[name] != after[name]
@@ -536,7 +829,7 @@ def smoke(
             raise SmokeError(f"ORSS wrote into its own folder: {changed[:10]}")
         say("nothing was written into the folder")
     finally:
-        set_writable(folder, True)
+        set_writable(top, True)
         if ruled:
             _netsh("delete", "rule", f"name={_RULE}")
 

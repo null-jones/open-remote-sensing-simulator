@@ -31,6 +31,7 @@ import gc
 import io
 import itertools
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -51,6 +52,7 @@ __all__ = [
     "adopt_lock",
     "clone_or_copy",
     "close",
+    "command_line",
     "directory_in_the_way",
     "ended_by",
     "entry_stat",
@@ -105,6 +107,10 @@ if sys.platform != "win32":
 
     O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
     O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+    def command_line(words: Sequence[str]) -> str:
+        """``words`` as a user can paste them into a terminal."""
+        return shlex.join(words)
 
     # ---------------------------------------------------------------- files and directories
 
@@ -468,6 +474,11 @@ else:  # pragma: no cover - measured by the Windows CI job only
     _directories: dict[int, tuple[Path, os.stat_result]] = {}
     _numbers = itertools.count(-1000, -1)
     _RETRY_WAITS_S = (0.001, 0.002, 0.005, 0.01, 0.02, *(0.05,) * 40)
+
+    def command_line(words: Sequence[str]) -> str:
+        """``words`` as a user can paste them into a terminal: single quotes mean nothing to
+        the command prompt."""
+        return subprocess.list2cmdline(words)
 
     def _retrying[T](action: Callable[[], T]) -> T:
         """``action``, tried again while Windows says another handle is in the way."""

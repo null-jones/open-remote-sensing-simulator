@@ -50,8 +50,8 @@ def add_asset(
     }
     if finest is not None:
         manifest["finest_pixel_m"] = finest
-    (folder / "asset.yaml").write_text(yaml.safe_dump(manifest))
-    (folder / "ATTRIBUTION.md").write_text(f"{asset_id} by A. Maker, CC-BY-4.0\n")
+    (folder / "asset.yaml").write_text(yaml.safe_dump(manifest), newline="\n")
+    (folder / "ATTRIBUTION.md").write_text(f"{asset_id} by A. Maker, CC-BY-4.0\n", newline="\n")
 
 
 def make_library(root: Path) -> Path:

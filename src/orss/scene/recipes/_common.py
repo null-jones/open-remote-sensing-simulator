@@ -101,7 +101,7 @@ class RecipeParams(BaseModel):
     )
 
 
-def parse[P: RecipeParams](model: type[P], values: Mapping[str, object]) -> P:
+def parse[P: BaseModel](model: type[P], values: Mapping[str, object]) -> P:
     """Validate parameters.
 
     Raises:

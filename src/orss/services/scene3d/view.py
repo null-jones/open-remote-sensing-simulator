@@ -16,16 +16,19 @@ import json
 import math
 import pickle
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
+from pydantic import ValidationError
 
 from orss.errors import OrssError, ViewTooLargeError
 from orss.render.scene import sphere_level
+from orss.render.water import WATER_LABEL
+from orss.render.water_document import bottom_materials
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface, compile_scene
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import (
@@ -45,14 +48,21 @@ from orss.scene.spec.models import (
     TabulatedSpectrum,
 )
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, rectangle_corners
-from orss.scene.spec.surfaces import LayeredMaterial
+from orss.scene.spec.surfaces import AreaShape, LayeredMaterial
+from orss.scene.spec.water import WaterBody
+from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import refuse_terrain
 from orss.services._common import escape_text
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import Instances, instances_of
 from orss.services.geometry.models import GeometryReport
-from orss.services.scene3d.colour import linear_to_srgb, reflectance_to_linear_rgb
+from orss.services.geometry.plan import water_sentence
+from orss.services.scene3d.colour import (
+    linear_to_srgb,
+    reflectance_to_linear_rgb,
+    srgb_to_linear,
+)
 from orss.services.scene3d.gltf import GlbBuilder, Primitive
 from orss.services.scene3d.meshes import (
     CutOut,
@@ -70,7 +80,10 @@ from orss.services.scene3d.models import (
     ViewObject,
     ViewSun,
     ViewTexture,
+    ViewWater,
+    ViewWaterZone,
 )
+from orss.services.scene3d.water import WATER_NM, seen_through_water
 from orss.services.view_cache import cached_arrays, digest_of
 
 __all__ = [
@@ -195,11 +208,15 @@ class _Colours:
             self._found[key] = self._make(material, instance_id)
         return self._found[key]
 
-    def _make(self, material: CompiledMaterial, instance_id: int) -> _Colour:
+    def spectrum(
+        self, material: CompiledMaterial, instance_id: int
+    ) -> tuple[FloatArray, FloatArray] | _Colour:
+        """The material's reflectance ``(wavelength_nm, values)``, or the colour that says why
+        there is none."""
         source, factor = material.spectrum, material.factor
         if isinstance(source, ConstantSpectrum):
             value = min(source.value * factor, 1.0)
-            return _Colour((value, value, value))
+            return np.array([350.0, 800.0]), np.array([value, value])
         if isinstance(source, ClassSpectrum | LibrarySpectrum):
             self.measured.add(_measured_name(material))
         table: tuple[object, object] | str
@@ -213,7 +230,17 @@ class _Colours:
         if isinstance(table, str):
             return _Colour(None, table)
         wavelength, values = np.asarray(table[0], float), np.asarray(table[1], float) * factor
-        rgb = reflectance_to_linear_rgb(wavelength, np.minimum(values, 1.0))
+        return wavelength, np.minimum(values, 1.0)
+
+    def _make(self, material: CompiledMaterial, instance_id: int) -> _Colour:
+        source = material.spectrum
+        if isinstance(source, ConstantSpectrum):
+            value = min(source.value * material.factor, 1.0)
+            return _Colour((value, value, value))
+        found = self.spectrum(material, instance_id)
+        if isinstance(found, _Colour):
+            return found
+        rgb = reflectance_to_linear_rgb(*found)
         if rgb is None:
             return _Colour(None, "its spectrum does not cover the visible (400 to 700 nm)")
         return _Colour((float(rgb[0]), float(rgb[1]), float(rgb[2])))
@@ -921,6 +948,7 @@ def view_of(
 
     # The ground first: it gets the largest share of the texture budget.
     ground_info = _ground(writer, scene, items, camera, texture_px)
+    water_info = _water(writer, scene, ground_info.extent_m)
 
     _bake_objects(writer, scene, index_of, items, kinds)
     kinds |= _fit_bytes(writer, scene, index_of, items, kinds, shared["box"])[0]
@@ -1024,6 +1052,12 @@ def view_of(
             f"full): {_counted(simple)}"
         )
 
+    if scene.water is not None:
+        said.append(
+            f"{water_sentence(scene.water)}; its colour is an estimate of the bottom seen "
+            "through it"
+        )
+
     content_low = low if len(items) else np.array([-5.0, -5.0, 0.0])
     content_high = high if len(items) else np.array([5.0, 5.0, 0.0])
     camera_info = None
@@ -1057,6 +1091,7 @@ def view_of(
         bounds_max_m=_vec3(content_high),
         objects=tuple(infos),
         ground=ground_info,
+        water=water_info,
         camera=camera_info,
         sun=sun,
         textures=tuple(writer.textures),
@@ -1451,6 +1486,15 @@ def _ground(
         low, high = items.low.min(axis=0), items.high.max(axis=0)
         content = (float(low[0]), float(low[1]), float(high[0]), float(high[1]))
     area = None if layered is None else _area_bounds(layered)
+    water = scene.water
+    wet: list[tuple[float, float]] = []
+    if water is not None:
+        areas_of = list(water.outline.areas) if water.outline is not None else []
+        areas_of += [a for z in water.bottom.zones for a in z.areas]
+        wet = [p for a in areas_of for p in a.outer_m]
+    if wet:
+        xs, ys = [p[0] for p in wet], [p[1] for p in wet]
+        content = _union(content, (min(xs), min(ys), max(xs), max(ys)))
     seen = None
     footprint = None if camera is None else camera.footprint()
     if footprint is not None:
@@ -1485,6 +1529,8 @@ def _ground(
             [[4 * i, 4 * i + 1, 4 * i + 2] for i in range(len(rects))]
             + [[4 * i, 4 * i + 2, 4 * i + 3] for i in range(len(rects))]
         )
+        if water is not None and water.outline is not None:
+            corners, faces = _cut(rects, water.outline.areas, corners, faces)
         uvs = None if texture_rect is None else _planar(corners, texture_rect)
         if uvs is None:  # the pattern repeats every 2 m
             uvs = corners[:, :2] / 2.0
@@ -1505,7 +1551,16 @@ def _ground(
             },
         )
 
-    if layered is None:
+    if water is not None and water.outline is None:
+        # the water covers everything: no ground is seen, only its colour is told
+        colour = (
+            writer.solid_colour(surface, 0)
+            if layered is None
+            else _mean_colour(
+                surface, writer.surface_colours(surface, 0), detail, writer.states[id(surface)]
+            )
+        )
+    elif layered is None:
         colour = writer.solid_colour(surface, 0)
         plate([view], writer.material(colour), None, "ground")
     else:
@@ -1557,4 +1612,291 @@ def _ground(
         colour=_hex(colour.rgb),
         no_colour=colour.reason,
         extent_m=view,
+    )
+
+
+Ring = tuple[tuple[float, float], ...]
+
+_PLATE_CELLS = 384
+"""Cells across and up in which the zones' bottoms are laid out."""
+
+_SURFACE_ALPHA = 0.15
+"""How much of the water's surface is drawn over its bottom, which it lets through faintly."""
+
+
+def _prism(outer_m: Ring, holes_m: tuple[Ring, ...], base_m: float, top_m: float) -> SimpleMesh:
+    return extruded(
+        ExtrudedPolygon(
+            type="extruded_polygon",
+            outer_m=outer_m,
+            holes_m=holes_m,
+            base_m=base_m,
+            top_m=top_m,
+        )
+    )
+
+
+def _faces_at(mesh: SimpleMesh, z_m: float) -> NDArray[np.bool_]:
+    """Which faces lie flat at ``z_m``."""
+    found: NDArray[np.bool_] = np.all(
+        np.abs(mesh.vertices[mesh.faces][:, :, 2] - z_m) < 1e-6, axis=1
+    )
+    return found
+
+
+def _bottom_plates(
+    water: WaterBody,
+    extent: tuple[float, float, float, float],
+    everywhere: tuple[float, float, float, float],
+) -> list[list[tuple[float, float, float, float]]]:
+    """Where each zone's bottom is drawn, as rectangles ``(west, south, east, north)``, the
+    deepest first. The deepest lies under all of ``everywhere``, so that no look through the
+    surface goes past it. A zone lies, within ``extent``, where its areas
+    are in the water, and under the bank where the nearest point of the water is in it, as the
+    renderer has it (:class:`~orss.render.water_bank.Bank`). There are no sides to draw: walls
+    are not simulated."""
+    west, south, east, north = extent
+    plates: list[list[tuple[float, float, float, float]]] = [[everywhere]]
+    if not water.bottom.zones:
+        return plates
+    x_edges = np.linspace(west, east, _PLATE_CELLS + 1)
+    y_edges = np.linspace(south, north, _PLATE_CELLS + 1)
+    x, y = np.meshgrid((x_edges[:-1] + x_edges[1:]) / 2, (y_edges[:-1] + y_edges[1:]) / 2)
+    points = np.stack([x.ravel(), y.ravel()], axis=1)
+    if water.outline is not None:
+        from orss.render.water_bank import Bank  # most views have no water
+
+        outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+        points = Bank(outline).place(points)
+    for zone in water.bottom.zones:
+        areas = InsideAreas([(a.outer_m, a.holes_m) for a in zone.areas])
+        held = (areas.evaluate(points) > 0).reshape(_PLATE_CELLS, _PLATE_CELLS)
+        plates.append(_rectangles(held, x_edges, y_edges))
+    return plates
+
+
+def _rectangles(
+    held: NDArray[np.bool_], x_edges: FloatArray, y_edges: FloatArray
+) -> list[tuple[float, float, float, float]]:
+    """The held cells of a grid as rectangles: runs along each row, joined to the same run in
+    the rows above."""
+    done: list[tuple[float, float, float, float]] = []
+    open_runs: dict[tuple[int, int], int] = {}
+    for row in range(len(held) + 1):
+        runs: set[tuple[int, int]] = set()
+        if row < len(held):
+            turns = np.flatnonzero(np.diff(np.concatenate([[False], held[row], [False]])))
+            runs = {(int(a), int(b)) for a, b in zip(turns[::2], turns[1::2], strict=True)}
+        for run in [r for r in open_runs if r not in runs]:
+            first = open_runs.pop(run)
+            done.append(
+                (
+                    float(x_edges[run[0]]),
+                    float(y_edges[first]),
+                    float(x_edges[run[1]]),
+                    float(y_edges[row]),
+                )
+            )
+        for run in runs:
+            open_runs.setdefault(run, row)
+    return done
+
+
+def _flat(
+    rects: Sequence[tuple[float, float, float, float]], z_m: float
+) -> tuple[FloatArray, NDArray[np.int64]]:
+    """Level rectangles at ``z_m``, facing up."""
+    vertices = np.array(
+        [p for w, s, e, n in rects for p in ((w, s, z_m), (e, s, z_m), (e, n, z_m), (w, n, z_m))]
+    )
+    corner = 4 * np.arange(len(rects))[:, None, None]
+    faces = (corner + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
+    return vertices, faces
+
+
+def _cut(
+    rects: list[tuple[float, float, float, float]],
+    areas: Sequence[AreaShape],
+    corners: FloatArray,
+    faces: NDArray[np.int64],
+) -> tuple[FloatArray, NDArray[np.int64]]:
+    """The ground's plate with the water's outline left open: a rectangle that holds water
+    becomes a polygon with a hole per area, and each island inside one a polygon of its own.
+    Rectangles are left as they are where the water's outline cannot be cut out of them."""
+    holds = [
+        (w, s, e, n)
+        for w, s, e, n in rects
+        if all(w < x < e and s < y < n for a in areas for x, y in a.outer_m)
+    ]
+    if len(rects) != 1 or not holds:
+        return corners, faces
+    west, south, east, north = holds[0]
+    ring: Ring = ((west, south), (east, south), (east, north), (west, north))
+    try:
+        parts = [_prism(ring, tuple(a.outer_m for a in areas), -1.0, 0.0)]
+        parts += [_prism(hole, (), -1.0, 0.0) for a in areas for hole in a.holes_m]
+    except ValidationError:  # areas that touch each other or themselves
+        return corners, faces
+    vertices, out, count = [], [], 0
+    for part in parts:
+        vertices.append(part.vertices)
+        out.append(part.faces[_faces_at(part, 0.0)] + count)
+        count += len(part.vertices)
+    return np.concatenate(vertices), np.concatenate(out)
+
+
+def _bottom_colour(
+    writer: _Writer, scene: SceneSpec, name: str, rect: tuple[float, float, float, float]
+) -> tuple[FloatArray | None, str | None]:
+    """The mean reflectance on :data:`~orss.services.scene3d.water.WATER_NM` of the bottom
+    material ``name`` over ``rect``, and why it is missing or stands in."""
+    compiled = writer.compiled
+    ground = name == scene.ground.material
+    surface = compiled.surface(0) if ground else compiled.surfaces[compiled.bottom[name]]
+    west, south, east, north = rect
+    along = (np.arange(16) + 0.5) / 16
+    x, y = np.meshgrid(west + along * (east - west), south + along * (north - south))
+    weights = surface.weights(np.stack([x.ravel(), y.ravel()], axis=1)).mean(axis=1)
+    total = np.zeros_like(WATER_NM)
+    why = None
+    for index, weight in zip(surface.indices, weights, strict=True):
+        if weight <= 0:
+            continue
+        found = writer.colours.spectrum(compiled.materials[index], 0)
+        if isinstance(found, _Colour):
+            if found.rgb is None:
+                return None, found.reason
+            # a placeholder grey is a flat spectrum
+            why = found.reason
+            total = total + weight * float(np.mean(found.rgb))
+            continue
+        wavelength, values = found
+        keep = np.isfinite(values)
+        if not keep.any() or wavelength[keep][0] > 400 or wavelength[keep][-1] < 700:
+            return None, "its spectrum does not cover the visible (400 to 700 nm)"
+        total = total + weight * np.interp(WATER_NM, wavelength[keep], values[keep])
+    return total, why
+
+
+def _water_colours(
+    writer: _Writer, scene: SceneSpec, names: Sequence[str], depths: Sequence[float],
+    rects: Sequence[tuple[float, float, float, float]],
+) -> list[_Colour]:  # fmt: skip
+    """The colour of the water over each zone's bottom."""
+    colours = []
+    for name, depth, rect in zip(names, depths, rects, strict=True):
+        bottom, why = _bottom_colour(writer, scene, name, rect)
+        if bottom is None:
+            colours.append(_Colour(None, why))
+            continue
+        rgb = reflectance_to_linear_rgb(WATER_NM, seen_through_water(bottom, depth))
+        assert rgb is not None  # noqa: S101 - WATER_NM covers the visible
+        colours.append(_Colour((float(rgb[0]), float(rgb[1]), float(rgb[2])), why, bool(why)))
+    return colours
+
+
+def _water_node(
+    writer: _Writer, name: str, vertices: FloatArray, faces: NDArray[np.int64], material: int,
+    depth_m: float | None,
+) -> None:  # fmt: skip
+    """One part of the water: its surface (``depth_m`` None), or a bottom that deep."""
+    drawn = writer.glb.mesh(
+        [Primitive(vertices - writer.origin, faces, material, vertices[:, :2] / 2.0)]
+    )
+    writer.triangles += len(faces)
+    extras: dict[str, object] = {
+        "water": True,
+        "id": "water",
+        "instance_id": 0,
+        "class": WATER_LABEL,
+        "material": WATER_LABEL,
+    }
+    if depth_m is not None:
+        extras["depth_m"] = depth_m
+    writer.glb.node(name, drawn, np.zeros(3), np.eye(3), np.ones(3), extras)
+
+
+def _water(
+    writer: _Writer, scene: SceneSpec, view: tuple[float, float, float, float]
+) -> ViewWater | None:
+    """The water: its surface at its level inside the outline, faint, over a level bottom
+    per zone, without sides, whose colour is what is seen of it through the water
+    (:mod:`orss.services.scene3d.water`). The faint surface and the bottom under it blend to
+    exactly that colour, looking straight down."""
+    water = scene.water
+    if water is None:
+        return None
+    names = bottom_materials(scene)
+    depths = [water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)]
+    west, south, east, north = view
+    everywhere: Ring = ((west, south), (east, south), (east, north), (west, north))
+    whole = (
+        [(a.outer_m, a.holes_m) for a in water.outline.areas]
+        if water.outline is not None
+        else [(everywhere, ())]
+    )
+    zones = [whole, *([(a.outer_m, a.holes_m) for a in z.areas] for z in water.bottom.zones)]
+    rects = []
+    for areas in zones:
+        points = [p for outer, _ in areas for p in outer]
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        rects.append((min(xs), min(ys), max(xs), max(ys)))
+    colours = _water_colours(writer, scene, names, depths, rects)
+    # The blend is made of sRGB values: under a surface of colour S at alpha a, a bottom
+    # (C - a S) / (1 - a) is seen as C. S is the darkest of each channel, so none goes below 0.
+    seen = [linear_to_srgb(np.array(c.rgb)) for c in colours if c.rgb]
+    darkest = np.min(seen, axis=0) if seen else np.zeros(3)
+    under = []
+    for colour in colours:
+        if colour.rgb is None:
+            under.append(colour)
+            continue
+        mixed = (linear_to_srgb(np.array(colour.rgb)) - _SURFACE_ALPHA * darkest) / (
+            1.0 - _SURFACE_ALPHA
+        )
+        r, g, b = (float(v) for v in srgb_to_linear(mixed))
+        under.append(_Colour((r, g, b), colour.reason, colour.stand_in))
+
+    level, deepest = water.level_m, max(depths)
+    r, g, b = (float(v) for v in srgb_to_linear(darkest))
+    surface = writer.material(_Colour((r, g, b)), alpha=_SURFACE_ALPHA)
+    for part, (outer, holes) in enumerate(whole):
+        try:
+            mesh = _prism(outer, holes, level - 1.0, level)
+        except ValidationError:  # holes that reach outside or touch, as the scene allows
+            mesh = _prism(outer, (), level - 1.0, level)
+        _water_node(writer, f"water-surface-{part}", mesh.vertices,
+                    mesh.faces[_faces_at(mesh, level)], surface, None)  # fmt: skip
+    extent = view
+    if water.outline is not None:
+        # as far under the bank as a level look through the surface can reach: a refracted ray
+        # is at most 48.3 degrees from straight down, so 1.12 times the depth
+        margin = 1.2 * deepest
+        w, s, e, n = rects[0]
+        extent = (w - margin, s - margin, e + margin, n + margin)
+    # the deepest bottom is one rectangle, under the ground wherever there is no water: wide
+    # enough for a look 79 degrees from straight down
+    far = 5.0 * deepest
+    everywhere_m = (
+        min(view[0], rects[0][0] - far),
+        min(view[1], rects[0][1] - far),
+        max(view[2], rects[0][2] + far),
+        max(view[3], rects[0][3] + far),
+    )
+    for number, (plates, depth) in enumerate(
+        zip(_bottom_plates(water, extent, everywhere_m), depths, strict=True)
+    ):
+        if plates:
+            material = writer.material(under[number], double_sided=True)
+            vertices, faces = _flat(plates, level - depth)
+            _water_node(writer, f"water-bottom-{number}", vertices, faces, material, depth)
+    return ViewWater(
+        level_m=level,
+        outline=water.outline is not None,
+        zones=tuple(
+            ViewWaterZone(
+                depth_m=depth, material=name, colour=_hex(colour.rgb), no_colour=colour.reason
+            )
+            for name, depth, colour in zip(names, depths, colours, strict=True)
+        ),
     )

@@ -426,6 +426,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/models/simple-shapes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Simple Shapes
+         * @description Write the car park example's scene again without published models: for a computer that
+         *     cannot reach the site. Undo by restoring ``previous``.
+         */
+        post: operations["useSimpleShapes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operations": {
         parameters: {
             query?: never;
@@ -1294,6 +1315,8 @@ export interface components {
          * @description What the car park example wrote into a project.
          */
         CarParkExample: {
+            /** @description Published models the scene names and this computer lacks; POST /models/fetch with the project and scene gets them. */
+            missing_models?: components["schemas"]["ModelsNeeded"] | null;
             /**
              * Run
              * @description The name of its run document.
@@ -3100,6 +3123,12 @@ export interface components {
             /** Models */
             models: components["schemas"]["ModelNeeded"][];
             /**
+             * Simple Shapes
+             * @description The scene can be written again with simple shapes, without these models.
+             * @default false
+             */
+            simple_shapes: boolean;
+            /**
              * Total Bytes
              * @description What fetching them downloads.
              */
@@ -4108,6 +4137,8 @@ export interface components {
              * @description Triangles drawn, every copy counted.
              */
             triangles: number;
+            /** @description The scene's water, if it has any. */
+            water: components["schemas"]["ViewWater"] | null;
         };
         /** SchemaList */
         SchemaList: {
@@ -4180,6 +4211,19 @@ export interface components {
              * @enum {string}
              */
             recovery: "history" | "file" | "none";
+        };
+        /** SimpleShapesResult */
+        SimpleShapesResult: {
+            /**
+             * Previous
+             * @description The revision to restore to undo it.
+             */
+            previous: number;
+            /**
+             * Revision
+             * @description The revision written, with simple shapes.
+             */
+            revision: number;
         };
         /** Spectrum */
         Spectrum: {
@@ -4289,6 +4333,13 @@ export interface components {
              * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
              */
             share: number | null;
+        };
+        /** UseSimpleShapes */
+        UseSimpleShapes: {
+            /** Project */
+            project: string;
+            /** Scene */
+            scene: string;
         };
         /** ViewCamera */
         ViewCamera: {
@@ -4511,6 +4562,41 @@ export interface components {
             texel_cm: number;
             /** Width */
             width: number;
+        };
+        /** ViewWater */
+        ViewWater: {
+            /** Level M */
+            level_m: number;
+            /**
+             * Outline
+             * @description False: the water covers everything.
+             */
+            outline: boolean;
+            /**
+             * Zones
+             * @description The bottom everywhere no zone says otherwise first, then each zone.
+             */
+            zones: components["schemas"]["ViewWaterZone"][];
+        };
+        /** ViewWaterZone */
+        ViewWaterZone: {
+            /**
+             * Colour
+             * @description The colour of the water as seen over this bottom, #rrggbb (sRGB): an estimate for looking at, not the simulation.
+             */
+            colour: string | null;
+            /** Depth M */
+            depth_m: number;
+            /**
+             * Material
+             * @description The bottom's material.
+             */
+            material: string;
+            /**
+             * No Colour
+             * @description Why there is no colour, or a placeholder grey.
+             */
+            no_colour: string | null;
         };
         /** WaitsFor */
         WaitsFor: {
@@ -5507,6 +5593,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelsNeeded"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    useSimpleShapes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UseSimpleShapes"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimpleShapesResult"];
                 };
             };
             /** @description The request was refused. */

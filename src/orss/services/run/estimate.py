@@ -13,28 +13,39 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+
 from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
+from orss.instrument.spec.models import FramingCamera
+from orss.instrument.streams import COLUMN_GROUP_WIDTH
+from orss.io.zarr_io import default_chunk_shape
 from orss.render.detail import MAX_SCENE_TEXELS
+from orss.render.water_document import bottom_materials
 from orss.scene.placement import SEATING_BYTES
-from orss.scene.spec.models import Mesh, TerrainGround
+from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
+from orss.scene.surface.areas import InsideAreas
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
+from orss.services.run.renderer import tile_px
 from orss.services.specs.crosscheck import RunBundle
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue
 
 __all__ = [
     "MEMORY_BUDGET_VARIABLE",
+    "STREAM_ABOVE_BYTES",
+    "STRIP_BYTES",
     "VIEW_LAYERS",
     "PreviewSettings",
     "RunEstimate",
     "estimate_run",
+    "first_pass_size",
     "memory_budget_bytes",
     "mesh_memory_bytes",
     "run_blur",
@@ -66,6 +77,40 @@ VIEW_LAYERS = {
 MEMORY_BUDGET_VARIABLE = "ORSS_MEMORY_BUDGET_GB"
 #: Bytes of an assembly strip's spectra (the pipeline sizes its strips by it).
 STRIP_BYTES = 32 * 1024 * 1024
+#: A run whose scratch files would be larger than this is assembled and written as its tiles
+#: come, where it can be (:mod:`orss.services.run.streamed`). From the documents alone, so
+#: that a run takes the same path on every machine.
+STREAM_ABOVE_BYTES = 8_000_000_000
+#: What a streamed run holds for each pixel to the end: the accumulator's masks, which pixels
+#: are in shadow and the picture.
+_STREAM_PIXEL_BYTES = 8
+#: Most pixels a dark pixel's radiance is judged from; of a larger image, every n-th each way.
+DARK_SAMPLE_PIXELS = 65_536
+#: Layers with a spectrum, and every layer that is not one value per pixel.
+_SPECTRAL = ("radiance", "toa_reflectance", "surface_reflectance")
+_NOT_SCALAR = {*_SPECTRAL, "dn", "abundance"}
+#: The first pass of a streamed run without stated surroundings (:mod:`.first_pass`): this
+#: share of the run's camera samples, within these limits, at this many per pixel at most.
+_FIRST_PASS_SHARE = 0.02
+_FIRST_PASS_SAMPLES = (200_000, 4_000_000)
+_FIRST_PASS_SPP = 16
+#: Samples per pixel of the first pass of a scene with glass or metal, which is made at full
+#: size: a glint is clipped pixel by pixel, so coarser pixels would clip too little.
+_FIRST_PASS_GLINT_SPP = 4
+
+
+def first_pass_size(rows: int, columns: int, spp: int, glint: bool) -> tuple[int, int, int]:
+    """``(rows, columns, samples per pixel)`` of the first pass of a ``rows`` x ``columns``
+    run at ``spp`` samples per pixel; ``glint``: the scene has glass or metal."""
+    if glint:
+        return rows, columns, min(spp, _FIRST_PASS_GLINT_SPP)
+    fewest, most = _FIRST_PASS_SAMPLES
+    budget = min(most, max(fewest, _FIRST_PASS_SHARE * rows * columns * spp))
+    each = min(spp, _FIRST_PASS_SPP)
+    shrink = min(1.0, math.sqrt(budget / (each * rows * columns)))
+    return max(1, round(rows * shrink)), max(1, round(columns * shrink)), each
+
+
 #: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
 SKY_BASES = 9
 
@@ -94,6 +139,10 @@ _SURFACE_WORK_BYTES = 100_000_000
 #: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
 _FAST_FACTOR = 0.7
 _SLOW_FACTOR = 3.0
+#: Extra time of a camera ray that meets water, as a share of a dry one. Measured with the
+#: Python tracer on the pool: its trace took 2.5 and 2.6 times a dry one's where the picture was
+#: all water, and 1.6 and 2.2 times where 28 % was (nadir and 30 degrees; a busy machine).
+_WATER_COST = 1.5
 _PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
@@ -132,6 +181,11 @@ class RunEstimate:
     terrain_bytes: int = 0
     """Part of ``memory_bytes`` the terrain takes: its limit before the file is read, its
     mesh after."""
+    streamed: bool = False
+    """The image is assembled and written as its tiles come, with no scratch files."""
+    beside_bytes: int = 0
+    """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
+    streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
 
     @property
     def typical_s(self) -> float:
@@ -168,6 +222,22 @@ def _duration(seconds: float) -> str:
 def memory_beside_renderer(pixels: int) -> int:
     """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
     return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+
+
+def _unfinished_chunk_bytes(
+    arrays: list[tuple[tuple[int, ...], int]], rows: int, columns: int, block_rows: int | None
+) -> int:
+    """Bytes of the chunks a streamed run holds because they are not yet whole: a row of them
+    for each array ``(bands, bytes per value)`` whose chunk side does not divide the rows of a
+    block (``block_rows``; None: the rows are written in runs of any length, so for every one).
+    """
+    total = 0
+    for tail, itemsize in arrays:
+        side = default_chunk_shape((rows, columns, *tail), itemsize)[0]
+        if block_rows is not None and (block_rows >= rows or block_rows % side == 0):
+            continue
+        total += side * columns * math.prod(tail) * itemsize
+    return total
 
 
 def run_camera(bundle: RunBundle, preview: bool, settings: PreviewSettings | None = None) -> Camera:
@@ -235,7 +305,7 @@ def memory_budget_bytes() -> int:
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     """Time to evaluate layered surfaces at ``hits``, as if every one met the dearest surface."""
     scene = bundle.expanded_scene
-    drawn = {scene.ground.material}
+    drawn = {scene.ground.material, *bottom_materials(scene)}
     for item in scene.objects.values():
         drawn.update((item.slots or {}).values())
         if item.material is not None:
@@ -289,6 +359,23 @@ def with_gas_atmosphere(estimate: RunEstimate, span_nm: float, views: int = 0) -
     )
 
 
+def _water_share(bundle: RunBundle, camera: Camera) -> float:
+    """The share of the picture that shows water, from a 32 x 32 grid over the ground the
+    camera sees (straight rays to the ground plane); all of it where there is no outline or
+    the horizon is in view."""
+    water = bundle.scene.water
+    corners = camera.footprint()
+    if water is None or water.outline is None or corners is None:
+        return 0.0 if water is None else 1.0
+    top_left, top_right, bottom_right, bottom_left = (np.array(c[:2]) for c in corners)
+    at = (np.arange(32) + 0.5) / 32
+    across, down = (g.reshape(-1, 1) for g in np.meshgrid(at, at))
+    top = top_left + across * (top_right - top_left)
+    bottom = bottom_left + across * (bottom_right - bottom_left)
+    outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+    return float(outline.evaluate(top + down * (bottom - top)).mean())
+
+
 def estimate_run(
     bundle: RunBundle,
     *,
@@ -330,6 +417,8 @@ def estimate_run(
         "abundance": 4 * materials,
         "shadow_fraction": 4,
         "height": 4,
+        "water_depth": 4,
+        "water_depth_below": 4,
         **dict.fromkeys(VIEW_LAYERS, 4),
     }
     if isinstance(bundle.expanded_scene.ground, TerrainGround) and "height" in outputs:
@@ -355,6 +444,8 @@ def estimate_run(
         scratch += (12 if "dn" in outputs else 4) * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
+    if bundle.scene.water is not None:
+        render *= 1.0 + _WATER_COST * _water_share(bundle, traced)
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
     surfaces = _surface_seconds(bundle, pixels * hits)
@@ -364,7 +455,62 @@ def estimate_run(
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
     workers = min(os.cpu_count() or 1, 8)
-    memory = _PROCESS_BYTES + workers * _TILE_BYTES + memory_beside_renderer(pixels)
+    streamed = "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
+    beside = memory_beside_renderer(pixels)
+    first_pass_bytes = 0
+    if streamed and run.surroundings is None:
+        drawn = used_materials(bundle.expanded_scene)
+        glint = any(
+            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
+            for name in drawn
+        )
+        small = first_pass_size(camera.rows, camera.columns, samples, glint)
+        traced_samples = math.prod(small)
+        seconds += traced_samples / _SAMPLES_PER_S
+        seconds += surfaces * traced_samples / (pixels * samples)
+        # the radiance each band's dark pixel is judged from, and a copy of it
+        first_pass_bytes = min(frame_pixels, DARK_SAMPLE_PIXELS) * bands * 4 * 2
+    if streamed:
+        dn_bytes = max(1, min(4, (bundle.sensor.detector.bit_depth + 7) // 8))
+        arrays: list[tuple[tuple[int, ...], int]] = [
+            ((bands,), 4) for name in _SPECTRAL if name in outputs
+        ]
+        if "dn" in outputs:
+            arrays += [((bands,), dn_bytes), ((bands,), 1)]  # and the saturation flags
+        if "abundance" in outputs:
+            arrays.append(((materials,), 4))
+        arrays += [((), size) for name, size in layers.items() if name in outputs - _NOT_SCALAR] + [
+            ((), 4)
+        ] * noisy
+        height = None
+        # a frame camera's fixed-pattern maps are made for the block being detected, in
+        # float32; a pushbroom's is one row, which is nothing beside it
+        detector, per_pixel = bundle.sensor.detector, 0
+        if "dn" in outputs and isinstance(bundle.sensor.camera, FramingCamera):
+            per_pixel = (
+                4
+                * bands
+                * sum(
+                    figure > 0
+                    for figure in (
+                        detector.prnu_relative_std,
+                        detector.drnu_relative_std,
+                        detector.offset_nonuniformity_electrons,
+                    )
+                )
+            )
+        if blur.is_identity:  # the blocks in work: a tile's rows and a column group
+            height = min(camera.rows, tile_px(samples))
+            width = min(camera.columns, COLUMN_GROUP_WIDTH)
+            work = height * width * (2 * scratch + per_pixel)
+        else:  # rows of tiles and the margin, at the full width, held and gathered
+            held = 2 * 128 + 2 * blur.margin(camera.rows, camera.columns)
+            sharp = 4 * bands * (2 if "dn" in outputs else 1) + noisy * 4 * 4 * (1 + bases)
+            work = min(traced.rows, held) * traced.columns * (2 * sharp + per_pixel)
+        unfinished = _unfinished_chunk_bytes(arrays, camera.rows, camera.columns, height)
+        beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
+        beside += first_pass_bytes
+    memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
@@ -384,8 +530,10 @@ def estimate_run(
         _FAST_FACTOR * seconds,
         _SLOW_FACTOR * seconds + 10.0,
         memory,
-        pixels * scratch,
+        0 if streamed else pixels * scratch,
         frame_pixels * output + _METADATA_BYTES,
         surfaces,
         terrain_bytes=terrain_bytes,
+        streamed=streamed,
+        beside_bytes=beside,
     )

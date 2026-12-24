@@ -34,6 +34,7 @@ from orss.services.studio import (
     StudioSession,
     listening_socket,
     opening_url,
+    running_jobs_of,
 )
 
 TOKEN = "t0ken-value-that-is-long-enough"  # noqa: S105
@@ -73,6 +74,24 @@ def test_quitting_needs_the_token_and_a_page_of_this_server(
         reply = client.post(url, json={}, headers={"Origin": server.url})
     assert reply.json() == {"quit": True, "running_jobs": 0}
     assert quits == [1]
+
+
+def test_the_jobs_of_a_running_studio_are_counted_over_its_api(
+    start_server: Callable[..., Server],
+) -> None:
+    server, _ = studio_server(start_server, test_operations=True)
+    record = Record(int(server.url.rsplit(":", 1)[1]), TOKEN)
+    assert running_jobs_of(record) == 0
+    with bearer(server) as client:
+        body = {"operation": "test.sleep_count", "parameters": {"steps": 100}}
+        assert client.post("/api/v1/projects", json={"slug": "a", "name": "A"}).status_code == 201
+        made = client.post("/api/v1/projects/a/jobs", json=body)
+        assert made.status_code in (200, 201, 202), made.text
+        try:
+            assert running_jobs_of(record) == 1
+        finally:
+            client.post(f"/api/v1/jobs/{made.json()['job_id']}/cancel")
+    assert running_jobs_of(Record(record.port, "another token" * 3)) is None
 
 
 def test_orss_serve_cannot_be_quit(start_server: Callable[..., Server]) -> None:

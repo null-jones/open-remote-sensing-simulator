@@ -136,6 +136,49 @@ base('3D models alone: one notice, one button, one bar, then it simulates', asyn
   });
 });
 
+/** WP-2.14p, point 2. */
+base('3D models without a network: simple shapes, with Undo', async ({ page }) => {
+  base.skip(!CAN_RENDER || !HAS_DATA_V1, 'needs Mitsuba and the data-v1 files');
+  base.setTimeout(600_000);
+  await withServer({ included: true, models: true }, async (server) => {
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'Car park example' }).click();
+    await expect(modelsNote(page)).toContainText('Some 3D models are not here.', {
+      timeout: 30_000,
+    });
+    server.control = { '*': { mode: 'offline' } };
+    await getModels(page).click();
+    const status = page.locator('.data-line').filter({ hasText: 'The site could not be reached.' });
+    await expect(status.getByRole('button', { name: 'Try again' })).toBeVisible({
+      timeout: 60_000,
+    });
+    const simple = status.getByRole('button', { name: 'Use simple shapes' });
+    await expect(simple).toBeVisible();
+    await looks(page, 'm5-offline');
+    await simple.click();
+    const done = page.locator('.data-line', { hasText: 'Simple shapes in use.' });
+    await expect(done).toBeVisible({ timeout: 60_000 });
+    await expect(modelsNote(page)).toHaveCount(0, { timeout: 30_000 });
+    await expect(view(page).getByText('Models missing')).toHaveCount(0, { timeout: 90_000 });
+    await expect(simulate(page)).toBeEnabled({ timeout: 90_000 });
+    await looks(page, 'm5-simple');
+    await done.getByRole('button', { name: 'Undo' }).click();
+    await expect(modelsNote(page)).toContainText('Some 3D models are not here.', {
+      timeout: 30_000,
+    });
+    await expect(simulate(page)).toBeDisabled();
+    await expect(done).toHaveCount(0);
+    // And again, to the end.
+    await getModels(page).click();
+    await status.getByRole('button', { name: 'Use simple shapes' }).click();
+    await expect(simulate(page)).toBeEnabled({ timeout: 90_000 });
+    await simulate(page).click();
+    await expect(page.locator('.simulate-bar').getByRole('link', { name: 'Look' })).toBeVisible({
+      timeout: 300_000,
+    });
+  });
+});
+
 base('data and 3D models: one click gets both, one can fail alone', async ({ page }) => {
   base.skip(!CAN_RENDER || !HAS_DATA_V1, 'needs Mitsuba and the data-v1 files');
   base.setTimeout(600_000);

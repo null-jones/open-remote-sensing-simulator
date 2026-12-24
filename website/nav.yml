@@ -8,12 +8,14 @@
     - All documentation: documentation.md
 - Guides:
     - Overview: guides/README.md
+    - Opening ORSS on a Mac: mac-app.md
     - Web Studio: studio.md
     - Data on request: data.md
     - Sensor presets: sensors.md
     - Products: products.md
     - Datasets and image chips: datasets.md
     - Recipes: recipes.md
+    - Water: guides/water.md
     - A scene from OpenStreetMap: osm.md
     - A scene on real terrain: terrain.md
     - Projects: projects.md

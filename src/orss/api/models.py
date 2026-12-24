@@ -175,15 +175,6 @@ class QuitResult(BaseModel):
     )
 
 
-class CarParkExample(BaseModel):
-    """What the car park example wrote into a project."""
-
-    run: str = Field(description="The name of its run document.")
-    vehicle_models: bool = Field(
-        description="Real vehicle models from the server's asset library, not simple shapes."
-    )
-
-
 class SchemaList(BaseModel):
     kinds: tuple[str, ...]
 
@@ -238,6 +229,34 @@ class ModelsNeeded(BaseModel):
         default=(), description="Mesh files that are not there and that no fetch can bring."
     )
     job: JobStatus | None = Field(description="The fetch of models that is queued or running.")
+    simple_shapes: bool = Field(
+        default=False,
+        description="The scene can be written again with simple shapes, without these models.",
+    )
+
+
+class UseSimpleShapes(_Body):
+    project: str = Field(max_length=64)
+    scene: str = Field(max_length=64)
+
+
+class SimpleShapesResult(BaseModel):
+    revision: int = Field(description="The revision written, with simple shapes.")
+    previous: int = Field(description="The revision to restore to undo it.")
+
+
+class CarParkExample(BaseModel):
+    """What the car park example wrote into a project."""
+
+    run: str = Field(description="The name of its run document.")
+    vehicle_models: bool = Field(
+        description="Real vehicle models from the server's asset library, not simple shapes."
+    )
+    missing_models: ModelsNeeded | None = Field(
+        default=None,
+        description="Published models the scene names and this computer lacks; POST "
+        "/models/fetch with the project and scene gets them.",
+    )
 
 
 class FetchModels(_Body):

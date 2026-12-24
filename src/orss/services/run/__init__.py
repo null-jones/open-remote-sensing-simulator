@@ -9,14 +9,15 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from orss.services.run.api import run_file, run_simulation
-    from orss.services.run.pipeline import RunReport, execute_run
+    from orss.services.run.execute import execute_run
+    from orss.services.run.pipeline import RunReport
     from orss.services.run.plan import RunPlan, load_run, open_materials, plan_run
 
 _MODULE_OF = {
     "run_file": "orss.services.run.api",
     "run_simulation": "orss.services.run.api",
     "RunReport": "orss.services.run.pipeline",
-    "execute_run": "orss.services.run.pipeline",
+    "execute_run": "orss.services.run.execute",
     "RunPlan": "orss.services.run.plan",
     "load_run": "orss.services.run.plan",
     "open_materials": "orss.services.run.plan",
