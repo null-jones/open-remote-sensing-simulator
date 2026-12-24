@@ -239,7 +239,8 @@ export function useFetching(): Fetching {
     else delete next[kind];
     const left = [next.data, next.models].filter((p) => p && !p.got);
     if (left.length) return write(next);
-    if (complete) setDone(next.data ? 'data' : 'models');
+    // Another tab may have closed the plan already: what ended here still has its name.
+    if (complete) setDone(kind === 'data' || next.data ? 'data' : 'models');
     write({});
   };
   const at = (part: Part | undefined) => (part?.got ? undefined : part?.job_id);

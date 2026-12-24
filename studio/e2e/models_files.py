@@ -26,7 +26,7 @@ def box(size_m: tuple[float, float, float], slots: list[str], extras: object) ->
         [[sx * x, sy * height, sz * z] for sy in (0, 1) for sz in (-1, 1) for sx in (-1, 1)],
         dtype="<f4",
     )
-    sides = [0, 1, 3, 0, 3, 2, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3]
+    sides = [int(i) for i in "013032045051237276026064157173"]
     top = [4, 6, 7, 4, 7, 5]
     parts = [sides + top] if len(slots) == 1 else [sides, top]
     binary = corners.tobytes()
@@ -88,7 +88,8 @@ def boxed(root, category, model_id, size, finest, slots, **options):  # type: ig
 fixtures.add_model = boxed
 
 spec = importlib.util.spec_from_file_location("release", ROOT / "scripts/build_models_release.py")
-assert spec and spec.loader
+if not spec or not spec.loader:
+    raise SystemExit("scripts/build_models_release.py cannot be loaded")
 script = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(script)
 
@@ -100,4 +101,5 @@ with tempfile.TemporaryDirectory() as library:
         index_out=out.parent / "index.json.gz",
         names=(),
     )
-assert not refused, refused
+if refused:
+    raise SystemExit(f"refused: {refused}")
