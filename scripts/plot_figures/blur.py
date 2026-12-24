@@ -36,7 +36,7 @@ def compute() -> dict[str, Any]:
         "along_track": SOFTER_MTF,
     }
     for name, spec in (
-        ("Sentinel-2A, as measured", real),
+        ("Sentinel-2A in ORSS", real),
         ("A softer camera (made up)", SensorSpec.model_validate(softer)),
     ):
         gsd = spec.camera.gsd_m

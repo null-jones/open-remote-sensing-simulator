@@ -1,1 +1,1 @@
-{"rows":[{"name":"No blur","share":[0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0]},{"name":"Sentinel-2A, as measured","share":[0.0,0.0,0.0,0.1027,0.7945,0.1027,0.0,0.0,0.0]},{"name":"A softer camera (made up)","share":[0.0,0.0,0.0,0.1989,0.6021,0.1989,0.0,0.0,0.0]}],"softer_mtf":0.1}
+{"rows":[{"name":"No blur","share":[0.0,0.0,0.0,0.0,1.0,0.0,0.0,0.0,0.0]},{"name":"Sentinel-2A in ORSS","share":[0.0,0.0,0.0,0.1027,0.7945,0.1027,0.0,0.0,0.0]},{"name":"A softer camera (made up)","share":[0.0,0.0,0.0,0.1989,0.6021,0.1989,0.0,0.0,0.0]}],"softer_mtf":0.1}

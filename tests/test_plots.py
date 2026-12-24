@@ -213,7 +213,7 @@ def test_the_blur_keeps_the_finest_stripes_about_as_the_stated_mtf_says() -> Non
     middle = len(rows["No blur"]) // 2
     assert rows["No blur"] == [1.0 if i == middle else 0.0 for i in range(2 * middle + 1)]
     for name, mtf in (
-        ("Sentinel-2A, as measured", 0.32),
+        ("Sentinel-2A in ORSS", 0.32),
         ("A softer camera (made up)", data["softer_mtf"]),
     ):
         stripes = sum(share * (-1) ** (i - middle) for i, share in enumerate(rows[name]))
@@ -221,7 +221,7 @@ def test_the_blur_keeps_the_finest_stripes_about_as_the_stated_mtf_says() -> Non
         assert rows[name] == pytest.approx(rows[name][::-1], abs=1e-3)
     for row in rows.values():
         assert sum(row) == pytest.approx(1.0, abs=0.01)  # blur moves light, it loses none
-    assert rows["A softer camera (made up)"][middle] < rows["Sentinel-2A, as measured"][middle]
+    assert rows["A softer camera (made up)"][middle] < rows["Sentinel-2A in ORSS"][middle]
 
 
 def test_the_sun_heights_and_the_light_on_the_ground_follow_published_rules() -> None:
