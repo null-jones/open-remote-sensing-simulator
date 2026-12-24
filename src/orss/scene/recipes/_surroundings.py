@@ -34,6 +34,7 @@ def surroundings(
     ground = verge_ground(c, use, seed, size_m)
     layers: list[Document] = [
         ground.layer("verge", outside),
+        *ground.details("verge_", outside),
         ground.grain("verge_leaves", outside),
     ]
 

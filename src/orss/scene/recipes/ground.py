@@ -174,7 +174,7 @@ _SCALES_M: Mapping[str, list[float]] = MappingProxyType(
         "verge": [44.0, 13.0, 1.0, 0.3],
     }
 )
-_STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 4.0, "meadow": 3.5, "none": 1.2})
+_STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 4.0, "meadow": 2.5, "none": 1.2})
 _LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.12, "meadow": 0.3, "none": 0.3})
 _MOWING: Mapping[str, Mowing] = MappingProxyType(
     {"lawn": "lawn", "meadow": "meadow", "verge": "meadow"}
@@ -184,7 +184,7 @@ _DRY_SEASON: Mapping[str, float] = MappingProxyType(
     {"spring": 0.4, "summer": 1.0, "drought": 2.2, "autumn": 1.3}
 )
 _MOST_DRY = 0.75
-_BRIGHT_SCALES_M = [14.0, 5.0]
+_BRIGHT_SCALES_M = [41.0, 13.0, 4.3, 1.5]
 # The shares at condition 0.5, 1 and 0 of dry grass, thatch, bare soil and thin grass (in the
 # green). A lawn is kept: at 0.5 it looks tired, as aerial photographs of pitches do. A meadow and
 # a verge are grazed or cut ground, with the spread between pixels of pasture.
@@ -207,6 +207,45 @@ _SHARES: Mapping[bool, Mapping[str, tuple[float, float, float]]] = MappingProxyT
 _MIX: Mapping[str, tuple[float, float, float]] = MappingProxyType(
     {"lawn": (0.55, 0.4, 0.6), "meadow": (0.55, 0.4, 0.75), "verge": (0.55, 0.4, 0.8)}
 )
+# how far the patches of a kind wander: (amplitude, size) of the warping, metres. The direction
+# of patches and streaks then drifts over the ground instead of ruling it
+_DRIFT: Mapping[str, tuple[float, float]] = MappingProxyType(
+    {"lawn": (1.0, 40.0), "meadow": (16.0, 190.0), "verge": (13.0, 170.0)}
+)
+# The structure of rough grass over the ramp, smallest last: (name, role, factor, mean cover,
+# scales_m, stretch, strength, spread). A spread gives continuous cover: the broad layers, which
+# carry the variation over tens of metres, have no edges. The fine ones are what a picture at
+# 0.1 m shows. Tussocks come as a shaded side and, moved towards the sun, a lit top (see
+# _details)
+_Rough = tuple[str, str, float | None, float, tuple[float, ...], float, float, float]
+_TUSSOCKS: tuple[_Rough, ...] = (
+    ("tussock_shade", "grass_lush", 0.65, 0.14, (1.9, 0.9, 0.42), 1.0, 0.7, 0.0),
+    ("tussocks", "grass_thin", None, 0.14, (1.9, 0.9, 0.42), 1.0, 0.55, 0.0),
+    ("stems", "thatch", None, 0.03, (0.3, 0.14), 4.0, 0.6, 0.0),
+)
+_DRIFTS: tuple[_Rough, ...] = (
+    ("drifts", "grass_dry", None, 0.3, (80.0, 31.0, 12.0), 1.6, 0.95, 1.2),
+    ("drifts_pale", "thatch", None, 0.08, (61.0, 23.0), 1.6, 0.95, 1.2),
+)
+_ROUGH: Mapping[str, tuple[_Rough, ...]] = MappingProxyType(
+    {
+        "meadow": (
+            *_DRIFTS,
+            ("herbs", "grass_herb", None, 0.25, (53.0, 21.0, 8.0), 1.0, 0.9, 2.0),
+            ("swathes", "thatch", None, 0.18, (4.0, 1.4), 9.0, 0.6, 1.5),
+            ("streaks", "grass_lush", 0.72, 0.2, (1.1, 0.45), 7.0, 0.6, 0.0),
+            *_TUSSOCKS,
+        ),
+        "verge": (
+            *_DRIFTS,
+            ("herbs", "grass_herb", 0.85, 0.18, (47.0, 18.0, 7.0), 1.0, 0.9, 2.0),
+            ("swathes", "thatch", None, 0.14, (4.0, 1.4), 6.0, 0.6, 1.5),
+            *_TUSSOCKS,
+        ),
+    }
+)
+_SHADE_OFFSET_M = (-0.18, 0.32)
+"""Where the shaded side of a tussock lies from its top: away from a southern sun."""
 _GREY = (0.16, 0.2, 0.11)
 _GREY_PASTURE = (0.1, 0.15, 0.06)
 """The variation of brightness of the greenest grass at condition 0.5, 1 and 0."""
@@ -243,6 +282,8 @@ class OpenGround:
     Attributes:
         ramp: a ``ramp`` base; add ``name`` and ``masks`` for a layer.
         leaves: a ``noise`` layer of single leaves over it, without masks.
+        structure: ``noise`` layers of rough grass (swathes, tussocks, another mix, dry
+            stems) that lie between the ramp and the leaves; none for a lawn.
         shares: the mean share of each role in the ramp.
         spectra: the set drawn.
     """
@@ -251,6 +292,7 @@ class OpenGround:
     leaves: Document
     shares: Mapping[str, float]
     spectra: SpectrumSet
+    structure: tuple[Document, ...] = ()
 
     def layer(self, name: str, masks: list[Document] | None = None) -> Document:
         """The ramp as a layer of a layered surface."""
@@ -258,6 +300,16 @@ class OpenGround:
         if masks:
             layer["masks"] = masks
         return layer
+
+    def details(self, prefix: str = "", masks: list[Document] | None = None) -> list[Document]:
+        """The structure of rough grass as layers, each named ``prefix`` plus its own name."""
+        out = []
+        for found in self.structure:
+            layer = {**found, "name": prefix + str(found["name"])}
+            if masks:
+                layer["masks"] = masks
+            out.append(layer)
+        return out
 
     def grain(self, name: str, masks: list[Document] | None = None) -> Document:
         """The leaves as a layer."""
@@ -326,6 +378,51 @@ def _bind(use: Materials, role: str, spectrum_id: str) -> str:
     if use.drawn or use.named(role):
         return use(role)
     return use.bind(role, spectrum_id)
+
+
+def _details(
+    use: Materials,
+    kind: Kind,
+    condition: float,
+    seed: int,
+    direction_deg: float,
+    options: tuple[SpectrumSet, ...],
+    chosen: SpectrumSet,
+) -> tuple[Document, ...]:
+    """The layers of :data:`_ROUGH` for a kind, streaks and stems along ``direction_deg``."""
+    out: list[Document] = []
+    drift_m, drift_scale_m = _DRIFT[kind]
+    shared = int(stream(seed, "tussocks").integers(2**63))
+    for name, role, factor, cover, scales, stretch, strength, spread in _ROUGH.get(kind, ()):
+        if role == "grass_herb":  # another mix of species: the lush grass of the next set
+            other = options[(options.index(chosen) + 1) % len(options)].lush
+            material = _bind(use, role, other) if not use.drawn else use("grass_thin")
+        else:
+            material = use(role)
+        # neglect makes rough grass rougher
+        layer: Document = {
+            "type": "noise",
+            "name": name,
+            "material": material,
+            "coverage": round(cover * curve(condition, 1.0, 1.4, new=0.6), 4),
+            "scales_m": list(scales),
+            "softness": 0.6,
+            "strength": strength,
+        }
+        if spread:
+            layer["spread"] = spread
+        if factor is not None:
+            layer["factor"] = factor
+        if stretch > 1.0:
+            layer["stretch"] = stretch
+            layer["direction_deg"] = round(direction_deg, 2)
+            layer["warp"] = {"amplitude_m": drift_m, "scale_m": drift_scale_m}
+        if name.startswith("tussock"):
+            layer["seed"] = shared
+            if name == "tussock_shade":
+                layer["offset_m"] = list(_SHADE_OFFSET_M)
+        out.append(layer)
+    return tuple(out)
 
 
 def open_ground(
@@ -416,6 +513,9 @@ def open_ground(
         "stretch": _STRETCH[cut],
         "direction_deg": round(direction, 2),
     }
+    drift_m, drift_scale_m = _DRIFT[kind]
+    ramp["warp"] = {"amplitude_m": drift_m, "scale_m": drift_scale_m}
+    structure = _details(use, kind, condition, seed, direction, options, chosen)
     leaf = (
         use("leaves") if use.drawn or use.named("leaves") else use.listed("grass_leaf", GRAIN_LEAF)
     )
@@ -427,4 +527,4 @@ def open_ground(
         "scales_m": _LEAF_SCALES_M,
         "spread": _LEAF_SPREAD,
     }
-    return OpenGround(ramp, leaves, MappingProxyType(shares), chosen)
+    return OpenGround(ramp, leaves, MappingProxyType(shares), chosen, structure)
