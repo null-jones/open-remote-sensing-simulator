@@ -189,6 +189,26 @@ def _estimate_of(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[st
     return seconds, 2 * plan.bytes, plan.splits, plan.recipes
 
 
+def build_time_s(spec: DatasetSpec) -> tuple[float, float]:
+    """The least and the most seconds a build of ``spec`` is expected to take, not counting
+    chips already in a cache. Today the estimate is one figure, so both are the same."""
+    seconds = _estimate_of(spec)[0]
+    return seconds, seconds
+
+
+def describe_build_time(low_s: float, high_s: float) -> str:
+    """One line for a person."""
+
+    def said(seconds: float) -> str:
+        if seconds < 5400:
+            return f"{max(1, round(seconds / 60))} min"
+        return f"{seconds / 3600:.1f} h"
+
+    low, high = said(low_s), said(high_s)
+    length = f"about {low}" if low == high else f"{low} to {high}"
+    return f"{length} to make them (a rough figure, from a busy 8-core Mac)"
+
+
 def _document(root: str, name: str, revision: str | None = None) -> DatasetSpec:
     from orss.services.datasets import load_dataset
 

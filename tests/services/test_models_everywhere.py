@@ -3,6 +3,7 @@
 # ruff: noqa: F811 - the fixtures of test_models are imported, then named as parameters
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -234,6 +235,34 @@ def test_the_command_line_says_what_a_dataset_lacks(
     )
     assert built.exit_code == 1, built.output
     assert "orss data get models " in built.output
+
+
+def test_the_plan_is_short_and_one_command_fetches_the_models(
+    online: Script, switched_on: AssetLibrary, tmp_path: Path
+) -> None:
+    """WP-2.17e, point 2: a time, one line about the models, their names on request, and a
+    command that takes the dataset file."""
+    document = tmp_path / "d.json"
+    spec = dataset(count=3, held_out_assets=("hatchback_supermini",))
+    document.write_text(json.dumps(spec.model_dump(mode="json", exclude_unset=True)))
+    ids = [m.id for m in datasets.plan_dataset(spec, asset_library()).missing_models]
+    short = _cli_app("dataset", "plan", str(document))
+    assert re.search(r"about \d+(\.\d)? (min|h) to make them", short)
+    (line,) = [x for x in short.splitlines() if "to fetch before the build" in x]
+    assert line.startswith(f"{len(ids)} model")
+    assert f"`orss data get models --dataset {document}` fetches them" in line
+    assert not any(f"  {i}  " in short for i in ids)
+    named = _cli_app("dataset", "plan", str(document), "--verbose")
+    assert all(f"  {i}  " in named for i in ids)
+    got = _cli("models", "--dataset", str(document), "--yes")
+    assert got.exit_code == 0, got.output
+    assert datasets.plan_dataset(spec, asset_library()).missing_models == ()
+
+
+def _cli_app(*arguments: str) -> str:
+    done = CliRunner().invoke(build_app(), list(arguments))
+    assert done.exit_code == 0, done.output
+    return done.output
 
 
 def test_a_library_of_the_users_own_needs_no_search(
