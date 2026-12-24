@@ -7,7 +7,9 @@ band, as JSON.
 **The Utrecht crops are sealed** (the design, "The rule against fooling ourselves"): they are
 cut and written without a value of them being printed, logged or returned, they are not
 committed, and :func:`read_crop` refuses them until the synthetic image is committed (WP-2.16c,
-which removes the refusal in the history).
+which removes the refusal in the history). The one exception is the dark water, step A's side
+check: :func:`read_lake_crop` opens the lake's window, and only after ORSS's prediction for it
+is committed. The study area stays refused.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -192,6 +195,48 @@ def read_crop(path: Path) -> dict[str, Any]:
         raise jp2.SealedImageError(
             f"{path.name} is sealed until the synthetic Utrecht image is committed (WP-2.16c)"
         )
+    return _arrays(data)
+
+
+def committed_at(path: Path) -> str:
+    """The commit that last changed ``path``, which must be tracked and unchanged since.
+
+    Raises:
+        SealedImageError: not committed, or changed after the commit.
+    """
+
+    def git(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(  # noqa: S603 - fixed commands
+            ["git", "-C", str(path.parent), *arguments],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    log = git("log", "-1", "--format=%H", "--", path.name)
+    unchanged = git("diff", "--quiet", "HEAD", "--", path.name)
+    if log.returncode or not log.stdout.strip() or unchanged.returncode:
+        raise jp2.SealedImageError(
+            f"{path.name} is not committed as it stands: commit the prediction before the lake "
+            "is opened"
+        )
+    return log.stdout.strip()
+
+
+def read_lake_crop(path: Path, prediction: Path) -> tuple[dict[str, Any], str]:
+    """The crop of the lake's window, and the commit that holds the prediction made before it.
+
+    Raises:
+        SealedImageError: any crop but the lake's, or a prediction that is not committed.
+    """
+    data: dict[str, Any] = json.loads(path.read_text("utf-8"))
+    if data.get("site") != "utrecht_water":
+        raise jp2.SealedImageError(f"{path.name} is not the lake's window")
+    commit = committed_at(prediction)
+    return _arrays(data), commit
+
+
+def _arrays(data: dict[str, Any]) -> dict[str, Any]:
     for group in ("bands", "detectors"):
         for entry in data[group].values():
             entry["values"] = np.array(entry["values"], dtype=np.uint16)
