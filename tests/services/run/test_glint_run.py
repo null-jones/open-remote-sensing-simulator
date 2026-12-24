@@ -20,8 +20,9 @@ from orss.render.optical_constants import SODA_LIME_GLASS
 from orss.render.scene import compile_scene
 from orss.services.run import live, run_file
 from orss.services.run import renderer as run_renderer
+from orss.services.run.execute import execute_run
 from orss.services.run.notes import glint_notes
-from orss.services.run.pipeline import _glint_record, execute_run
+from orss.services.run.pipeline import _glint_record
 from orss.services.run.plan import load_run, plan_run
 
 from .conftest import RunWriter, plate_scene, sensor_document

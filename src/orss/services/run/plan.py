@@ -51,7 +51,6 @@ from orss.services.run.estimate import (
     PreviewSettings,
     RunEstimate,
     estimate_run,
-    memory_beside_renderer,
     run_blur,
     run_camera,
     traced_camera,
@@ -799,7 +798,7 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + memory_beside_renderer(traced_image.rows * traced_image.columns),
+        memory_bytes=traced + estimate.beside_bytes,
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None

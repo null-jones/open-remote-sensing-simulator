@@ -22,6 +22,7 @@ from orss.instrument import (
     band_responsivity_electrons,
     block_repeat,
     detect_block,
+    detector_pattern,
 )
 from orss.render.renderer import NoiseSamples
 from orss.render.transfer import TransferBlock
@@ -153,7 +154,15 @@ def detect_blurred(
             stop = min(coarse_rows, start + step_rows)
             values = np.asarray(photons[start * block : stop * block : block, ::block], np.float64)
             electrons = values[:, :, bands] * (responsivity[bands] * block**2)
-            result = detect_block(electrons, detector, noise_seed, row_start=start)
+            pattern = detector_pattern(
+                detector,
+                values.shape[1],
+                photons.shape[2],
+                row_start=start,
+                n_rows=values.shape[0],
+                bands=bands,
+            )
+            result = detect_block(electrons, detector, noise_seed, row_start=start, **pattern)
             top = start * block
             height = min(rows, stop * block) - top
             where = slice(top, top + height)

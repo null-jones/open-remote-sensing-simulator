@@ -438,6 +438,14 @@
           "minimum": 0,
           "title": "Offset nonuniformity (electrons)",
           "type": "number"
+        },
+        "pattern_seed": {
+          "default": 0,
+          "description": "Which specimen of this sensor: another integer gives another fixed pattern of the three non-uniformities above. The pattern does not depend on the run's seed. It has no effect while all three are 0.",
+          "maximum": 9223372036854775807,
+          "minimum": 0,
+          "title": "Pattern seed",
+          "type": "integer"
         }
       },
       "title": "Detector",

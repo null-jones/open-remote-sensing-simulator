@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 import scenes
 
-import orss.services.run.pipeline as pipeline
+import orss.services.run.execute as execute
 import orss.services.run.plan as plan
 from orss.scene.layered import CompiledSurface
 
@@ -46,7 +46,7 @@ def main(work: Path, rows: int, spp: int) -> dict:
     for name in ("first", "again"):
         table.clear()
         start = time.process_time()
-        pipeline.execute_run(made, work / "out_batches")
+        execute.execute_run(made, work / "out_batches")
         total = time.process_time() - start
         shutil.rmtree(work / "out_batches")
         out[name] = {

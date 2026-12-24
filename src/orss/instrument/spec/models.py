@@ -622,6 +622,14 @@ class Detector(SpecModel):
         description="Offset non-uniformity (EMVA 1288 DSNU): standard deviation in electrons "
         "of the additive per-pixel offset applied after read noise. 0 means a uniform array.",
     )
+    pattern_seed: Annotated[StrictInt, Added(NEW_FIELD, neutral=0)] = Field(
+        default=0,
+        ge=0,
+        le=2**63 - 1,
+        description="Which specimen of this sensor: another integer gives another fixed "
+        "pattern of the three non-uniformities above. The pattern does not depend on the "
+        "run's seed. It has no effect while all three are 0.",
+    )
 
     @property
     def effective_gain_electrons_per_dn(self) -> float:

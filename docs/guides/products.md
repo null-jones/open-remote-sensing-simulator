@@ -177,6 +177,12 @@ assert again["radiance"].unit == "W m-2 sr-1 nm-1"
 assert again.provenance == product.provenance
 ```
 
+**Writing a product as it is made.** `open_zarr_writer(directory, name, layers)` takes the
+layers' names, shapes, dtypes and metadata (their data is not read) and then blocks of pixels in
+any order. It writes a chunk when all of it has arrived, so it holds only unfinished chunks, and
+the files are the ones `write_zarr` writes. `finish(provenance)` completes the product; without
+it, or after an error, nothing is left at the target.
+
 ## 4. Quick-looks
 
 A quick-look is a PNG for people and language models: three bands as colour, or one as grey.
