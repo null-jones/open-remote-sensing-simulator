@@ -52,7 +52,7 @@ view shows them. The bottom may also slope:
     depth: {type: slope, depth_m: 2.0, at_m: [0, 0], slope_deg: 8, down_toward_deg: 90}
 ```
 
-The light on walls is **approximate**: a wall turned from the sun is dark but for the sky.
+The light on walls is **approximate**: typically within 10 to 20 %, at worst several times off.
 
 <details markdown="1">
 <summary>How walls are lit, and all about slopes</summary>
@@ -62,12 +62,12 @@ as a band of depths from the top of the shallower part to the bottom of the deep
 has the bottom material of the shallower part beside it (at the outline, of the part it borders);
 `wall_material` sets one for all.
 
-The water is solved as level layers, and a wall is given what an upright face would get from
-them. The sun comes from the side, so a wall turned from it, or shaded by another wall, has the
-sky's light only. Of the sky it gets half of what a level bottom gets from above and half what
-the bed sends up (with the wall's own reflectance for the bed's). Walls do not hide the sky from
-the bottom. A run says how many of its pixels with water show a wall. Against a Monte Carlo
-with the wall in it, a sunny wall 0.6 m down is about 20 % too dark in coastal and lake water.
+The light on a wall is worked out from water in level layers: the sky and the sun that reach it
+from above, and what the floor in front of it sends up. A run says how many of its pixels with
+water show a wall. Against a Monte Carlo with the wall in it, half of the cases are within 10 %
+under a clear sky (16 % under an overcast one) and nine in ten within a third (70 %); the worst,
+in strongly absorbed light, are nearly twice too bright under a clear sky and three times under
+an overcast one ([sizes](../science/physics/water.md)).
 
 A slope is a plane: `depth_m` deep at the place `at_m` (metres east and north), at `slope_deg`
 from level (0 to 45), deeper towards `down_toward_deg` (compass, clockwise from north). It needs

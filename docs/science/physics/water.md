@@ -73,33 +73,58 @@ as `D`: on the bed, or on the upright wall where it crosses into a part whose be
 ray to the sun in the water is tested the same way. `water_depth` is the depth there;
 `water_depth_below` is `D` under the point where the view ray meets the surface.
 
-**Light on a surface of unit normal `m`** out of the solid, `m_x` its part towards the sun, from
-the column's level layers at that depth:
+**Light on a surface of unit normal `m`** out of the solid, `m_x` its part towards the sun, `d`
+its depth, `ρ` its reflectance, and for the bed in front of it `ρ_b` its reflectance and `D` its
+depth:
 
-    sun:  (m_z B_z + m_x B_x) rho / (1 - s rho),  dark if the sun in the water is behind it
-    sky:  [m_z + (1 - m_z)(1 + rho)/2] B_z(sky) rho / (1 - s rho)
+    sky:  [m_z + (1 - m_z)(w + (1 - w) q(d) ρ_b)] B_z(sky, d) ρ / (1 - s(d) ρ_b)
+    sun:  (m_z B_z(d) + m_x B_x(d)) ρ / (1 - s(d) ρ_b)          dark if the sun is behind it
+        + (1 - m_z)(1 - w) q(D) ρ_b g B_z(D) ρ / (1 - s(D) ρ_b)
+    q(d) = min(s(d) / s(0), 1)        g = h / sqrt(h^2 + L^2) * sun on the bed there
 
-The sun's line is the ADR's (1.4). The sky's `B_x` is 0, so `m.B` alone would leave a wall black
-under the sky, though half the sky's side of it and half the bed light it: the second line gives
-a wall half of a level bed's light and half what a bed of its own reflectance sends up. It is
-exact for a level bed, keeps the white furnace exact at any tilt, and at 20 degrees differs from
-`m_z B_z` by at most 3 % of the light. **Approximate** on walls; a run says so.
+`w = 0.19` is the sky that reaches an upright wall from above, as a share of a level bed's: the
+light under a level surface fills a cone of half angle `asin(1/n)` = 48°, so
 
-**Error against Monte Carlo** (tests, `tests/render/bed_mc.py`): sun only, straight down, bottom
-0.4, 5 m deep, tilted 10° and 20° towards and away from the sun at 30° and 60°, clear and
-coastal water: within 3 % and the noise (standard error below 1 %). Level layers are more than
-15 % off the same bed tilted 20° away from the sun at 30°.
+    w = ∫ (1 - F) sin² t dt / (π ∫ (1 - F) sin t cos t dt),   t from 0 to asin(1/n)
 
-**Walls against Monte Carlo** (the sun's light at 550 nm, 0.6 m down a 1.5 m wall facing the
-sun at 40°, seen at 30°, reflectance 0.4; the walk has the wall in it): the renderer is **22 %
-low in coastal water and 17 % low in a green lake** (standard error below 1 %), inside the
-ADR's up to 23 % within 1 m of a sunny wall. A slope of 20° with the same waters, 1.5 m deep,
-agrees within 3 % and the noise.
+(`water_column.wall_sky_share`, by quadrature; in air it would be a half). The rest of the
+wall's half space looks at the bed. `q` is what the water takes of light on the way from there
+(1 without absorption, so a white furnace stays exact). `h = D - d` is the point's height over
+the floor, `L = (D - top) max(0, -m . step)` the shadow that the wall itself throws on it (`step`
+the travel towards the sun per metre risen), and `h / sqrt(h² + L²)` the share of the floor the
+wall sees that lies beyond the shadow (the view factor of a strip). Objects and other walls, and
+`ρ_b`, are read at one place, `sqrt(h² + L²)` in front. The sun by way of the floor has `B_z`
+of the floor's depth, since it has gone all the way down. On a slope the surface is its own bed;
+at 20° its sky differs from `m_z B_z` by 1.2 % over a black bed to 6.4 % over a white one.
+
+<details markdown="1">
+<summary>Errors against Monte Carlo, and what is left out</summary>
+
+**A sloping bed** (`tests/render/bed_mc.py`): sun only, straight down, bottom 0.4, 5 m deep,
+tilted 10° and 20° towards and away from the sun at 30° and 60°, clear and coastal water: within
+3 % and the noise. Level layers are more than 15 % off the bed tilted 20° away from the sun.
+
+**Walls** (`validation/reference_wall.py`, which has the wall in it and imports nothing of
+`orss`): 261 cases at three wavelengths: clear and scattering water (`b` 0, 0.3, 2 m⁻¹), a wall
+1.5 to 5 m, the point at 0.2 to 0.9 of it, wall and bed 0.1 to 0.7, sun 0° to 60°, the wall
+facing, 60° off and turned away.
+
+| Error of the light on a wall | mean | 9 in 10 within | worst |
+|---|---|---|---|
+| Sky (so also overcast) | 27 % | 71 % | +185 % |
+| Sun | 17 % | 47 % | +111 %, −89 % |
+| Both, clear sky (sky radiance 0.066 of the beam) | 14 % | 33 % | +93 %, −72 % |
+
+The sun's error is about 13 % on a facing wall and 50 % on a turned one, which has only the
+floor's light. The sky's is largest where water takes much of the light (deep, red) and on
+bright beds. At 550 nm, 0.6 m down a sunny wall in coastal water the renderer is 3 % low, in a
+green lake 14 % low.
 
 **Left out:** walls do not hide the sky from the bed, nor the bed from walls; light mirrored or
-scattered sideways off walls; the sunlight that the bed reflects onto a wall turned from the sun
-(such a wall has the sky's light only). Water shallower than the slope's corners allow is not
-there.
+scattered sideways off walls; the floor beside a wall is one place's; other walls light no wall.
+Water shallower than the slope's corners allow is not there.
+
+</details>
 
 ## Flat water in the tracer (WP-8.2)
 
