@@ -29,6 +29,7 @@ from orss.services._common import (
     encode_cursor,
     escape_text,
 )
+from orss.services.projects import journal
 from orss.services.projects._guard import public
 from orss.services.projects._store import (
     MANIFEST_NAME,
@@ -178,14 +179,17 @@ def create_project(
 
 @public
 def open_project(root: str | os.PathLike[str]) -> ProjectSummary:
-    """Open an existing project and return its summary.
+    """Open an existing project and return its summary. A write of several documents that did
+    not finish is undone first (:mod:`orss.services.projects.journal`).
 
     Raises:
         ProjectNotFoundError: no project at ``root``.
         InvalidProjectError: the manifest or layout is invalid.
         UnsafePathError: part of the project is a symbolic link.
     """
-    return _summary(open_layout(root))
+    layout = open_layout(root)
+    journal.recover(layout.root)
+    return _summary(layout)
 
 
 def list_project_page(

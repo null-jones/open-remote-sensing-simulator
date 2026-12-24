@@ -93,6 +93,8 @@ class Planted:
     sources: dict[str, Source] = field(default_factory=dict)
     """The mapped element of each object that has one."""
     assumed: dict[str, set[str]] = field(default_factory=dict)
+    given_up: tuple[str, ...] = ()
+    """What was left out to fit the limits of a scene."""
 
     def add(
         self, name: str, entry: dict[str, Any], source: Source | None, assumed: set[str]
@@ -426,10 +428,12 @@ def plant(
     scattered += _garden_trees(gardens, features, rect_m, seed, taken, models)
     room = max(MAX_OBJECTS - built - len(cars) - len(out.objects), 0)
     if len(scattered) > room:
-        report.note(
+        line = (
             f"{len(scattered) - room} of {len(scattered)} assumed tree(s) left out, evenly: a "
             "scene holds only so many objects"
         )
+        report.note(line)
+        out.given_up = (line,)
         scattered = [scattered[i * len(scattered) // room] for i in range(room)]
     for name, entry, source_, assumed in scattered:
         out.add(name, entry, source_, assumed)

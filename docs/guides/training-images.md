@@ -11,7 +11,7 @@ A **[chip](../learn/glossary.md#chip)** is one small image with its labels. A **
 | Time | about **40 hours** on a busy 8-core laptop. This is an estimate: `plan` says 29 to 84 hours |
 | Disk | about 12 GB: 6 GB for the set and as much again for its cache |
 | Downloads | 22 MB of data, and 3D models of about 230 MB |
-| Use | `ATTRIBUTION.md` in the set lists what each source used asks for |
+| Credit | required by some sources: see [below](#licence-and-credit) |
 
 To make it shorter:
 
@@ -19,6 +19,17 @@ To make it shorter:
 - **Fewer chips.** The time grows with the number: 200 chips take 6 to 17 hours.
 
 You can stop with Ctrl and C and start again: finished chips are kept.
+
+## Licence and credit
+
+ORSS itself sets no licence for a training set; the set's `README.md` asks you not to publish it until the project's owner has chosen one.
+
+What you must do today:
+
+- Keep each chip's `ATTRIBUTION.md` with the chip.
+- Read **Licence** and **Credits** in the set's `README.md`, and do what they ask wherever you publish something made from the set. For example, CC-BY sources ask for the author's name, a link to the licence and a note of changes.
+
+[More on each licence](datasets.md#licence-and-credit).
 
 ## 1. Set up
 
@@ -61,7 +72,7 @@ orss dataset build dataset.yaml --out three
 orss dataset check three
 ```
 
-Three chips take 10 to 20 minutes on a busy laptop. `check` says whether the set is complete and fit to release. Open `three/README.md`: it describes the set and its limits.
+`plan` says 5 to 14 minutes for three chips. `check` says whether the set is complete and fit to release. Open `three/README.md`: it describes the set and its limits.
 
 `check` may say `not for release: the renderer's noise is above …`. It means that some chip is grainier than the camera's own noise would make it, here the vehicles of a car park. Such chips are fine to try out. For a set you will rely on, [more samples per pixel](datasets.md#noise-and-samples) lower the noise and make the build several times longer.
 
@@ -77,6 +88,70 @@ Each chip is a folder of files, among them:
 | `ATTRIBUTION.md` | who to credit |
 
 All files are listed in [Datasets](datasets.md#one-chip).
+
+### Your own camera
+
+The dataset file has a `sensor:` part. A sensor file or a preset (such as Sentinel-2) cannot be used there yet: you write the camera in the dataset file itself. This one has four bands, 100 m up, with 10 cm pixels and chips of 128 pixels:
+
+<!-- file: dataset.yaml -->
+```yaml
+kind: dataset
+schema_version: 0
+seed: 2027
+count: 3
+sensor:
+  bands:
+    type: list
+    items:
+      - {id: blue, center_nm: 475, fwhm_nm: 30}
+      - {id: green, center_nm: 560, fwhm_nm: 30}
+      - {id: red, center_nm: 668, fwhm_nm: 10}
+      - {id: nir, center_nm: 842, fwhm_nm: 40}
+  altitude_m: 100
+  chip_px: 128
+view:
+  gsd_m: {min: 0.1, max: 0.1}
+```
+
+Bands must lie between 400 and 1000 nm. What else `sensor:` takes (detector, blur) is in the dataset's [schema](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/schemas/dataset.schema.json).
+
+### Boxes for YOLO
+
+ORSS writes boxes in the COCO format, not YOLO's. Save this as `coco_to_yolo.py` and run `python coco_to_yolo.py three yolo`. It copies `rgb.png` of each chip and writes YOLO's label files and `data.yaml`. Slivers under 20 pixels (`iscrowd`) are left out.
+
+<!-- file: coco_to_yolo.py -->
+```python
+import json
+import shutil
+import sys
+from pathlib import Path
+
+source, out = Path(sys.argv[1]), Path(sys.argv[2])
+names = []
+for file in sorted((source / "annotations").glob("*.json")):
+    coco = json.loads(file.read_text())
+    names = [c["name"] for c in coco["categories"]]
+    images, labels = out / "images" / file.stem, out / "labels" / file.stem
+    images.mkdir(parents=True, exist_ok=True)
+    labels.mkdir(parents=True, exist_ok=True)
+    for image in coco["images"]:
+        lines = []
+        for a in coco["annotations"]:
+            if a["image_id"] == image["id"] and not a["iscrowd"]:
+                x, y, w, h = a["bbox"]
+                wide, high = image["width"], image["height"]
+                lines.append(
+                    f"{a['category_id'] - 1} {(x + w / 2) / wide:.6f} {(y + h / 2) / high:.6f} "
+                    f"{w / wide:.6f} {h / high:.6f}\n"
+                )
+        name = Path(image["file_name"]).parent.name
+        shutil.copy(source / image["file_name"], images / f"{name}.png")
+        (labels / f"{name}.txt").write_text("".join(lines))
+shutil.copy(source / "README.md", out / "CREDITS.md")
+(out / "data.yaml").write_text(
+    f"path: {out.resolve()}\ntrain: images/train\nval: images/val\nnames: {names}\n"
+)
+```
 
 ## 4. Make the whole set
 

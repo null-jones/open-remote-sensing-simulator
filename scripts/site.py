@@ -13,23 +13,41 @@ build/site-src with what the site needs done differently:
 A page of website/nav.yml that starts with "?" is planned: it is left out until its file exists.
 
 Zensical then builds the staged copy with `--strict`, which checks the links and anchors between
-pages.
+pages of Markdown. It does not look inside HTML, so ``check_site`` then reads every built page,
+home included, and fails on a link or anchor that leads nowhere and on Markdown shown as text.
 """
 
+import json
 import posixpath
 import re
 import shutil
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 GITHUB = "https://github.com/null-jones/open-remote-sensing-simulator"
 RENAMED = {"docs/README.md": "documentation.md"}
+#: folders of docs/ whose pages the site's search leaves out
+UNSEARCHED = ("docs/development/",)
+#: what people type in the search box, and the page (or pages) that must hold all those words
+SEARCHES: dict[str, tuple[str, ...]] = {
+    "own 3D model": ("guides/own-model/",),
+    "add my own 3D model": ("guides/own-model/",),
+    "how long does it take": ("guides/choose/",),
+    "cite": ("guides/cite/",),
+    "GPU": ("guides/what-orss-does/",),
+    "uninstall": ("guides/remove/",),
+    "free disk space": ("guides/remove/",),
+    "error port in use": ("guides/troubleshooting/",),
+    "LLM": ("guides/language-model/",),
+    "MCP": ("guides/language-model/", "guides/mcp/"),
+}
 
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 ITEM = re.compile(r"^( *)([-*+]|\d{1,9}[.)])( +)(?=\S)")
@@ -44,6 +62,15 @@ PICTURE = re.compile(
     re.MULTILINE,
 )
 PLANNED = "?"
+
+
+#: Markdown that reaches the reader as text: a link, a heading, bold text or a code fence.
+RAW_MARKDOWN = re.compile(
+    r"\]\((?:https?:|mailto:|#|\.{0,2}/|[\w-]+[./])[^)\s]*\)|^#{2,6} \S|\*\*\w[^*\n]*\*\*|```",
+    re.MULTILINE,
+)
+#: Elements whose text is not read as Markdown.
+CODE_TAGS = frozenset({"code", "pre", "script", "style", "textarea"})
 
 
 class SiteError(Exception):
@@ -202,8 +229,11 @@ def stage(root: Path, build: Path) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         if path.suffix == ".md":
             text = theme_pictures(path.read_text("utf-8"))
-            text = rewrite_links(text, name, root, problems)
-            target.write_text(space_lists(text), "utf-8")
+            text = space_lists(rewrite_links(text, name, root, problems))
+            if name.startswith(UNSEARCHED):
+                # pages for the people who build ORSS would crowd out the reader's
+                text = f"---\nsearch:\n  exclude: true\n---\n\n{text}"
+            target.write_text(text, "utf-8")
         else:
             shutil.copyfile(path, target)
 
@@ -244,6 +274,93 @@ def stage(root: Path, build: Path) -> Path:
     return config
 
 
+class _Page(HTMLParser):
+    """The links, anchors and visible text of one built page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.links: list[str] = []
+        self.anchors: set[str] = set()
+        self.text: list[str] = []
+        self._silent: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {name: value for name, value in attrs if value}
+        self.anchors.update(values[name] for name in ("id", "name") if name in values)
+        self.links += [values[n] for n in ("href", "src", "srcset") if n in values]
+        if tag in CODE_TAGS or "arithmatex" in values.get("class", ""):
+            self._silent.append(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._silent and self._silent[-1] == tag:
+            self._silent.pop()
+
+    def handle_data(self, data: str) -> None:
+        if not self._silent:
+            self.text.append(data)
+
+
+def check_site(built: Path, base_path: str) -> list[str]:
+    """What is wrong on the built pages: links and anchors to nothing, Markdown shown as text.
+
+    ``base_path`` is the path of the site's address, which its links from the root start with.
+    """
+    pages: dict[Path, _Page] = {}
+    for file in sorted(built.rglob("*.html")):
+        pages[file] = page = _Page()
+        page.feed(file.read_text("utf-8"))
+    problems = []
+    for file, page in pages.items():
+        name = file.relative_to(built).as_posix()
+        for text in page.text:
+            for found in RAW_MARKDOWN.finditer(text):
+                problems.append(f"{name}: Markdown is shown as text: {found[0]!r}")
+        for link in page.links:
+            if re.match(r"[a-z][a-z0-9+.-]*:|//", link, re.IGNORECASE):
+                continue
+            path, _, anchor = link.partition("#")
+            path = unquote(path.partition("?")[0])
+            if path.startswith("/"):
+                target = built / path.removeprefix(base_path).lstrip("/")
+            else:
+                target = file.parent / path if path else file
+            target = Path(posixpath.normpath(target.as_posix()))
+            if target.is_dir():
+                target = target / "index.html"
+            if not target.is_file() or (path.startswith("/") and not path.startswith(base_path)):
+                problems.append(f"{name}: link to {link!r}, which is not on the site")
+            elif (
+                target in pages
+                and anchor
+                and not anchor.startswith("__")  # the theme's own anchors
+                and unquote(anchor) not in pages[target].anchors
+            ):
+                problems.append(f"{name}: link to {link!r}: no such heading there")
+    return problems
+
+
+def check_search(index: list[dict[str, Any]]) -> list[str]:
+    """What the site's search index gets wrong: a page for developers in it, or a word of
+    :data:`SEARCHES` that its page does not hold. ``index`` is ``items`` of search.json."""
+    problems = sorted(
+        {
+            f"search: {i['location']} is indexed"
+            for i in index
+            if i["location"].startswith(tuple(f.removeprefix("docs/") for f in UNSEARCHED))
+        }
+    )
+    for query, pages in SEARCHES.items():
+        found = False
+        for item in index:
+            if item["location"].startswith(pages):
+                text = " ".join([item["title"], item["text"], *item["path"]])
+                words = set(re.findall(r"\w+", re.sub(r"<[^>]+>", " ", text).lower()))
+                found |= all(w in words for w in query.lower().split())
+        if not found:
+            problems.append(f"search: {query!r} is on no part of {' or '.join(pages)}")
+    return problems
+
+
 def main(arguments: list[str]) -> int:
     command = arguments[0] if arguments else "build"
     if command not in {"build", "serve", "stage"}:
@@ -261,9 +378,18 @@ def main(arguments: list[str]) -> int:
     if zensical is None:
         sys.stderr.write("site: Zensical is not installed; run `mise run site`\n")
         return 1
-    return subprocess.run(  # noqa: S603 - a fixed program from our own environment
+    code = subprocess.run(  # noqa: S603 - a fixed program from our own environment
         [zensical, command, "--config-file", str(config), *options], check=False
     ).returncode
+    if code or command != "build":
+        return code
+    address = yaml.safe_load((ROOT / "website/config.yml").read_text("utf-8").split("\ntheme:")[0])
+    built = ROOT / "build" / "site"
+    problems = check_site(built, urlsplit(address["site_url"]).path)
+    problems += check_search(json.loads((built / "search.json").read_text("utf-8"))["items"])
+    for problem in problems:
+        sys.stderr.write(f"site: {problem}\n")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

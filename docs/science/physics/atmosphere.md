@@ -944,7 +944,7 @@ wavelength.
 added there with the gas cross-sections of the end cell only; solar irradiance and scattering
 are the added cell's own. The absorption there is an extrapolation: the run names every band
 with more than 1 % of its response there, with the share. The table ends at 2529.5 nm
-([gas-table-build.md](gas-table-build.md), "Range"). The one exception is just below 399.5 nm.
+([building the gas table](gas-table-build.md), "Range"). The one exception is just below 399.5 nm.
 
 **Near ultraviolet, 384.5 to 399.5 nm.** Below a table that starts at or below 399.5 nm, added
 cells down to 384.5 nm hold ozone only (the end cell's cross-section), no warning is raised
@@ -1008,7 +1008,7 @@ products: `E T`, `E t_d`, the two-way terms, `t_d E` and the coupling terms
 coupling in `<K_sky,iso> - r0`, whose truncation error is below `(s / (1 - s r0))^3 |r - r0|^3`,
 under 0.1 % for `s <= 0.2`. Solar irradiance is constant within a cell. Gas pressures,
 temperatures and the heights of water vapour and ozone are those of the document's `profile`
-([gas-absorption.md](gas-absorption.md), "Profiles"), and the document's water vapour and ozone
+([the gas absorption notes](gas-absorption.md), "Profiles"), and the document's water vapour and ozone
 columns, where given, scale it. The adjacent ground's mean transfer is
 still a band value: line structure in the *surface* terms is not resolved (surfaces are
 smooth in wavelength).

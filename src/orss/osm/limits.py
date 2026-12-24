@@ -83,11 +83,33 @@ MAX_TOTAL_TEXT_CHARS = 32 * 2**20
 """Most characters of the distinct strings of one file together (at most 128 MiB as Python
 holds them). Repeats are held once and count once."""
 
+MAX_PBF_UNUSED_FIELDS = 1_000_000
+"""Most fields of a PBF file that carry nothing: unknown ones, a single value given again, and
+the marks and contents of protobuf groups. Real writers make none or a few for each block; a
+file of a few kilobytes can otherwise ask for millions. Reading a million takes about 2 s."""
+
+MAX_PBF_GROUPS = 100_000
+"""Most primitive groups of one PBF file. Writers put one in a block of 8 000 elements."""
+
 MAX_PBF_STRINGS = 1_000_000
 """Most entries of one block's string table. Writers put 8 000 elements in a block."""
 
 MAX_RING_EDGES = 100_000
 """Most edges of one area (a way, or all the ways of a multipolygon)."""
+
+MAX_RING_POINTS = 20_000
+"""Most corners of one ring of an area."""
+
+MAX_RINGS_PER_AREA = 5_000
+"""Most rings of one area (the outlines and holes of a multipolygon)."""
+
+CORNER_WORK = 10
+"""What one corner compared for nesting counts towards :data:`MAX_SEGMENT_TESTS`: it takes
+about ten times as long as a test of two segments."""
+
+MAX_BOX_AREA_EDGES = 125_000
+"""Most edges of all the areas of one box of a place (:mod:`orss.services.place_job`), some
+thirty times what a 600 m box of a town has; joining them takes about 10 s at most."""
 
 MAX_SEGMENT_TESTS = 100_000_000
 """Work allowed for the areas of one extract, in units of one test of two segments: crossing

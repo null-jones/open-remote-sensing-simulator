@@ -21,11 +21,13 @@ New here? [Install ORSS](guides/install.md), then make [your first image](guides
 - [Your own sensor](guides/own-sensor.md)
 - [Command line](guides/command-line.md)
 - [Very large images](guides/large-images.md)
-- [Read the results](guides/read-results.md): Python, GeoTIFF and ENVI
+- [Read the results](guides/read-results.md): Python and ENVI
 - [Training images](guides/training-images.md): labelled chips
 - [Language models](guides/language-model.md)
 - [Data](guides/data.md): spectra, sunlight, air and models
 - [Fix a problem](guides/troubleshooting.md): messages and the way out
+- [Remove ORSS or free disk space](guides/remove.md): what ORSS keeps and where
+- [Cite ORSS](guides/cite.md): a reference for your work
 
 ## Reference
 

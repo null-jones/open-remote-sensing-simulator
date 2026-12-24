@@ -65,13 +65,19 @@ class WorkBudget:
 
     pairs: int
     edges: int = field(default_factory=lambda: limits.MAX_AREA_EDGES)
+    most: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.most = self.edges
 
     def join(self, edges: int) -> None:
         self.edges -= edges
         if self.edges < 0:
+            whole = self.most == limits.MAX_AREA_EDGES
+            limit = "MAX_AREA_EDGES" if whole else "MAX_BOX_AREA_EDGES"
             raise OsmLimitError(
-                f"the areas have more than {limits.MAX_AREA_EDGES} edges in all "
-                "(orss.osm.limits.MAX_AREA_EDGES); cut the area into smaller files"
+                f"the areas have more than {self.most} edges in all (orss.osm.limits.{limit}); "
+                "cut the area into smaller files"
             )
 
     def spend(self, pairs: int) -> None:
@@ -128,6 +134,16 @@ def assemble(
             rings.append((keys, found))
     if not rings:
         raise RingError("a ring encloses no area")
+    if len(rings) > limits.MAX_RINGS_PER_AREA:
+        raise OsmLimitError(
+            f"one area has more than {limits.MAX_RINGS_PER_AREA} rings "
+            "(orss.osm.limits.MAX_RINGS_PER_AREA); cut the area into smaller files"
+        )
+    if max(len(keys) for keys, _ in rings) > limits.MAX_RING_POINTS:
+        raise OsmLimitError(
+            f"one ring has more than {limits.MAX_RING_POINTS} corners "
+            "(orss.osm.limits.MAX_RING_POINTS); cut the area into smaller files"
+        )
     if small:
         repairs.append(f"{small} ring(s) enclosing under {_MIN_RING_AREA_M2} m2 were dropped")
     kept = [(a, b) for keys, _ in rings for a, b in zip(keys, (*keys[1:], keys[0]), strict=True)]
@@ -338,7 +354,7 @@ def _nest(
             & (boxes[active, 2] >= boxes[i, 2])
             & (boxes[active, 3] >= boxes[i, 3])
         ]
-        budget.spend(int(sizes[around].sum()))
+        budget.spend(limits.CORNER_WORK * int(sizes[around].sum()))
         # The middle of an edge is on no other ring, since no edge is shared.
         probe = ((ring[0][0] + ring[1][0]) / 2.0, (ring[0][1] + ring[1][1]) / 2.0)
         containers = [j for j in around.tolist() if point_in_ring(probe, rings[j][0])]

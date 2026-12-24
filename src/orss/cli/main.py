@@ -450,6 +450,32 @@ def build_app(
             raise typer.Exit(code=2) from None
         _print_plain(Console(), f"wrote {written}")
 
+    @app.command()
+    def outlines(
+        output_dir: Annotated[
+            Path, typer.Argument(metavar="OUTPUT", help="The directory a run wrote.")
+        ],
+        to: Annotated[
+            Path | None,
+            typer.Option("--to", help="The file; default OUTPUT_outlines.geojson."),
+        ] = None,
+        overwrite: Annotated[bool, typer.Option("--overwrite", help="Replace --to.")] = False,
+    ) -> None:
+        """Write the outlines of what a run shows as GeoJSON, in latitude and longitude.
+
+        Needs a run of a scene with an ``origin``, straight down, with instance_mask among its
+        outputs. Exits 2 if it cannot.
+        """
+        from orss.errors import OrssError
+        from orss.services.outlines import export_outlines
+
+        try:
+            written = export_outlines(output_dir, to, overwrite=overwrite)
+        except (OrssError, OSError, MemoryError) as exc:
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        _print_plain(Console(), f"wrote {written}")
+
     scene_app = typer.Typer(
         name="scene",
         help="Scene documents.",
@@ -1356,7 +1382,7 @@ def _add_recipe_commands(new_app: typer.Typer) -> None:
         name: Annotated[str, _NAME] = "main",
         base_revision: Annotated[int | None, _BASE] = None,
     ) -> None:
-        """A pool over sand: clear water 1, 3 and 10 m deep, a deck and a few things."""
+        """A pool over sand, 1, 3 and 10 m deep, with a deck. Pure water; --set water=green_lake."""
         values = {"deep_m": deep_m, "deck_m": deck_m, "seed": seed}
         _new_scene("pool", values, settings, out, project, name, base_revision, None)
 
