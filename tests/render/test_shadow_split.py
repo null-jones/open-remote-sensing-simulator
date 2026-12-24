@@ -19,7 +19,7 @@ from orss.atmosphere.sky import TabulatedSky
 from orss.render import tracer
 from orss.render.geometry import box_mesh, transform_matrix
 from orss.render.materials import BiLambertian, Lambertian
-from orss.render.renderer import Renderer, RenderSettings, tile_bytes
+from orss.render.renderer import HISTORY_LIMIT_BYTES, Renderer, RenderSettings, tile_bytes
 
 H_M, RHO, WALL_RHO, SUN_ZENITH = 4.0, 0.4, 0.8, 60.0
 #: brighter towards one side: a second sky basis
@@ -251,7 +251,8 @@ def test_the_memory_estimate_holds_when_every_hit_is_split(
             seed=1, samples_per_pixel=samples, tile_size=side, shadow_splits=splits, workers=1
         ),
     )
-    estimate = tile_bytes(renderer.settings, side, side, 1, 0)
+    # these tiles' histories are small, so the part set aside for them is left out
+    estimate = tile_bytes(renderer.settings, side, side, 1, 0) - HISTORY_LIMIT_BYTES
     tracemalloc.start()
     try:
         tile = renderer.trace_tile((0, 0, side, side))

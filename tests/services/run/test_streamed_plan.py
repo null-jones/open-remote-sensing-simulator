@@ -10,7 +10,6 @@ import pytest
 
 from orss.services.run import estimate as estimate_module
 from orss.services.run.estimate import estimate_run
-from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
 from .conftest import RunWriter, band_list, plate_scene, sensor_document
@@ -100,22 +99,15 @@ def test_a_cube_of_many_bands_is_not_refused_for_chunks_it_never_holds(
     assert estimate_run(load_run_bundle(path)).memory_bytes < 5.5e9
 
 
-def test_the_plan_of_a_streamed_run_counts_what_it_holds(
+def test_c5_the_blocks_in_work_are_counted(
     write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """WP-1.16h (fault s07 of the review of WP-1.16g): twice the column group of a block, more
+    memory beside the tiles."""
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
-    path = write_run(plate_scene(), sensor_document(pixels=600), outputs=["radiance", "dn"])
-    bundle = load_run_bundle(path)
-    plan = plan_run(bundle, path.parent)
-    beside = estimate_run(bundle).beside_bytes
-    assert plan.estimate.beside_bytes == beside
-    traced = plan.backend.trace_estimate(
-        plan.scene,
-        plan.traced_camera,
-        plan.samples_per_pixel,
-        estimate_module.SKY_BASES,
-        plan.transfer_nm.size,
-        (560.0, 650.0),
-        shadow_splits=bundle.run.shadow_splits,
+    bundle = load_run_bundle(_document(write_run, 2000, 2000, 8))
+    narrow = estimate_run(bundle).beside_bytes
+    monkeypatch.setattr(
+        estimate_module, "COLUMN_GROUP_WIDTH", 2 * estimate_module.COLUMN_GROUP_WIDTH
     )
-    assert plan.estimate.memory_bytes >= traced.peak_bytes + beside - 50_000_000
+    assert estimate_run(bundle).beside_bytes > narrow

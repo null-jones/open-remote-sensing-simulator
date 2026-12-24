@@ -147,9 +147,10 @@ def test_the_budget_sets_the_tiles_in_flight_and_the_estimate_grows_with_wavelen
     assert with_glass - each == 2 * renderer.settings.samples_per_pixel * pixels
     roomy = noisy_plate(workers=8, memory_budget_bytes=3 * each)
     assert roomy.tiles_in_flight(400) == 3
-    assert roomy.tiles_in_flight(4000) == 1
-    few = estimate_render(renderer.scene, renderer.camera, roomy.settings, 2, 20)
-    many = estimate_render(renderer.scene, renderer.camera, roomy.settings, 2, 4000)
+    assert roomy.tiles_in_flight(40_000) == 1
+    ample = noisy_plate(workers=8, memory_budget_bytes=5 * each).settings
+    few = estimate_render(renderer.scene, renderer.camera, ample, 2, 20)
+    many = estimate_render(renderer.scene, renderer.camera, ample, 2, 4000)
     assert few.tiles_in_flight == 4  # the image has four tiles
     assert many.peak_bytes > few.peak_bytes > 0
     assert many.seconds > 0

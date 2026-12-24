@@ -31,6 +31,7 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import SKY_ZENITH_EDGES_DEG, TabulatedSky
 from orss.errors import InvalidSurfaceParameterError, RenderError
 from orss.render import intersect, rust_loop, sampling, streams, tracer
+from orss.render import renderer as renderer_module
 from orss.render.camera import Camera
 from orss.render.geometry import (
     AlphaMask,
@@ -41,7 +42,7 @@ from orss.render.geometry import (
     sphere_mesh,
     transform_matrix,
 )
-from orss.render.histories import Histories
+from orss.render.histories import Histories, HistoryLimitError
 from orss.render.intersect import Hits, make_intersector
 from orss.render.materials import (
     BiLambertian,
@@ -738,37 +739,45 @@ def test_the_budget_is_checked_while_the_tile_is_traced(
         try:
             held_by(core, made, middle)
             high = middle
-        except rust_loop.OverBudgetError:
+        except HistoryLimitError:
             low = middle
     started.clear()
-    with pytest.raises(rust_loop.OverBudgetError, match="smaller tiles"):
+    with pytest.raises(HistoryLimitError, match="smaller tiles"):
         held_by(core, made, low)
     assert started  # rays were traced: it was not the check before the first of them
 
 
-def test_a_tile_over_budget_is_traced_by_python(
+def test_the_core_counts_histories_as_python_does(
     core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing that renders in Python is refused: the tile goes there, with the same bytes,
-    and the provenance says how many did."""
-    _, python = trace(monkeypatch, "python")
+    """WP-1.16h: the limit of the table is the same count in both loops: the block gets
+    through at its own table's size and not at a byte less."""
     made = renderer(monkeypatch, "rust")
-    monkeypatch.setattr(type(made), "_loop_budget", lambda self: 1024)
-    tiles = list(made.tiles())
-    for a, b in zip(arrays(python), arrays(tiles), strict=True):
-        assert a.tobytes() == b.tobytes()
-    assert made.provenance()["tracer"]["tiles_left_to_python_for_memory"] == len(tiles)
+    size = renderer(monkeypatch, "python").trace_tile((0, 0, 8, 9)).histories.table_bytes
+    assert made.trace_tile((0, 0, 8, 9)).histories.table_bytes == size
+    assert len(made.trace_tile((0, 0, 8, 9)).parts) == 1
+    monkeypatch.setattr(
+        renderer_module, "HISTORY_LIMIT_BYTES", size * renderer_module._HISTORY_COPIES
+    )
+    assert len(made.trace_tile((0, 0, 8, 9)).parts) == 1
+    monkeypatch.setattr(
+        renderer_module, "HISTORY_LIMIT_BYTES", (size - 1) * renderer_module._HISTORY_COPIES
+    )
+    assert len(made.trace_tile((0, 0, 8, 9)).parts) == 4
 
 
-def test_the_budget_of_a_tile_does_not_depend_on_the_threads(
+def test_a_tile_over_the_limit_is_split_by_the_core(
     core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Else one thread count would leave a tile to Python and another would not."""
-    budgets = {
-        renderer(monkeypatch, "rust", workers=n, tile_size=8)._loop_budget() for n in (1, 4, 8)
-    }
-    assert len(budgets) == 1
-    assert budgets.pop() >= rust_loop.DEFAULT_BUDGET_BYTES // 8
+    """WP-1.16h (finding M1 of WP-1.16g): never handed to the Python tracer, which holds more."""
+
+    def refuse(*args: object, **kw: object) -> None:
+        raise AssertionError("the Python tracer was called")
+
+    made = renderer(monkeypatch, "rust")
+    monkeypatch.setattr(renderer_module, "trace_block", refuse)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 50_000)
+    assert max(len(tile.parts) for tile in made.tiles()) > 1
 
 
 MEASURE = """

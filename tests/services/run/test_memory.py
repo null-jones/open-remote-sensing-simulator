@@ -1,4 +1,4 @@
-"""WP-1.16g: what `orss check` and the start of a run say about memory on small and large
+"""WP-1.16h: what `orss check` and the start of a run say about memory on small and large
 machines."""
 
 from __future__ import annotations
@@ -10,6 +10,8 @@ from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
 
 from orss.errors import RunResourceError
 from orss.render import renderer
+from orss.services.run import estimate as estimate_module
+from orss.services.run import renderer as run_renderer
 from orss.services.run.estimate import SKY_BASES, estimate_run
 from orss.services.run.pipeline import check_resources
 from orss.services.run.plan import plan_run
@@ -54,7 +56,44 @@ def test_a_small_machine_is_told_of_one_tile_at_least(
         10,
     )
     assert one > 256 * 2**20
-    assert estimate.memory_bytes - estimate.beside_bytes > one
+    # beside the process, what the run holds and the atmosphere's tables, the tile is there
+    assert estimate.memory_bytes - estimate.beside_bytes - estimate_module._PROCESS_BYTES >= one
+
+
+def test_the_plan_adds_what_a_run_holds_to_what_is_traced(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A streamed run, which holds much besides its tiles."""
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    path = write_run(plate_scene(), sensor_document(pixels=600), outputs=["radiance", "dn"])
+    bundle = load_run_bundle(path)
+    traced: list[int] = []
+    inner = run_renderer.estimate_render
+
+    def spy(*args: object, **kw: object) -> object:
+        found = inner(*args, **kw)  # type: ignore[arg-type]
+        traced.append(found.peak_bytes)
+        return found
+
+    monkeypatch.setattr(run_renderer, "estimate_render", spy)
+    plan = plan_run(bundle, path.parent)
+    beside = estimate_run(bundle).beside_bytes
+    assert beside > 2**20
+    assert plan.estimate.beside_bytes == beside
+    assert plan.estimate.memory_bytes == traced[0] + beside
+
+
+def test_c3_planning_builds_no_renderer(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure of a tile needs nothing traced."""
+
+    def refuse(*args: object, **kw: object) -> None:
+        raise AssertionError("planning made a renderer")
+
+    monkeypatch.setattr(renderer.Renderer, "__init__", refuse)
+    path = write_run(plate_scene(), sensor_document(pixels=64), samples_per_pixel=16)
+    plan_run(load_run_bundle(path), path.parent)
 
 
 def test_a_run_of_which_one_tile_does_not_fit_is_refused(

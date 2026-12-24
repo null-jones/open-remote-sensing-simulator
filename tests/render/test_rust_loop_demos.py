@@ -67,9 +67,9 @@ def traced(
     tiles: list[Tile] = []
     inner = Renderer.trace_tile
 
-    def keep(self: Renderer, block: Any) -> Tile:
+    def keep(self: Renderer, block: Any, wavelength_nm: Any = None) -> Tile:
         renderers.append(self)
-        tiles.append(inner(self, block))
+        tiles.append(inner(self, block))  # with its histories, which are compared
         return tiles[-1]
 
     with monkeypatch.context() as patch:

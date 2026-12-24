@@ -1,5 +1,5 @@
-"""WP-1.16g: the memory a run needs. The estimate against the measured peak, and tiles that
-would not fit traced as smaller ones, to the same picture."""
+"""WP-1.16h: a tile's memory is bounded by counting. A tile whose path histories pass a fixed
+limit is traced as quarters, to the same picture on every machine."""
 
 from __future__ import annotations
 
@@ -15,19 +15,29 @@ from tests.render.test_layer_average import compiled, with_lobes
 from orss import rust_core
 from orss.atmosphere.model import IsotropicSky
 from orss.atmosphere.sky import TabulatedSky
+from orss.errors import RenderError
 from orss.render import renderer as renderer_module
 from orss.render import rust_loop
 from orss.render.camera import Camera
 from orss.render.geometry import box_mesh, plane_mesh, transform_matrix
-from orss.render.load import HistoryLoad, Patch, history_load, patches
+from orss.render.histories import Histories
 from orss.render.materials import BiLambertian, Lambertian
-from orss.render.renderer import Renderer, estimate_render, pilot_load, tile_bytes
+from orss.render.renderer import Renderer, estimate_render, tile_bytes
 from orss.render.scene import RenderScene
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import tile_memory
 
 GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(36)]] * 13)
+LOOPS = ["python", "rust"]
+#: a limit at which the tiles of :func:`_renderer` split once or twice
+SMALL = 600_000
+
+
+def _loop(loop: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    if loop == "rust" and rust_core.module() is None:
+        pytest.skip("the Rust core is not built")
+    monkeypatch.setenv("ORSS_CORE", loop)
 
 
 def _leaves() -> RenderScene:
@@ -55,24 +65,33 @@ def _leaves() -> RenderScene:
     return parts_scene(placed, materials, Lambertian(curve("g", 0.2, 0.3, 0.4)))
 
 
-def _traced(scene: RenderScene) -> tuple[Renderer, dict[str, np.ndarray]]:
-    renderer = Renderer(
+def _layered() -> RenderScene:
+    return with_lobes(compiled(wall=True))
+
+
+def _renderer(scene: RenderScene, rows: int = 48, cols: int = 56, **kw: Any) -> Renderer:
+    given: dict[str, Any] = {
+        "seed": 9,
+        "samples_per_pixel": 16,
+        "shadow_splits": 4,
+        "tile_size": 48,
+        "workers": 1,
+        "noise_wavelength_nm": (550.0,),
+        "surface_reflectance": True,
+    }
+    return Renderer(
         scene,
-        Camera(48, 56, 0.15, view_zenith_deg=15.0, view_azimuth_deg=180.0),
+        Camera(rows, cols, 0.15, view_zenith_deg=15.0, view_azimuth_deg=180.0),
         40.0,
         150.0,
         sky_bases=[IsotropicSky(), GRADED],
-        settings=settings(
-            seed=9,
-            samples_per_pixel=16,
-            shadow_splits=4,
-            tile_size=48,
-            workers=1,
-            noise_wavelength_nm=(550.0,),
-            surface_reflectance=True,
-        ),
+        settings=settings(**{**given, **kw}),
     )
-    shape = (48, 56)
+
+
+def _image(renderer: Renderer, shaded: bool = True, backwards: bool = False) -> dict[str, Any]:
+    """Every output of the frame, as bytes can be compared."""
+    shape = renderer.image_shape
     out = {
         "dir": np.zeros((*shape, 3), np.float32),
         "sky": np.zeros((2, *shape, 3), np.float32),
@@ -80,8 +99,12 @@ def _traced(scene: RenderScene) -> tuple[Renderer, dict[str, np.ndarray]]:
         "noise_dir": np.zeros((4, *shape, 1), np.float32),
         "noise_sky": np.zeros((4, 2, *shape, 1), np.float32),
         "shadow": np.zeros(shape, np.float32),
+        "material": np.zeros(shape, np.int32),
+        "instance": np.zeros(shape, np.int32),
     }
-    for tile in renderer.tiles():
+    blocks = renderer.blocks()[:: -1 if backwards else 1]
+    for block_ in blocks:
+        tile = renderer.trace_tile(block_, WL if shaded else None)
         block, truth = tile.transfer(WL), tile.truth
         r, c = block.row_offset, block.col_offset
         h, w = block.shape
@@ -93,45 +116,72 @@ def _traced(scene: RenderScene) -> tuple[Renderer, dict[str, np.ndarray]]:
         out["noise_dir"][(slice(None), *at)] = tile.noise.k_dir
         out["noise_sky"][(slice(None), slice(None), *at)] = tile.noise.k_sky
         out["shadow"][at] = truth.shadow_fraction
-    return renderer, out
+        out["material"][at] = truth.material_id
+        out["instance"][at] = truth.instance_id
+    return out
 
 
-@pytest.mark.parametrize("loop", ["python", "rust"])
-@pytest.mark.parametrize("scene", [_leaves, lambda: with_lobes(compiled(wall=True))])
-def test_tiles_split_to_fit_give_the_same_picture(
+def _bytes(image: dict[str, Any]) -> dict[str, bytes]:
+    return {name: values.tobytes() for name, values in image.items()}
+
+
+def _leaf_count(renderer: Renderer) -> int:
+    return len(renderer.trace_tile(renderer.blocks()[0]).parts)
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+@pytest.mark.parametrize("scene", [_leaves, _layered])
+def test_c2_a_split_tile_gives_the_same_picture(
     scene: Any, loop: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Leaves, and a layered ground with a gloss, a leaf and a mixture: a tile above the limit
-    is traced as tiles of 16 px. Surface reflectance, noise estimate and truth are the same to
-    the last bit; the transfer to a few units in the last place of float32, because a history's
-    spectra are multiplied in the order of the first path that met them, which depends on the
-    tile. With ``ORSS_CORE=rust`` the leaves are traced by the core, in small tiles too."""
-    if loop == "rust" and rust_core.module() is None:
-        pytest.skip("the Rust core is not built")
-    monkeypatch.setenv("ORSS_CORE", loop)
+    """Leaves, and a layered ground with a gloss, a leaf and a mixture. Surface reflectance and
+    truth are the same to the last bit; the transfer to a few units in the last place of float32
+    and the noise estimate to 5e-5 (1.7e-5 was seen), because a history's spectra are
+    multiplied in the order of the first path that met them, which depends on the block."""
+    _loop(loop, monkeypatch)
     built = scene()
-    whole, one = _traced(built)
-    assert whole.provenance()["tile_size_px"] == 48
-    monkeypatch.setattr(renderer_module, "TILE_LIMIT_BYTES", 1)
-    # the core keeps its budget here, so that it is the core that traces the small tiles
-    monkeypatch.setattr(Renderer, "_loop_budget", lambda self: 2**31)
-    split, other = _traced(built)
-    assert split.provenance()["tile_size_px"] == 16
-    assert len(split.blocks()) == 12
-    # the leaves are within what the core does; the layered ground is the Python tracer's
+    whole = _renderer(built)
+    assert _leaf_count(whole) == 1
+    one = _image(whole)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    split = _renderer(built)
+    assert _leaf_count(split) >= 4
     assert split.tracer_name == ("python" if split.unsupported else loop)
-    assert "tiles_left_to_python_for_memory" not in split.provenance()["tracer"]
+    other = _image(split)
     for name, values in one.items():
         if name in ("dir", "sky"):  # 6e-8 is half a unit in the last place; 1.2e-7 was seen
             np.testing.assert_allclose(other[name], values, rtol=5e-7, atol=0, err_msg=name)
+        elif name.startswith("noise"):
+            np.testing.assert_allclose(other[name], values, rtol=5e-5, atol=0, err_msg=name)
         else:
             assert np.array_equal(values, other[name], equal_nan=True), name
 
 
-def _heavy(renderer: Renderer) -> None:
-    """Give ``renderer`` the load of leaves at many samples, without piloting it."""
-    load = HistoryLoad(2000.0, 800.0, 200_000, 256, 0.9, 40)
-    renderer.history_load = lambda: load  # type: ignore[method-assign]
+def _pairs(parts: Any, block: tuple[int, int, int, int]) -> dict[str, np.ndarray]:
+    """Every (pixel, history) pair of a tile's parts with its weights, sorted."""
+    pixel = np.concatenate([renderer_module._places(part, block)[h.pixel] for part, h in parts])
+    key = np.concatenate([h.pair_key for _, h in parts])
+    weight = np.concatenate([h.weight for _, h in parts])
+    order = np.lexsort((key, pixel))
+    return {"pixel": pixel[order], "key": key[order], "weight": weight[order]}
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c2_a_split_follows_the_same_paths_and_uses_no_number_twice(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pair by pair, the parts hold what the whole tile holds, with the same weights to the
+    bit: each path is traced once, with its own numbers."""
+    _loop(loop, monkeypatch)
+    block = (0, 0, 48, 48)
+    whole = _renderer(_leaves()).trace_tile(block)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    split = _renderer(_leaves()).trace_tile(block)
+    assert len(split.parts) >= 4
+    assert sum(h.n_records for _, h in split.parts) == whole.histories.n_records
+    one, other = _pairs(whole.parts, block), _pairs(split.parts, block)
+    for name, values in one.items():
+        assert np.array_equal(values, other[name]), name
 
 
 def _pretend(monkeypatch: pytest.MonkeyPatch, gib: int) -> None:
@@ -141,129 +191,175 @@ def _pretend(monkeypatch: pytest.MonkeyPatch, gib: int) -> None:
     )
 
 
-def test_every_machine_traces_the_same_tiles_and_fewer_at_once_on_a_small_one(
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c2_the_bytes_are_the_same_on_every_machine_for_any_workers_and_order(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2, 6 and 64 GiB pretended, 1, 3 and 8 workers, tiles backwards: a split render's bytes."""
+    _loop(loop, monkeypatch)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    scene = _leaves()
+    first = None
+    for gib, workers, backwards in ((2, 1, False), (6, 3, True), (64, 8, False)):
+        _pretend(monkeypatch, gib)
+        made = _renderer(scene, tile_size=32, workers=workers)
+        assert any(len(made.trace_tile(b).parts) > 1 for b in made.blocks())
+        image = _bytes(_image(made, backwards=backwards))
+        first = first or image
+        assert image == first
+    # and as the tiles in flight trace them
+    made = _renderer(scene, tile_size=32, workers=3)
+    for tile in made.tiles(WL):
+        r, c = tile.row_offset, tile.col_offset
+        found = np.frombuffer(first["dir"], np.float32).reshape(48, 56, 3)
+        h, w = tile.missed.shape
+        assert tile.transfer(WL).k_dir.astype(np.float32).tobytes() == (
+            found[r : r + h, c : c + w].tobytes()
+        )
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c1_no_block_holds_more_histories_than_the_limit(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """By the tracers' own counts; and a tile shaded as it is traced keeps none of them."""
+    _loop(loop, monkeypatch)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    made = _renderer(_leaves())
+    held: list[int] = []
+    inner = Renderer._leaves
+
+    def spy(self: Renderer, block: Any, noise: Any) -> Any:
+        for part, result in inner(self, block, noise):
+            held.append(result.histories.table_bytes)
+            yield part, result
+
+    monkeypatch.setattr(Renderer, "_leaves", spy)
+    tile = made.trace_tile((0, 0, 48, 48), WL)
+    assert len(held) >= 4
+    assert 0 < max(held) <= SMALL // renderer_module._HISTORY_COPIES
+    assert sum(held) > SMALL // renderer_module._HISTORY_COPIES  # it did not fit whole
+    assert tile.parts == ()
+    with pytest.raises(RenderError, match="shaded as it was traced"):
+        tile.transfer(WL[:2])
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_a_pixel_alone_over_the_limit_is_traced_and_said(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _loop(loop, monkeypatch)
+    block = (20, 20, 3, 4)
+    whole = _renderer(_leaves()).trace_tile(block).transfer(WL)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 5)
+    made = _renderer(_leaves())
+    tile = made.trace_tile(block)
+    assert len(tile.parts) == 12
+    np.testing.assert_allclose(tile.transfer(WL).k_dir, whole.k_dir, rtol=5e-7, atol=0)
+    assert any("light paths of 12 pixels alone" in note for note in made.issues)
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c4_a_split_tile_is_checked_before_every_bounce_and_can_be_stopped(
+    loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``check`` is called as often as the camera and bounce rays are intersected, in the
+    stopped blocks and in their quarters, and raising late in the retracing stops the tile."""
+    _loop(loop, monkeypatch)
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", SMALL)
+    made = _renderer(_leaves())
+    calls = {"check": 0, "intersect": 0, "stop": 0}
+    intersect = made.intersector.intersect
+
+    def counted(*args: Any) -> Any:
+        calls["intersect"] += 1
+        return intersect(*args)
+
+    def check() -> None:
+        calls["check"] += 1
+        if calls["check"] == calls["stop"]:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(made.intersector, "intersect", counted)
+    made.check = check
+    assert len(made.trace_tile((0, 0, 48, 48)).parts) >= 4
+    assert calls["check"] == calls["intersect"]
+    calls.update(stop=calls["check"] - 2, check=0, intersect=0)
+    with pytest.raises(KeyboardInterrupt):
+        made.trace_tile((0, 0, 48, 48))
+    assert calls["intersect"] == calls["stop"] - 1
+
+
+def test_c1_the_planned_tile_is_the_fixed_parts_and_the_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """6, 8, 16 and 64 GiB pretended: the heavy load's tiles have one size, no more are in
-    flight than fit a quarter of the memory (one at least), and a split render has the same
-    bytes."""
-    renderer = Renderer(
-        _leaves(),
-        Camera(512, 512, 0.02),
-        40.0,
-        150.0,
-        settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
-    )
-    _heavy(renderer)
-    sides, in_flight = set(), []
-    for gib in (6, 8, 16, 64):
-        _pretend(monkeypatch, gib)
-        side = renderer.tile_size(200)
-        sides.add(side)
-        count = renderer.tiles_in_flight(200)
-        in_flight.append(count)
-        budget = renderer_module.memory_budget(renderer.settings)
-        assert count == 1 or count * renderer.tile_memory((0, 0, side, side), 200) <= budget
-    assert len(sides) == 1
-    assert sides.pop() < 128
-    assert in_flight == sorted(in_flight)
-
-    monkeypatch.setattr(renderer_module, "TILE_LIMIT_BYTES", 1)
-    traced = []
-    for gib in (6, 8, 16, 64):
-        _pretend(monkeypatch, gib)
-        made, out = _traced(_leaves())
-        traced.append((made.provenance()["tile_size_px"], {k: v.tobytes() for k, v in out.items()}))
-    assert all(t == traced[0] for t in traced)
+    """Nothing of it is measured or piloted: the limit enters as it is, the noise groups as
+    their sums and the estimates made of them."""
+    plain = settings(samples_per_pixel=64, tile_size=32)
+    noisy = settings(samples_per_pixel=64, tile_size=32, noise_wavelength_nm=(450.0, 550.0))
+    with_limit = tile_bytes(plain, 32, 32, 2, 10)
+    assert tile_bytes(noisy, 32, 32, 2, 10) - with_limit == 32 * 32 * 2 * 8 * 4 * 3 * 2
+    limit = renderer_module.HISTORY_LIMIT_BYTES
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 0)
+    assert with_limit - tile_bytes(plain, 32, 32, 2, 10) == limit
+    monkeypatch.undo()
+    made = _renderer(_leaves(), workers=8, memory_budget_bytes=2**36)
+    estimate = estimate_render(made.scene, made.camera, made.settings, 2, 100)
+    # the image has two tiles of 48 px, so never more than two at once
+    assert made.tiles_in_flight(100) > 2
+    assert estimate.tiles_in_flight == 2
+    one = made.tile_memory((0, 0, 48, 48), 100)
+    assert estimate.peak_bytes > estimate.tiles_in_flight * one
+    record = made.provenance()
+    assert record["history_limit_bytes"] == limit
 
 
-def test_the_estimate_of_the_tiles_follows_the_renderer() -> None:
-    renderer = Renderer(
-        _leaves(),
-        Camera(256, 256, 0.04),
-        40.0,
-        150.0,
-        settings=settings(samples_per_pixel=64, tile_size=128, workers=8),
-    )
-    _heavy(renderer)
-    load = renderer.history_load()
-    estimate = estimate_render(
-        renderer.scene, renderer.camera, renderer.settings, 1, 200, histories=load
-    )
-    side = renderer.tile_size(200)
-    in_flight = renderer.tiles_in_flight(200)
-    assert estimate.tiles_in_flight == in_flight
-    assert estimate.peak_bytes >= in_flight * renderer.tile_memory((0, 0, side, side), 200)
-
-
-def test_a_small_tile_is_not_piloted() -> None:
-    renderer = Renderer(_leaves(), Camera(32, 32, 0.2), 40.0, 150.0, settings=settings())
-    assert renderer.history_load() is None
-    assert renderer.tile_memory((0, 0, 32, 32), 3) == tile_bytes(renderer.settings, 32, 32, 1, 3)
-
-
-def test_the_pilot_takes_the_densest_patches_and_extrapolates_histories() -> None:
-    """16 patches of 16 pixels, eight of them dense: per-pixel figures are the dense ones, and
-    histories that double with the pixels grow as their power one."""
-    found = [
-        Patch(
-            16,
-            1600 if i < 8 else 160,
-            800 if i < 8 else 80,
-            np.arange(10 * i, 10 * i + 10, dtype=np.uint64),
-            5,
-        )
-        for i in range(16)
-    ]
-    load = history_load(found)
-    assert load.pairs_per_pixel == 50.0
-    assert load.records_per_pixel == 100.0
-    assert (load.histories, load.pilot_pixels, load.width) == (160, 256, 5)
-    assert load.growth == pytest.approx(1.0, abs=1e-12)
-    assert len(patches(512, 512, 64)) == 16
-    assert patches(512, 512, 1024)[0][2:] == (2, 2)
-    assert patches(3, 3, 64) == [(0, 0, 3, 3)]
+def test_c3_a_tile_of_a_plain_scene_is_traced_whole() -> None:
+    """At the limit as it is, so a common run loses nothing to stopped tiles."""
+    made = _renderer(_leaves(), tile_size=48, samples_per_pixel=64)
+    tile = made.trace_tile((0, 0, 48, 48))
+    assert len(tile.parts) == 1
+    limit = renderer_module.HISTORY_LIMIT_BYTES // renderer_module._HISTORY_COPIES
+    assert tile.histories.table_bytes < limit / 2
 
 
 def _check(name: str) -> None:
-    """``name``'s estimate is at least 0.9 of its measured peak. The upper bound is loose: the
-    allocators of macOS, where the model was fitted, and Linux differ, and these tiles are
-    small."""
+    """The planned figure of one tile is above its measured peak."""
     found = tile_memory.measured(name)
-    assert found["estimate"] >= 0.9 * found["peak"], found
-    assert found["estimate"] <= 3.5 * found["peak"], found
+    assert found["planned"] >= found["peak"], found
 
 
 @pytest.mark.parametrize("name", ["small_colours", "small_leaves", "small_splits"])
-def test_the_estimate_holds_against_the_measured_peak(name: str) -> None:
+def test_c1_the_planned_figure_is_above_the_measured_peak(name: str) -> None:
     _check(name)
+
+
+#: the cases of the review of WP-1.16g, above all those its estimate failed: a dense part in
+#: an empty image (``uneven``) and many samples in a small tile
+REVIEW = [
+    "glass",
+    "stacks70",
+    "materials500",
+    "layers30",
+    "metal_leaves",
+    "plain421",
+    "uneven",
+    "uneven256",
+    "samples1024",
+]
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("name", ["colours400", "bases9_noise3", "leaves64", "splits16"])
-def test_the_estimate_holds_for_large_tiles(name: str) -> None:
+@pytest.mark.parametrize("loop", LOOPS)
+@pytest.mark.parametrize("name", [*REVIEW, "colours400", "leaves64", "leaves256", "splits16"])
+def test_c1_the_planned_figure_holds_for_hostile_tiles(
+    name: str, loop: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _loop(loop, monkeypatch)
     _check(name)
 
 
-def test_a_pilot_is_the_same_wherever_it_is_made() -> None:
-    """Planning pilots without the sky's bases and with a seed of zero, a render with both: what
-    is kept with the scene must be what the render would have found by itself."""
-    camera = Camera(64, 64, 0.2)
-    planned = pilot_load(_leaves(), camera, 40.0, 150.0, settings(tile_size=64), 2)
-    rendered = Renderer(
-        _leaves(),
-        camera,
-        40.0,
-        150.0,
-        sky_bases=(IsotropicSky(), GRADED),
-        settings=settings(tile_size=64, seed=11, surface_reflectance=True),
-        sun_angular_radius_deg=0.27,
-    )
-    assert planned is not None
-    assert rendered.history_load() == planned
-
-
-@pytest.mark.parametrize("loop", ["python", "rust"])
+@pytest.mark.parametrize("loop", LOOPS)
 def test_the_estimate_counts_the_cores_copy_of_the_scene(
     loop: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -278,3 +374,16 @@ def test_the_estimate_counts_the_cores_copy_of_the_scene(
     copy = rust_loop.scene_copy_bytes(scene.geometry(np.zeros(3)), scene.materials.textures)
     assert copy > 0
     assert found - without == (copy if loop == "rust" else 0)
+
+
+def test_c5_the_count_of_a_table_has_its_pairs_and_its_histories() -> None:
+    """3 pixels, 4 channels, two histories of which the longer has 3 spectra: 3 pairs of
+    24 + 8 * 4 bytes and 2 histories of 12 + 2 * 3."""
+    table = Histories(3, 4)
+    pixel = np.array([0, 0, 1])
+    key = np.array([7, 7, 9], np.uint64)
+    symbols = np.array([[1, 0, 0], [1, 0, 0], [1, 2, 3]], np.uint16)
+    table.add(pixel, key, symbols, np.array([1, 1, 3]), 0, np.ones(3, np.float32))
+    table.add(np.array([2]), key[:1], symbols[:1], np.array([1]), 0, np.ones(1, np.float32))
+    table.compact()
+    assert table.table_bytes == 3 * (24 + 8 * 4) + 2 * (12 + 2 * 3)

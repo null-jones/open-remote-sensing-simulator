@@ -1,5 +1,5 @@
-"""WP-1.16g with WP-1.17: a run whose tiles are split and that is written as its tiles come,
-and one pilot of the scene a run."""
+"""WP-1.16h with WP-1.17: a run whose tiles are split and that is written as its tiles come,
+and cancelling and progress while they are."""
 
 from __future__ import annotations
 
@@ -17,20 +17,18 @@ from orss.services.run.execute import execute_run
 from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
-from .conftest import RunWriter, plate_scene, sensor_document
+from .conftest import RunWriter
 from .test_streamed import _case, _files, _layers
 
 #: the streamed, split run in a process of its own: its peak resident memory and its estimate
 _MEASURED = """
 import resource, sys
 from pathlib import Path
-from orss.render import renderer
 from orss.services.run import estimate
 from orss.services.run.execute import execute_run
 from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
-renderer.TILE_LIMIT_BYTES = 1
 estimate.STREAM_ABOVE_BYTES = 0
 path, out = Path(sys.argv[1]), Path(sys.argv[2])
 plan = plan_run(load_run_bundle(path), path.parent)
@@ -41,27 +39,17 @@ print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale, plan.estimate.
 """
 
 
-def test_a_split_streamed_run_is_the_split_run_held_in_scratch_files(
+def test_c2_a_split_streamed_run_is_the_split_run_held_in_scratch_files(
     write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every tile above the limit, so tiles of 16 px: the streamed run writes the store and the
-    picture of the run that holds the whole image, byte for byte, and its plan counts the
-    unfinished chunks with blocks of 16 rows, not of a whole tile."""
-    monkeypatch.setattr(renderer_module, "TILE_LIMIT_BYTES", 1)
+    """Every tile above the limit, so traced in parts: the streamed run writes the store and
+    the picture of the run that holds the whole image, byte for byte."""
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 100_000)
     path = _case(write_run, name="split")
     execute_run(plan_run(load_run_bundle(path), path.parent), tmp_path / "whole")
-    heights: list[int | None] = []
-    counted = estimate_module._unfinished_chunk_bytes
-
-    def spy(arrays: Any, rows: int, columns: int, block_rows: int | None) -> int:
-        heights.append(block_rows)
-        return counted(arrays, rows, columns, block_rows)
-
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
-    monkeypatch.setattr(estimate_module, "_unfinished_chunk_bytes", spy)
     plan = plan_run(load_run_bundle(path), path.parent)
     assert plan.estimate.streamed
-    assert heights[-1] == 16
     execute_run(plan, tmp_path / "blocks")
     whole, blocks = _layers(tmp_path / "whole"), _layers(tmp_path / "blocks")
     for name, expected in whole.items():
@@ -85,20 +73,38 @@ def test_a_split_streamed_run_stays_below_its_estimate(
     assert peak < estimate, f"peak {peak / 2**20:.0f} MiB, estimate {estimate / 2**20:.0f} MiB"
 
 
-@pytest.mark.parametrize("atmosphere", ["none", "midlatitude_summer_clear"])
-def test_planning_and_rendering_pilot_the_scene_once(
-    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, atmosphere: str
+@pytest.mark.parametrize("streamed", [False, True])
+def test_c4_progress_never_goes_back_and_a_split_run_can_be_cancelled(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, streamed: bool
 ) -> None:
-    """A 64 px frame is above the size that is piloted."""
-    made = []
-    history_load = renderer_module.history_load
-    monkeypatch.setattr(
-        renderer_module, "history_load", lambda found: made.append(1) or history_load(found)
-    )
-    path = write_run(
-        plate_scene(), sensor_document(pixels=64), atmosphere=atmosphere, samples_per_pixel=16
-    )
+    """A stopped block reports nothing, so what is told only grows; cancelling while quarters
+    are traced leaves nothing behind."""
+    monkeypatch.setattr(renderer_module, "HISTORY_LIMIT_BYTES", 100_000)
+    if streamed:
+        monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    splits: list[int] = []
+    inner = renderer_module.Renderer._leaves
+
+    def spy(self: Any, block: Any, noise: Any) -> Any:
+        splits.append(block[2] * block[3])
+        yield from inner(self, block, noise)
+
+    monkeypatch.setattr(renderer_module.Renderer, "_leaves", spy)
+    path = _case(write_run, name="cancel")
     plan = plan_run(load_run_bundle(path), path.parent)
-    assert len(made) == 1
-    execute_run(plan, tmp_path / "out")
-    assert len(made) == 1
+    told: list[float] = []
+    execute_run(plan, tmp_path / "out", progress=lambda share, text: told.append(share))
+    assert len(set(splits)) > 1  # quarters were traced
+    assert told == sorted(told)
+
+    class StopError(Exception):
+        pass
+
+    def stop() -> None:
+        if splits and splits[-1] < max(splits):
+            raise StopError
+
+    splits.clear()
+    with pytest.raises(StopError):
+        execute_run(plan, tmp_path / "stopped", check_cancelled=stop)
+    assert not (tmp_path / "stopped").exists()

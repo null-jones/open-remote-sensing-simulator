@@ -7,7 +7,8 @@ Each case runs in a process of its own, so that the high-water mark of one does 
     uv run python scripts/tile_memory.py --list
 
 The figure is the process's peak resident size (``ru_maxrss``) after a tile has been traced and
-turned into its transfer block, less the peak before it (libraries, scene and intersector built).
+turned into its transfer block, less the peak before it (libraries, scene and intersector built),
+beside the figure a run is planned with.
 Cases marked (example) use the scenes in ``examples/`` and need the spectra: set
 ``ORSS_OPENSPECLIB_DIR``. ``ORSS_CORE=rust`` measures the Rust loop where it is installed.
 """
@@ -17,8 +18,10 @@ from __future__ import annotations
 import argparse
 import json
 import resource
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +32,14 @@ from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import TabulatedSky
 from orss.render.camera import Camera
 from orss.render.geometry import Instance, TriangleMesh, plane_mesh, transform_matrix
-from orss.render.materials import BiLambertian, Curve, Lambertian, Material
+from orss.render.materials import (
+    BiLambertian,
+    Curve,
+    Lambertian,
+    Material,
+    Specular,
+    constant_curve,
+)
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import RenderScene, build_scene
 
@@ -50,6 +60,9 @@ class Case:
     cards: int = 1200
     wavelengths: int = 200
     example: str = ""
+    #: a hostile scene of :func:`_hostile`, instead of cards
+    hostile: str = ""
+    surface: bool = False
 
 
 CASES: dict[str, Case] = {
@@ -69,6 +82,18 @@ CASES: dict[str, Case] = {
     "sparse_leaves": Case(leaves=True, colours=8, cards=80, bases=9, noise=3),
     "grove": Case(bases=9, noise=3, example="orchard.run.yaml"),
     "worn_car_park": Case(bases=9, noise=3, example="car_park.run.yaml:car_park_worn.yaml"),
+    # tiles that estimates get wrong: many samples, or a dense part in an empty image
+    "glass": Case(hostile="glass", bases=9, noise=3, side=32),
+    "stacks70": Case(hostile="stacks70", bases=9, noise=3, side=64),
+    "materials500": Case(
+        hostile="materials500", bases=9, noise=3, side=64, wavelengths=421, surface=True
+    ),
+    "layers30": Case(hostile="layers30", bases=9, noise=3, side=64),
+    "metal_leaves": Case(hostile="metal_leaves", bases=9, noise=3, side=64),
+    "plain421": Case(hostile="plain421", bases=9, noise=3, side=64, wavelengths=421, surface=True),
+    "uneven": Case(hostile="uneven", colours=40, bases=9, noise=3),
+    "uneven256": Case(hostile="uneven", colours=40, samples=256, bases=9, noise=3),
+    "samples1024": Case(hostile="samples1024", colours=40, samples=1024, bases=9, noise=3, side=32),
 }
 
 
@@ -106,6 +131,131 @@ def _cards_scene(case: Case) -> RenderScene:
     return build_scene([mesh], instances, materials, ground_material=len(materials) - 1)
 
 
+def _placed(
+    count: int,
+    low: tuple[float, ...],
+    high: tuple[float, ...],
+    kinds: int,
+    rng: np.random.Generator,
+    size: float = 2.5,
+    start: int = 0,
+) -> list[Instance]:
+    """``count`` tilted squares of ``size`` m in the box from ``low`` to ``high``."""
+    return [
+        Instance(
+            0,
+            transform_matrix(
+                tuple(rng.uniform(low, high)), tuple(rng.uniform(0, 180, 3)), (size, size, 1)
+            ),
+            (i % kinds,),
+            start + i + 1,
+            0,
+        )
+        for i in range(count)
+    ]
+
+
+def _leaf_materials(count: int, rng: np.random.Generator) -> list[Material]:
+    return [
+        BiLambertian(
+            _curve(f"r{i}", rng.uniform(0.3, 0.48, 3)), _curve(f"t{i}", rng.uniform(0.3, 0.48, 3))
+        )
+        for i in range(count)
+    ]
+
+
+def _layered_scene(rng: np.random.Generator) -> RenderScene:
+    """A ground of 24 noise layers among walls."""
+    from orss.render.scene import compile_scene
+    from orss.scene.spec import SceneSpec
+
+    materials: dict[str, object] = {
+        f"m{i}": {"reflectance": float(rng.uniform(0.3, 0.9))} for i in range(30)
+    }
+    materials["worn"] = {
+        "type": "layered",
+        "base": {
+            "blend": [{"material": "m0", "share": 0.5}, {"material": "m1", "share": 0.5}],
+            "sharpness": 0,
+        },
+        "layers": [
+            {"type": "noise", "material": f"m{i}", "coverage": 0.25, "scales_m": [1.5, 0.2]}
+            for i in range(2, 26)
+        ],
+    }
+    walls = {
+        f"w{i}": {
+            "geometry": {"type": "box", "size_m": [30, 0.2, 6]},
+            "transform": {"translation_m": [0, -12 + 5 * i, 3]},
+            "material": f"m{26 + i % 4}",
+            "semantic_class": "building",
+            "instance_id": i + 1,
+        }
+        for i in range(6)
+    }
+    document = {
+        "kind": "scene",
+        "schema_version": 0,
+        "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 120.0},
+        "ground": {"material": "worn"},
+        "materials": materials,
+        "objects": walls,
+    }
+    return compile_scene(SceneSpec.model_validate(document), seed=3)
+
+
+def _hostile(case: Case) -> tuple[RenderScene, Camera]:
+    """The scenes of the review of WP-1.16g."""
+    rng = np.random.default_rng(1)
+    camera = Camera(128, 128, 0.25, view_zenith_deg=10.0)
+    low, high = (-16.0, -16.0, 0.2), (16.0, 16.0, 5.0)
+    wl = np.linspace(400.0, 900.0, 3)
+    materials: list[Material]
+    if case.hostile == "layers30":
+        return _layered_scene(rng), camera
+    if case.hostile == "glass":
+        r, t = np.full((24, 3), 0.15), np.full((24, 3), 0.8)
+        materials = [
+            Specular(
+                f"pane{i}", wl, r, (0.0, 0.05, 0.2, 0.4)[i % 4], t, constant_curve(0.1 + 0.02 * i)
+            )
+            for i in range(30)
+        ]
+        placed = _placed(1200, low, (16, 16, 6), 30, rng)
+    elif case.hostile == "metal_leaves":
+        metal = np.full((24, 3), 0.95)
+        materials = [Specular(f"m{i}", wl, metal, (0.01, 0.1, 0.3)[i % 3]) for i in range(20)]
+        materials += _leaf_materials(20, rng)
+        placed = _placed(1500, low, (16, 16, 8), 40, rng)
+    elif case.hostile == "stacks70":
+        materials, placed = _leaf_materials(40, rng), []
+        for x in np.arange(-60, 40, 6.0):
+            for y in np.arange(-12, 13, 6.0):
+                placed += _placed(
+                    40, (x - 1.5, y - 1.5, 0.5), (x + 1.5, y + 1.5, 25), 40, rng, 1.5, len(placed)
+                )
+        camera = Camera(128, 128, 0.25, view_zenith_deg=70.0)
+    elif case.hostile == "materials500":
+        materials = _leaf_materials(500, rng)
+        placed = _placed(3000, low, high, 500, rng, 1.6)
+    elif case.hostile == "plain421":
+        materials = [Lambertian(_curve("a", np.full(3, 0.5)))]
+        placed = _placed(3, low, high, 1, rng)
+    elif case.hostile == "uneven":  # leaves in one block of a large bare image
+        materials = _leaf_materials(case.colours, rng)
+        placed = _placed(1200, (-80, 48, 0.2), (-48, 80, 5), case.colours, rng)
+        camera = Camera(1024, 1024, 0.25)
+    elif case.hostile == "samples1024":
+        materials = _leaf_materials(case.colours, rng)
+        placed = _placed(1200, low, high, case.colours, rng)
+        camera = Camera(32, 32, 1.0, view_zenith_deg=10.0)
+    else:
+        raise ValueError(f"unknown scene {case.hostile!r}")
+    materials.append(Lambertian(_curve("ground", np.full(3, 0.8))))
+    scene = build_scene([plane_mesh()], placed, materials, ground_material=len(materials) - 1)
+    return scene, camera
+
+
 def _sky(bases: int) -> list[SkyBasis]:
     rng = np.random.default_rng(5)
     zenith = np.linspace(0, 1, 13)[:, None]
@@ -126,25 +276,22 @@ def _example_scene(spec: str) -> tuple[RenderScene, Camera]:
     from orss.services.run.renderer import render_camera
 
     run, _, scene = spec.partition(":")
-    path = ROOT / "examples" / run
-    swapped = None
-    if scene:
-        text = path.read_text().replace("scenes/car_park.yaml", f"scenes/{scene}")
-        swapped = path.with_name(f"_tile_memory_{Path(scene).stem}.yaml")
-        swapped.write_text(text)
-        path = swapped
-    try:
+    with tempfile.TemporaryDirectory() as work:
+        examples = shutil.copytree(ROOT / "examples", Path(work) / "examples")
+        path = examples / run
+        if scene:
+            swapped = f"scenes/{scene}"
+            path.write_text(path.read_text().replace("scenes/car_park.yaml", swapped))
         bundle, pack = load_run(path, None)
         plan = plan_run(bundle, path.parent, pack=pack)
-    finally:
-        if swapped is not None:
-            swapped.unlink()
     return plan.scene, render_camera(plan.camera)
 
 
 def build(case: Case, settings: RenderSettings) -> Renderer:
     """The case's renderer."""
-    if case.example:
+    if case.hostile:
+        scene, camera = _hostile(case)
+    elif case.example:
         scene, camera = _example_scene(case.example)
     else:
         scene, camera = (
@@ -163,6 +310,7 @@ def settings_of(case: Case) -> RenderSettings:
         workers=1,
         tile_size=case.side,
         noise_wavelength_nm=(450.0, 550.0, 850.0)[: case.noise],
+        surface_reflectance=case.surface,
     )
 
 
@@ -180,6 +328,8 @@ def _peak_rss() -> int:
 
 def _centre_block(renderer: Renderer, side: int) -> tuple[int, int, int, int]:
     rows, cols = renderer.image_shape
+    if rows == 1024:  # the uneven scenes: the block with the leaves
+        return 128, 128, side, side
     height, width = min(side, rows), min(side, cols)
     return (rows - height) // 2, (cols - width) // 2, height, width
 
@@ -201,17 +351,13 @@ def measure(case: Case) -> dict[str, float]:
     )
     warm.trace_tile((0, 0, 8, 8)).transfer(wavelengths)
     before = _peak_rss()
-    tile = renderer.trace_tile(block)
+    tile = renderer.trace_tile(block, wavelengths)
     transfer = tile.transfer(wavelengths)
+    if case.surface:
+        tile.surface_reflectance(wavelengths)
     peak = _peak_rss() - before
-    estimate = renderer.tile_memory(block, wavelengths.size)
     del transfer
-    return {
-        "peak": peak,
-        "estimate": estimate,
-        "pairs": tile.histories.n_pairs / (block[2] * block[3]),
-        "histories": tile.histories.n_histories,
-    }
+    return {"peak": peak, "planned": renderer.tile_memory(block, wavelengths.size)}
 
 
 def measured(name: str) -> dict[str, float]:
@@ -240,7 +386,7 @@ def main(report: Callable[[str], None] = print) -> None:
     if args.list:
         report("\n".join(f"{name:14s} {case}" for name, case in CASES.items()))
         return
-    report(f"{'case':14s} {'peak MB':>8s} {'estimate':>8s} {'est/peak':>8s} {'pairs/px':>8s}")
+    report(f"{'case':14s} {'peak MB':>8s} {'planned':>8s} {'planned/peak':>12s}")
     for name in args.cases or CASES:
         try:
             r = measured(name)
@@ -248,8 +394,8 @@ def main(report: Callable[[str], None] = print) -> None:
             report(f"{name:14s} {str(exc).strip().splitlines()[-1][:100]}")
             continue
         report(
-            f"{name:14s} {r['peak'] / 2**20:8.0f} {r['estimate'] / 2**20:8.0f} "
-            f"{r['estimate'] / max(r['peak'], 1):8.2f} {r['pairs']:8.1f}"
+            f"{name:14s} {r['peak'] / 2**20:8.0f} {r['planned'] / 2**20:8.0f} "
+            f"{r['planned'] / max(r['peak'], 1):12.2f}"
         )
 
 
