@@ -135,5 +135,8 @@ def test_the_script_reproduces_a_picture_byte_for_byte() -> None:
         pytest.skip("ORSS_OPENSPECLIB_DIR is not set")
     command = [sys.executable, str(ROOT / "scripts" / "pictures.py"), "--check",
                "terminal-sentinel2"]  # fmt: skip
-    found = subprocess.run(command, capture_output=True, text=True, check=False)
+    # the tests turn the data off; the picture was made with what the app finds by itself
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ORSS_")}
+    env["ORSS_OPENSPECLIB_DIR"] = os.environ["ORSS_OPENSPECLIB_DIR"]
+    found = subprocess.run(command, capture_output=True, text=True, check=False, env=env)
     assert found.returncode == 0, found.stdout + found.stderr
