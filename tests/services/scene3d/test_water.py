@@ -51,16 +51,29 @@ def parts(glb: Glb) -> list[tuple[dict[str, Any], np.ndarray, dict[str, Any]]]:
     return out
 
 
-def test_no_light_from_the_bottom_leaves_the_surfaces_reflection() -> None:
+def test_water_of_no_depth_over_a_black_bottom_shows_the_surfaces_reflection() -> None:
     black = np.zeros_like(WATER_NM)
-    np.testing.assert_allclose(seen_through_water(black, 1.0), SURFACE, rtol=1e-12)
+    # rel 7 %: n is that of each wavelength, not 1.34
+    np.testing.assert_allclose(seen_through_water(black, 0.0), SURFACE, rtol=0.07)
 
 
 def test_at_no_depth_the_bottom_is_seen_through_the_surface_alone() -> None:
-    # F + (1 - F)^2 / n^2 * rho / (1 - 0.48 rho), by hand for rho = 0.5
-    expected = SURFACE + (1 - SURFACE) ** 2 / 1.34**2 * 0.5 / (1 - 0.48 * 0.5)
+    # F + T B rho / (1 - s rho), with T = (1 - F) / n^2 and the diffuse transmission from air
+    # B = 1 - 0.066, so that from below s = 1 - B / n^2 = 0.48 (Austin, 1974, n = 1.34);
+    # rel 1.5 %: n runs from 1.33 to 1.34 over these wavelengths
+    diffuse = 1 - 0.066
+    through = (1 - SURFACE) / 1.34**2
+    expected = SURFACE + through * diffuse * 0.5 / (1 - 0.48 * 0.5)
     seen = seen_through_water(np.full_like(WATER_NM, 0.5), 0.0)
-    np.testing.assert_allclose(seen, expected, rtol=1e-12)
+    np.testing.assert_allclose(seen, expected, rtol=0.015)
+
+
+def test_deep_pure_water_glows_blue_of_its_own() -> None:
+    """WP-8.1b review M5: the colour comes from the column that scatters."""
+    glow = seen_through_water(np.zeros_like(WATER_NM), 300.0) - SURFACE
+    blue, red = np.searchsorted(WATER_NM, [450.0, 650.0])
+    assert glow[blue] > 0.01
+    assert glow[blue] > 20 * glow[red]
 
 
 def test_red_fades_with_depth_and_long_before_blue() -> None:

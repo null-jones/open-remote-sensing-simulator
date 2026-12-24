@@ -25,9 +25,10 @@ __all__ = [
 ]
 
 OPTICS_NOTE = (
-    "Water: absorption only, pure fresh water. Its absorption below 700 nm is illustrative, "
-    "not measured; from 700 nm and its refractive index it is Segelstein's (1981). No "
-    "scattering, turbidity, waves or walls."
+    "Water: pure fresh water, which absorbs light and scatters it a little (its own molecules, "
+    "Morel 1974). Its absorption below 700 nm is illustrative, not measured; from 700 nm and its "
+    "refractive index it is Segelstein's (1981). Level layers without end: no turbidity, algae, "
+    "waves or walls."
 )
 
 
