@@ -193,6 +193,7 @@ A product is a Zarr store under `outputs/`; its `product_id` is that path with `
 | Parameters | `texture` (64 to 2048, default 1024); `detail` (`full` default, or `first` for a quick coarse one) |
 | Format | glTF 2.0, y up (`x` east, `-z` north), metres about `asset.extras.orss.origin_m`; repeated objects use GPU instancing; node extras give `id`, `group`, `instance_id`, `class`, `material` |
 | Geometry | The renderer's own |
+| Terrain | The relief, at most 500,000 triangles; a larger model keeps every Nth point. `terrain` gives the outline, lowest and highest height, step, triangles and the largest height error of the reduction. A missing, changed or damaged elevation file is a 422 |
 | Colour | Each reflectance under 6504 K light, linear sRGB; a spectrum must cover 400 to 700 nm, else magenta with a reason |
 | Library and class spectra | From the server's material pack ([running](running.md)); without one, placeholder greys and `material_notice` |
 | Warm-up | With `ORSS_OPENSPECLIB_DIR`, the pack is built when the server starts; `GET /material-library` says `{"building": true, "share": 0.4}` |

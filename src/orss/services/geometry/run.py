@@ -5,11 +5,11 @@ import os
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from orss.errors import InvalidInstrumentParameterError, SpecValidationError
+from orss.errors import InvalidInstrumentParameterError, OrssError, SpecValidationError
 from orss.geo import TerrainSurface
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
@@ -23,7 +23,7 @@ from orss.services.geometry.models import GeometryReport, Qualities, QualityChec
 from orss.services.geometry.plan import draw_plan, ground_shapes, plan_relief, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
-from orss.services.material_classes import class_catalog
+from orss.services.material_classes import class_catalog, with_configured_pack
 from orss.services.run.water import clarity_sentence
 from orss.services.specs.acquisition import effective_acquisition
 from orss.services.specs.crosscheck import (
@@ -35,6 +35,9 @@ from orss.services.specs.crosscheck import (
 from orss.services.specs.tables import read_tables
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import Issue
+
+if TYPE_CHECKING:
+    from orss.materials.pack import MaterialPack
 
 __all__ = [
     "RunCheck",
@@ -181,7 +184,8 @@ def check_run(
         said = (*geometry.notes, water_sentence(water), clear)
         geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
-    warnings = (*bundle.warnings, *_sharpness(bundle), *_elsewhere(bundle))
+    accepted = with_configured_pack(bundle.warnings, bundle.scene)
+    warnings = (*accepted, *_sharpness(bundle), *_elsewhere(bundle))
     return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)
 
 
@@ -257,6 +261,16 @@ def _sharpness(bundle: RunBundle) -> list[Issue]:
     ]
 
 
+def _configured_pack() -> "MaterialPack | None":
+    # Imported here: the run services load the renderer's modules.
+    from orss.services.run.plan import pack_to_hand
+
+    try:
+        return pack_to_hand()
+    except (OrssError, OSError):
+        return None  # the run says what is wrong with the pack
+
+
 def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = None) -> RunCheck:
     """Load a run file and check it. ``materials`` is the path of a saved material pack, used
     as ``orss run --pack`` uses it: its classes and spectrum ids are what the run may name.
@@ -266,13 +280,15 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
         MaterialError: ``materials`` cannot be read (only if the scene takes spectra from it).
     """
     pack = None
-    if materials is None:
+    # else the pack a run here would take, if it needs no building: the run's own checks then
+    source = _configured_pack() if materials is None else materials
+    if source is None:
         bundle = load_run_bundle(run_path, catalog=class_catalog())
     else:
         # Imported here: the run services load the renderer's modules.
         from orss.services.run.plan import load_run
 
-        bundle, pack = load_run(run_path, materials)
+        bundle, pack = load_run(run_path, source)
     check = check_run(bundle, run_path.parent, bundle.run.scene.path.rpartition("/")[0])
     # Imported here: the run services load the renderer's modules.
     from orss.services.run.api import default_output_dir
@@ -280,6 +296,9 @@ def check_run_file(run_path: Path, materials: str | os.PathLike[str] | None = No
     from orss.services.run.product import require_product
 
     require_product(check.bundle)
+    # a scene that loads can still lack models: the run refuses that, so the check does too
+    if models := missing_models_of(check):
+        raise SpecValidationError(list(models))
     if spectra := spectra_issues(check.bundle, pack=pack):
         raise SpecValidationError(list(spectra))
     return with_disk_warning(check, default_output_dir(run_path))

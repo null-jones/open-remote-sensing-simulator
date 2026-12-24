@@ -3303,6 +3303,60 @@
           "minimum": 0,
           "title": "Grain (m)",
           "type": "number"
+        },
+        "stretch": {
+          "default": 1.0,
+          "description": "Blotches are this many times longer along direction_deg than across it (streaks, swathes, stems).",
+          "maximum": 20,
+          "minimum": 1,
+          "title": "Stretch",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "description": "Direction of the long side of the blotches, from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Direction (degrees)",
+          "type": "number"
+        },
+        "offset_m": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "The pattern is moved this far east and north, masks stay. Two layers with the same seed, one moved, give a lit and a shaded side.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Offset (m)",
+          "type": "array"
+        },
+        "factor": {
+          "anyOf": [
+            {
+              "exclusiveMaximum": 1,
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The material's reflectance times this, at every wavelength: the same material, darker (a seam or a patch on its own roof).",
+          "title": "Factor"
         }
       },
       "required": [
@@ -4222,6 +4276,32 @@
           "title": "Direction (degrees)",
           "type": "number"
         },
+        "warp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WarpSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bend the patches: positions are moved before they are turned and stretched, so that the direction of the patches drifts over the ground.",
+          "title": "Warp"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Light and shade over all the stops alike, so that the hue stays: one variation, stretched and drifting with the patches. Instead of the stops' own 'brightness'.",
+          "title": "Brightness"
+        },
         "areas": {
           "default": [],
           "description": "Outlines (fields), each with its own part of the ramp. Where several overlap the last one counts; outside all of them the whole ramp is used.",
@@ -4302,6 +4382,32 @@
           "minimum": -360,
           "title": "Direction (degrees)",
           "type": "number"
+        },
+        "warp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WarpSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Bend the patches: positions are moved before they are turned and stretched, so that the direction of the patches drifts over the ground.",
+          "title": "Warp"
+        },
+        "brightness": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Brightness"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Light and shade over all the stops alike, so that the hue stays: one variation, stretched and drifting with the patches. Instead of the stops' own 'brightness'.",
+          "title": "Brightness"
         },
         "areas": {
           "default": [],

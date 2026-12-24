@@ -82,6 +82,7 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "run_blur",
     "run_needs_spectra",
     "spectra_issues",
 ]
@@ -395,7 +396,16 @@ def load_run(
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
     """
     path = Path(run_path)
-    bundle = load_run_bundle(path)
+    try:
+        bundle = load_run_bundle(path)
+    except SpecValidationError as exc:
+        # with a pack here, "cannot be checked without one" is not so: it is checked below,
+        # once the other problems are gone
+        kept = [i for i in exc.issues if i.code is not IssueCode.UNVERIFIED_REFERENCE]
+        named = materials or os.environ.get(MATERIAL_PACK_VARIABLE)
+        if not named or len(kept) == len(exc.issues):
+            raise
+        raise SpecValidationError(kept) from None
     surroundings = bundle.run.surroundings
     if not needs_pack(
         bundle.expanded_scene, None if surroundings is None else surroundings.reflectance

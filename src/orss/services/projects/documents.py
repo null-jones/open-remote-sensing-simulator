@@ -49,7 +49,7 @@ from orss.services._common import (
     escape_text,
     has_invisible_characters,
 )
-from orss.services.material_classes import class_catalog
+from orss.services.material_classes import class_catalog, with_configured_pack
 from orss.services.projects import journal
 from orss.services.projects._guard import public
 from orss.services.projects._paths import check_document_name
@@ -296,7 +296,8 @@ def _reference(
             path,
         )
     result = check_text(read_text(layout, head), kind=which, source=path, catalog=class_catalog())
-    issues = [*result.issues, *_mesh_issues(layout, result.spec, path)]
+    issues = with_configured_pack(result.issues, result.spec)
+    issues += _mesh_issues(layout, result.spec, path)
     return (result.spec if result.ok else None), issues, path
 
 
@@ -351,7 +352,8 @@ def _validated(
         )
     else:
         result = check_data(content, kind, source=source, catalog=class_catalog())
-    issues = [*result.issues, *_mesh_issues(layout, result.spec, source)]
+    issues = with_configured_pack(result.issues, result.spec)
+    issues += _mesh_issues(layout, result.spec, source)
     if result.spec is not None and result.ok and isinstance(result.spec, RunSpec):
         issues += [
             Issue(
@@ -1269,7 +1271,8 @@ def _pinned_spec(
     if text is None:
         text = read_text(layout, pin.revision)
     result = check_text(text, kind=which, source=pin.reference, catalog=class_catalog())
-    issues = [*result.issues, *_mesh_issues(layout, result.spec, pin.reference)]
+    issues = with_configured_pack(result.issues, result.spec)
+    issues += _mesh_issues(layout, result.spec, pin.reference)
     return (result.spec if result.ok else None), issues, pin.reference
 
 

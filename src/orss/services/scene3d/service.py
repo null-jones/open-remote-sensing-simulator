@@ -18,15 +18,20 @@ import orss
 from orss.atmosphere.sun import solar_position
 from orss.errors import (
     DocumentNotFoundError,
+    FrameOutsideTerrainError,
     InvalidArgumentError,
     InvalidDocumentNameError,
+    InvalidInstrumentParameterError,
+    OutsideTerrainError,
     SpecValidationError,
 )
+from orss.geo import TerrainSurface
 from orss.scene.scatter import expand_scatter
-from orss.scene.spec.models import Mesh, SceneSpec, SunAngles, TableLayout
+from orss.scene.spec.models import Mesh, SceneSpec, SunAngles, TableLayout, TerrainGround
 from orss.scene.spec.surfaces import LayeredMaterial
+from orss.scene.terrain import load_terrain
 from orss.services.geometry.camera import Camera
-from orss.services.geometry.run import check_project_run
+from orss.services.geometry.run import RunCheck, check_project_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.material_library import (
     MaterialLibraryBuilding,
@@ -42,6 +47,7 @@ from orss.services.scene3d.view import (
     DEFAULT_TEXTURE_PX,
     SceneView,
     SpectrumLookup,
+    terrain_cover,
     view_of,
 )
 from orss.services.specs.acquisition import EffectiveAcquisition
@@ -88,16 +94,18 @@ def _mesh_paths(text: str) -> tuple[str, ...]:
     geometries += [c.geometry for entry in scene.scatter.values() for c in entry.choices]
     paths = {g.path for g in geometries if isinstance(g, Mesh)}
     paths |= {e.layout.path for e in scene.scatter.values() if isinstance(e.layout, TableLayout)}
+    if isinstance(scene.ground, TerrainGround):
+        paths.add(scene.ground.elevation.path)
     return tuple(sorted(paths))
 
 
 def _mesh_stamps(root: str | os.PathLike[str], name: str) -> list[tuple[str, int, int]]:
-    """``(path, size, mtime)`` of the mesh and table files the scene names; the files are not
-    read."""
+    """``(path, size, mtime)`` of the mesh, table and elevation files the scene names; the files
+    are not read."""
     text = get_document(root, "scene", name).text
     base = Path(root) / "documents" / _SCENE_DIR
     out = []
-    for path in _mesh_paths(text) if "mesh" in text or "table" in text else ():
+    for path in _mesh_paths(text) if any(w in text for w in ("mesh", "table", "terrain")) else ():
         try:
             found = (base / path).lstat()
             out.append((path, found.st_size, found.st_mtime_ns))
@@ -206,6 +214,33 @@ def _scene_sun(scene: SceneSpec) -> tuple[ViewSun | None, tuple[str, ...]]:
     return shown, () if shown else ("the sun is below the horizon, so there are no shadows",)
 
 
+def _run_terrain(root: str | os.PathLike[str], check: RunCheck) -> TerrainSurface | None:
+    """The mesh a run of this scene traces: what its plan reads, for the full image. Where that
+    cannot be read (the frame sees past the file, say), the checks' mesh, whose problems say so."""
+    if check.terrain is None:
+        return None
+    # imported here: the run services load the renderer's modules
+    from orss.services.run.plan import run_blur
+    from orss.services.run.terrain import load_run_ground
+
+    bundle = check.bundle
+    angles = sun_angles(bundle.acquisition)
+    if angles is None:
+        return check.terrain
+    camera = Camera.of(bundle.sensor, bundle.acquisition)
+    try:
+        return load_run_ground(
+            bundle.expanded_scene,
+            Path(root) / "documents" / _SCENE_DIR,
+            camera,
+            (min(angles[0], 89.9), angles[1]),
+            mesh_bounds=check.mesh_bounds,
+            margin_px=run_blur(bundle, camera).margin(camera.rows, camera.columns),
+        ).surface
+    except (OutsideTerrainError, FrameOutsideTerrainError, InvalidInstrumentParameterError):
+        return check.terrain
+
+
 def build_view(
     root: str | os.PathLike[str],
     *,
@@ -262,6 +297,7 @@ def build_view(
             texture_px=texture_px,
             coarse=coarse,
             notes=notes,
+            terrain=_run_terrain(root, check),
         )
     assert scene is not None  # noqa: S101 - checked by view_revision
     text = get_document(root, "scene", scene).text
@@ -275,6 +311,19 @@ def build_view(
         raise SpecValidationError([*unreadable, *wrong])
     sun, notes = _scene_sun(spec)
     expanded = expand_scatter(spec, bounds, tables)
+    terrain = None
+    if isinstance(expanded.ground, TerrainGround):
+        terrain = load_terrain(
+            expanded,
+            Path(root) / "documents" / _SCENE_DIR,
+            cover_m=terrain_cover(expanded, bounds),
+            mesh_bounds=bounds,
+        )
+        notes = (
+            *notes,
+            "a run of fine pixels smooths the ground between the elevation posts, as this view "
+            "of the scene does not: open a run to see its own ground",
+        )
     lookup, pack_problem = measured(expanded)
     return view_of(
         expanded,
@@ -291,4 +340,5 @@ def build_view(
         texture_px=texture_px,
         coarse=coarse,
         notes=notes,
+        terrain=terrain,
     )

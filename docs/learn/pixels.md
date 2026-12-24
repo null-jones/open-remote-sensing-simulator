@@ -29,19 +29,21 @@ Even a sharp camera smears a little. Its lens spreads each point of light, and m
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/learn/blur-dark.svg">
-  <img src="../images/learn/blur-light.svg" alt="A row of nine pixels across a white line one pixel wide, three times. Without blur only the middle pixel is white and holds all of the line's light. With the blur of Sentinel-2A and of Dragonette-004 the middle pixel is grey and its neighbours are lighter than the asphalt: the light of the line is spread over several pixels.">
+  <img src="../images/learn/blur-light.svg" alt="A row of nine pixels across a white line one pixel wide, three times. Without blur only the middle pixel is white and holds all of the line's light. With the blur of Sentinel-2A and of a softer made-up camera the middle pixel is grey and its neighbours are lighter than the asphalt: the light of the line is spread over several pixels.">
 </picture>
 
 A white line one pixel wide on asphalt. Each square is a pixel; the numbers are the share of the line's light that lands there.
 
-Without blur, the middle pixel gets 100 percent of the line. With the blur of Sentinel-2A it gets 79 percent, and with that of Dragonette-004 only 35 percent. The neighbours get the rest. So an edge looks soft, and a thin line looks fainter and wider than it is.
+<sub>Sentinel-2A: MTF at Nyquist of band 4, 0.32 across the line, measured in flight (ESA Sentinel-2 L1C Data Quality Report, issue 128.0, Table 9). The softer camera is made up: MTF 0.1.</sub>
+
+Without blur, the middle pixel gets 100 percent of the line. With the blur of Sentinel-2A it gets 79 percent, and with the softer camera 60 percent. The neighbours get the rest. So an edge looks soft, and a thin line looks fainter and wider than it is.
+
+ORSS blurs on whole pixels, so it only comes close to a blur narrower than a pixel. Here its Sentinel-2A picture is a little sharper than the measured camera: 38 percent of the finest stripes survive, instead of 32.
 
 Camera makers describe blur by the [MTF](glossary.md#mtf): how much of a fine stripe pattern survives. ORSS builds a small blur from the value in the sensor file ([instrument model](../science/physics/instrument.md)).
-
-A pixel is 10 m wide in the Sentinel-2A row and 5.3 m in the Dragonette row. So the same pixel count means less ground for Dragonette.
 
 ## Try it
 
 In the Studio, open the **Set up** stage of the car park. Under **Sensor**, choose **Sentinel-2A** and simulate. Then choose **Drone camera** and simulate again. Count what you can still recognise.
 
-**Next:** [Glossary](glossary.md)
+**Next:** [Sun height and shadows](sun-and-shadow.md)

@@ -255,6 +255,8 @@ def test_serve_says_how_to_build_the_studio(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(api_server, "serve", lambda *args, **kwargs: None)
+    # no server is started, so another program's hold on the default port is nothing to this test
+    monkeypatch.setattr("orss.services.studio.port_in_use", lambda host, port: False)
     arguments = ["serve", "--workspace", str(tmp_path / "w"), "--studio", str(tmp_path / "none")]
     unbuilt = CliRunner().invoke(cli, arguments)
     assert unbuilt.exit_code == 0, unbuilt.output

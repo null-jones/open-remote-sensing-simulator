@@ -6597,6 +6597,17 @@
               }
             ]
           },
+          "terrain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewTerrain"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set for a scene on an elevation model."
+          },
           "textures": {
             "items": {
               "$ref": "#/components/schemas/ViewTexture"
@@ -7513,7 +7524,7 @@
         "additionalProperties": false,
         "properties": {
           "base_m": {
-            "description": "Height of its lowest point above the ground plane.",
+            "description": "Height of its lowest point above the ground plane; on terrain, z in the scene's frame.",
             "title": "Base M",
             "type": "number"
           },
@@ -7735,6 +7746,66 @@
           "source"
         ],
         "title": "ViewSun",
+        "type": "object"
+      },
+      "ViewTerrain": {
+        "additionalProperties": false,
+        "description": "The drawn ground of a scene on an elevation model.",
+        "properties": {
+          "edge_m": {
+            "description": "The outline of the ground drawn, anticlockwise seen from above.",
+            "items": {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Edge M",
+            "type": "array"
+          },
+          "height_error_m": {
+            "description": "Largest vertical distance between the drawn ground and the simulation's.",
+            "title": "Height Error M",
+            "type": "number"
+          },
+          "highest_m": {
+            "title": "Highest M",
+            "type": "number"
+          },
+          "lowest_m": {
+            "description": "Lowest and highest drawn ground, z in the scene's frame.",
+            "title": "Lowest M",
+            "type": "number"
+          },
+          "step": {
+            "description": "Every how many vertices of the simulation's mesh is drawn.",
+            "title": "Step",
+            "type": "integer"
+          },
+          "triangles": {
+            "title": "Triangles",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "edge_m",
+          "lowest_m",
+          "highest_m",
+          "step",
+          "height_error_m",
+          "triangles"
+        ],
+        "title": "ViewTerrain",
         "type": "object"
       },
       "ViewTexture": {

@@ -513,20 +513,30 @@ def _column_text(label: str, unit: str, given: float | None, own: float) -> str:
     return f"{label} {own if given is None else given:.3g} {unit} ({origin})"
 
 
-def describe_air(model: StandardProfileAtmosphere, surface_pressure_hpa: float | None) -> str:
-    """One line saying what the profile of an atmosphere document does, and the columns of
-    water vapour and ozone a run with a gas table uses.
+def describe_air(
+    model: StandardProfileAtmosphere,
+    surface_pressure_hpa: float | None,
+    *,
+    verbose: bool = False,
+) -> str:
+    """One line naming the profile of an atmosphere document and the columns of water vapour
+    and ozone a run with a gas table uses; with ``verbose`` also what the profile does.
 
     ``surface_pressure_hpa`` is that of the run; ``None`` where it is not known yet (terrain),
     and the profile's columns are then those above sea level, less over high ground.
     """
     water, ozone = profile_columns(model.profile, surface_pressure_hpa=surface_pressure_hpa)
     where = " above sea level, less over high ground" if surface_pressure_hpa is None else ""
-    return (
-        f"air: profile {model.profile} sets the surface pressure where none is given, and with "
-        "a gas table the gas temperatures, pressures, gas heights and default columns; "
+    line = (
+        f"air: profile {model.profile}; "
         f"{_column_text('water vapour', 'cm', model.water_vapour_cm, water)}, "
         f"{_column_text('ozone', 'DU', model.ozone_du, ozone)}{where}"
+    )
+    if not verbose:
+        return line
+    return (
+        f"{line}. The profile sets the surface pressure where none is given, and with a gas "
+        "table the gas temperatures, pressures, gas heights and default columns"
     )
 
 

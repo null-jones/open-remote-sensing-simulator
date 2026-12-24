@@ -53,6 +53,7 @@ New here? [Install ORSS](guides/install.md), then make [your first image](guides
 - [Water](science/physics/water.md)
 - [Spectral core](science/physics/spectral.md), [materials](science/physics/materials.md), [gap filling](science/physics/gap-filling.md)
 - [Geodesy](science/physics/geodesy.md): places and elevation
+- [Can I trust the numbers?](science/trust.md): what was compared with what
 - [Validation report](science/validation/l1-report.md): tests with known answers
 - Research notes: [gas and sun](science/research/gas-absorption-and-solar.md), [surface variation](science/research/surface-variation.md)
 
