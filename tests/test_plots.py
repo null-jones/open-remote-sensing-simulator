@@ -7,6 +7,7 @@ numbers are still what ORSS computes is the ``external`` test at the end.
 import importlib
 import json
 import math
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -125,8 +126,15 @@ def test_the_shares_of_a_pixel_make_a_whole() -> None:
 
 @pytest.mark.external
 @pytest.mark.parametrize("name", sorted(set(FIGURES) - {"pixel-size"}))
-def test_the_numbers_are_still_what_orss_computes(name: str) -> None:
-    """1 % and a floor of 0.0005: the table's own accuracy, not the machine's."""
+def test_the_numbers_are_still_what_orss_computes(
+    name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1 % and a floor of 0.0005: what a reader could see, not the last digits. The figure finds
+    the data as a run does, so conftest's empty and synthetic settings are taken away."""
+    names = ("MATERIAL_PACK", "OPENSPECLIB_DIR", "GAS_TABLE", "SOLAR_SPECTRUM")
+    for variable in (f"ORSS_{name}" for name in names):
+        if os.environ.get(variable) in ("", "synthetic"):
+            monkeypatch.delenv(variable)
     try:
         new = FIGURES[name].compute()
     except SystemExit as missing:
