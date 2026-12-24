@@ -130,6 +130,9 @@ for (const by of ['mouse', 'keyboard'] as const)
     }
     await expect(page).toHaveURL(/\/datasets\/[^/]+$/);
     const name = page.url().split('/').at(-1)!;
+    // the page's own change is in before somebody else's
+    const stored = `${real.url}${api}/projects/${slug}/documents/dataset/${name}`;
+    await expect.poll(async () => (await get(page.request, stored)).data.count).toBe(20);
     // small images, so that the journey ends today
     await patch(page.request, `${real.url}${api}/projects/${slug}/documents/dataset/${name}`, {
       sensor: { chip_px: 64 },
