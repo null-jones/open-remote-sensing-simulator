@@ -7,15 +7,17 @@ run actually uses and where each came from. Renderers and product metadata take
 them from there, never from the documents directly.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Annotated, Any, Self
+from typing import TYPE_CHECKING, Annotated, Any, Self
 
 from pydantic import AllowInfNan, BeforeValidator, ConfigDict, Field, Strict, model_validator
 
 from orss.atmosphere.spec.models import AtmosphereSpec, StandardProfileAtmosphere
-from orss.instrument.spec.models import SensorSpec
+from orss.errors import GeoError
+from orss.instrument.spec.models import MAX_PIXELS_PER_SIDE, SensorSpec
 from orss.scene.spec.models import (
     HIGH_ZENITH_DEG,
     GeodeticOrigin,
@@ -28,6 +30,7 @@ from orss.specs.base import (
     FiniteFloat,
     Problem,
     SpecModel,
+    StrictInt,
     UtcTimestamp,
     fixed_length,
     raise_problems,
@@ -35,10 +38,42 @@ from orss.specs.base import (
 from orss.specs.codes import IssueCode, Severity
 from orss.specs.hashing import NEW_FIELD, Added
 
-__all__ = ["Acquisition", "EffectiveAcquisition", "effective_acquisition"]
+if TYPE_CHECKING:
+    from orss.geo.mapgrid import GridInFrame
+
+__all__ = ["Acquisition", "EffectiveAcquisition", "MapGrid", "effective_acquisition"]
 
 Offset = Annotated[float, Strict(), AllowInfNan(False), Field(ge=-1e6, le=1e6)]
 Offset2 = Annotated[tuple[Offset, Offset], BeforeValidator(fixed_length(2, "[east, north]"))]
+
+
+class MapGrid(SpecModel):
+    """A north-up grid of a map, to put the image on exactly (WGS 84 UTM).
+
+    The image has ``columns`` x ``rows`` pixels of ``pixel_size_m``; the outer corner of its
+    upper-left pixel is at the given easting and northing. It replaces the camera's pixel size
+    and image size, and needs ``origin`` in the scene.
+    """
+
+    crs: Annotated[str, Strict(), Field(pattern="^EPSG:32[67](0[1-9]|[1-5][0-9]|60)$")] = Field(
+        description="WGS 84 UTM coordinate system: EPSG:32601-32660 (north) or "
+        "32701-32760 (south), such as EPSG:32631."
+    )
+    upper_left_easting_m: FiniteFloat = Field(
+        ge=-1e6,
+        le=2e6,
+        description="Easting of the outer corner of the upper-left pixel, m.",
+    )
+    upper_left_northing_m: FiniteFloat = Field(
+        ge=-1e7,
+        le=2.1e7,
+        description="Northing of the outer corner of the upper-left pixel, m.",
+    )
+    pixel_size_m: FiniteFloat = Field(
+        gt=0, le=1e4, description="Side of a square pixel on the map, m."
+    )
+    columns: StrictInt = Field(ge=1, le=MAX_PIXELS_PER_SIDE, description="Image width, pixels.")
+    rows: StrictInt = Field(ge=1, le=MAX_PIXELS_PER_SIDE, description="Image height, pixels.")
 
 
 class Acquisition(SpecModel):
@@ -113,9 +148,28 @@ class Acquisition(SpecModel):
         "default [0, 0].",
     )
 
+    map_grid: Annotated[MapGrid | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Put the image on this map grid; the camera is moved, turned and scaled to "
+        "it, the pixels are never resampled.",
+    )
+
     @model_validator(mode="after")
     def _check(self) -> Self:
         problems: list[Problem] = []
+        if self.map_grid is not None:
+            for name in ("scene_centre_offset_m", "image_top_azimuth_deg"):
+                if getattr(self, name) is not None:
+                    problems.append(
+                        Problem(
+                            (name,),
+                            IssueCode.CONFLICTING_FIELDS,
+                            f"contradicts {{related}}, which already says where the image is "
+                            f"and which way it is turned; remove {name} or map_grid",
+                            getattr(self, name),
+                            related=("map_grid",),
+                        )
+                    )
         angles = [
             n for n in ("solar_zenith_deg", "solar_azimuth_deg") if getattr(self, n) is not None
         ]
@@ -184,6 +238,11 @@ class EffectiveAcquisition:
     sources: Mapping[str, str] = field(default_factory=dict)
     #: compass direction of the image's top, clockwise from north
     image_top_azimuth_deg: float = 0.0
+    #: the map grid the run asks for, and the length in the scene's frame of one of its pixels
+    map_grid: MapGrid | None = None
+    grid_pixel_m: float | None = None
+    #: bearing of the grid's north in the scene's frame, which is also the camera's heading
+    grid_azimuth_deg: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable record for provenance."""
@@ -191,8 +250,11 @@ class EffectiveAcquisition:
         # only where the run sets it, so that other runs' records are unchanged
         heading = "image_top_azimuth_deg"
         turned = {heading: self.image_top_azimuth_deg} if heading in self.sources else {}
+        # only where the run sets it, as above
+        grid = {} if self.map_grid is None else {"map_grid": self.map_grid.model_dump()}
         return {
             **turned,
+            **grid,
             "time_utc": None if time is None else time.isoformat().replace("+00:00", "Z"),
             "solar_zenith_deg": self.solar_zenith_deg,
             "solar_azimuth_deg": self.solar_azimuth_deg,
@@ -261,6 +323,27 @@ def effective_acquisition(
     if a.image_top_azimuth_deg is not None:
         top = a.image_top_azimuth_deg
         sources["image_top_azimuth_deg"] = "run:/acquisition/image_top_azimuth_deg"
+    offset = pick("scene_centre_offset_m", a.scene_centre_offset_m, (0.0, 0.0), "default")
+    grid, grid_pixel, grid_azimuth = a.map_grid, None, None
+    # without an origin, or a grid that cannot be seen from it: acquisition_problems says so
+    if grid is not None and (placed := _placed_grid(grid, scene)) is not None:
+        offset, grid_pixel = placed.centre_m, placed.pixel_m
+        grid_azimuth = placed.up_azimuth_deg
+        zenith_deg = a.view_zenith_deg
+        if zenith_deg is None:
+            zenith_deg = sensor.platform.view_zenith_deg
+        azimuth_deg = a.view_azimuth_deg
+        if azimuth_deg is None:
+            azimuth_deg = sensor.platform.view_azimuth_deg
+        # A tilted camera's plane is level (orss.services.geometry.camera), so it takes the
+        # grid's own heading. At nadir the turn is rounding noise in the last bit; it is kept
+        # so that nadir runs are what they were, bit for bit.
+        turn = 0.0
+        if zenith_deg == 0:
+            turn = _ground_turn_deg(zenith_deg, azimuth_deg, placed.up_azimuth_deg)
+        top = (placed.up_azimuth_deg + turn) % 360.0
+        sources["map_grid"] = "run:/acquisition/map_grid"
+        sources["scene_centre_offset_m"] = sources["image_top_azimuth_deg"] = sources["map_grid"]
     return EffectiveAcquisition(
         time,
         zenith,
@@ -285,10 +368,74 @@ def effective_acquisition(
             platform.altitude_m,
             "sensor:/platform/altitude_m",
         ),
-        pick("scene_centre_offset_m", a.scene_centre_offset_m, (0.0, 0.0), "default"),
+        offset,
         sources,
         top,
+        grid if grid_pixel is not None else None,
+        grid_pixel,
+        grid_azimuth,
     )
+
+
+MAX_GRID_DISTANCE_M = 100_000.0
+"""Farthest a map grid's centre may be from the scene origin: beyond it the flat scene frame
+no longer describes the ground."""
+
+
+def _ground_turn_deg(zenith_deg: float, azimuth_deg: float, heading_deg: float) -> float:
+    """By how much a camera whose plane is square to the boresight, with ``heading_deg``, turns
+    the ground it sees anticlockwise from that heading, degrees (0 at nadir).
+
+    The image axes are unit vectors perpendicular to the boresight, ``up`` the heading's
+    projection; along the boresight they reach the flat ground as two vectors that are neither
+    square nor, on the whole, pointing where the heading says. This is the rotation of their
+    polar decomposition, which the camera's heading has to take back to fit a grid.
+    """
+    z, a, h = (math.radians(v) for v in (zenith_deg, azimuth_deg, heading_deg))
+    forward = (-math.sin(z) * math.sin(a), -math.sin(z) * math.cos(a), -math.cos(z))
+    heading = (math.sin(h), math.cos(h), 0.0)
+    along = sum(x * y for x, y in zip(heading, forward, strict=True))
+    up = [x - along * f for x, f in zip(heading, forward, strict=True)]
+    norm = math.sqrt(sum(v * v for v in up))
+    up = [v / norm for v in up]
+    right = [
+        forward[1] * up[2] - forward[2] * up[1],
+        forward[2] * up[0] - forward[0] * up[2],
+        forward[0] * up[1] - forward[1] * up[0],
+    ]
+    ground = [
+        (w[0] - w[2] / forward[2] * forward[0], w[1] - w[2] / forward[2] * forward[1])
+        for w in (right, up)
+    ]
+    # in the frame of the heading: column 0 is the right axis, column 1 the up axis
+    (a00, a10), (a01, a11) = (
+        (x * math.cos(h) - y * math.sin(h), x * math.sin(h) + y * math.cos(h)) for x, y in ground
+    )
+    return math.degrees(math.atan2(a10 - a01, a00 + a11))
+
+
+def _placed_grid(grid: MapGrid, scene: SceneSpec) -> "GridInFrame | None":
+    """The grid as seen from the scene's frame; None without an origin or too far from it."""
+    from orss.geo.frames import LOCAL_FRAME_MAX_LATITUDE_DEG, LocalFrame
+    from orss.geo.mapgrid import MapCrs, grid_in_frame
+
+    origin = scene.origin
+    if origin is None or abs(origin.latitude_deg) > LOCAL_FRAME_MAX_LATITUDE_DEG:
+        return None
+    frame = LocalFrame(origin.latitude_deg, origin.longitude_deg)
+    try:
+        placed = grid_in_frame(
+            frame,
+            MapCrs.utm(grid.crs),
+            upper_left_easting_m=grid.upper_left_easting_m,
+            upper_left_northing_m=grid.upper_left_northing_m,
+            pixel_size_m=grid.pixel_size_m,
+            columns=grid.columns,
+            rows=grid.rows,
+        )
+    except GeoError:
+        return None
+    return placed if math.hypot(*placed.centre_m) <= MAX_GRID_DISTANCE_M else None
 
 
 def acquisition_problems(
@@ -326,6 +473,23 @@ def acquisition_problems(
                     ),
                 )
             )
+    if a is not None and a.map_grid is not None and _placed_grid(a.map_grid, scene) is None:
+        problems.append(
+            (
+                "run",
+                Problem(
+                    ("acquisition", "map_grid"),
+                    IssueCode.MISSING_DEPENDENCY
+                    if scene.origin is None
+                    else IssueCode.INVALID_VALUE,
+                    "needs scene:/origin: add origin {latitude_deg, longitude_deg} to the scene"
+                    if scene.origin is None
+                    else f"is not within {MAX_GRID_DISTANCE_M / 1000:g} km of scene:/origin "
+                    f"({scene.origin.latitude_deg:g}, {scene.origin.longitude_deg:g}); check "
+                    "crs, upper_left_easting_m and upper_left_northing_m",
+                ),
+            )
+        )
     model = atmosphere.model
     place = (a.place if a is not None else None) or scene.origin
     if (

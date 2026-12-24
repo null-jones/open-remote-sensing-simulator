@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use ORSS in your work, please cite it."
+title: "Open Remote Sensing Simulator (ORSS)"
+type: software
+authors:
+  - name: "The ORSS contributors"
+license: Apache-2.0
+repository-code: "https://github.com/null-jones/open-remote-sensing-simulator"
+url: "https://elliej.dev/open-remote-sensing-simulator/"

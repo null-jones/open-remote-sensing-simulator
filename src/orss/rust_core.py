@@ -3,22 +3,34 @@
 The core is optional. Where it is installed and has exactly the version of ``orss``, the
 functions ported to it use it (the tracing loop only under ``ORSS_CORE=rust`` for now, see
 :data:`orss.render.rust_loop.LOOP_CHOICES`); otherwise ORSS runs its Python version and says so
-once. The environment variable ``ORSS_CORE`` overrides this: ``python`` forces Python, ``rust``
-refuses to run without the core, and ``auto`` (or nothing) is the behaviour above.
+once for a workspace (``orss doctor`` always says it). ``ORSS_NOTICES=off`` keeps no note of
+what was said, so that every process says it. The environment variable ``ORSS_CORE`` overrides
+this: ``python`` forces Python, ``rust`` refuses to run without the core, and ``auto`` (or
+nothing) is the behaviour above.
 """
 
+import hashlib
 import importlib
 import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from functools import lru_cache
+from pathlib import Path
 from types import ModuleType
 
 from orss import __version__
+from orss._folders import cache_dir, workspace_dir
 from orss.errors import InvalidSurfaceParameterError, RenderError
 
-__all__ = ["CHOICE_VARIABLE", "choice", "core_in_use", "module", "translated_errors"]
+__all__ = [
+    "CHOICE_VARIABLE",
+    "choice",
+    "core_in_use",
+    "module",
+    "state",
+    "translated_errors",
+]
 
 CHOICE_VARIABLE = "ORSS_CORE"
 _CHOICES = ("auto", "python", "rust")
@@ -42,13 +54,54 @@ def _load() -> tuple[ModuleType | None, str]:
     return core, ""
 
 
+def _advice() -> str:
+    """What being without the core costs (docs/development/rust.md, "Speed": the worn car park,
+    with the core doing the noise) and what adds it."""
+    cost = "layered surfaces take about 1.5 times as long, a whole run about 1.2 times"
+    if _from_source():
+        return f"{cost}. `mise run rust-install`, then `mise run setup`, adds it"
+    return cost
+
+
+def _from_source() -> bool:
+    """Whether ORSS runs from a source checkout, where a person can build the core."""
+    return (Path(__file__).resolve().parents[2] / "rust" / "Cargo.toml").is_file()
+
+
+def state() -> tuple[str | None, str]:
+    """``(version, "")`` of a core that can be used, else ``(None, why not and what to do)``.
+    Says nothing on the log."""
+    core, reason = _load()
+    if core is not None:
+        return str(core.__version__), ""
+    return None, f"{reason}: {_advice()}"
+
+
+def _not_yet_said(reason: str) -> bool:
+    """Whether this workspace has not been told ``reason``; notes that it now has."""
+    cache = cache_dir()
+    if os.environ.get("ORSS_NOTICES") == "off" or cache is None:
+        return True
+    workspace = os.environ.get("ORSS_WORKSPACE") or str(workspace_dir())
+    name = hashlib.sha256(f"{workspace}\n{reason}".encode()).hexdigest()[:16]
+    try:
+        (cache / "notices").mkdir(parents=True, exist_ok=True)
+        (cache / "notices" / name).touch(exist_ok=False)
+    except FileExistsError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 @lru_cache(maxsize=1)
 def _say_once(reason: str) -> None:
-    _LOG.warning(
-        "orss: the Rust core (orss-core) %s; using the Python version, which is slower "
-        "(docs/development/rust.md).",
-        reason,
-    )
+    if _not_yet_said(reason):
+        _LOG.warning(
+            "orss: the Rust core (orss-core) %s; using the Python version, so %s.",
+            reason,
+            _advice(),
+        )
 
 
 def choice() -> str:
@@ -77,7 +130,8 @@ def module() -> ModuleType | None:
     if core is None:
         if wanted == "rust":
             raise RenderError(f"{CHOICE_VARIABLE}=rust, but the Rust core (orss-core) {reason}")
-        _say_once(reason)
+        if _from_source():  # an installed ORSS has nothing its user can do about it
+            _say_once(reason)
     return core
 
 

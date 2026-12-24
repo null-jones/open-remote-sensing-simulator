@@ -47,7 +47,7 @@ def frame_views(plan: RunPlan) -> tuple[FrameViews | None, str | None]:
     setup = plan.atmosphere
     if not isinstance(setup.backend, DiscreteOrdinatesBackend):
         return None, "this atmosphere backend computes one view at a time"
-    if abs(setup.state.aerosol_asymmetry) > MAX_VIEW_ASYMMETRY:
+    if setup.state.largest_asymmetry > MAX_VIEW_ASYMMETRY:
         return None, f"views are not computed for aerosol asymmetry above {MAX_VIEW_ASYMMETRY}"
     try:
         u, v, seen_zenith, seen_azimuth = control_directions(render_camera(plan.traced_camera))

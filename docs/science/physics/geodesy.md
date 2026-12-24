@@ -45,6 +45,42 @@ about `x tan(phi) / R` at `x` east of the origin.
 NAD83 and ETRS89 coordinates are used as WGS 84; the difference, of the order of a metre,
 is not corrected.
 
+## An image on a map
+
+Code: `orss.geo.mapgrid`, `orss.services.run.georeference`. A run of a scene with an origin writes
+a transverse Mercator coordinate system and a six-number pixel transform, pixel (0, 0) being the
+outer corner of the upper-left pixel.
+
+- **Scene frame.** A camera straight down on the plane it looks at maps image positions to the
+  local frame by a similarity, so the transform is exact.
+- **UTM grid.** The camera is put on the grid's centre `(E, N)` taken to the local frame, turned by
+  the bearing there of UTM north, and its pixel divided by the ratio of the point scales
+  (differences over one grid pixel). Turn and scale vary across
+  the grid almost alike in the two projections (both are transverse Mercators), so what remains is
+  small and of second order in the distance from the centre.
+- **Tilted or over terrain.** With `dz` the relief, `z` the view zenith, `r` the half diagonal
+  and `H` the height above the target, relief moves a pixel's ground by at most
+  `dz (tan z + r / (H - dz))`. Added to the camera's own departure from the grid, above half a
+  pixel no transform is written.
+- **Tilted view on a map grid.** A plane square to the boresight cannot do it: a pixel's ground
+  sides differ by `cos z`, so no one pixel size fits (at 10 degrees a 420 m image of 10 m pixels
+  was 0.23 pixel off at its corners). The camera's image plane is instead level: with `u_g`, `v_g`
+  the grid's directions and `s` the slant range, the ray of image point `(u, v)` passes through
+  `target + (u - W/2) p u_g + (H/2 - v) p v_g`, `p` the grid's pixel, `W` by `H` the image. So
+  each pixel's ground cell at the target's height is its grid cell, and is what the pixel
+  averages; the transform is exact. It is the same pinhole in the same place, so raised things
+  lean, and view angles and ranges are those of the tilted view. Terrain above or below the
+  target's height moves ground as said above.
+
+Error of a UTM grid centred on the origin at 52.1 N 5.1 E, farthest point of the image, computed
+with PROJ (`tests/services/run/test_map_grid.py`):
+
+| Side of the image | Error |
+|---|---|
+| 0.5 km | 0.2 mm |
+| 2.5 km | 5.5 mm |
+| 10 km | 9 cm |
+
 ## Checks
 
 | Oracle | Test |
@@ -55,6 +91,7 @@ is not corrected.
 | Meridian arc by numerical integration | northing on the central meridian, pole included |
 | Finite differences of the projection with the meridian radius | scale, convergence |
 | Vincenty's inverse geodesic (1975), written in the test | local-frame distance and bearing |
+| PROJ (pyproj) | written transforms, corners and a plate at a known place, at three places |
 
 ## Elevation files (`read_elevation`)
 

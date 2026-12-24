@@ -63,19 +63,93 @@ Every other term is closer (below 0.03 % at 16 for clear, turbid and albedo-0.99
 - *Tilted bottoms* use `B_z` and `B_x` once the tracer has them (WP-8.9). `P` of a tilted bottom is that of the level depth.
 - No layers in depth, no waves, no Raman scattering, no fluorescence.
 
+## Walls and sloping bottoms (WP-8.9a)
+
+`orss.render.water_bed` holds the bed as one function `D(x, y)`, the depth below the level, m:
+0 beside the water, a zone's depth in a zone, else the rest, level or the plane
+`D = depth_m + tan s ((x, y) - at) . (sin az, cos az)`. All below it is solid. The refracted
+ray, `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth, stops at the first place as deep
+as `D`: on the bed, or on the upright wall where it crosses into a part whose bed is higher. The
+ray to the sun in the water is tested the same way. `water_depth` is the depth there;
+`water_depth_below` is `D` under the point where the view ray meets the surface.
+
+**Light on a surface of unit normal `m`** out of the solid, `m_x` its part towards the sun, `d`
+its depth, `ρ` its reflectance, and for the bed in front of it `ρ_b` its reflectance and `D` its
+depth:
+
+    on a wall
+    sky:  [w B_z(sky, d) / (1 - s(d) ρ_b)
+           + (1 - w)(q(D) ρ_b B_z(sky, D) / (1 - s(D) ρ_b) + P(D) - P(d))] ρ
+    sun:  m_x B_x(d) ρ / (1 - s(d) ρ_b)                        dark if the sun is behind it
+        + (1 - w) q(D) ρ_b g B_z(D) ρ / (1 - s(D) ρ_b)
+    on a slope
+    sky:  [m_z + (1 - m_z)(q(d) ρ)^8] B_z(sky, d) ρ / (1 - s(d) ρ)
+    sun:  (m_z B_z(d) + m_x B_x(d)) ρ / (1 - s(d) ρ)
+    q(d) = min(s(d) / s(0), 1)        g = h / sqrt(h^2 + L^2) * sun on the bed there
+
+`w = 0.19` is the sky that reaches an upright wall from above, as a share of a level bed's: the
+light under a level surface fills a cone of half angle `asin(1/n)` = 48°, so
+
+    w = ∫ (1 - F) sin² t dt / (π ∫ (1 - F) sin t cos t dt),   t from 0 to asin(1/n)
+
+(`water_column.wall_sky_share`, by quadrature; in air it would be a half). The rest of the
+wall's half space looks at the bed. `q` is what the water takes of light on the way from there
+(1 without absorption, so a white furnace stays exact). `h = D - d` is the point's height over
+the floor, `L = (D - top) max(0, -m . step)` the shadow that the wall itself throws on it (`step`
+the travel towards the sun per metre risen), and `h / sqrt(h² + L²)` the share of the floor the
+wall sees that lies beyond the shadow (the view factor of a strip). Objects and other walls, and
+`ρ_b`, are read at one place, `sqrt(h² + L²)` in front. Light by way of the floor, sun and sky, has `B_z` of the floor's depth, since it has gone all
+the way down; `P` is the path light of the sky, so `P(D) - P(d)` is what the water between the
+point and the floor sends it (0 without scattering), and keeps a white box of scattering water
+at 1. A slope is its own bed and gets `m_z B_z`; the power 8 has no physics in it and only
+serves a white bed in water that takes nothing, which must give all of `B_z`.
+
+<details markdown="1">
+<summary>Errors against Monte Carlo, and what is left out</summary>
+
+**A sloping bed** (`tests/render/bed_mc.py`): sun only, straight down, bottom 0.4, 5 m deep,
+tilted 10° and 20° towards and away from the sun at 30° and 60°, clear and coastal water: within
+3 % and the noise. Level layers are more than 15 % off the bed tilted 20° away from the sun.
+
+**Walls** (`validation/reference_wall.py`, which has the wall in it and imports nothing of
+`orss`), at three wavelengths: clear and scattering water (`b` 0 to 2.5 m⁻¹), sun 0° to 75°,
+the wall facing to turned away, wall and bed 0.1 to 0.8; 286 cases with walls of 0.8 to 5 m and
+71 more to 20 m, the point at 0.02 to 0.95 of the height.
+
+| Error of the light on a wall, walls to 5 m / to 20 m | mean | 9 in 10 within | most too bright | most too dark |
+|---|---|---|---|---|
+| Sky (so also overcast) | 11 / 11 % | 25 / 25 % | +30 / +34 % | −46 / −79 % |
+| Sun | 19 / 21 % | 52 / 58 % | +111 / +111 % | −100 / −100 % |
+| Both, clear sky (sky radiance 0.066 of the beam) | 15 / 15 % | 36 / 36 % | +38 / +69 % | −73 / −97 % |
+
+A turned wall has only the floor's light from the sun, and an unlit one none; the darkest sky
+and total are light so deep that next to none is left. **A second wall** 1 to 6 m opposite (2 m
+deep, 1 m down): sky −16 to +51 %, sun −97 to +77 %, both −64 to +67 %. **A slope**, straight
+down, by the bed's reflectance: at 20° within 5 % over 0.4, 7 % over 0.6 and 11 % over 0.8
+(clear water, 3 m); at 30° 8 % over 0.4 and 16 % over 0.7; at 45° 22 % over 0.7 and 31 % over
+0.9.
+
+This walk and the reviewer's own are built alike, so their agreement is weak evidence;
+independent of both are the white furnace and the closed form without scattering.
+
+**Left out:** walls do not hide the sky from the bed, nor the bed from walls; light mirrored or
+scattered sideways off walls; the floor beside a wall is one place's; other walls light no wall.
+Water shallower than the slope's corners allow is not there.
+
+</details>
+
 ## Flat water in the tracer (WP-8.2)
 
-`orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more level `BottomZone(depth_m, material, areas)`; the last has no areas and is the deepest. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
+`orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more `BottomZone(depth_m, material, areas)`; the last has no areas and is the rest, which may slope. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
 
 - The ground plane is the water surface inside the outline. A camera ray writes the reflection (the mirrored sky at both angle nodes, with no noise on open water, or a path onward where an object is mirrored) and the light from below for every depth node, direction node and bottom spectrum, summed by pixel. After a bounce a path takes one of the two parts, and below the surface one node and one bottom spectrum. The sun's disc seen through mirrors is written for every such path, without that choice.
 - The bounces between bottom and surface are exact: a history of light from the bottom holds the symbol of `B` at a depth and direction node and the symbol of `ρ/(1 − sρ)` for that depth node and bottom spectrum.
-- The refracted ray (index 1.34) reaches the bottom at `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth. A step is taken where the ray reaches its depth inside its area; upright step faces are not there.
-- The sun reaches a bottom point up the refracted ray to the surface, then in air: objects block both stretches, and with an outline the up-sun ray must cross the surface inside it. The sky on the bottom is that of endless water.
-- Beyond the outline (under the bank) the bottom goes on as at the nearest point of the outline: same depth, same material (`orss.render.water_bank`). The view ray and the depth truth both use it. There are no walls.
+- The refracted ray (index 1.34) travels `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth and stops on the bed or a wall (above).
+- The sun reaches a bottom point up the refracted ray to the surface, then in air: walls, steps and objects block the first stretch, objects the second. The sky on the bottom is that of endless water.
 - The truth's `shadow_fraction` over water is that of the water's **surface**, not of the bottom: a bottom in a shadow under a sunlit surface counts as lit.
 - Objects below the surface are not seen through it (a note says so).
 - Water that scatters also writes the path light `P`: it needs no bottom spectrum and is there over any depth. Under the sun it is on the full grid of directions, whose symbols (60 × 435) come after the bounces; under the sky it has nodes of `|u|`.
-- Not in yet: waves, whitecaps, shadows at depth nodes, walls seen from below, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
+- Not in yet: waves, whitecaps, shadows at depth nodes, gridded depths, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
 - The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.
 - **Memory:** a pixel of level water writes up to `2 · 16 · n + 2` history pairs from its camera samples, `n` the bottom spectra it sees (34 for one), each with a weight for the sun and for every sky basis. Measured (128 × 128, 64 samples, 421 wavelengths): water adds 175 MB with one sky basis and 595 MB with eight. `water_records_per_pixel` and `water_tile_bytes` of `water_trace` state it; `estimate_render` and the number of tiles traced at once add it. Water that scatters adds up to 80 pairs a pixel (`scatters=True`) and 26 100 rows of spectra (29 784 water rows in all for one bottom spectrum, of 65 535 symbols; about 100 MB of table for a tile at 421 wavelengths, and about 60 MB for each cached column). Measured (128 × 128, 64 samples, 421 wavelengths, one sky basis, two runs): peak 1.2 to 1.6 GB for pure water and 1.3 GB for turbid, against 0.91 to 0.97 GB without scattering and 0.72 to 0.75 GB dry. Trace 12 to 19 s against 6 to 8 s. The first tile shaded waits 9 to 17 s for the solver and its table, later ones 0.4 to 1.1 s. The machine was loaded (load average 30 to 50), so times are upper figures.
 
@@ -94,7 +168,9 @@ Errors of the renderer against a Monte Carlo of the scientific review, sun 40° 
 | Ship above the water, sun 30° | within 0.2 % | | +2 to +16 % beside the hull | close under the hull up to twice the truth, or light where the truth is black |
 | Under a bridge 4 m up | within 0.2 % | | +5 to +13 % | at one point light where the truth is black |
 
-The causes: the walls do not light or hide the bottom (only the sun is tested there), the sky on the bottom is endless water's, and sunlight mirrored by the surface onto a wall or hull is left out (of the direct light on a wall facing the sun, the share `F` of the sun's zenith angle is missing: 2.2 % at 30°, 2.8 % at 45°, 6 % at 60°, 13 % at 70°, 35 % at 80°).
+These figures were taken before walls were traced (WP-8.9a), with the wall's own light left out of the bottom's. The causes: the walls do not light or hide the bottom (only the sun is tested there), the sky on the bottom is endless water's, and sunlight mirrored by the surface onto a wall or hull is left out (of the direct light on a wall facing the sun, the share `F` of the sun's zenith angle is missing: 2.2 % at 30°, 2.8 % at 45°, 6 % at 60°, 13 % at 70°, 35 % at 80°).
+
+**The mirrored sky** (WP-8.2b) is looked up in the direction of the reflected ray from the sky's samples, linear between them, not from the bins that light matt surfaces ([the atmosphere notes](atmosphere.md), section 7). For tables solved without a gas table, a sun up to 65° and aerosol asymmetry 0.70 it is within 3.2 % of the solver's sky to 60° from the zenith and within 5.6 % to the horizon (450 to 2200 nm). **With a gas table, the default of a run, it is not:** to 60° (sun 35°, AOD 0.1) the error is 10 % at 450 nm, 6 % at 670, 27 % at 1240 and 48 % at 2200, and without one it reaches 19.5 % at 450 nm with the sun at 70° ([the atmosphere notes](atmosphere.md) give the table and the causes); before, the bins put steps of 1 % (450 nm) to 22 % (865 nm) across flat water at every 10°, and an exact nadir view was wrong by −27 to +49 % at 865 nm as the sun's azimuth went round.
 
 **Polarisation** is ignored. The reflected sky is wrong by the product of the sky's polarisation and the difference of the two Fresnel reflectances. Estimate for a single Rayleigh sky of maximum polarisation 0.8 (0.5 in brackets), over the azimuths, error of the reflected sky:
 
@@ -188,6 +264,42 @@ All within twice the published spread (at least 1 %), with a few per cent more w
 
 Fournier and Forand's function (backscattering 0.0183), the particle that ORSS ships, stands in above for Petzold's average particle, so `Eou` and `Lu` at `τ` = 1, which follow the backward part, differ by −3 and +8 %. With Petzold's own table (Table 2 of Mobley et al., read on the publisher's page, typed into the test only) the solver is within twice the published spread for problems 2 and 6: problem 6 within 1.3 %, problem 2 within 1.2 % on `Ed` and within 6.2 % on `Eou` and `Lu` except `Lu` at albedo 0.2, `τ` 5 and 10 (+27 and +14 %, published spread 36 and 25 %). The published values of that test are those of the paper's Table 5 (the AOMC page prints 3.29e-3 for problem 2, albedo 0.9, `τ` 5, `Lu`, where the paper has 3.26e-3).
 
+## What is in the water (WP-8.5a)
+
+`orss.render.water_constituents` adds to pure water: `a = a_w + Σ a_i`, and one scatterer with its own phase function for each particle. With nothing in it the optics are the very object of pure water. `λ` in nm.
+
+| Constituent | Absorption, m⁻¹ | Scattering, m⁻¹ | `bb/b` |
+|---|---|---|---|
+| Minerals, `M` mg/L | `0.041 M exp(−0.0123 (λ − 443))` | `0.5 M (555/λ)^0.5` | 0.018 (settable 0.002–0.05) |
+| Algae, chlorophyll `C` mg/m³ | `C a*(λ)`, measured | `0.416 C^0.766 (λ/550)^ν`, `ν = 0.5 (log₁₀C − 0.3)` for 0.02 < `C` < 2 | `0.01 (0.78 − 0.42 log₁₀C)`, 0.0019 to 0.05 |
+| Cyanobacteria, `C`, phycocyanin `P` | `C k a*_cy(λ) + (P − rC) 0.007 exp(−ln2 ((λ − 625)/25)²)` | `C 0.0055/0.03` | 0.03 |
+| Dissolved, `a440` | `a440 exp(−0.0176 (λ − 440))` | – | – |
+
+**Phase functions.** Fournier and Forand with the size slope held at 3.5835 and the particles' index chosen to give `bb/b`.
+
+**Pigment table.** `render/water_data/phytoplankton_absorption.csv`, built by `scripts/water_tables.py` from table mmc1 of Clementson and Wojtasiewicz (Data in Brief 25, 104020, 2019, CC BY 4.0): each culture's absorption over its chlorophyll-a, 400–800 nm every 2 nm. Algae: mean of the means of six classes (Chlorophyceae, Prymnesiophyceae, Bacillariophyceae, Prasinophyceae, Dinophyceae, Eustigmataceae); the standard deviation between the cultures is 0.0126 m²/mg at 440 nm (mean 0.031) and 0.0069 at 676 nm (mean 0.0184). Left out: the red alga and one culture with negative absorption. Cyanobacteria: the one culture, *Synechococcus* CS-94 (peaks at 676 and 624 nm). Below 400 nm the 400 nm value holds; beyond 800 nm the pigments are 0.
+
+**Two values for cyanobacteria.**
+
+- `k` = 0.53 (0.42 to 0.66 between genera). The culture's cells are about 1 µm, without gas vacuoles, and absorb 0.033 m²/mg at 676 nm, nearly as pigment in solution does; bloom-forming colonies and filaments shade their own pigment. `k` is the mean `a*(675)` of bloom-forming cyanobacteria, 0.0176 m²/mg, over the culture's: *Microcystis* 0.022, *Aphanizomenon* 0.021, *Anabaena* 0.019, *Nostoc* 0.016, *Nodularia* 0.014 (table 2 of Wojtasiewicz and Stoń-Egiert, J. Appl. Phycol. 28, 2299, 2016, CC BY 4.0), and the values its table 9 cites: *Aphanizomenon* 0.017, *Anabaena* 0.016, *Nodularia* 0.014 (Subramaniam et al. 1999, read from their figures) and *Trichodesmium* 0.0192. A first version of `k` (0.55) was chosen after comparing with GLORIA; it was replaced by these measurements, so the comparison with GLORIA is again an independent test.
+- `r` = 1.50 mg phycocyanin per mg chlorophyll-a, the default: what `k a*_cy` at 625 nm has beyond the algae's shape, divided by 0.007 (Yacobi et al. 2015). The culture's pigment was not measured.
+
+**Measured against GLORIA** (`tests/render/test_water_gloria.py`, external; figures in [the guide](../../guides/water.md#how-it-compares-with-measured-water)). Measured spectra within a factor 1.5 of the chlorophyll (and 3 of the suspended matter), or of the suspended matter.
+
+**Not as in ADR-0009.** Algae absorption is measured cultures with a constant `a*`, not Bricaud's `A C^E`: that table is not open. So `a*` does not fall as `C` rises. The field is `minerals_mg_l`, not `minerals_g_m3` (the same number). The preset names are others. `secchi_m` as an input is not built. The molecules' phase function stays that of Morel (0.835).
+
+### Clarity
+
+`orss.render.water_clarity`: `Kd(λ) = ln(Ed(0)/Ed(z))/z` with `z` the depth of 1/e, from the solver, endlessly deep, sun alone, 8 directions. Secchi depth `Z = ln(|0.14 − Rrs|/0.013)/(2.5 min Kd)` (Lee et al. 2015) with `min Kd` over 440–670 nm every 10 nm; a depth of 50 m or more is said as "over 50 m".
+
+| Check | Result |
+|---|---|
+| `Kd(490)` of sea water with 0.1, 0.5, 1 mg/m³ against Morel and Maritorena (2001), `0.0166 + 0.07242 C^0.68955` (dissolved matter `a(440)` = 0.2 of the algae's) | 0.031, 0.046, 0.062 against 0.031, 0.062, 0.089 |
+| The same without the water's own `Kd` (0.026 here, 0.0166 in Morel's): the constituents' part against `0.07242 C^0.68955` | 0.36, 0.44, 0.50 of it: **too low by half or more** (tolerance 0.3 to 0.7) |
+| `Z · K`, `K` of broad light from the surface to `Z`, against Poole and Atkins (1929), 1.7 | 1.2 to 2.2 over clear sea to muddy water (tolerance 1.1 to 2.3) |
+
+Pure water's `Kd(490)` is 0.026 m⁻¹ where Morel's is 0.0166: the illustrative absorption below 700 nm. So the totals at 0.1 mg/m³ agree only because two errors cancel: too much absorption by the water, too little by what is in it. **The deficit**: Morel's relation is of the open sea, where algae come with other particles (detritus, bacteria) and with more dissolved matter than the 0.2 taken here, and these absorb at 490 nm too. ORSS adds only what the document names; for a natural sea, give `dissolved_440_per_m` and `minerals_mg_l` beside the chlorophyll.
+
 ## Constants
 
 **Read**: on the page named. **Abstract**: in the abstract or a search summary. **Reviewer**: read by the scientific reviewer, not by the author. **Illustrative**: plausible, no source read. WP-8.5 replaces what it can and keeps the mark on the rest.
@@ -197,21 +309,21 @@ Fournier and Forand's function (backscattering 0.0183), the particle that ORSS s
 | Scattering, sea water | `0.00193 (550/λ)^4.32` m⁻¹ | Morel (1974). Reviewer: 0.00288 m⁻¹ at 500 nm for a salinity of 35–39, which gives 0.00191 at 550 nm |
 | Scattering, fresh water | the same divided by 1.30: 0.00148 m⁻¹ at 550 nm | Abstract: sea water scatters 30 % more. **The 0.00193 already holds the salt** |
 | Phase function of molecules | `1 + 0.925 cos²θ` | from a depolarisation `δ` of 0.039, `(1−δ)/(1+δ)`; Zhang et al., Opt. Express 17, 5698 (2009). Abstract. Morel's `δ` of 0.09 gives 0.835 |
-| Minerals, scattering | 0.5 m² g⁻¹ at 555 nm, coastal; 1.0 open ocean | Babin et al., Limnol. Oceanogr. 48, 843 (2003). Reviewer. Slope with wavelength illustrative |
+| Minerals, scattering | 0.5 m² g⁻¹ at 555 nm, coastal; 1.0 open ocean | Babin et al., Limnol. Oceanogr. 48, 843 (2003). Reviewer. Exponent 0.5 of the fall with wavelength illustrative |
 | Minerals, absorption | `A exp(−0.0123 (λ − 443))`; slope ± 0.0013 nm⁻¹ | Babin et al., J. Geophys. Res. 108 (2003), doi:10.1029/2001JC000882. Abstract |
 | | `A` = 0.041 m² g⁻¹ | Illustrative. Reviewer: 0.033–0.067 cited elsewhere; mineral dust 0.03–1.0, rising with iron (Babin and Stramski 2004) |
 | Minerals, backscattering fraction | 0.018 | near Petzold's average. Read (Web Book) |
-| Algae, absorption | `A(λ) C^E(λ)`, `C` in mg m⁻³ | Bricaud et al. (1998); the 1995 paper uses `a* = A C^−B`. Read (Web Book), which holds the table for 300–1000 nm; not copied |
+| Algae, absorption | measured `a*(λ)`, above | Clementson and Wojtasiewicz (2019), CC BY 4.0. Bricaud et al. (1995): 0.18 to 0.01 m²/mg at the blue peak (abstract) |
 | Algae, scattering | `0.416 C^0.766 (λ/550)^ν`; `ν = 0.5 (log₁₀ C − 0.3)` for 0.02 < `C` < 2, 0 above | Morel et al. (2002). Read (Web Book) |
 | Algae, backscattering fraction | `0.01 (0.78 − 0.42 log₁₀ C)`, not below 0.0019 | Ulloa et al. (1994); the lower bound is the large-particle value of Morel et al. (2002). Read (Web Book); using it as a bound is our choice |
 | Cyanobacteria with vacuoles, backscattering | 0.0039–0.0072 m² per mg chlorophyll-a at 510 nm; default the middle, 0.0055 | Matthews and Bernard, Biogeosciences 10, 8139 (2013). Read (abstract page). Flat with wavelength and a backscattering fraction of 0.03: illustrative |
-| Phycocyanin, absorption | 0.007 m² mg⁻¹ at 625 nm above 10 mg m⁻³ | Yacobi et al., Limnol. Oceanogr. Methods 13, 157 (2015). Abstract. Bell shape, 25 nm half width: illustrative |
+| Phycocyanin, absorption | 0.007 m² mg⁻¹ at 625 nm above 10 mg m⁻³ | Yacobi et al., Limnol. Oceanogr. Methods 13, 157 (2015). Abstract. Bell shape, 25 nm half width: illustrative (it changes only the phycocyanin beyond the culture's) |
 | Dissolved matter, slope | 0.0176 ± 0.0020 nm⁻¹ | Babin et al. (2003). Abstract |
 | Slopes of the sea, `U` at 12.5 m | along the wind `0.00316 U` ± 0.004; across `0.003 + 0.00192 U` ± 0.002 | Cox and Munk (1954). Read (Web Book) |
 | Whitecap cover | `2.95e-6 U₁₀^3.52` | Monahan and O'Muircheartaigh (1980). Reviewer, on a NASA page that has since moved |
 | Whitecap reflectance | 0.22; NASA multiplies by a further 0.4 | Koepke (1984). Reviewer, same page |
 | Secchi depth | `ln(│0.14 − Rrs│/0.013) / (2.5 min Kd)` | Lee et al., Remote Sens. Environ. 169, 139 (2015). The dependence on the smallest `Kd`: abstract. The constants: illustrative until read |
 
-`Kd(490)`, m⁻¹, is not taken from a formula: it is `ln(Ed(0)/Ed(z))/z` from the column, with `z` where `Ed` has fallen to `1/e`.
+`Kd(490)`, m⁻¹, is not taken from a formula: see [Clarity](#clarity).
 
 **Check of the algae law against blooms.** At 60 mg m⁻³ of chlorophyll the first draft's law gives a backscattering of `0.018 · 0.3 · 60^0.62 · 550/510` = 0.074 m⁻¹. Matthews and Bernard's range gives 0.23 to 0.43 m⁻¹.

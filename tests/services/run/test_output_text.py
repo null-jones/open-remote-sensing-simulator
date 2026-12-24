@@ -136,7 +136,7 @@ def test_the_command(
     runner = CliRunner()
     done = runner.invoke(app, ["run", run, "-o", str(tmp_path / "a")])
     assert done.exit_code == 0, done.output
-    assert "Data: no gas table" in done.stderr  # which data the run used
+    assert "no gas table" in done.stderr.splitlines()[0]  # which data the run used
     assert done.stdout.rstrip().splitlines()[-1].startswith("Picture: ")
     assert "Warnings (" not in done.stdout
     if terminal:

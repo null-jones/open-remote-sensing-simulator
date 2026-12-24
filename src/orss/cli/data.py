@@ -37,6 +37,7 @@ _SOME_NAME = typer.Argument(
 )
 _MODEL_IDS = typer.Argument(help="With `models`: ids of published models.")
 _SCENE = typer.Option("--scene", help="With `models`: fetch what this scene file needs.")
+_DATASET = typer.Option("--dataset", help="With `models`: fetch what this dataset file needs.")
 _FINE = typer.Option("--fine", help="With `models` and ids: their finer level too.")
 
 
@@ -85,7 +86,18 @@ def _short_lines(found: tuple[DataStatus, ...]) -> list[str]:
         size = "" if s.bytes is None else _mb(s.bytes)
         optional = " (optional)" if s.optional else ""
         lines.append(f"{s.name:<12}  {_state(s):<21}  {size:>8}  {s.purpose}{optional}")
+    lines.append(_models_line())
     return [*lines, "`orss data list --long` shows folders, licences and what is in use."]
+
+
+def _models_line() -> str:
+    """The published 3D models, which are fetched one by one (`orss data get models`)."""
+    from orss.services.models import published_state
+
+    fetched, published, size = published_state()
+    state = f"{fetched} of {published} here"
+    how = "3D models, fetched as scenes need them"
+    return f"{'models':<12}  {state:<21}  {_mb(size):>8}  {how}"
 
 
 def _long_lines(found: tuple[DataStatus, ...]) -> list[str]:
@@ -116,7 +128,7 @@ def _long_lines(found: tuple[DataStatus, ...]) -> list[str]:
                 lines.append(f"      terms: {status.licence}")
                 if status.path is not None:
                     lines.append(f"      put it at: {status.path}")
-    return lines
+    return [*lines, "Fetched as scenes need them", f"  {_models_line()}"]
 
 
 def _confirm(question: str, nothing: str) -> None:
@@ -148,7 +160,7 @@ def _run(work: Callable[[], None], unreachable: str = _IMPORT_HINT) -> None:
         raise typer.Exit(code=1) from None
     except (DataError, OSError) as exc:
         typer.echo(f"error: {exc}", err=True)
-        if getattr(exc, "reason", "") == "unreachable":
+        if unreachable and getattr(exc, "reason", "") == "unreachable":
             typer.echo(unreachable, err=True)
         raise typer.Exit(code=2) from None
     except OrssError as exc:
@@ -309,17 +321,28 @@ def _get(
 
 
 def _get_models(
-    ids: list[str], scene: Path | None, *, fine: bool, yes: bool, as_json: bool
+    ids: list[str],
+    scene: Path | None,
+    dataset: Path | None,
+    *,
+    fine: bool,
+    yes: bool,
+    as_json: bool,
 ) -> None:
-    """Published models by id, or those a scene file names and lacks."""
+    """Published models by id, or those a scene or dataset file names and lacks."""
     from orss.errors import UnknownModelError
     from orss.services import models
 
-    if (scene is None) == (not ids):
-        typer.echo("error: give model ids, or --scene FILE", err=True)
+    if sum((bool(ids), scene is not None, dataset is not None)) != 1:
+        typer.echo("error: give model ids, or --scene FILE, or --dataset FILE", err=True)
         raise typer.Exit(code=1)
     library = None
-    if scene is None:
+    if dataset is not None:
+        from orss.services.datasets import load_dataset
+
+        spec = load_dataset(dataset.read_bytes())
+        requests = models.dataset_requests(spec, models.library_with_published())
+    elif scene is None:
         index = models.shipped_index()
         for model_id in ids:
             if index.get(model_id) is None:
@@ -395,22 +418,28 @@ def add_data_commands(data_app: typer.Typer, catalogue: Catalogue | None) -> Non
         as_json: Annotated[bool, _JSON] = False,
         build: Annotated[bool, _BUILD] = False,
         scene: Annotated[Path | None, _SCENE] = None,
+        dataset: Annotated[Path | None, _DATASET] = None,
         fine: Annotated[bool, _FINE] = False,
     ) -> None:
         """Get data, after saying what, from where, how much and under what terms.
 
-        `orss data get models ID...` or `orss data get models --scene FILE` gets 3D models.
+        `orss data get models ID...`, `--scene FILE` or `--dataset FILE` gets 3D models.
         """
         if name == "models":
             if build:
                 raise typer.BadParameter("--build is for the gas table")
+            from orss.services.models import written_by_orss
+
+            # simple shapes come with writing a scene, which a hand-written one has no way to do
             _run(
-                lambda: _get_models(ids or [], scene, fine=fine, yes=yes, as_json=as_json),
-                _SHAPES_HINT,
+                lambda: _get_models(ids or [], scene, dataset, fine=fine, yes=yes, as_json=as_json),
+                _SHAPES_HINT if scene is None or written_by_orss(scene) else "",
             )
             return
-        if ids or scene is not None or fine:
-            raise typer.BadParameter("model ids, --scene and --fine go with `get models`")
+        if ids or scene is not None or dataset is not None or fine:
+            raise typer.BadParameter(
+                "model ids, --scene, --dataset and --fine go with `get models`"
+            )
         _run(lambda: _get(catalogue, name, yes=yes, as_json=as_json, build=build))
 
     @data_app.command("import")

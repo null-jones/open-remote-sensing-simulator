@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import itertools
 import json
 import math
 import struct
@@ -42,6 +43,7 @@ from orss.atmosphere._common import (
     update_array,
     update_text,
 )
+from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth, spectral_value
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.sun import SolarPosition, direction_vector
 from orss.core import SpectralGrid
@@ -207,6 +209,16 @@ class AtmosphereState:
             (lambda / 550 nm)^-alpha``, dimensionless, in [-0.5, 3].
         aerosol_single_scattering_albedo: aerosol single-scattering albedo, in [0, 1].
         aerosol_asymmetry: Henyey-Greenstein asymmetry parameter ``g``, strictly in (-1, 1).
+        aod_measured: ``None``, or the aerosol optical depth measured at two or more
+            wavelengths, ``((wavelength_nm, optical_depth), ...)`` with wavelengths strictly
+            increasing in [250, 2600] and depths in (0, 5]. The optical depth at every
+            wavelength then comes from these (:mod:`orss.atmosphere.aerosol`), and
+            ``aod_550nm`` and ``angstrom_exponent`` must be its value at 550 nm and its fitted
+            exponent.
+        ssa_spectrum, asymmetry_spectrum: ``None``, or the single-scattering albedo or the
+            asymmetry parameter at two or more wavelengths, taken as
+            :func:`orss.atmosphere.aerosol.spectral_value` says; the scalar field must be the
+            value at 550 nm.
 
     Every value must be a finite real scalar (Python or NumPy ``int`` or ``float``); bools,
     strings, complex numbers, ``None``, arrays, integers too large for a float and NaN or
@@ -224,6 +236,9 @@ class AtmosphereState:
     angstrom_exponent: float
     aerosol_single_scattering_albedo: float
     aerosol_asymmetry: float
+    aod_measured: tuple[tuple[float, float], ...] | None = None
+    ssa_spectrum: tuple[tuple[float, float], ...] | None = None
+    asymmetry_spectrum: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         for name, lo, hi, lo_inc, hi_inc in (
@@ -243,12 +258,84 @@ class AtmosphereState:
                 error=InvalidAtmosphereStateError,
             )
             object.__setattr__(self, name, value)
+        if self.aod_measured is not None:
+            self._check_measured()
+        self._check_spectrum("ssa_spectrum", "aerosol_single_scattering_albedo", 0.0, 1.0)
+        self._check_spectrum("asymmetry_spectrum", "aerosol_asymmetry", -0.999, 0.999)
+
+    def _check_spectrum(self, name: str, scalar: str, lo: float, hi: float) -> None:
+        given = getattr(self, name)
+        if given is None:
+            return
+        try:
+            points = tuple((float(w), float(v)) for w, v in given)
+        except (TypeError, ValueError) as exc:
+            raise InvalidAtmosphereStateError(f"{name} must be pairs of numbers: {exc}") from exc
+        wavelengths = [w for w, _ in points]
+        if len(points) < 2 or not all(a < b for a, b in itertools.pairwise(wavelengths)):
+            raise InvalidAtmosphereStateError(
+                f"{name} needs two or more wavelengths, strictly increasing"
+            )
+        if not all(250.0 <= w <= 2600.0 and lo <= v <= hi for w, v in points):
+            raise InvalidAtmosphereStateError(
+                f"{name} needs wavelengths in [250, 2600] nm and values in [{lo:g}, {hi:g}]"
+            )
+        object.__setattr__(self, name, points)
+        at_550 = float(spectral_value(550.0, points))
+        if not math.isclose(getattr(self, scalar), at_550, rel_tol=1e-9, abs_tol=1e-12):
+            raise InvalidAtmosphereStateError(
+                f"{scalar} must be that of {name} at 550 nm: {at_550!r}"
+            )
+
+    @property
+    def largest_asymmetry(self) -> float:
+        """The largest ``|g|`` at any wavelength."""
+        if self.asymmetry_spectrum is None:
+            return abs(self.aerosol_asymmetry)
+        return max(abs(value) for _, value in self.asymmetry_spectrum)
+
+    def _check_measured(self) -> None:
+        try:
+            measured = tuple((float(w), float(t)) for w, t in self.aod_measured or ())
+        except (TypeError, ValueError) as exc:
+            raise InvalidAtmosphereStateError(
+                f"aod_measured must be pairs of numbers: {exc}"
+            ) from exc
+        wavelengths = [w for w, _ in measured]
+        if len(measured) < 2 or not all(a < b for a, b in itertools.pairwise(wavelengths)):
+            raise InvalidAtmosphereStateError(
+                "aod_measured needs two or more wavelengths, strictly increasing"
+            )
+        if not all(250.0 <= w <= 2600.0 and 0.0 < t <= 5.0 for w, t in measured):
+            raise InvalidAtmosphereStateError(
+                "aod_measured needs wavelengths in [250, 2600] nm and depths in (0, 5]"
+            )
+        object.__setattr__(self, "aod_measured", measured)
+        at_550 = float(measured_optical_depth(550.0, measured))
+        if not (
+            math.isclose(self.aod_550nm, at_550, rel_tol=1e-9)
+            and math.isclose(self.angstrom_exponent, angstrom_fit(measured), abs_tol=1e-9)
+        ):
+            raise InvalidAtmosphereStateError(
+                "aod_550nm and angstrom_exponent must be those of aod_measured: "
+                f"{at_550!r} and {angstrom_fit(measured)!r}"
+            )
 
     def canonical_bytes(self) -> bytes:
-        """The five fields in declaration order, each a little-endian float64 (``-0.0`` as
-        ``0.0``): the encoding used by :meth:`AtmosphereTables.content_hash` and the cache
-        key."""
-        return pack_floats(*(getattr(self, f.name) for f in fields(self)))
+        """The five numbers in declaration order, each a little-endian float64 (``-0.0`` as
+        ``0.0``), then those of ``aod_measured`` if it is given, then for each spectrum that is
+        given -1 (single-scattering albedo) or -2 (asymmetry), its length and its pairs (no
+        wavelength is negative, so the encoding is unambiguous): the encoding used by
+        :meth:`AtmosphereTables.content_hash` and the cache key."""
+        numbers = [getattr(self, f.name) for f in fields(self)[:5]]
+        for pair in self.aod_measured or ():
+            numbers.extend(pair)
+        for marker, spectrum in ((-1.0, self.ssa_spectrum), (-2.0, self.asymmetry_spectrum)):
+            if spectrum is not None:
+                numbers.extend((marker, float(len(spectrum))))
+                for pair in spectrum:
+                    numbers.extend(pair)
+        return pack_floats(*numbers)
 
     def __reduce__(self) -> tuple[Callable[[dict[str, Any]], AtmosphereState], tuple[Any, ...]]:
         """Pickle through the constructor, so that unpickling validates. A subclass is refused
@@ -1223,7 +1310,7 @@ class AtmosphereTables:
         """Everything except the arrays and the grid, as JSON-serialisable values.
 
         Keys: ``metadata_version``, ``backend_name``, ``backend_version``, ``state`` (a dict
-        of the five state fields), ``geometry`` (a dict of the six geometry fields,
+        of the state fields), ``geometry`` (a dict of the six geometry fields,
         ``sensor_altitude_m`` null for a sensor above the atmosphere), ``sky_bases`` (a list
         of ``{"name", "spec"}``), ``two_way_resolved``, ``solar_label``,
         ``solar_is_synthetic`` and ``approximation``.
@@ -1398,7 +1485,7 @@ class AtmosphereTables:
            (text: ``json.dumps(spec, sort_keys=True, separators=(",", ":"))``) and its
            ``horizontal_irradiance_factor`` (float64);
         5. ``two_way_resolved`` and ``solar_is_synthetic`` (one byte each);
-        6. the five state fields (:meth:`AtmosphereState.canonical_bytes`);
+        6. the state fields (:meth:`AtmosphereState.canonical_bytes`);
         7. the geometry (:meth:`SunViewGeometry.canonical_bytes`: five float64, then the
            sensor altitude as a presence byte and, if present, a float64);
         8. ``backend_name``, ``backend_version``, ``solar_label`` and ``approximation`` (texts).

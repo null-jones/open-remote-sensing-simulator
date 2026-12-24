@@ -27,10 +27,15 @@ from orss.scene.spec.surfaces import (
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
+    RampArea,
+    RampBase,
+    RampLayer,
+    RampStop,
     RectangleStroke,
     SegmentStroke,
     SpotsLayer,
     Stroke,
+    terrain_uses,
 )
 from orss.specs.base import Problem, name_listing
 from orss.specs.codes import IssueCode, Severity
@@ -239,6 +244,8 @@ def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
         seconds = 0.15 * len(layer.scales_m) + (0.3 if layer.warp else 0.0)
     elif isinstance(layer, BlendLayer):
         seconds = 0.3 * len(layer.blend)
+    elif isinstance(layer, RampLayer):
+        seconds = _ramp_seconds(layer)
     elif isinstance(layer, CracksLayer):
         seconds = 1.5 if layer.pattern == "linear" else 0.6
     elif isinstance(layer, PathsLayer):
@@ -257,6 +264,19 @@ def _layer_seconds(layer: object, surface: LayeredMaterial) -> float:
     return seconds
 
 
+def _ramp_seconds(ramp: RampBase | RampLayer) -> float:
+    seconds = 0.15 * len(ramp.scales_m) + 0.1 + (0.3 if ramp.warp else 0.0)
+    if ramp.areas:
+        seconds += 0.1 + 0.03 * _edge_tests(_as_mask(ramp.areas))
+    return seconds
+
+
+@functools.lru_cache(maxsize=512)
+def _as_mask(areas: tuple[RampArea, ...]) -> InsideAreasMask:
+    """The outlines of a ramp's areas as a mask, which costs what looking them up does."""
+    return InsideAreasMask.model_construct(type="inside_areas", areas=areas, lines=())
+
+
 @functools.lru_cache(maxsize=512)
 def _edge_tests(mask: InsideAreasMask) -> float:
     # loaded here: opening a document must not load numpy
@@ -273,12 +293,19 @@ def estimate_seconds_per_million(surface: LayeredMaterial) -> float:
 
     Recipes, the 3D view's textures and the run estimate use it. Whether a document is refused
     is decided by :mod:`orss.scene.spec.surface_cost` when this is above the limit."""
-    seconds = 0.3 * len(surface.base.blend or ())
-    seconds += 0.2 * (surface.base.brightness is not None)
+    base = surface.base
+    if isinstance(base, RampBase):
+        seconds = _ramp_seconds(base)
+        seconds += 0.2 * sum(stop.brightness is not None for stop in base.stops)
+        seconds += 0.2 * (base.brightness is not None)
+    else:
+        seconds = 0.3 * len(base.blend or ())
+        seconds += 0.2 * (base.brightness is not None)
     for layer in surface.layers:
         seconds += _layer_seconds(layer, surface) + 0.2 * (
             getattr(layer, "brightness", None) is not None
         )
+        seconds += 0.2 * sum(s.brightness is not None for s in getattr(layer, "stops", ()))
     return seconds
 
 
@@ -292,6 +319,13 @@ def _cost_problems(name: str, surface: LayeredMaterial, area_m2: float) -> Itera
         return Problem(("materials", name, *path), IssueCode.TOO_MANY, message)
 
     shapes = 0.0
+    for path, areas in _ramp_areas(surface):
+        if (tests := _edge_tests(_as_mask(areas))) > MAX_EDGE_TESTS:
+            yield problem(
+                (*path, "areas"),
+                f"a point would be tested against about {tests:.0f} edges (at most "
+                f"{MAX_EDGE_TESTS:.0f}): simplify ragged outlines, or overlap fewer areas",
+            )
     for index, layer in enumerate(surface.layers):
         for j, mask in enumerate(layer.masks):
             if isinstance(mask, InsideAreasMask) and (tests := _edge_tests(mask)) > MAX_EDGE_TESTS:
@@ -376,9 +410,29 @@ def _odd_ring(mask: InsideAreasMask) -> tuple[tuple[str | int, ...], str] | None
     return None
 
 
+def _ramp_areas(
+    surface: LayeredMaterial,
+) -> Iterator[tuple[tuple[str | int, ...], tuple[RampArea, ...]]]:
+    """The areas of every ramp of a surface that has some, with the path of the ramp."""
+    if isinstance(surface.base, RampBase) and surface.base.areas:
+        yield ("base",), surface.base.areas
+    for i, layer in enumerate(surface.layers):
+        if isinstance(layer, RampLayer) and layer.areas:
+            yield ("layers", i), layer.areas
+
+
 def _mask_problems(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> Iterator[Problem]:
     """``near_objects`` masks must find objects whose outlines are known; an outline of an
     ``inside_areas`` mask that looks mistaken is warned of."""
+    for path, areas in _ramp_areas(surface):
+        if (found := _odd_ring(_as_mask(areas))) is not None:
+            where, what = found
+            yield Problem(
+                ("materials", name, *path, "areas", *where),
+                IssueCode.INVALID_VALUE,
+                f"{what}; it is filled by the even-odd rule all the same",
+                severity=Severity.WARNING,
+            )
     for i, layer in enumerate(surface.layers):
         for j, mask in enumerate(layer.masks):
             if isinstance(mask, InsideAreasMask) and (found := _odd_ring(mask)) is not None:
@@ -420,7 +474,8 @@ def _mask_problems(scene: "SceneSpec", name: str, surface: LayeredMaterial) -> I
 
 def _total(layer: object) -> bool:
     """Whether a layer covers everything beneath it at every point."""
-    return isinstance(layer, NoiseLayer | BlendLayer) and layer.coverage == 1 and not layer.masks
+    covering = NoiseLayer | BlendLayer | RampLayer
+    return isinstance(layer, covering) and layer.coverage == 1 and not layer.masks
 
 
 def _brightness_problems(
@@ -434,15 +489,24 @@ def _brightness_problems(
         TabulatedSpectrum,
     )
 
-    parts: list[tuple[tuple[str | int, ...], object]] = [(("base",), surface.base)]
-    parts += [(("base", "blend", i), p) for i, p in enumerate(surface.base.blend or ())]
+    base = surface.base
+    parts: list[tuple[tuple[str | int, ...], object]] = []
+    if isinstance(base, RampBase):
+        parts += [(("base", "stops", i), p) for i, p in enumerate(base.stops)]
+    else:
+        parts.append((("base",), base))
+        parts += [(("base", "blend", i), p) for i, p in enumerate(base.blend or ())]
     for i, layer in enumerate(surface.layers):
+        parts += [(("layers", i, "stops", j), p) for j, p in enumerate(getattr(layer, "stops", ()))]
         parts.append((("layers", i), layer))
         parts += [(("layers", i, "blend", j), p) for j, p in enumerate(getattr(layer, "blend", ()))]
         if isinstance(layer, PatchesLayer) and layer.seam:
             parts.append((("layers", i, "seam"), layer.seam))
     for path, part in parts:
         brightness = getattr(part, "brightness", None)
+        if brightness is None and isinstance(part, RampStop):  # the ramp's, for all its stops
+            of = base if path[0] == "base" else surface.layers[int(path[1])]
+            brightness = getattr(of, "brightness", None)
         used = scene.materials.get(getattr(part, "material", None) or "")
         if brightness is not None and isinstance(used, GlassMaterial | MetalMaterial):
             yield Problem(
@@ -497,7 +561,60 @@ def _marking_problems(
             )
 
 
+def _terrain_users(scene: "SceneSpec") -> dict[str, str]:
+    """Each material that something other than the ground wears, with who wears it."""
+    found: dict[str, str] = {}
+
+    def add(material: str | None, who: str) -> None:
+        if material is not None:
+            found.setdefault(material, who)
+
+    for key, obj in scene.objects.items():
+        for material in (obj.material, obj.plinth_material, *(obj.slots or {}).values()):
+            add(material, f"object {key!r}")
+    for key, entry in scene.scatter.items():
+        for choice in entry.choices:
+            for material in (choice.material, *(choice.slots or {}).values()):
+                add(material, f"scatter entry {key!r}")
+    if scene.water is not None:
+        for material in (
+            scene.water.bottom.material,
+            *(z.material for z in scene.water.bottom.zones),
+        ):
+            if material != scene.ground.material:
+                add(material, "the water's bottom")
+    return found
+
+
+def _terrain_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    """``follow`` and ``terrain`` masks need ground that is terrain, and only the ground has
+    the terrain's shape under it."""
+    from orss.scene.spec.terrain import TerrainGround
+
+    wearers = _terrain_users(scene)
+    flat = not isinstance(scene.ground, TerrainGround)
+    for name, surface in surfaces_of(scene):
+        for path in terrain_uses(surface):
+            where = ("materials", name, *path)
+            if flat:
+                yield Problem(
+                    where,
+                    IssueCode.CONFLICTING_FIELDS,
+                    "needs ground with a shape: ground.type is 'flat'. Give ground.type "
+                    "'terrain' with an elevation file, or remove this "
+                    f"{'follow' if path[-1] == 'follow' else 'mask'}",
+                )
+            elif name in wearers:
+                yield Problem(
+                    where,
+                    IssueCode.CONFLICTING_FIELDS,
+                    f"works on the ground only, but {wearers[name]} wears this material too: "
+                    "give it a copy without follow and terrain masks",
+                )
+
+
 def _surface_problems(scene: "SceneSpec") -> Iterator[Problem]:
+    yield from _terrain_problems(scene)
     for name, surface in surfaces_of(scene):
         top = max((i for i, layer in enumerate(surface.layers) if _total(layer)), default=0)
         for index in range(top):
@@ -520,12 +637,18 @@ def surface_errors(scene: "SceneSpec") -> list[Problem]:
     return [p for p in _surface_problems(scene) if p.severity is Severity.ERROR]
 
 
+ROOF_SURFACES = frozenset({"membrane_roof_surface", "metal_roof_surface"})
+"""The layered materials the recipes make for the roofs of building models."""
+
+
 def surface_warnings(scene: "SceneSpec") -> list[Problem]:
     """What is probably not meant."""
     found = [p for p in _surface_problems(scene) if p.severity is Severity.WARNING]
     layered = {name for name, _ in surfaces_of(scene)}
     for key, obj in scene.objects.items():
-        used = {obj.material, *(obj.slots or {}).values()}
+        # a recipe lays these on the roof slots of a mesh only, over faces it has measured
+        on_slots = set((obj.slots or {}).values()) - ROOF_SURFACES
+        used = {obj.material, *on_slots}
         flat_topped = ("plane", "box", "extruded_polygon")
         if used & layered and obj.geometry.type not in flat_topped:
             found.append(

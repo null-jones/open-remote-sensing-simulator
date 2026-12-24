@@ -95,7 +95,7 @@ def test_command_line_runs_and_refuses(write_run: RunWriter, tmp_path: Path) -> 
     assert missing.exit_code == 1
 
 
-@pytest.mark.parametrize("name", ["field_spectrometer", "car_park", "car_park_demo", "orchard"])
+@pytest.mark.parametrize("name", ["field_spectrometer", "car_park_demo", "orchard"])
 def test_examples_without_spectra_are_refused(
     name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -106,6 +106,16 @@ def test_examples_without_spectra_are_refused(
     out = tmp_path / "out"
     with pytest.raises(SpecValidationError, match="missing_spectra"):
         run_file(EXAMPLES / f"{name}.run.yaml", out, preview=True)
+    assert not out.exists()
+
+
+def test_the_car_park_without_its_models_is_refused(tmp_path: Path) -> None:
+    """Its paints are typed in, so it needs no spectra, but its cars are fetched models: the
+    refusal names them and says how large they are, and nothing is written."""
+    out = tmp_path / "out"
+    with pytest.raises(SpecValidationError, match=r"MB to download.*saloon_midsize") as refused:
+        run_file(EXAMPLES / "car_park.run.yaml", out, preview=True)
+    assert "missing_models" in str(refused.value)
     assert not out.exists()
 
 

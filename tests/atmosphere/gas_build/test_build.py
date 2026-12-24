@@ -211,3 +211,20 @@ def test_band_accuracy_separates_windows_absorption_and_opaque_bands() -> None:
     assert result.absorption_max == pytest.approx(0.06)
     assert result.absorption_met == pytest.approx(0.5)  # 0.01 absolute is met, 6 % is not
     assert result.absolute_max == pytest.approx(0.03)
+
+
+def test_wp14n_the_builder_keeps_the_water_and_ozone_shapes_of_the_shipped_table() -> None:
+    atmosphere = scenarios.Atmosphere(1013.25, 2.0, 0.0, 1.0, 1.0, 1.0, 1.0)
+    profile = scenarios.make_profile(atmosphere)
+    height = profile.altitude_m
+    above_sea = profile.surface_elevation_m + height
+    water = 8e-3 * np.exp(-height / 2000.0) + 4e-6  # 2 km scale height over the surface
+    u = np.abs((above_sea - 22_000.0) / 4_500.0)
+    number = np.exp(-u) / (1 + np.exp(-u)) ** 2  # the Green form, peak at 22 km
+    ozone = number / (profile.pressure_hpa / profile.temperature_k)
+    ozone = 8e-6 * ozone / ozone.max() + 3e-8
+    for gas, shape in (("H2O", water), ("O3", ozone)):
+        got = profile.mole_fraction[gas]
+        assert got / got[0] == pytest.approx(shape / shape[0], rel=1e-9, abs=0), gas
+    assert profile.water_vapour_cm() == pytest.approx(2.0, rel=1e-9, abs=0)
+    assert profile.ozone_du() == pytest.approx(344.0, rel=1e-9, abs=0)

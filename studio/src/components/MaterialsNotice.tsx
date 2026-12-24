@@ -1,3 +1,5 @@
+import { useId } from 'react';
+
 import { DataInfo, GetData } from '../getdata/GetData';
 import { useData } from '../getdata/DataContext';
 import { wanted } from '../getdata/data';
@@ -9,16 +11,21 @@ import { useExample } from './useExample';
 export function MaterialsNotice({ problem }: { problem: string }) {
   const example = useExample();
   const gettable = wanted(useData().items, ['spectra']).length > 0;
+  const id = useId();
+  const why = 'This scene needs material spectra.';
   return (
     <div className="notice row materials-notice" role="note" aria-label="Material spectra">
-      <span>This scene needs material spectra.</span>
+      {/* Where a button gets them it says so itself; without one the sentence is shown. */}
+      <span id={id} hidden={gettable}>
+        {why}
+      </span>
       <span className="ui ui-row data-actions">
-        <GetData kinds={['spectra']} />
+        <GetData kinds={['spectra']} why={id} />
         <Button disabled={example.isPending} onClick={() => example.start('flatSite')}>
           Use the flat site
         </Button>
         {gettable ? (
-          <DataInfo kinds={['spectra']} />
+          <DataInfo kinds={['spectra']} why={why} />
         ) : (
           <Info title="Material spectra">
             <p>Here, {problem}.</p>

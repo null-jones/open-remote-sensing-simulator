@@ -1,14 +1,16 @@
-"""``pool``: clear water over sand at three depths, with a deck and a few things on and beside
+"""``pool``: water over sand at three depths, with a deck and a few things on and beside
 it (WP-8.3).
 
 Layout (metres, x east, y north, centred on the origin): a 12 m square of water over a bottom of
-sand in three strips from west to east, 1 m, 3 m and ``deep_m`` deep; round it a paved deck
+sand in three strips from west to east, 1 m, 3 m and ``deep_m`` deep (a middle strip no deeper
+than ``deep_m``); round it a paved deck
 ``deck_m`` wide, then lawn. On the water a float and a ball; on the deck two loungers
 and a parasol. Every material is a class of the starter pack. The amounts are chosen, not taken
 from a study.
 """
 
 from collections.abc import Mapping
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,6 +33,17 @@ _CLASSES = {
 }
 
 
+_WATERS = {
+    "pure_water": "The water is pure: it absorbs light and scatters it a little, with no particles",
+    "clear_sea": "The water is that of a clear sea",
+    "coastal": "The water is coastal, with a little sediment and algae",
+    "river_mouth": "The water is yellow-brown with sediment, as at a river mouth",
+    "green_lake": "The water is that of a lake rich in algae",
+    "cyanobacteria_bloom": "The water has a bloom of cyanobacteria",
+    "bog_lake": "The water is brown with dissolved matter, as in a bog lake",
+}
+
+
 class PoolParams(BaseModel):
     """Parameters of :func:`pool`."""
 
@@ -38,10 +51,19 @@ class PoolParams(BaseModel):
 
     seed: int = Field(default=0, ge=0, le=2**53, description="Same seed, same document.")
     deep_m: float = Field(
-        default=10.0, ge=3, le=40, description="Depth of the deepest third, m; the others are 1 m "
-        "and 3 m."
+        default=10.0, ge=2, le=40, description="Depth of the deepest third, m; the others are 1 m "
+        "and 3 m, the middle one no deeper than this."
     )  # fmt: skip
     deck_m: float = Field(default=2.0, ge=1, le=20, description="Width of the deck round it, m.")
+    water: Literal[
+        "pure_water",
+        "clear_sea",
+        "coastal",
+        "river_mouth",
+        "green_lake",
+        "cyanobacteria_bloom",
+        "bog_lake",
+    ] = Field(default="pure_water", description="What is in the water (a preset of water.preset).")
 
 
 def _square(half: float) -> list[list[float]]:
@@ -61,6 +83,7 @@ def pool(library: object = None, **parameters: object) -> Document:
         InvalidRecipeParameterError: an unknown parameter or a value out of range.
     """
     p = parse(PoolParams, parameters)
+    middle_m = min(3.0, p.deep_m)
     outer = HALF_M + p.deck_m
     numbers = stream(p.seed, "pool")
     turn = [mm(v) for v in numbers.uniform(-25.0, 25.0, 4)]
@@ -137,23 +160,25 @@ def pool(library: object = None, **parameters: object) -> Document:
         "schema_version": 0,
         "metadata": metadata(
             "Pool over sand",
-            f"Clear water over sand, 1 m, 3 m and {p.deep_m:g} m deep from west to east, in a "
-            "12 m square with a deck round it. The water is pure: it absorbs light and "
-            "scatters it a little, with no particles, waves or walls.",
+            f"{'Clear water' if p.water == 'pure_water' else 'Water'} over sand, 1 m, "
+            f"{middle_m:g} m and {p.deep_m:g} m deep from west to east, "
+            "in a 12 m square with a deck round it. "
+            f"{_WATERS[p.water]}"
+            f"{' or waves' if p.water == 'pure_water' else ', with no waves'}.",
             objects,
             None,
         ),
         "sun": {"type": "angles", "solar_zenith_deg": 35.0, "solar_azimuth_deg": 160.0},
         "ground": {"material": "lawn", "semantic_class": "ground"},
         "water": {
-            "preset": "pure_water",
+            "preset": p.water,
             "outline": {"areas": [{"outer_m": _square(HALF_M)}]},
             "bottom": {
                 "depth": {"type": "constant", "depth_m": mm(p.deep_m)},
                 "material": "sand",
                 "zones": [
                     {"depth_m": 1.0, "areas": _strip(-HALF_M)},
-                    {"depth_m": 3.0, "areas": _strip(-HALF_M + _STRIP_M)},
+                    {"depth_m": mm(middle_m), "areas": _strip(-HALF_M + _STRIP_M)},
                 ],
             },
         },

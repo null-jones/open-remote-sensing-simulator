@@ -13,6 +13,7 @@ from PIL import Image
 from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 
+from orss.services import dataset_jobs
 from orss.services.dataset_jobs import DATASET_BUILD_SPEC, register_dataset_operation
 from orss.services.datasets import check_dataset
 from orss.services.jobs.registry import DEFAULT_REGISTRY
@@ -35,6 +36,9 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(library))
     for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR", "ORSS_GAS_TABLE"):
         monkeypatch.delenv(name, raising=False)
+    # The plan of a computer with the data; what a plan without them says is tested in
+    # tests/api/test_dataset_plan.py. Never what happens to lie in this checkout's data folder.
+    monkeypatch.setattr(dataset_jobs, "data_needs", lambda: ())
     DEFAULT_REGISTRY.register(
         DATASET_BUILD_SPEC.model_copy(update={"function": "tests.factory.fake_job:build"}),
         replace=True,

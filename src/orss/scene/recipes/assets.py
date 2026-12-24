@@ -619,10 +619,21 @@ def _read(root: Path, manifest: Path) -> Asset | None:
         raise AssetLibraryError(f"{name}: asset.yaml cannot be read: {str(exc)[:200]}") from None
 
 
+def placed_entries(document: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """What a scene document places with a shape: its objects and its scatters' choices."""
+    objects = document.get("objects")
+    found: list[object] = list(objects.values()) if isinstance(objects, Mapping) else []
+    scatters = document.get("scatter")
+    for scatter in scatters.values() if isinstance(scatters, Mapping) else ():
+        choices = scatter.get("choices") if isinstance(scatter, Mapping) else None
+        found += choices if isinstance(choices, list | tuple) else []
+    return [e for e in found if isinstance(e, Mapping)]
+
+
 def used_assets(document: Mapping[str, Any], library: AssetLibrary) -> dict[str, Asset]:
     """``{mesh path: asset}`` of the library's meshes that a scene document names."""
     out = {}
-    for entry in (document.get("objects") or {}).values():
+    for entry in placed_entries(document):
         geometry = entry.get("geometry") or {}
         path = str(geometry.get("path", ""))
         parts = path.split("/")
@@ -650,7 +661,7 @@ def _map_paths(document: Mapping[str, Any]) -> list[str]:
     """Every map path the document's ``details`` and inline ``detail`` entries name."""
     table = document.get("details")
     sets: list[object] = list(table.values()) if isinstance(table, Mapping) else []
-    sets += [e.get("detail") for e in (document.get("objects") or {}).values()]
+    sets += [e.get("detail") for e in placed_entries(document)]
     paths = []
     for entry in sets:
         for slot in entry.values() if isinstance(entry, Mapping) else ():
@@ -734,6 +745,7 @@ def install_assets(
     directory: str | os.PathLike[str],
     *,
     skip_missing: bool = False,
+    written: list[str] | None = None,
 ) -> list[str]:
     """Copy the meshes ``document`` names, their manifests and attributions, beside it.
 
@@ -781,7 +793,7 @@ def install_assets(
                         ).encode()
     if missing and not skip_missing:
         raise ModelsMissingError(missing, "for this scene")
-    written = []
+    written = [] if written is None else written  # the caller's, to know it if we fail
     try:
         to_write = []
         # the meshes last: when one appears, everything it is drawn with is there

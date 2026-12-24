@@ -820,6 +820,8 @@ def test_wp27_a_low_disk_stop_is_said_everywhere(
     report = build_dataset(small(3), tmp_path / "out", cache=tmp_path / "c", render=counting)
     assert (report.complete, report.chips, report.failed) == (False, 1, 0)
     assert "of disk was free" in report.stopped
+    marker = json.loads((tmp_path / "out" / "dataset.json").read_text())
+    assert marker["stopped_code"] == "disk_full"  # wp217i
     check = json.loads((tmp_path / "out" / "check.json").read_text())
     assert check["stopped"] == report.stopped
     assert f"The build stopped: {report.stopped}." in (tmp_path / "out" / CARD_NAME).read_text()
@@ -877,6 +879,23 @@ def test_wp27_the_code_fingerprint_reads_the_package_s_yaml(
     assert found[0] != found[1]
 
 
+@pytest.mark.parametrize("name", ["render/water_data/a.csv", "optical_data/soil/a.yml", "a.bin"])
+def test_wp217i_a_corrected_data_file_of_the_package_changes_the_fingerprint(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "services").mkdir()
+    monkeypatch.setattr(datasets, "__file__", str(tmp_path / "services" / "datasets.py"))
+    data = tmp_path / name
+    data.parent.mkdir(parents=True, exist_ok=True)
+    found = []
+    for text in ("1", "2"):
+        data.write_text(text)
+        found.append(datasets._code_fingerprint.__wrapped__())
+    (tmp_path / "services" / "datasets.cpython-312.pyc").write_text("compiled")
+    found.append(datasets._code_fingerprint.__wrapped__())
+    assert found[0] != found[1] == found[2]
+
+
 def test_wp27_noise_alone_keeps_a_built_set_from_release(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -899,3 +918,18 @@ def test_wp27_noise_alone_keeps_a_built_set_from_release(
             json.loads(printed[printed.index("{") :])["for_release"],
         }
     assert said == {"quiet": {True}, "noisy": {False}}
+
+
+def test_the_plan_says_what_is_measured_and_what_is_made() -> None:
+    """WP-2.17e: a range; a guess is called one; images in the cache are left out."""
+    from orss.services.dataset_jobs import describe_build_time
+    from orss.services.dataset_timing import Estimate
+
+    guess = describe_build_time(Estimate(600.0, 900.0, 7200.0, False), 0, 4)
+    assert guess == "10 min to 2.0 h to make them (a guess: not measured on this computer)"
+    rest = describe_build_time(Estimate(60.0, 90.0, 120.0, True), 3, 4)
+    assert rest == (
+        "1 min to 2 min to make the rest "
+        "(from images this computer has made; 3 already made and left out)"
+    )
+    assert describe_build_time(Estimate(0.0, 0.0, 0.0, True), 4, 4).startswith("nothing left")

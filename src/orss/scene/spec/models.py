@@ -28,6 +28,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    StrictBool,
     Tag,
     field_validator,
     model_validator,
@@ -60,6 +61,7 @@ from orss.scene.spec.surface_checks import surface_errors, surface_warnings
 from orss.scene.spec.surfaces import (
     MAX_BLEND,
     MAX_LAYERS,
+    MAX_STOPS,
     Dirt,
     DirtRange,
     LayeredMaterial,
@@ -203,6 +205,39 @@ class ProvenanceEntry(SpecModel):
     )
 
 
+class BuildRecord(SpecModel):
+    """What a scene was built from, so that it can be built again. With the same map file, box,
+    seed, options, builder and models the scene is the same."""
+
+    map_file: Annotated[str, Field(min_length=1, max_length=200)] = Field(
+        description="The map file that is kept beside the scene, relative to the scene."
+    )
+    map_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] = Field(
+        description="SHA-256 of that file."
+    )
+    bbox_deg: tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat] = Field(
+        description="South, west, north and east edge of the box, degrees."
+    )
+    seed: StrictInt = Field(ge=0, le=MAX_SEED, description="Seed of the build.")
+    options: dict[
+        Annotated[str, Field(max_length=60)],
+        StrictBool
+        | FiniteFloat
+        | Annotated[str, Field(max_length=60)]
+        | Annotated[dict[Annotated[str, Field(max_length=60)], FiniteFloat], Field(max_length=60)],
+    ] = Field(
+        default_factory=dict,
+        max_length=40,
+        description="The importer's options that are not at their default.",
+    )
+    builder: Annotated[str, Field(max_length=100)] = Field(
+        description="The program and version that built it; another may build another scene."
+    )
+    models: Annotated[str, Field(max_length=100)] = Field(
+        description="Where its 3D models were chosen from."
+    )
+
+
 class SceneProvenance(SpecModel):
     """Where the scene's content comes from. It changes nothing in the image or in the hash
     that caches use; it is credited in the products made from the scene."""
@@ -222,6 +257,9 @@ class SceneProvenance(SpecModel):
     objects: dict[Id, ProvenanceEntry] = Field(default_factory=dict, description="By object id.")
     layers: dict[Id, ProvenanceEntry] = Field(
         default_factory=dict, description="By the name of a ground layer."
+    )
+    build: Annotated[BuildRecord | None, NOT_IN_IMAGE] = Field(
+        default=None, description="What it was built from, for a scene made from a map file."
     )
 
 
@@ -1135,6 +1173,9 @@ Layout = Annotated[RandomLayout | RowsLayout | TableLayout, Field(discriminator=
 """How a scatter arranges its copies: ``random``, ``rows`` or ``table``."""
 
 
+GroundLayers = Annotated[tuple[Id, ...], Field(min_length=1, max_length=MAX_LAYERS)]
+
+
 class Scatter(SpecModel):
     """Many copies of a few objects, placed in a region or by a table. Its id is its key."""
 
@@ -1204,10 +1245,33 @@ class Scatter(SpecModel):
         le=MAX_SEED,
         description="Seed of this entry's placement; the same scene gives the same copies.",
     )
+    on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Copies stand only where one of these named layers of the ground's "
+        "material shows (covers at least half a point). Judged by what of a copy stands on "
+        "the ground, below 0.5 m above its lowest point: a tree's trunk, not its crown. With "
+        "density_per_ha the density holds on that ground.",
+    )
+    not_on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="No part of what of a copy stands on the ground (below 0.5 m above its "
+        "lowest point) is where one of these named layers of the ground's material shows "
+        "(covers at least half a point).",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         problems: list[Problem] = []
+        problems += [
+            Problem(
+                ("not_on", index),
+                IssueCode.CONFLICTING_FIELDS,
+                f"{layer!r} is also in 'on'; remove it from one of the two",
+                layer,
+            )
+            for index, layer in enumerate(self.not_on or ())
+            if layer in (self.on or ())
+        ]
         if isinstance(self.layout, TableLayout):
             problems += self._table_problems()
         elif self.region is None:
@@ -1270,7 +1334,7 @@ class Scatter(SpecModel):
 
     def _table_problems(self) -> list[Problem]:
         """What a table layout does not use, and the names its ``choice`` column needs."""
-        unused = {
+        unused: dict[str, tuple[object, str]] = {
             "region": (self.region, "the table gives each copy's place"),
             "count": (self.count, "each row is one copy"),
             "density_per_ha": (self.density_per_ha, "each row is one copy"),
@@ -1280,6 +1344,8 @@ class Scatter(SpecModel):
                 None if self.scale == (1.0, 1.0) else self.scale,
                 "a copy from a table has the size of its choice; add a choice for another size",
             ),
+            "on": (self.on, "a table's copies stand where its rows say"),
+            "not_on": (self.not_on, "a table's copies stand where its rows say"),
         }
         problems = [
             Problem(
@@ -1453,11 +1519,12 @@ def surface_parts(
         if not isinstance(part, Mapping):
             continue
         yield path, part
-        blend = part.get("blend")
-        if isinstance(blend, list | tuple):
-            for number, component in enumerate(blend[:MAX_BLEND]):
-                if isinstance(component, Mapping):
-                    yield (*path, "blend", number), component
+        for key, most in (("blend", MAX_BLEND), ("stops", MAX_STOPS)):
+            inner = part.get(key)
+            if isinstance(inner, list | tuple):
+                for number, component in enumerate(inner[:most]):
+                    if isinstance(component, Mapping):
+                        yield (*path, key, number), component
 
 
 def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> list[Problem]:
@@ -1516,11 +1583,6 @@ def _level_problems(entries: Mapping[str, Mapping[str, Any]], limit: int) -> lis
                 "level_with puts the object on a level, so seat must be 'lowest' or omitted",
                 IssueCode.CONFLICTING_FIELDS,
                 "seat",
-            )
-        if obj.get("group") is not None or (target or {}).get("group") is not None:
-            refuse(
-                "cannot be combined with 'group', which is already seated as one thing",
-                IssueCode.CONFLICTING_FIELDS,
             )
     return problems
 
@@ -1817,6 +1879,8 @@ def scene_problems(data: Mapping[str, Any], limit: int = 1000) -> list[Problem]:
     if isinstance(bottom, Mapping):
         if bottom.get("material") is not None:
             check_material(("water", "bottom", "material"), bottom.get("material"))
+        if bottom.get("wall_material") is not None:
+            check_material(("water", "bottom", "wall_material"), bottom.get("wall_material"))
         zones = bottom.get("zones")
         for number, zone in enumerate(zones if isinstance(zones, list | tuple) else ()):
             if len(problems) <= limit and isinstance(zone, Mapping) and zone.get("material"):
@@ -1958,8 +2022,8 @@ class SceneSpec(SpecModel):
     )
     water: Annotated[WaterBody | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
-        description="A level body of clear water over a bottom (ADR-0009). Without it there "
-        "is no water.",
+        description="A level body of water over a bottom, pure or with things in it (ADR-0009). "
+        "Without it there is no water.",
     )
     materials: dict[Id, AnyMaterial] = Field(
         min_length=1,

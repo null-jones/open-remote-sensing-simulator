@@ -98,6 +98,12 @@ _HIDDEN_SKY_SHARE = 0.02
 _SKY_POINTS, _SKY_POSTS, _SKY_DIRECTIONS = 25, 200_000, 32
 
 
+_WIDER = (
+    "Adding the terrain again with a larger margin (--margin-m, or margin_m) reads farther, "
+    "where the elevation file goes that far."
+)
+
+
 @dataclass(frozen=True)
 class Shading:
     """What can shade the image from outside it.
@@ -201,7 +207,7 @@ class RunGround:
                 f"Shadows from outside the image may be missing: elevation was read only "
                 f"{shading.searched_m:.0f} m towards the sun (the file or its posts end there, "
                 f"or no more can be read at once). Ground farther off standing more than "
-                f"{max(rise, 0.0):.0f} m above the lowest ground in view would shade it."
+                f"{max(rise, 0.0):.0f} m above the lowest ground in view would shade it. {_WIDER}"
             )
         if not self.sun_elevation_deg < shading.missing_below_deg:
             return None
@@ -210,7 +216,7 @@ class RunGround:
             f"{shading.searched_m:.0f} m towards the sun, and ground farther off standing "
             f"{shading.relief_m:.0f} m above the lowest ground in view would shade it at sun "
             f"elevations below {shading.missing_below_deg:.1f} degrees (the sun is at "
-            f"{self.sun_elevation_deg:.1f})."
+            f"{self.sun_elevation_deg:.1f}). {_WIDER}"
         )
 
     def record(self) -> dict[str, Any]:
@@ -508,6 +514,7 @@ def load_run_ground(
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(x, y, target_z),
         projection="perspective",
+        level=camera.level,
     )
 
     def margined() -> RenderCamera:
@@ -562,17 +569,7 @@ def load_run_ground(
     if shading.margin_m > 0 or ground.elevation.surface != "facets":
         surface = read(final, camera.nadir_gsd_m)
         target_z = float(surface.height(x, y))
-        render = RenderCamera(
-            render.rows,
-            render.cols,
-            render.gsd_m,
-            render.altitude_m,
-            render.view_zenith_deg,
-            render.view_azimuth_deg,
-            heading_deg=render.heading_deg,
-            target_m=(x, y, target_z),
-            projection="perspective",
-        )
+        render = replace(render, target_m=(x, y, target_z))
         seen = ground_of(render, surface)
 
     position = render.position_m

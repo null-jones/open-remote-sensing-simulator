@@ -24,15 +24,7 @@ INDEXES = {"documentation.md", "guides/README.md"}
 
 #: Pages that do not have the shape yet, and the package that gives it to them. A package is done
 #: when its pages are gone from here; a page that has the shape must not be listed.
-PENDING = {
-    "guides/getting-started.md": "WP-2.17a",
-    "guides/mac-app.md": "WP-2.17a",
-    "guides/studio.md": "WP-2.17b",
-    "guides/water.md": "WP-2.17b",
-    "guides/osm.md": "WP-2.17b",
-    "guides/terrain.md": "WP-2.17b",
-    "guides/data.md": "WP-2.17b",
-}
+PENDING: dict[str, str] = {}
 
 #: Addresses that people, the program's messages and other sites already link to.
 ADDRESSES = (
@@ -90,7 +82,7 @@ def _reader_pages() -> list[str]:
 
 def words(text: str) -> int:
     """Words a reader reads: no code blocks, comments, addresses of links or folded details."""
-    text = re.sub(r"<details>.*?</details>", "", text, flags=re.S)
+    text = re.sub(r"<details[^>]*>.*?</details>", "", text, flags=re.S)
     text = re.sub(r"^ *(```|~~~).*?^ *\1", "", text, flags=re.S | re.M)
     text = re.sub(r"<!--.*?-->|<[^>]+>", " ", text, flags=re.S)
     text = re.sub(r"\]\([^)]*\)", "]", text)
@@ -127,6 +119,16 @@ def test_a_page_says_what_you_will_have_and_what_comes_next(page: str) -> None:
         assert problems == []
 
 
+def test_folded_markdown_is_rendered_on_the_site() -> None:
+    """Without ``markdown="1"`` the site shows the text inside ``<details>`` as written."""
+    bare = [
+        str(page.relative_to(DOCS))
+        for page in DOCS.rglob("*.md")
+        if "development" not in page.parts and "\n<details>\n" in page.read_text("utf-8")
+    ]
+    assert bare == []
+
+
 def test_the_shape_is_checked() -> None:
     good = "# T\n\n**At the end:** a picture.\n\nText.\n\n**Next:** [more](more.md)\n"
     assert shape_problems(good) == []
@@ -160,3 +162,174 @@ def test_the_readme_is_short_and_puts_the_downloads_first() -> None:
     for system in ("Windows", "macOS", "Linux"):
         assert text.index(f'alt="Download for {system}"') < first_heading
     assert "There is no release yet" in text[:first_heading]
+
+
+#: Button names that the Studio puts together from parts, as its source writes them.
+COMPOSED = dict.fromkeys(("Get data", "Get models", "Get data and models"), "nameOf(data.items")
+
+
+def test_every_name_in_the_first_image_is_in_the_studio() -> None:
+    """WP-2.17a, point 4: each bold name of the first page is on the screen."""
+    text = (DOCS / "guides" / "getting-started.md").read_text("utf-8")
+    names = set(re.findall(r"\*\*([^*]+)\*\*", text)) - {"At the end:", "Next:"}
+    source = "\n".join(
+        re.sub(r"/\*.*?\*/|^\s*//[^\n]*", "", path.read_text("utf-8"), flags=re.S | re.M)
+        for path in sorted((ROOT / "studio" / "src").rglob("*.ts*"))
+        if ".test." not in path.name
+    )
+    assert names >= {"Car park example", "Simulate", "Look", "Caveats"}
+    missing = [
+        n
+        for n in sorted(names)
+        if not re.search(rf"\b{re.escape(COMPOSED.get(n, n))}", source) and n != "≈"
+    ]
+    assert missing == []
+
+
+#: WP-2.17c: the words the design asks the glossary to have at least.
+GLOSSARY_WORDS = [
+    "abundance",
+    "aerosol optical depth",
+    "albedo",
+    "aperture",
+    "at-sensor",
+    "band",
+    "chip",
+    "digital number",
+    "FWHM",
+    "GSD",
+    "instance mask",
+    "irradiance",
+    "job",
+    "layer",
+    "MCP",
+    "mixed pixel",
+    "MTF",
+    "nadir",
+    "off-nadir",
+    "panchromatic",
+    "path radiance",
+    "preset",
+    "project",
+    "quick and full",
+    "radiance",
+    "reflectance",
+    "render",
+    "run",
+    "samples per pixel",
+    "scene",
+    "seed",
+    "semantic class",
+    "SNR",
+    "spectrum",
+    "SWIR",
+    "TOA reflectance",
+    "transmittance",
+    "VNIR",
+    "workspace",
+    "zenith angle",
+]
+
+#: Other ways a page writes a glossary word.
+ALSO = {
+    "gsd": ("ground sample distance",),
+    "swir": ("short-wave infrared",),
+    "toa-reflectance": ("at-sensor reflectance",),
+    "aerosol-optical-depth": ("aerosol",),
+    "spectrum": ("spectra",),
+}
+
+#: Words a page may use before it links them: ordinary English in the sense a reader knows.
+PLAIN = ("job", "layer", "project", "render", "run", "scene")
+
+
+def _slug(heading: str) -> str:
+    return re.sub(r"[^\w\s-]", "", heading.lower()).strip().replace(" ", "-")
+
+
+def _glossary() -> dict[str, str]:
+    text = (DOCS / "learn" / "glossary.md").read_text("utf-8")
+    headings = re.findall(r"^## (.+)$", text, flags=re.M)
+    return {_slug(h): h for h in headings if h != "Try it"}
+
+
+def _prose(text: str) -> str:
+    """What is read as running text: no code, HTML, headings, first or last line of the shape."""
+    text = re.sub(r"```.*?```|<picture>.*?</picture>|<sub>.*?</sub>", "", text, flags=re.S)
+    return "\n".join(line for line in text.splitlines() if not line.startswith(("#", FIRST, LAST)))
+
+
+def first_uses(text: str, words_of: dict[str, tuple[str, ...]]) -> dict[str, bool]:
+    """For each glossary word used in ``text``: whether its first use is linked to its entry."""
+    pattern = sorted(((w, a) for a, ws in words_of.items() for w in ws), key=lambda p: -len(p[0]))
+    anchors = {w.lower(): a for w, a in pattern}
+    either = "|".join(re.escape(w) for w, _ in pattern)
+    found: dict[str, bool] = {}
+    link = re.compile(r"\[([^\]]*)\]\(([^)]*)\)")
+    token = re.compile(rf"(?<![\w-])({either})s?(?![\w-])", re.I)
+    position = 0
+    pieces: list[tuple[str, str]] = []
+    for match in link.finditer(text):
+        pieces += [(text[position : match.start()], ""), (match[1], match[2])]
+        position = match.end()
+    pieces.append((text[position:], ""))
+    for piece, target in pieces:
+        if target.startswith("glossary.md#"):
+            found.setdefault(target.split("#")[1], True)
+        for match in token.finditer(piece):
+            found.setdefault(anchors[match[1].lower()], False)
+    return found
+
+
+def test_the_glossary_is_sorted_and_has_the_words() -> None:
+    entries = _glossary()
+    assert list(entries.values()) == sorted(entries.values(), key=str.lower)
+    assert [w for w in GLOSSARY_WORDS if _slug(w) not in entries] == []
+
+
+def test_every_link_to_the_glossary_has_its_entry() -> None:
+    entries = _glossary()
+    for page in sorted((DOCS / "learn").glob("*.md")):
+        for anchor in re.findall(r"glossary\.md#([\w-]+)", page.read_text("utf-8")):
+            assert anchor in entries, f"{page.name}: {anchor}"
+
+
+def test_no_learn_page_uses_a_word_before_it_is_linked() -> None:
+    entries = _glossary()
+    words_of = {
+        anchor: (heading, *ALSO.get(anchor, ()))
+        for anchor, heading in entries.items()
+        if heading.lower() not in PLAIN and anchor != "at-sensor-reflectance"
+    }
+    linked: set[str] = set()
+    unlinked = []
+    for name in _reader_pages():
+        if not name.startswith("learn/") or name.endswith("glossary.md"):
+            continue
+        for anchor, is_linked in first_uses(
+            _prose((DOCS / name).read_text("utf-8")), words_of
+        ).items():
+            if is_linked:
+                linked.add(anchor)
+            elif anchor not in linked:
+                unlinked.append(f"{name}: {anchor}")
+    assert unlinked == []
+
+
+def test_the_first_use_of_a_word_is_found() -> None:
+    words_of = {"radiance": ("Radiance",), "path-radiance": ("Path radiance",)}
+    text = "The path radiance. [Radiance](glossary.md#radiance) and radiance."
+    assert first_uses(text, words_of) == {"path-radiance": False, "radiance": True}
+
+
+def test_the_table_of_scene_fields_names_every_field() -> None:
+    """``specs.md`` against the models: a field added to a scene or an object is added there."""
+    from orss.scene.spec.models import SceneObject, SceneSpec
+
+    text = (DOCS / "guides/specs.md").read_text("utf-8")
+    section = text.split("### Scene fields", 1)[1].split("**Groups:**", 1)[0]
+    rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    scene = {name for row in rows for name in re.findall(r"`(\w+)`", row)}
+    assert set(SceneSpec.model_fields) - scene == set()
+    paragraph = next(p for p in section.split("\n\n") if p.startswith("An **object** has"))
+    assert set(SceneObject.model_fields) - set(re.findall(r"`(\w+)`", paragraph)) == set()

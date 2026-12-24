@@ -284,6 +284,8 @@ def test_serve_looks_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     looked: list[bool] = []
     monkeypatch.setattr(cli, "use_found_data", lambda say: looked.append(True))
     monkeypatch.setattr(api_server, "serve", lambda *a, **k: None)
+    # no server is started, so another program's hold on the default port is nothing to this test
+    monkeypatch.setattr("orss.services.studio.port_in_use", lambda host, port: False)
     result = CliRunner().invoke(cli.app, ["serve", "--workspace", str(tmp_path / "w")])
     assert result.exit_code == 0, result.output
     assert looked == [True]
@@ -699,3 +701,65 @@ def test_an_empty_or_unset_sun_variable_means_none(
         assert open_solar().spectrum.is_synthetic
     monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(named))
     assert not open_solar().spectrum.is_synthetic
+
+
+def test_with_a_material_pack_nothing_says_there_are_no_spectra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.17e, point 3: a fresh installation after ``orss data get``: ``orss serve`` and
+    ``orss doctor`` say what a run uses."""
+    packs = tmp_path / "data" / "data-v1" / "packs"
+    packs.mkdir(parents=True)
+    for name in ("spectra.parquet", "leaves.parquet"):
+        (packs / name).write_bytes(b"PAR1")
+    monkeypatch.setattr(finding, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(finding, "included_dir", lambda: tmp_path / "nothing-included")
+    package = tmp_path / "site-packages" / "orss" / "__init__.py"
+    environ: dict[str, str] = {}
+    finding.use_spectra(environ, package)
+    assert environ["ORSS_MATERIAL_PACK"] == str(packs)  # what a run uses
+    said: list[str] = []
+    assert use_found_data(said.append, {}, package) is None
+    assert any(line.startswith(f"Data: material pack {packs}") for line in said)
+    assert not any("no spectra" in line for line in said)
+    assert any("spectra: a run takes them from the material pack" in line for line in said)
+    listed = {c.name: c for c in components(find_data({}, package))}
+    assert listed["Material spectra"].available
+    assert "material pack" in listed["Material spectra"].detail
+
+
+def test_what_is_missing_is_to_be_had_with_orss_data_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.17e, point 3: no line and no row asks for a variable to be set."""
+    monkeypatch.setattr(finding, "included_dir", lambda: tmp_path / "nothing-included")
+    package = tmp_path / "site-packages" / "orss" / "__init__.py"
+    found = find_data({}, package)
+    assert found is not None
+    said = "\n".join(found.lines())
+    details = [c.detail for c in components(found)]
+    for command in ("`orss data get`", "`orss data get solar`", "`orss data get gas-table`"):
+        assert command in said
+        assert any(command in d for d in details)
+    assert not any("set ORSS_" in d or "serve" in d for d in details)
+
+
+@pytest.mark.parametrize("variable", ["ORSS_OPENSPECLIB_DIR", "ORSS_GAS_TABLE"])
+def test_wp217j_the_line_of_a_set_variable_does_not_say_there_is_none(
+    package: Path, variable: str
+) -> None:
+    """The user's own setting is used, so "no spectra (set by ...)" was untrue."""
+    findings = find_data({variable: "/somewhere"}, package, load=False)
+    assert findings is not None
+    line = next(line for line in findings.lines() if line.endswith(f"[{variable}]"))
+    assert " as " in line
+    assert "no " not in line
+
+
+def test_wp217j_an_empty_variable_still_says_there_is_none(package: Path) -> None:
+    findings = find_data({"ORSS_OPENSPECLIB_DIR": ""}, package, load=False)
+    assert findings is not None
+    assert any(
+        line.startswith("Data: no spectra (turned off by ORSS_OPENSPECLIB_DIR)")
+        for line in findings.lines()
+    )

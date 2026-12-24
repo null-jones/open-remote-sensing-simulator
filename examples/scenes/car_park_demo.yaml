@@ -1,11 +1,12 @@
-# The 200-car park with measured ground, wall and roof spectra from the starter pack.
+# A test scene: the 200-car park with cars as boxes, so that it needs no 3D models.
+# Measured ground, wall and roof spectra from the starter pack.
 # Vehicle paint has no measured spectra yet: the four paints are illustrative curves
 # (the red one of vehicles.yaml; flat white, grey and black), NOT measurements.
-# The vehicles are boxes until vehicle assets exist. Needs a material pack to run.
+# car_park.yaml is the car park with vehicle models. Needs a material pack to run.
 kind: scene
 schema_version: 0
 metadata:
-  name: Car park, measured surroundings
+  name: Test scene, car park with cars as boxes
 sun: {type: angles, solar_zenith_deg: 40, solar_azimuth_deg: 150}
 ground: {material: asphalt, semantic_class: road}
 materials:

@@ -7,6 +7,7 @@ as for object and region rotations (and unlike the sun's azimuth).
 The models describe; :mod:`orss.scene.layered` turns them into functions of position.
 """
 
+from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 
 from pydantic import (
@@ -14,8 +15,10 @@ from pydantic import (
     AllowInfNan,
     BeforeValidator,
     ConfigDict,
+    Discriminator,
     Field,
     Strict,
+    Tag,
     model_validator,
 )
 
@@ -57,6 +60,8 @@ measured on a loaded 8-core Mac), at 200 000 five to eight. Utrecht's inner stre
 like meshes."""
 MAX_BLEND = 8
 """Most materials in one blend."""
+MAX_STOPS = 8
+"""Most materials in one ramp."""
 MAX_STROKES = 1000
 """Most drawing elements written in one markings layer."""
 MAX_BAYS = 500
@@ -262,11 +267,119 @@ class Base(_Painted):
         ] + _share_problems(self.blend)
 
 
+class RampStop(_Painted):
+    """One material of a ramp, at its place in the order."""
+
+    share: Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, le=1)] = Field(
+        description="Mean fraction of the ramp's area; the shares of the stops add to 1. They "
+        "hold over ground several times the largest of 'scales_m': on a smaller surface one "
+        "seed can differ much from the share (a 20 m lawn asked for 0.55 with 48 m as the "
+        "largest scale can get 0.23)."
+    )
+    semantic_class: Id | None = Field(
+        default=None,
+        description="Label class where this stop is what shows, for example 'soil'. By default "
+        "that of the layer, else of the ground or object.",
+    )
+
+
 # --------------------------------------------------------------------------- masks
+
+
+TerrainQuantityName = Literal["wetness", "slope", "height"]
+_QUANTITY_HELP = (
+    "'wetness': the topographic wetness index, where water collects. 'slope': the angle from "
+    "level. 'height': the elevation."
+)
+_RANGE_FIELDS = {
+    "wetness": ("from_rank", "to_rank"),
+    "slope": ("from_deg", "to_deg"),
+    "height": ("from_m", "to_m"),
+}
+_SlopeDeg = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=90)]
+_Metres = Annotated[float, Strict(), AllowInfNan(False), Field(ge=-12_000, le=10_000)]
+
+
+class TerrainFollow(SpecModel):
+    """Draws a ramp's pattern towards the shape of the ground: wet hollows greener, steep or
+    high ground barer. The shares of the stops stay as asked over the whole elevation file
+    (or elevation.extent_m); terrain says where, not how much."""
+
+    type: Literal["terrain"] = Field(default="terrain", description="Selects the scene's terrain.")
+    quantity: TerrainQuantityName = Field(
+        description=f"{_QUANTITY_HELP} Wet ground goes to the first stops, steep and high "
+        "ground to the last."
+    )
+    strength: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=0.8)] = Field(
+        default=0.45,
+        description="Correlation between where a point lies on the ramp and where it stands in "
+        "the quantity: 0 none; 0.45 about what soil moisture shows in dry periods; 0.8, the "
+        "most, the wet periods.",
+    )
 
 
 class _Mask(SpecModel):
     invert: bool = Field(default=False, description="Use everywhere except where the mask is.")
+
+
+class TerrainMask(_Mask):
+    """Where the scene's terrain is steep, high or wet: scree on steep faces, rushes in wet
+    hollows. The coverage is 0 at the 'from' value and 1 at the 'to' value, linear between;
+    'from' above 'to' gives the falling one, equal values a hard edge. Give the pair of the
+    quantity and no other. Needs ground.type 'terrain'; the elevation file's posts are used,
+    without graded areas."""
+
+    type: Literal["terrain"] = Field(description="Selects this mask.")
+    quantity: TerrainQuantityName = Field(description=_QUANTITY_HELP)
+    from_deg: _SlopeDeg | None = Field(
+        default=None, description="Slope only: where the coverage is 0, degrees from level."
+    )
+    to_deg: _SlopeDeg | None = Field(
+        default=None, description="Slope only: where the coverage is 1, degrees from level."
+    )
+    from_m: _Metres | None = Field(
+        default=None,
+        description="Height only: where the coverage is 0, metres above the elevation file's "
+        "vertical datum.",
+    )
+    to_m: _Metres | None = Field(default=None, description="Height only: where it is 1.")
+    from_rank: Fraction | None = Field(
+        default=None,
+        description="Wetness only: where the coverage is 0, as a fraction of the ground that "
+        "is drier (0.9 is the wettest tenth).",
+    )
+    to_rank: Fraction | None = Field(default=None, description="Wetness only: where it is 1.")
+
+    @property
+    def range(self) -> tuple[float, float]:
+        """``(from, to)`` in the quantity's own unit."""
+        low, high = _RANGE_FIELDS[self.quantity]
+        return getattr(self, low), getattr(self, high)
+
+    @model_validator(mode="after")
+    def _check_pair(self) -> Self:
+        wanted = _RANGE_FIELDS[self.quantity]
+        problems = []
+        for quantity, names in _RANGE_FIELDS.items():
+            for name in names:
+                given = getattr(self, name) is not None
+                if name in wanted and not given:
+                    problems.append(
+                        _problem(
+                            name, f"is required for quantity {self.quantity!r}", IssueCode.REQUIRED
+                        )
+                    )
+                elif name not in wanted and given:
+                    problems.append(
+                        _problem(
+                            name,
+                            f"applies to quantity {quantity!r} only: with {self.quantity!r} "
+                            f"give {wanted[0]!r} and {wanted[1]!r}",
+                            IssueCode.CONFLICTING_FIELDS,
+                        )
+                    )
+        raise_problems(problems)
+        return self
 
 
 class InsidePolygonMask(_Mask):
@@ -370,6 +483,122 @@ class AreaShape(SpecModel):
     )
 
 
+_Place = Annotated[float, Strict(), AllowInfNan(False), Field(ge=0, le=1)]
+
+
+class RampArea(AreaShape):
+    """An outline that uses a part of a ramp."""
+
+    from_place: _Place = Field(
+        alias="from",
+        description="Where the part begins on the ramp: 0 the start of the first stop, 1 the end "
+        "of the last. A stop takes the stretch of this scale that its share gives it.",
+    )
+    to_place: _Place = Field(alias="to", description="Where the part ends; at least 'from'.")
+
+    model_config = ConfigDict(serialize_by_alias=True)
+
+    @model_validator(mode="after")
+    def _order(self) -> Self:
+        if self.from_place > self.to_place:
+            raise_problems([_problem("to", "must be at least 'from'", IssueCode.INVALID_RANGE)])
+        return self
+
+
+class WarpSpec(SpecModel):
+    """Domain warping, which turns round blobs into ragged ones."""
+
+    amplitude_m: Distance = Field(description="How far positions are moved, metres.")
+    scale_m: NoiseScale = Field(description="Size of the distortion, metres.")
+
+
+class _Ramp(SpecModel):
+    """Materials in an order, one noise value per point saying where between the first and the
+    last the point lies. A base and a layer share these fields."""
+
+    stops: Annotated[tuple[RampStop, ...], Field(min_length=2, max_length=MAX_STOPS)] = Field(
+        description="The materials in order, for example from the greenest to the barest. "
+        "Neighbours in the list lie side by side on the ground."
+    )
+    scales_m: Scales = Field(
+        default=(48.0, 16.0, 5.0, 1.6, 0.5),
+        description="Lattice spacings of the noise that makes the pattern, metres, not "
+        "patch sizes: patches are about as large. The default levels off at about 20 m, while "
+        "real grass still varies at 40 m: on large ground give a largest scale of 100 m or "
+        "more. Shares hold over ground several times the largest.",
+    )
+    mix: Annotated[float, Strict(), AllowInfNan(False), Field(ge=0.02, le=1)] = Field(
+        default=0.35,
+        description="0.02: patches of one material with sharp edges; 1: the same mixture "
+        "everywhere. The mean share of each stop does not depend on it.",
+    )
+    stretch: Annotated[float, Strict(), AllowInfNan(False), Field(ge=1, le=20)] = Field(
+        default=1.0,
+        description="Patches are this many times longer along direction_deg than across it "
+        "(mowing, slope, wind).",
+    )
+    direction_deg: Angle = Field(
+        default=0.0, description="Direction of the long side of the patches, from east."
+    )
+    warp: Annotated[WarpSpec | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Bend the patches: positions are moved before they are turned and "
+        "stretched, so that the direction of the patches drifts over the ground.",
+    )
+    brightness: Annotated[Brightness | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Light and shade over all the stops alike, so that the hue stays: one "
+        "variation, stretched and drifting with the patches. Instead of the stops' own "
+        "'brightness'.",
+    )
+    areas: Annotated[tuple[RampArea, ...], Field(max_length=MAX_AREAS)] = Field(
+        default=(),
+        description="Outlines (fields), each with its own part of the ramp. Where several "
+        "overlap the last one counts; outside all of them the whole ramp is used.",
+    )
+
+    follow: Annotated[TerrainFollow | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Draw the pattern towards the terrain (wetness, slope or height). Needs "
+        "ground.type 'terrain', and the surface must be the ground's.",
+    )
+
+    @model_validator(mode="after")
+    def _check_ramp(self) -> Self:
+        problems = []
+        if self.brightness is not None and any(s.brightness is not None for s in self.stops):
+            problems.append(
+                _problem(
+                    "brightness",
+                    "give 'brightness' on the ramp or on its stops, not both",
+                    IssueCode.CONFLICTING_FIELDS,
+                )
+            )
+        total = sum(stop.share for stop in self.stops)
+        if abs(total - 1.0) > 1e-6:
+            problems.append(_problem("stops", f"the shares must add to 1; they add to {total:.6g}"))
+        corners = sum(
+            len(area.outer_m) + sum(len(hole) for hole in area.holes_m) for area in self.areas
+        )
+        if corners > MAX_MASK_CORNERS:
+            problems.append(
+                _problem(
+                    "areas",
+                    f"the areas have {corners} corners; at most {MAX_MASK_CORNERS}: simplify "
+                    "the outlines or cover a smaller place",
+                    IssueCode.TOO_MANY,
+                )
+            )
+        raise_problems(problems)
+        return self
+
+
+class RampBase(_Ramp):
+    """A ramp of materials as what lies under all layers."""
+
+    type: Literal["ramp"] = Field(description="Selects a ramp.")
+
+
 class WidthLine(SpecModel):
     """Connected straight lines of one width, with round ends and joins."""
 
@@ -440,7 +669,8 @@ Mask = Annotated[
     | NearEdgeMask
     | NearPolylineMask
     | NearFootprintsMask
-    | NearObjectsMask,
+    | NearObjectsMask
+    | TerrainMask,
     Field(discriminator="type"),
 ]
 
@@ -586,13 +816,6 @@ Stroke = Annotated[
 # --------------------------------------------------------------------------- layers
 
 
-class WarpSpec(SpecModel):
-    """Domain warping, which turns round blobs into ragged ones."""
-
-    amplitude_m: Distance = Field(description="How far positions are moved, metres.")
-    scale_m: NoiseScale = Field(description="Size of the distortion, metres.")
-
-
 class _LayerCommon(SpecModel):
     name: Id | None = Field(
         default=None,
@@ -630,6 +853,13 @@ class Cluster(SpecModel):
 
 _CLUSTER_HELP = "Gather into some places instead of spreading evenly."
 _EDGE_HELP = "Above 0: the edge thins out through finer and finer grain over this width in metres."
+
+
+_Darker = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, lt=1)]
+_DARKER_HELP = (
+    "The material's reflectance times this, at every wavelength: the same material, darker "
+    "(a seam or a patch on its own roof)."
+)
 
 
 class NoiseLayer(_LayerCommon, _Painted):
@@ -672,6 +902,25 @@ class NoiseLayer(_LayerCommon, _Painted):
         default=0.0,
         description="Above 0: the soft edge (see softness) breaks into grains of this size, "
         "metres.",
+    )
+    stretch: Annotated[
+        Annotated[float, Strict(), AllowInfNan(False), Field(ge=1, le=20)],
+        Added(NEW_FIELD, neutral=1.0),
+    ] = Field(
+        default=1.0,
+        description="Blotches are this many times longer along direction_deg than across it "
+        "(streaks, swathes, stems).",
+    )
+    direction_deg: Annotated[Angle, Added(NEW_FIELD, neutral=0.0)] = Field(
+        default=0.0, description="Direction of the long side of the blotches, from east."
+    )
+    offset_m: Annotated[Point2, Added(NEW_FIELD, neutral=(0.0, 0.0))] = Field(
+        default=(0.0, 0.0),
+        description="The pattern is moved this far east and north, masks stay. Two layers with "
+        "the same seed, one moved, give a lit and a shaded side.",
+    )
+    factor: Annotated[_Darker | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description=_DARKER_HELP
     )
 
 
@@ -815,13 +1064,6 @@ class CracksLayer(_LayerCommon, _Painted):
         return self
 
 
-_Darker = Annotated[float, Strict(), AllowInfNan(False), Field(gt=0, lt=1)]
-_DARKER_HELP = (
-    "The material's reflectance times this, at every wavelength: the same material, darker "
-    "(a seam or a patch on its own roof)."
-)
-
-
 class MarkingsLayer(_LayerCommon, _Painted):
     """Painted lines and symbols."""
 
@@ -934,9 +1176,38 @@ class SpotsLayer(_LayerCommon, _Painted):
         return self
 
 
+class RampLayer(_LayerCommon, _Ramp):
+    """Materials in an order, as grass runs from lush through thin and dry to bare soil."""
+
+    type: Literal["ramp"] = Field(description="Selects a ramp.")
+    coverage: Fraction = Field(default=1.0, description="Fraction of what lies below replaced.")
+
+
 Layer = Annotated[
-    NoiseLayer | BlendLayer | PatchesLayer | CracksLayer | MarkingsLayer | PathsLayer | SpotsLayer,
+    NoiseLayer
+    | BlendLayer
+    | RampLayer
+    | PatchesLayer
+    | CracksLayer
+    | MarkingsLayer
+    | PathsLayer
+    | SpotsLayer,
     Field(discriminator="type"),
+]
+
+
+def _base_tag(value: object) -> str:
+    """A base of type 'ramp' (or with stops) is a ramp; anything else is one material or a
+    blend."""
+    if isinstance(value, RampBase):
+        return "ramp"
+    if isinstance(value, Mapping) and (value.get("type") == "ramp" or "stops" in value):
+        return "ramp"
+    return "paint"
+
+
+AnyBase = Annotated[
+    Annotated[Base, Tag("paint")] | Annotated[RampBase, Tag("ramp")], Discriminator(_base_tag)
 ]
 
 
@@ -949,7 +1220,9 @@ class LayeredMaterial(SpecModel):
     """
 
     type: Literal["layered"] = Field(description="Selects a layered surface.")
-    base: Base = Field(description="What lies under all layers.")
+    base: AnyBase = Field(
+        description="What lies under all layers: one material, a blend or a ramp."
+    )
     layers: Annotated[tuple[Layer, ...], Field(max_length=MAX_LAYERS)] = Field(
         default=(), description="Layers from the bottom up."
     )
@@ -978,6 +1251,23 @@ class LayeredMaterial(SpecModel):
     def layer_masks(self, layer: str) -> tuple["Mask", ...]:
         """The masks of the layer named ``layer``, for an ``of_layer`` mask."""
         return next(found.masks for found in self.layers if found.name == layer)
+
+
+def terrain_uses(surface: LayeredMaterial) -> list[tuple[str | int, ...]]:
+    """The paths, in the surface, of everything that needs the scene's terrain: each ``follow``
+    and ``terrain`` mask."""
+    found: list[tuple[str | int, ...]] = []
+    if isinstance(surface.base, RampBase) and surface.base.follow is not None:
+        found.append(("base", "follow"))
+    for i, layer in enumerate(surface.layers):
+        if isinstance(layer, RampLayer) and layer.follow is not None:
+            found.append(("layers", i, "follow"))
+        found += [
+            ("layers", i, "masks", j)
+            for j, mask in enumerate(layer.masks)
+            if isinstance(mask, TerrainMask)
+        ]
+    return found
 
 
 def _of_layer_problems(layers: tuple["Layer", ...]) -> list[Problem]:

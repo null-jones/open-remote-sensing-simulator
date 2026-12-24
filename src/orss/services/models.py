@@ -48,11 +48,12 @@ from orss.scene.recipes.assets import (
     AssetLibrary,
     install_assets,
     is_beside,
+    placed_entries,
     used_assets,
 )
 from orss.scene.recipes.model_index import RELEASE, Archive, IndexedModel, ModelIndex, shipped_index
 from orss.scene.recipes.published import published_library
-from orss.scene.spec.models import Mesh, SceneSpec
+from orss.scene.spec.models import Mesh, ScatterChoice, SceneObject, SceneSpec
 from orss.services import data
 from orss.services.data import (
     Cancelled,
@@ -83,12 +84,14 @@ __all__ = [
     "models_cache",
     "needed_models",
     "published_assets",
+    "published_state",
     "scene_models",
     "scene_of_run",
     "scene_requests",
     "shipped_index",
     "unfetched",
     "unknown_in_file",
+    "written_by_orss",
 ]
 
 BASE_URL = (
@@ -244,10 +247,9 @@ def _unknown(
 ) -> tuple[str, ...]:
     """The mesh paths under ``assets/`` that are not there and that no library has."""
     known = used_assets(document, library)
-    objects = document.get("objects")
     found = set()
-    for entry in objects.values() if isinstance(objects, Mapping) else ():
-        geometry = entry.get("geometry") if isinstance(entry, Mapping) else None
+    for entry in placed_entries(document):
+        geometry = entry.get("geometry")
         if not isinstance(geometry, Mapping) or geometry.get("type") != "mesh":
             continue
         path = str(geometry.get("path", ""))
@@ -279,6 +281,19 @@ def scene_requests(
     open_project(root)
     document = _scene(root, scene, revision)
     return _lacking(document, library, Path(root) / "documents" / "scenes")
+
+
+def published_state(
+    *, index: ModelIndex | None = None, cache: Path | None = None
+) -> tuple[int, int, int]:
+    """``(fetched, published, bytes)``: how many published models are on this computer, how
+    many there are, and what downloading all of them takes."""
+    index, folder = index or shipped_index(), cache or models_cache()
+    fetched = 0
+    if folder is not None:
+        fetched = sum(not _missing(entry, False, folder) for entry in index.models)
+    size = sum(a.bytes for entry in index.models for a in _wanted(entry, True))
+    return fetched, len(index.models), size
 
 
 def needed_models(
@@ -360,9 +375,12 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
     """The issue ``missing_models`` if ``scene`` names published models that are not whole
     under ``scene_dir`` (mesh, manifest, credit and maps), with their ids and what fetching
     them downloads; else empty. Costs a few looks at the disk for a scene that has them."""
+    placed: dict[str, SceneObject | ScatterChoice] = dict(scene.objects)
+    for name, scatter in scene.scatter.items():
+        placed.update({f"{name}/{i}": choice for i, choice in enumerate(scatter.choices)})
     meshes = {
         name: o
-        for name, o in scene.objects.items()
+        for name, o in placed.items()
         if isinstance(o.geometry, Mesh) and o.geometry.path.startswith(f"{PREFIX}/")
     }
     library = published_assets() if meshes else None
@@ -378,16 +396,15 @@ def missing_model_issues(scene: SceneSpec, scene_dir: Path) -> tuple[Issue, ...]
     requests = _lacking(document, library, scene_dir)
     if not requests:
         return ()
-    size = needed_models(requests).total_bytes
-    ids = sorted(requests)
-    what = f"{len(ids)} 3D models of this scene are" if len(ids) > 1 else "a 3D model is"
+    found = needed_models(requests)
+    ids = ", ".join(sorted(requests))
     return (
         Issue(
             "scene",
             "/objects",
             IssueCode.MISSING_MODELS,
-            f"{what} not here ({size / 1e6:.1f} MB to download): {', '.join(ids)}",
-            size,
+            f"{missing_sentence(found)}: {ids}",
+            found.total_bytes,
         ),
     )
 
@@ -405,13 +422,28 @@ def unfetched(
 
 
 def missing_sentence(found: SceneModels) -> str:
-    """What is missing and how large, as one clause: "3 3D models of this scene are not here
-    (4.0 MB to download)"."""
+    """What is wrong, as one clause: "3 3D models of this scene are not here (4.0 MB to
+    download)", or, with nothing left to download, "... are fetched but not beside the scene"."""
     count = len(found.models)
     what = f"{count} 3D models of this scene are" if count > 1 else "a 3D model of this scene is"
     size = found.total_bytes
-    amount = f"{size / 1e6:.1f} MB to download" if size else "fetched, but not beside the scene"
-    return f"{what} not here ({amount})"
+    if not size:
+        return f"{what} fetched but not beside the scene"
+    amount = f"{size / 1e6:.1f} MB" if size >= 50_000 else "under 0.1 MB"
+    return f"{what} not here ({amount} to download)"
+
+
+def written_by_orss(path: str | os.PathLike[str]) -> bool:
+    """Whether the scene file at ``path`` says a recipe or ``scene new osm`` wrote it, so that
+    writing it again is something its owner can do; ``False`` if it cannot be read."""
+    try:
+        document = _file_document(Path(path))
+    except (OrssError, OSError):
+        return False
+    metadata, provenance = document.get("metadata"), document.get("provenance")
+    text = metadata.get("description") if isinstance(metadata, Mapping) else None
+    credit = provenance.get("attribution") if isinstance(provenance, Mapping) else None
+    return "recipe; edit freely." in str(text) or "OpenStreetMap" in str(credit)
 
 
 def scene_of_run(run_path: str | os.PathLike[str]) -> Path | None:
@@ -471,7 +503,7 @@ def dataset_requests(
     Raises:
         AssetLibraryError: as :func:`~orss.factory.documents.scene_documents`.
     """
-    if library is None:
+    if library is None or spec.recipe == "site":  # a site's models are its scene's
         return {}
     unfetched = {
         asset.id: "L1" in asset.levels

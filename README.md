@@ -31,14 +31,16 @@
 
 | To | Start with |
 |---|---|
+| Know what it does, and cannot | [What ORSS does](docs/guides/what-orss-does.md) |
+| Install it | [Install ORSS](docs/guides/install.md) |
 | Make a first image | [First image](docs/guides/getting-started.md) |
 | Learn the ideas: bands, pixels, atmosphere, noise | [All documentation](docs/README.md) |
 | Imitate a satellite: Sentinel-2, Landsat 8, WorldView Legion, Wyvern Dragonette | [Sensor presets](docs/guides/sensors.md) |
-| Describe your own sensor, 400 to 2500 nm | [Scenes, sensors and runs](docs/guides/specs.md) |
-| Generate a car park, a lawn, a pool or a container terminal | [Recipes](docs/guides/recipes.md) |
+| Describe your own sensor, 400 to 2500 nm | [Your own sensor](docs/guides/own-sensor.md), [all fields](docs/guides/specs.md) |
+| Generate a car park, a lawn, a pool or a container terminal | [Make a scene](docs/guides/make-a-scene.md), [your own 3D model](docs/guides/own-model.md), [recipes](docs/guides/recipes.md) |
 | Rebuild a real place | [OpenStreetMap](docs/guides/osm.md), [terrain](docs/guides/terrain.md) |
-| Make labelled training images | [Datasets](docs/guides/datasets.md) |
-| Work in Python, over HTTP or in a script | [Products](docs/guides/products.md), [HTTP API](docs/guides/http-api.md), [command line](docs/guides/running.md) |
+| Make labelled training images | [Training images](docs/guides/training-images.md), [datasets](docs/guides/datasets.md) |
+| Work in Python, over HTTP or in a script | [Read the results](docs/guides/read-results.md), [command line](docs/guides/command-line.md), [HTTP API](docs/guides/http-api.md) |
 
 Not possible yet: line-scanning cameras, thermal infrared, LiDAR, radar, clouds, and rendering on a graphics card.
 
@@ -57,7 +59,7 @@ mise run studio-build
 mise exec -- uv run orss studio
 ```
 
-The last command opens ORSS in your browser. Choose **Car park example**, press **Get data** (143 MB, once), then **Simulate**. [Step by step](docs/guides/getting-started.md).
+The last command opens ORSS in your browser. Choose **Car park example**, press **Get data and models** (143 MB, once), then **Simulate**. [Step by step](docs/guides/getting-started.md).
 
 If something is missing, `mise run doctor` says what; `mise run check` runs the tests.
 <!-- getting-started:end -->
@@ -70,11 +72,11 @@ If something is missing, `mise run doctor` says what; `mise run check` runs the 
 
 ## Can I trust it?
 
-Each part is tested against published numbers, exact solutions or a second program. The whole chain is not: no simulated image has been compared with a real one. Every run lists its own doubts and records its inputs. [What is computed, and how it is tested](docs/science/README.md).
+Each part is tested against published numbers, exact solutions or a second program. The whole chain is not: no simulated image has been compared with a real one. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
 
 ## Use it from a language model
 
-ORSS has an [MCP server](docs/guides/mcp.md). A model can write the scene, check it, run it and look at the picture, without access to your other files.
+ORSS has an [MCP server](docs/guides/mcp.md). [How to connect one](docs/guides/language-model.md). A model can write the scene, check it, run it and look at the picture, without access to your other files.
 
 ## Opening ORSS on a Mac
 

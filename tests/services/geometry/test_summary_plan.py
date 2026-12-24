@@ -23,6 +23,7 @@ from orss.services.geometry.plan import draw_plan, ground_shapes
 from orss.services.specs.acquisition import effective_acquisition
 
 EXAMPLES = Path(__file__).parents[3] / "examples"
+BOXES = Path(__file__).parents[2] / "fixtures" / "car_park"
 
 
 def test_summary_of_the_uav_run_by_hand() -> None:
@@ -50,7 +51,11 @@ def test_summary_of_the_uav_run_by_hand() -> None:
     assert summary.cost_estimate is None
 
 
-def test_summary_off_nadir_with_a_timed_sun_and_many_bands() -> None:
+def test_summary_off_nadir_with_a_timed_sun_and_many_bands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a pack of one's own that is not there: the scene's spectrum ids stay unchecked
+    monkeypatch.setenv("ORSS_MATERIAL_PACK", "a-pack-of-my-own")
     result = check_run_file(EXAMPLES / "field_spectrometer.run.yaml")
     summary = result.summary
     assert summary.camera.position_m[0] == pytest.approx(
@@ -107,7 +112,7 @@ def test_the_plan_shows_objects_where_they_are_and_marks_problems_in_red() -> No
 
 
 def test_the_plan_is_deterministic_and_copes_with_the_extremes() -> None:
-    result = check_run_file(EXAMPLES / "car_park.run.yaml")
+    result = check_run_file(BOXES / "car_park.run.yaml")
     assert result.plan_png() == result.plan_png()
     plan_of({})
     built = scene({"far": (box(1, 1, 1), at(9000, 0, 0.5), "a")})

@@ -1,7 +1,9 @@
 """WP-2.4g1: the kinds of dataset and the sets of a project."""
 
 import itertools
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -13,6 +15,7 @@ from orss.errors import (
     UnknownDatasetKindError,
 )
 from orss.factory.spec import DatasetSpec
+from orss.services import dataset_sets
 from orss.services.dataset_kinds import dataset_document, dataset_kinds, kind_of
 from orss.services.dataset_sets import create_dataset, delete_dataset, list_datasets
 from orss.services.jobs import JobRunner
@@ -77,6 +80,8 @@ def test_wp24g1_1_the_kinds_say_what_a_page_draws() -> None:
     kinds = dataset_kinds()
     assert [k.id for k in kinds] == ["car-parks", "lawns", "terminals"]
     for kind in kinds:
+        assert set(kind.first.values) == {c.id for c in kind.controls}
+        assert kind.first.time.low_s < kind.first.time.high_s
         assert (kind.first.count, kind.first.time.measured_here) == (100, False)
         assert min(kind.first.bytes, kind.first.time.low_s) > 0
         assert kind_of(dataset_document(kind.id, 1)) == kind.id
@@ -164,3 +169,19 @@ def test_wp24g1_a_set_is_removed_and_its_name_is_free_again(
     assert delete_dataset(runner, root, "p", "car-parks").freed_bytes == 0
     assert list_datasets(runner, root, "p").datasets == ()
     assert create_dataset(runner, root, "p", kind="car-parks").name == "car-parks"
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        {"stopped": "there is no room left", "stopped_code": "disk_full"},
+        {"stopped": "under 5 MB of disk was free"},  # a set written before there was a code
+    ],
+)
+def test_wp217i_why_a_build_stopped_does_not_hang_on_its_words(
+    marker: dict[str, str], tmp_path: Path
+) -> None:
+    (tmp_path / "dataset.json").write_text(json.dumps(marker))
+    view: Any = SimpleNamespace(folder=tmp_path, failed={})
+    job: Any = SimpleNamespace(error=None)
+    assert dataset_sets._problem(job, view).cause == "disk_full"

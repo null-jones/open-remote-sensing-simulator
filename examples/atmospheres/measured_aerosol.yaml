@@ -1,0 +1,22 @@
+# Air from a sun photometer, in the form AERONET reports it. EVERY NUMBER HERE IS INVENTED:
+# it is not data of any site or day.
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Measured aerosol (invented numbers)
+model:
+  type: standard_profile
+  profile: midlatitude_summer
+  # Aerosol optical depth at the photometer's wavelengths (AERONET "AOD_440nm", ...),
+  # instead of aod_550nm and a preset aerosol_type.
+  aod_measured:
+    - {wavelength_nm: 440, aod: 0.21}
+    - {wavelength_nm: 500, aod: 0.18}
+    - {wavelength_nm: 675, aod: 0.12}
+    - {wavelength_nm: 870, aod: 0.085}
+    - {wavelength_nm: 1020, aod: 0.071}
+  # From an inversion of the same instrument; one value for all wavelengths.
+  single_scattering_albedo: 0.93
+  asymmetry_parameter: 0.68
+  water_vapour_cm: 1.8 # AERONET "Precipitable_Water(cm)"
+  ozone_du: 310 # AERONET "Ozone(Dobson)"

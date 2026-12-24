@@ -11,6 +11,7 @@ from typer.testing import CliRunner, Result
 
 from orss.cli.main import build_app
 from orss.materials.starter import load_starter_definition
+from orss.scene.recipes.model_index import shipped_index
 from orss.services import data, data_setup, find_data
 from orss.services.run import plan
 
@@ -245,7 +246,7 @@ def test_the_line_is_said_only_when_the_run_takes_spectra(
     release = _fetched(unset)
     monkeypatch.setattr(find_data, "_checkout", lambda _: None)  # as an installed ORSS
     monkeypatch.setattr(plan, "run_needs_spectra", lambda _: scene_takes_spectra)
-    result = CliRunner().invoke(build_app(), [command, str(tmp_path / "none.yaml")])
+    result = CliRunner().invoke(build_app(), [command, str(tmp_path / "none.yaml"), "--verbose"])
     assert (f"Data: spectra {release}" in result.stderr) is scene_takes_spectra
     assert os.environ["ORSS_OPENSPECLIB_DIR"] == str(release)
 
@@ -269,7 +270,7 @@ def test_the_list_is_one_line_each(root: Path) -> None:
     """WP-2.14n2: name, state, size and what for, on one line each; the rest with --long."""
     short = CliRunner().invoke(build_app(), ["data", "list"]).stdout.splitlines()
     names = [line.split()[0] for line in short[:-1]]
-    assert names == ["spectra", "solar", "openspeclib", "ozone", "gas-table"]
+    assert names == ["spectra", "solar", "openspeclib", "ozone", "gas-table", "models"]
     assert all(len(line) <= 100 and " MB " in line for line in short[:-1])
     assert "--long" in short[-1]
     long = CliRunner().invoke(build_app(), ["data", "list", "-l"]).stdout
@@ -290,3 +291,15 @@ def test_what_was_fetched_and_is_used_reads_in_use(
     app = build_app(catalogue=tiny.model_copy(update={"datasets": [provider]}))
     listed = CliRunner().invoke(app, ["data", "list"]).stdout
     assert listed.split()[:3] == ["tiny", "in", "use"]
+
+
+def test_the_list_has_a_line_for_the_3d_models(root: Path) -> None:
+    """WP-2.17e, point 6: how many are here, how many there are, and their size."""
+    published = shipped_index().models
+    size = sum(a.bytes for m in published for a in (m.base, m.l1) if a is not None)
+    listed = CliRunner().invoke(build_app(), ["data", "list"]).stdout.splitlines()
+    (line,) = [x for x in listed if x.startswith("models ")]
+    assert f"0 of {len(published)} here" in line
+    assert f"{size / 1e6:.1f} MB" in line
+    long = CliRunner().invoke(build_app(), ["data", "list", "--long"]).stdout
+    assert f"0 of {len(published)} here" in long

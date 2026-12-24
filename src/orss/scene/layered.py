@@ -38,6 +38,7 @@ import numpy as np
 import numpy.typing as npt
 
 from orss.errors import InvalidSurfaceParameterError
+from orss.geo import HeightGrid
 from orss.scene.scatter import expand_scatter
 from orss.scene.smooth import reflectance_of
 from orss.scene.spec.models import (
@@ -72,10 +73,15 @@ from orss.scene.spec.surfaces import (
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
+    RampBase,
+    RampLayer,
+    RampStop,
     RectangleStroke,
     SegmentStroke,
     SpotsLayer,
     Stroke,
+    TerrainFollow,
+    TerrainMask,
 )
 from orss.scene.surface import (
     Arc,
@@ -85,6 +91,7 @@ from orss.scene.surface import (
     CoverageField,
     Cracks,
     Crossing,
+    Follow,
     Footprint,
     InsideAreas,
     InsidePolygon,
@@ -98,9 +105,12 @@ from orss.scene.surface import (
     Paths,
     Polyline,
     Product,
+    Ramp,
     RectangleOutline,
     Segment,
     Spots,
+    TerrainBand,
+    TerrainFields,
     Uniform,
     Warp,
     blend_weights,
@@ -139,6 +149,8 @@ class _Paint:
     shares: tuple[float, ...] = ()
     sharpness: float = 0.0
     split: tuple["_Split | None", ...] = ()
+    ramp: Ramp | None = None
+    """Shares the parts out instead of a blend's noise."""
 
     def fill(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         """Add ``cover`` (the layer's final weight) to the rows of ``out``."""
@@ -153,18 +165,23 @@ class _Paint:
 
     def _share(self, points: FloatArray, cover: FloatArray, out: FloatArray) -> None:
         shares = None
-        if len(self.split) > 1:
+        if self.ramp is not None:
+            shares = self.ramp.weights(points)
+        elif len(self.split) > 1:
             shares = blend_weights(
                 points, len(self.split), self.seed, self.scales_m, self.shares, self.sharpness
             )
         row = 0
+        found: dict[_Split, FloatArray] = {}  # the stops of a ramp may share one
         for number, split in enumerate(self.split):
             part = cover if shares is None else cover * shares[:, number]
             if split is None:
                 out[self.rows[row]] += part
                 row += 1
                 continue
-            lighter = uniform_noise(points, split.seed, split.scales_m)
+            if split not in found:
+                found[split] = split.lighter(points)
+            lighter = found[split]
             out[self.rows[row]] += part * (1.0 - lighter)
             out[self.rows[row + 1]] += part * lighter
             row += 2
@@ -174,6 +191,13 @@ class _Paint:
 class _Split:
     seed: int
     scales_m: tuple[float, ...]
+    ramp: Ramp | None = None
+    """Read the noise where this ramp reads its own, stretched and bent with its patches."""
+
+    def lighter(self, points: FloatArray) -> FloatArray:
+        """The lighter share at the points."""
+        at = points if self.ramp is None else self.ramp.positions(points)
+        return uniform_noise(at, self.seed, self.scales_m)
 
 
 def _is_seam_of(field: CoverageField, below: CoverageField) -> bool:
@@ -202,6 +226,11 @@ class CompiledSurface:
     row_classes: tuple[str | None, ...] = ()
     """The label class of each of :attr:`indices`; ``None`` is that of the ground or object.
     A material may appear once for each class it is used under."""
+
+    @property
+    def has_ramp(self) -> bool:
+        """Whether the base or a layer is a ramp."""
+        return any(paint.ramp is not None for paint in self._paints)
 
     def dirt_apart(self) -> Self:
         """This dirty surface of a plain material with the dirt as a second entry even when it
@@ -335,7 +364,14 @@ def layer_seed(scene_seed: int, surface_id: str, key: str) -> int:
 def _identity(layer: Layer) -> dict[str, object]:
     # Fields added after the first format are left out while they say what a layer without them
     # said (orss.specs.hashing), so the pattern of an unnamed layer of an older document stays.
-    return hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
+    form = hashed_form(layer, LAYER_IDENTITY, exclude={"brightness", "seed", "semantic_class"})
+    # neither a label nor a variation of brightness moves a ramp's pattern, as for a layer; the
+    # parts of a blend stay as they were hashed, so that old documents keep their patterns
+    form.pop("follow", None)  # it moves the places on the ramp, not the noise
+    for stop in form.get("stops", ()):
+        stop.pop("semantic_class", None)
+        stop.pop("brightness", None)
+    return form
 
 
 def _cluster(layer: Layer) -> Cluster | None:
@@ -361,8 +397,9 @@ def _layer_keys(layers: Sequence[Layer]) -> Iterator[str]:
 class _Table:
     """The materials of a scene, collected without repeats."""
 
-    def __init__(self, scene: SceneSpec) -> None:
+    def __init__(self, scene: SceneSpec, heights: HeightGrid | None = None) -> None:
         self.scene = scene
+        self.terrain = TerrainFields(heights)
         self.materials: list[CompiledMaterial] = []
         self._rows: dict[tuple[str, float], int] = {}
 
@@ -401,6 +438,32 @@ class _Surface:
             self.rows.append(row)
         return self.rows.index(row)
 
+    def ramp(self, cover: RampBase | RampLayer, seed: int, label: str | None = None) -> _Paint:
+        """The paint of a ramp: its stops, shared out by :class:`~orss.scene.surface.Ramp`."""
+        total = sum(stop.share for stop in cover.stops)
+        ramp = Ramp(
+            derive_seed(seed, 800),
+            tuple(stop.share / total for stop in cover.stops),
+            cover.scales_m,
+            cover.mix,
+            cover.stretch,
+            cover.direction_deg,
+            tuple(
+                ((area.outer_m, area.holes_m), area.from_place, area.to_place)
+                for area in cover.areas
+            ),
+            follow=None
+            if cover.follow is None
+            else _follow(cover.follow, self.table.terrain, derive_seed(seed, 800), cover),
+            warps=(Warp(cover.warp.amplitude_m, cover.warp.scale_m),) if cover.warp else (),
+        )
+        if cover.brightness is None:
+            return replace(self.paint(cover.stops, seed, label=label), ramp=ramp)
+        stops = [s.model_copy(update={"brightness": cover.brightness}) for s in cover.stops]
+        paint = self.paint(stops, seed, label=label)
+        shared = _Split(derive_seed(seed, 599), cover.brightness.scales_m, ramp)
+        return replace(paint, ramp=ramp, split=(shared,) * len(stops))
+
     def paint(
         self,
         parts: Sequence[object],
@@ -417,15 +480,17 @@ class _Surface:
             class_id = getattr(part, "class_id", None)
             brightness: Brightness | None = getattr(part, "brightness", None)
             own: float = getattr(part, "factor", None) or 1.0
+            label_of_part: str | None = getattr(part, "semantic_class", None)
+            used = label_of_part if isinstance(part, RampStop) and label_of_part else label
             if isinstance(part, BlendPart):
                 shares.append(part.share)
             if brightness is None:
-                rows.append(self.row(material, class_id, own, label=label))
+                rows.append(self.row(material, class_id, own, label=used))
                 splits.append(None)
                 continue
             spread = float(np.sqrt(3.0)) * brightness.cv
-            rows.append(self.row(material, class_id, own * (1.0 - spread), label))
-            rows.append(self.row(material, class_id, own * (1.0 + spread), label))
+            rows.append(self.row(material, class_id, own * (1.0 - spread), used))
+            rows.append(self.row(material, class_id, own * (1.0 + spread), used))
             splits.append(_Split(derive_seed(seed, 600 + number), brightness.scales_m))
         total = sum(shares)
         return _Paint(
@@ -436,6 +501,20 @@ class _Surface:
             sharpness,
             tuple(splits),
         )
+
+
+def _follow(
+    spec: TerrainFollow, terrain: TerrainFields, seed: int, cover: RampBase | RampLayer
+) -> Follow:
+    quantity = terrain.quantity(spec.quantity)
+    if not quantity.varies:
+        raise InvalidSurfaceParameterError(
+            "follow",
+            f"the elevation model has the same {spec.quantity} everywhere (it is level, or one "
+            "plane), so there is nothing to follow: remove 'follow', choose another quantity "
+            "or use an elevation file with relief",
+        )
+    return Follow(quantity, spec.quantity, spec.strength, seed, cover.scales_m)
 
 
 def _stroke(stroke: Stroke) -> list[object]:
@@ -503,9 +582,11 @@ def _footprint(obj: SceneObject) -> Footprint:
     )
 
 
-def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
+def _mask(mask: Mask, scene: SceneSpec, terrain: TerrainFields) -> CoverageField:
     field: CoverageField
-    if isinstance(mask, InsidePolygonMask):
+    if isinstance(mask, TerrainMask):
+        field = TerrainBand(terrain.quantity(mask.quantity), mask.quantity, *mask.range)
+    elif isinstance(mask, InsidePolygonMask):
         field = InsidePolygon(mask.polygon_m)
     elif isinstance(mask, InsideAreasMask):
         field = InsideAreas(
@@ -533,21 +614,23 @@ def _mask(mask: Mask, scene: SceneSpec) -> CoverageField:
 
 
 def _masks(
-    masks: Sequence[Mask], surface: LayeredMaterial, scene: SceneSpec
+    masks: Sequence[Mask], surface: LayeredMaterial, scene: SceneSpec, terrain: TerrainFields
 ) -> tuple[CoverageField, ...]:
     """The mask fields of a layer. ``of_layer`` stands for the masks it names, written here."""
     fields: list[CoverageField] = []
     for mask in masks:
         if not isinstance(mask, OfLayerMask):
-            fields.append(_mask(mask, scene))
+            fields.append(_mask(mask, scene, terrain))
             continue
-        named = _masks(surface.layer_masks(mask.layer), surface, scene)
+        named = _masks(surface.layer_masks(mask.layer), surface, scene, terrain)
         fields.extend((Inverse(Product(named)),) if mask.invert else named)
     return tuple(fields)
 
 
-def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) -> CoverageField:
-    masks = _masks(layer.masks, surface, scene)
+def _field(
+    layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec, terrain: TerrainFields
+) -> CoverageField:
+    masks = _masks(layer.masks, surface, scene, terrain)
     field: CoverageField
     if isinstance(layer, NoiseLayer):
         warps = (Warp(layer.warp.amplitude_m, layer.warp.scale_m),) if layer.warp else ()
@@ -567,8 +650,11 @@ def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) 
             modulation=None
             if layer.modulation is None
             else Cluster(layer.modulation.scale_m, layer.modulation.contrast),
+            stretch=layer.stretch,
+            direction_deg=layer.direction_deg,
+            offset_m=layer.offset_m,
         )
-    if isinstance(layer, BlendLayer):
+    if isinstance(layer, BlendLayer | RampLayer):
         field = Uniform(layer.coverage)
     elif isinstance(layer, PatchesLayer):
         field = _patches(layer, seed)
@@ -629,6 +715,26 @@ def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) 
     return Product((*masks, field)) if masks else field
 
 
+def layer_field(
+    scene: SceneSpec,
+    surface_id: str,
+    surface: LayeredMaterial,
+    index: int,
+    heights: HeightGrid | None = None,
+) -> CoverageField:
+    """The coverage of layer ``index`` of a layered surface, as :func:`compile_scene` builds
+    it (the same seed, the masks included, higher layers not).
+
+    Raises:
+        InvalidSurfaceParameterError: a mask cannot be built (``near_objects`` of a mesh, or a
+            ``terrain`` mask without ``heights``).
+    """
+    layer = surface.layers[index]
+    key = list(_layer_keys(surface.layers))[index]
+    seed = layer.seed if layer.seed is not None else layer_seed(scene.seed, surface_id, key)
+    return _field(layer, seed, surface, scene, TerrainFields(heights))
+
+
 def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
     return Patches(
         seed,
@@ -654,24 +760,29 @@ def _layered(
     seed = table.scene.seed
     base = surface.base
     base_seed = layer_seed(seed, name, "base")
-    base_parts: Sequence[object] = base.blend if base.blend is not None else (base,)
-    paints = [collect.paint(base_parts, base_seed, base.scales_m, base.sharpness)]
+    if isinstance(base, RampBase):
+        paints = [collect.ramp(base, base_seed)]
+    else:
+        base_parts: Sequence[object] = base.blend if base.blend is not None else (base,)
+        paints = [collect.paint(base_parts, base_seed, base.scales_m, base.sharpness)]
     fields: list[CoverageField] = []
     names: list[str] = []
     for layer, key in zip(surface.layers, _layer_keys(surface.layers), strict=True):
         own = layer.seed if layer.seed is not None else layer_seed(seed, name, key)
-        fields.append(_field(layer, own, surface, table.scene))
+        fields.append(_field(layer, own, surface, table.scene, table.terrain))
         names.append(layer.name or layer.type)
         label = layer.semantic_class
         if isinstance(layer, BlendLayer):
             blend = collect.paint(layer.blend, own, layer.scales_m, layer.sharpness, label)
             paints.append(blend)
+        elif isinstance(layer, RampLayer):
+            paints.append(collect.ramp(layer, own, label))
         else:
             paints.append(collect.paint((layer,), own, label=label))
         if isinstance(layer, PatchesLayer) and layer.seam is not None:
             seam: CoverageField = _patches(layer, own, layer.seam.width_m)
             if layer.masks:
-                seam = Product((*_masks(layer.masks, surface, table.scene), seam))
+                seam = Product((*_masks(layer.masks, surface, table.scene, table.terrain), seam))
             fields.append(seam)
             names.append(f"{names[-1]}.seam")
             paints.append(collect.paint((layer.seam,), derive_seed(own, 700), label=label))
@@ -705,6 +816,9 @@ def brightness_use(
             continue
         for path, part in _parts(surface):
             brightness: Brightness | None = getattr(part, "brightness", None)
+            if brightness is None and isinstance(part, RampStop):
+                of = surface.base if path[0] == "base" else surface.layers[int(path[1])]
+                brightness = getattr(of, "brightness", None)
             own = getattr(part, "material", None) or f"class:{getattr(part, 'class_id', None)}"
             if brightness is None or own != material_id:
                 continue
@@ -730,7 +844,7 @@ def _bottom(scene: SceneSpec) -> tuple[str, ...]:
     if scene.water is None:
         return ()
     bottom = scene.water.bottom
-    named = [bottom.material, *(z.material for z in bottom.zones)]
+    named = [bottom.material, *(z.material for z in bottom.zones), bottom.wall_material]
     return tuple(n for n in named if n is not None)
 
 
@@ -789,27 +903,39 @@ def _class_source(class_id: str) -> ClassSpectrum:
 
 def _parts(surface: LayeredMaterial) -> Iterator[tuple[tuple[str | int, ...], object]]:
     """Every part of a layered surface that names a material, with its path in the surface."""
-    yield ("base",), surface.base
-    for i, part in enumerate(surface.base.blend or ()):
-        yield ("base", "blend", i), part
+    base = surface.base
+    if isinstance(base, RampBase):
+        for i, stop in enumerate(base.stops):
+            yield ("base", "stops", i), stop
+    else:
+        yield ("base",), base
+        for i, part in enumerate(base.blend or ()):
+            yield ("base", "blend", i), part
     for i, layer in enumerate(surface.layers):
         yield ("layers", i), layer
         for j, component in enumerate(getattr(layer, "blend", ())):
             yield ("layers", i, "blend", j), component
+        for j, stop in enumerate(getattr(layer, "stops", ())):
+            yield ("layers", i, "stops", j), stop
         if isinstance(layer, PatchesLayer) and layer.seam:
             yield ("layers", i, "seam"), layer.seam
 
 
 def compile_scene(
-    scene: SceneSpec, mesh_bounds: Mapping[str, tuple[object, object]] | None = None
+    scene: SceneSpec,
+    mesh_bounds: Mapping[str, tuple[object, object]] | None = None,
+    heights: HeightGrid | None = None,
 ) -> CompiledScene:
     """The materials and surfaces of a valid scene.
 
     Scatter entries are expanded first (``mesh_bounds`` as for
     :func:`~orss.scene.scatter.expand_scatter`); pass an expanded scene to skip that.
+
+    ``heights`` is the elevation grid of a terrain scene, needed only for ``follow`` and
+    ``terrain`` masks (:attr:`orss.geo.TerrainSurface.heights`).
     """
-    scene = expand_scatter(scene, mesh_bounds)  # type: ignore[arg-type]
-    table = _Table(scene)
+    scene = expand_scatter(scene, mesh_bounds, heights=heights)  # type: ignore[arg-type]
+    table = _Table(scene, heights)
     surfaces: list[CompiledSurface] = []
     built: dict[tuple[str, str | None, str | None, float], int] = {}
 

@@ -16,7 +16,13 @@ export const jobsQuery = (slug: string) => ({
         params: { path: { slug }, query: { limit: 100 } },
       }),
     );
-    return { ...listed, jobs: listed.jobs.filter((j) => j.operation !== 'models.fetch') };
+    // A set's builds and previews are shown under Datasets, not as runs.
+    return {
+      ...listed,
+      jobs: listed.jobs.filter(
+        (j) => j.operation !== 'models.fetch' && !j.operation.startsWith('dataset.'),
+      ),
+    };
   },
 });
 

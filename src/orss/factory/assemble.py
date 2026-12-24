@@ -12,6 +12,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from orss import _os
+from orss._site import doc_url
 from orss.factory.checks import (
     file_digests,
     is_for_release,
@@ -112,7 +113,7 @@ _TERMS = {
 def manifest_entry(key: str, folder: Path) -> dict[str, Any]:
     """The line of ``manifest.jsonl`` for the chip in ``folder``."""
     chip = read_json(folder / "chip.json")
-    return {
+    entry = {
         "id": key,
         "split": chip["split"],
         "recipe": chip["recipe"],
@@ -120,6 +121,25 @@ def manifest_entry(key: str, folder: Path) -> dict[str, Any]:
         "sha256_of_values": chip["sha256_of_values"],
         "sha256_of_files": file_digests(folder),
     }
+    if chip["recipe"] == "site":
+        entry["drawn"] = _drawn_of(chip)
+    return entry
+
+
+def _drawn_of(chip: Mapping[str, Any]) -> dict[str, Any]:
+    """What was drawn for a chip of a site."""
+    parameters = chip["parameters"]
+    names = parameters["drawn"]
+    out: dict[str, Any] = {
+        "drawn": names,
+        "centre_m": parameters["centre_m"],
+        "view": {k: v for k, v in chip["view"].items() if k not in ("offset_share", "at_quay")},
+        "render_seed": chip["render_seed"],
+    }
+    out |= {name: chip[name] for name in ("sun", "air") if name in names}
+    if "scatter" in names:
+        out["scatter_seeds"] = parameters["scatter_seeds"]
+    return out
 
 
 def assemble(
@@ -425,12 +445,19 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
     """How far val and test scenes are unseen layouts, for the recipes in the set."""
     recipes = {r["recipe"] for r in records}
     lines = []
+    if "site" in recipes:
+        lines += [
+            "All chips are of one saved scene. No two splits see the same ground, but val and "
+            "test are other ground of the same place, not another place: their scores say "
+            "nothing about places the set has not seen.",
+            "",
+        ]
     if "car_park" in recipes:
         lines += [
             "Val, test and test_assets car parks are not unseen layouts: the recipe builds "
             "every car park from the same grid of bays, so every val and test car park has all "
             "of its bays on bays of one training car park (test_assets: 98 % or more). See "
-            "docs/guides/datasets.md.",
+            f"{doc_url('guides/datasets.md')}",
             "",
         ]
     if "terminal" in recipes:
@@ -438,7 +465,7 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
             "Val and test terminals have block grids of their own, and their own aisles, ship, "
             "cranes and warehouse side, but the same quay line, perimeter road, fence, gate and "
             "public road at the same places as every terminal: measured over 100 scenes of the "
-            "guide's documents, " + _TERMINAL_SHARED + " See docs/guides/datasets.md.",
+            "guide's documents, " + _TERMINAL_SHARED + " See " + doc_url("guides/datasets.md"),
             "",
         ]
     return lines
@@ -447,6 +474,18 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
 _TERMINAL_SHARED = (
     "of a val or test chip's containers 42 % (27 % at 5 m) stand where the closest training "
     "scene also has one, and 91 % (96 %) where some training scene does."
+)
+
+
+_SITE_LIMITS = (
+    "One saved scene: its objects placed by hand or by table stand where they are in every "
+    "chip, and nothing of its ground or plants changes with the season.",
+    "Surfaces are Lambertian unless the scene says otherwise; the surroundings are one mean "
+    "reflectance; the ground is flat. A material without a surface group of the dataset is "
+    "`other` in mask_surface.png and abundance.npy.",
+    "Nothing is validated against field data.",
+    "Thin lines rarely have the largest share of a pixel, so mask_surface.png mostly lacks "
+    "them; abundance.npy keeps their share.",
 )
 
 
@@ -538,7 +577,7 @@ def card(
         "",
         *[f"* {w}" for w in warnings],
         f"* {_blur_line(spec)}",
-        *[f"* {limit}" for limit in LIMITS],
+        *[f"* {limit}" for limit in (_SITE_LIMITS if spec.recipe == "site" else LIMITS)],
         "",
         *(
             [

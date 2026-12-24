@@ -20,9 +20,9 @@ K_sky_j(λ) = Σ_h w_sky_j(h) Π_{s ∈ h} ρ_s(λ)        [1]
 
 `h` is a set of reflectances met along a path and `w` its weight. No choice along a path depends on a spectrum, so one trace serves every wavelength, and all bands share the same sampling noise. Paths end after 24 reflections at most; from the fifth, Russian roulette stops some and reweights the rest.
 
-The tracer is ORSS's own, in Python with Intel Embree for the ray hits. Surfaces in a scene file are Lambertian, and leaves also transmit. Gloss, glass and bare metal exist in the renderer, but a scene file cannot use them.
+The tracer is ORSS's own, in Python with Intel Embree for the ray hits. Surfaces in a scene file are Lambertian, leaves also transmit, and a material can be [glass or bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot yet be written in a scene.
 
-The sampling noise of a pixel falls as one over the square root of the samples. By default a run writes an estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
+The sampling noise of a pixel falls at least as fast as one over the square root of the samples, and often faster, because the paths are spread more evenly than chance would. By default a run writes an estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
 
 Read: [rendering](physics/rendering.md), [the choice of method](../development/adr/0001-render-decomposition.md).
 
@@ -42,9 +42,9 @@ L_sensor = L_path + (T E_dir) K_dir + Σ_j (T E_sky_j) K_sky_j + T_dir ΔL_sky K
 
 `L_path` is light scattered into the view without touching the ground, `s` the spherical albedo of the atmosphere, `T_dir` the direct and `t_d` the diffuse transmittance to the sensor, and `⟨·⟩` the mean over the surroundings. `(T E)` are two-way terms, formed before any averaging over wavelength. The surroundings are one value for the whole image: its own mean, or a background reflectance named in the run.
 
-**Gas absorption is optional.** It needs a table that you build from HITRAN lines: H2O, CO2, O2, CH4, N2O and CO, with ozone cross-sections. Without the table a run has no gas absorption and says so. The table does not include the water-vapour continuum, NO2 or line mixing.
+**Gas absorption needs the gas table.** It comes with ORSS or with `orss data get`, so you do not have to build it (you [can](physics/gas-table-build.md)). It is made from HITRAN lines of H2O, CO2, O2, CH4, N2O and CO, with ozone cross-sections. Without the table a run has no gas absorption and says so. The table does not include the water-vapour continuum, NO2 or line mixing.
 
-**The sun** is a black body unless you give the measured TSIS-1 HSRS spectrum.
+**The sun** is the measured TSIS-1 HSRS spectrum once it is there (`orss data get`), and a black body without it.
 
 Read: [atmosphere](physics/atmosphere.md), [assembly](physics/assembly.md), [gas absorption](physics/gas-absorption.md), [building the gas table](physics/gas-table-build.md), [the research note on gases and the sun](research/gas-absorption-and-solar.md).
 
@@ -62,6 +62,14 @@ A scene can give a ground or an object a surface of several layers: paint, patch
 
 Read: [layered surfaces in a scene](../guides/specs.md#layered-surfaces), [recipes](../guides/recipes.md), [evidence for the amounts](research/surface-variation.md), [the decision](../development/adr/0002-surface-variation.md).
 
+## Water
+
+A scene can hold a level body of water over a bottom, pure or with sediment, algae and dissolved matter in it. ORSS computes the light that goes
+down, scatters, reaches the bottom and comes back, and the sun and sky mirrored by the flat
+surface. Its limits are large for some scenes.
+
+Read: [water](../guides/water.md), [the physics of water](physics/water.md).
+
 ## Sensor and noise
 
 Each band averages the radiance over its spectral response `R`:
@@ -73,7 +81,7 @@ N_e    = t · QE · τ · A · Ω · ∫ R L λ/(h c) dλ
 
 `t` is the integration time, `QE` the quantum efficiency, `τ` the transmission of the optics, `A` the aperture area and `Ω` the pixel's solid angle. Blur is applied from the sensor's stated MTF. Shot, read, dark and quantisation noise give the digital numbers.
 
-Not modelled: pushbroom geometry, smile, keystone, stray light, polarisation, fall-off off axis, and a quantum efficiency that changes with wavelength (one value serves all bands).
+Not modelled here (the [full list](trust.md#what-is-not-modelled)): pushbroom geometry, smile, keystone, stray light, polarisation, fall-off off axis, and a quantum efficiency that changes with wavelength (one value serves all bands).
 
 Read: [instrument](physics/instrument.md), [optics of glass and metal](physics/optics.md).
 
@@ -83,15 +91,7 @@ The ground is a flat plane, or follows an elevation file (GeoTIFF) as a triangle
 
 Read: [geodesy and elevation files](physics/geodesy.md), [a scene on real terrain](../guides/terrain.md), [the decision](../development/adr/0003-georeferencing-and-terrain.md).
 
-## Validation, and what is not validated
+## How far to trust it
 
-**Checked.** The renderer passes [27 tests on scenes with known answers](validation/l1-report.md): flat and tilted plates, shadows, reciprocity, a white furnace and others, each with a stated resolution. How they are made and what each cannot see is in [validation/README.md](../../validation/README.md). Parts have their own checks in their pages, for example the instrument model against the published design figure of HYPSO-1.
-
-**Not validated:**
-
-- No simulated image has been compared with a field, airborne or satellite measurement.
-- The L1 tests stop at the renderer's transfer. They do not cover the atmosphere, the sensor or the written file as one chain.
-- General scenes are not compared with an independent renderer through the whole chain.
-- The procedural surfaces are not compared statistically with real ones.
-
-Do not use ORSS output as a measurement. What limits one run is listed in its `summary.json`, and the general limits are in [running](../guides/running.md#limits).
+What was compared with what, how large the differences were, and what was never compared with a
+real measurement: [Can I trust the numbers?](trust.md)

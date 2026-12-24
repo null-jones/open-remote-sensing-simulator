@@ -15,13 +15,16 @@ import functools
 import math
 
 import numpy as np
-from numpy.polynomial.legendre import leggauss
 from numpy.typing import NDArray
 from scipy.optimize import nnls
 
 from orss.atmosphere.sky import (
+    MIRROR_AZIMUTH_DEG,
+    MIRROR_ZENITH_DEG,
+    POINTS_PER_BIN,
     SKY_AZIMUTH_BINS,
     SKY_ZENITH_EDGES_DEG,
+    _gauss,
     sky_bin_irradiance_factors,
 )
 
@@ -30,14 +33,9 @@ FloatArray = NDArray[np.float64]
 N_ZENITH = len(SKY_ZENITH_EDGES_DEG) - 1
 #: Azimuth bins 0 to 18; bin ``36 - k`` mirrors bin ``k``.
 N_HALF = SKY_AZIMUTH_BINS // 2 + 1
-_POINTS = 3
+_POINTS = POINTS_PER_BIN
 _CONSTRAINT_WEIGHT = 100.0
 _RECEIVER_WEIGHT = 1.0
-
-
-def _gauss(low: float, high: float, n: int) -> tuple[FloatArray, FloatArray]:
-    x, w = leggauss(n)
-    return 0.5 * (low + high) + 0.5 * (high - low) * x, 0.5 * (high - low) * w
 
 
 @functools.cache
@@ -64,6 +62,17 @@ def bin_sky(samples: FloatArray) -> FloatArray:
     _, _, weight_mu, weight_phi = sample_points()
     cube = samples.reshape(N_ZENITH, _POINTS, N_HALF, _POINTS)
     result: FloatArray = np.einsum("iz,izka,ka->ik", weight_mu, cube, weight_phi)
+    return result
+
+
+def mirror_table(samples: FloatArray, zenith: float) -> FloatArray:
+    """The table of :attr:`orss.atmosphere.sky.TabulatedSky.mirror_samples`, from the sky
+    sampled at :func:`sample_points` (39, 57) and its one value at the zenith."""
+    mu = sample_points()[0]
+    rows = samples.reshape(mu.size, -1)[np.argsort(-mu)]  # zenith angle increasing
+    table = np.vstack([np.full((1, rows.shape[1]), zenith), rows])
+    assert table.shape == (len(MIRROR_ZENITH_DEG), len(MIRROR_AZIMUTH_DEG))  # noqa: S101
+    result: FloatArray = table
     return result
 
 
@@ -139,10 +148,13 @@ class SkyFit:
         diffuse: the diffuse horizontal irradiance at each node, per unit extraterrestrial.
         count: the largest number of shapes to choose.
         candidates: the nodes the shapes may be chosen from and are judged on; default all.
+        samples: ``None``, or each node's :func:`mirror_table`, ``(n_nodes, 40, 57)``.
 
     Attributes:
         chosen: the node index of each shape, ascending.
         shapes: ``(len(chosen), 13, 36)``, each with horizontal irradiance factor pi.
+        mirror_shapes: the mirror samples of each shape, scaled by the same factor as the shape,
+            or ``None`` for each without ``samples``.
         targets: ``(n_nodes, m)``: each node's sky in the reduced space of :meth:`coefficients`.
     """
 
@@ -152,6 +164,7 @@ class SkyFit:
         diffuse: FloatArray,
         count: int,
         candidates: list[int] | None = None,
+        samples: FloatArray | None = None,
     ) -> None:
         matrix, horizontal = _operator()
         flat = skies.reshape(skies.shape[0], -1)
@@ -192,6 +205,9 @@ class SkyFit:
         self.shapes: FloatArray = np.array(
             [mirrored(shapes[i].reshape(N_ZENITH, N_HALF)) for i in self.chosen]
         ).reshape(len(self.chosen), N_ZENITH, SKY_AZIMUTH_BINS)
+        self.mirror_shapes: tuple[FloatArray | None, ...] = tuple(
+            None if samples is None else samples[i] * (math.pi / integral[i]) for i in self.chosen
+        )
         self._used: FloatArray = self._columns[:, [0] + [1 + i for i in self.chosen]]
 
     def coefficients(self, targets: FloatArray, diffuse: FloatArray) -> FloatArray:

@@ -12,8 +12,9 @@ hide:
 
 # Spectral images of 3D scenes, as a sensor would record them
 
-<p class="home-lead">The Open Remote Sensing Simulator turns a scene, an atmosphere and a sensor
-description into labelled imagery, for sensor design and machine-learning training data.</p>
+<p class="home-lead" markdown="1">ORSS shows what a camera on a drone or a satellite would record of a place that exists
+only in a computer. Each pixel comes with the truth about what is there.
+[What it does, and cannot do](what-orss-does.md).</p>
 
 <div class="downloads" markdown>
 [Download for Windows](https://github.com/null-jones/open-remote-sensing-simulator/releases){ .md-button .md-button--primary }
@@ -21,12 +22,13 @@ description into labelled imagery, for sensor design and machine-learning traini
 [Download for Linux](https://github.com/null-jones/open-remote-sensing-simulator/releases){ .md-button .md-button--primary }
 </div>
 
-<p class="home-note">The first release is being prepared, so there is nothing to download yet (the
+<p class="home-note" markdown="1">The first release is being prepared, so there is nothing to download yet (the
 releases page holds only data files, which ORSS fetches itself). The Mac download will not be signed or
-notarised at first: [how to open it](https://github.com/null-jones/open-remote-sensing-simulator#opening-orss-on-a-mac).
-Today ORSS runs from source: it is developed on macOS and tested on Ubuntu, not yet on Windows.</p>
+notarised at first: [how to open it](mac-app.md).
+Today ORSS runs from source: it is developed on macOS and tested on Ubuntu. On Windows the tests pass,
+but no person has tried it there yet.</p>
 
-[Run from source](getting-started.md){ .md-button }
+[Install ORSS](install.md){ .md-button }
 
 </div>
 
@@ -56,11 +58,21 @@ measurements.</figcaption>
 
 <div markdown>
 
-### Simulate a sensor
+### Make your first image
 
-Write your own bands, ground pixel size, blur and noise as a YAML file, or start from a preset.
+A simulated car park and the colours of its grass, in your web browser.
 
-[Describe a sensor and a scene](specs.md)
+[Your first image](getting-started.md)
+
+</div>
+
+<div markdown>
+
+### Understand what it computes
+
+What happens to the light from the sun to the sensor, with references and limits.
+
+[How an image is computed](science/README.md)
 
 </div>
 
@@ -68,29 +80,19 @@ Write your own bands, ground pixel size, blur and noise as a YAML file, or start
 
 ### Make training images
 
-Image chips with per-pixel labels: class, instance, material abundance, shadow and height.
+Small images that each come with the truth per pixel: object, material, shadow and height.
 
-[Datasets and image chips](datasets.md)
-
-</div>
-
-<div markdown>
-
-### Use it from a language model
-
-An MCP server lets a model write the documents, check them and run a simulation.
-
-[The MCP server](mcp.md)
+[Make training images](training-images.md)
 
 </div>
 
 <div markdown>
 
-### Understand the science
+### Can I trust it?
 
-What is computed, with its equations, references and limits, and the tests behind it.
+What has been tested and against what. No image has been compared with a real one.
 
-[How an image is computed](science/README.md)
+[What is checked](science/trust.md)
 
 </div>
 

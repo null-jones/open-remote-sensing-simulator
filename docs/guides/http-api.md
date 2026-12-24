@@ -1,5 +1,7 @@
 # HTTP API
 
+This page lists the routes. To run a simulation without writing a program, see [Run from the command line](command-line.md).
+
 Drive ORSS from your own program: make projects, save documents, run simulations and read the results over HTTP. The Web Studio uses the same routes. One server serves one **workspace**, a folder of projects.
 
 ## Do this first
@@ -191,6 +193,7 @@ A product is a Zarr store under `outputs/`; its `product_id` is that path with `
 | Parameters | `texture` (64 to 2048, default 1024); `detail` (`full` default, or `first` for a quick coarse one) |
 | Format | glTF 2.0, y up (`x` east, `-z` north), metres about `asset.extras.orss.origin_m`; repeated objects use GPU instancing; node extras give `id`, `group`, `instance_id`, `class`, `material` |
 | Geometry | The renderer's own |
+| Terrain | The relief, at most 500,000 triangles; a larger model keeps every Nth point. `terrain` gives the outline, lowest and highest height, step, triangles and the largest height error of the reduction. A missing, changed or damaged elevation file is a 422 |
 | Colour | Each reflectance under 6504 K light, linear sRGB; a spectrum must cover 400 to 700 nm, else magenta with a reason |
 | Library and class spectra | From the server's material pack ([running](running.md)); without one, placeholder greys and `material_notice` |
 | Warm-up | With `ORSS_OPENSPECLIB_DIR`, the pack is built when the server starts; `GET /material-library` says `{"building": true, "share": 0.4}` |
@@ -210,6 +213,9 @@ A product is a Zarr store under `outputs/`; its `product_id` is that path with `
 | `GET /jobs/{job_id}/dataset`, `.../chips` | A built dataset (`cursor`) |
 | `GET /jobs/{job_id}/dataset/contact-sheet.png`, `.../chips/{chip}/overlay.png` | Its pictures |
 | `GET /models/needed?project=&scene=`, `POST /models/fetch` | The [published models](recipes.md#published-models) a scene lacks, and fetching them as a job |
+| `GET /data`, `POST /data/fetch` | The [data sets](data.md) and their state, and fetching the missing ones as a job |
+| `POST /models/simple-shapes` | Writes the car park example's scene again without published models |
+| `GET /studio/hello`, `POST /studio/quit` | Used by `orss studio`: proof that a server is the running Studio, and ending it |
 
 ### Studio
 

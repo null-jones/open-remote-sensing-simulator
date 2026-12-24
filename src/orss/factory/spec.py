@@ -21,21 +21,25 @@ from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 from orss.specs.base import (
     Metadata,
     Problem,
+    RelativePath,
     SchemaVersion,
     SpecModel,
     StrictInt,
     raise_problems,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "SPLITS",
     "DatasetSpec",
     "IntRange",
     "Range",
+    "SitePlan",
     "SplitCounts",
     "bay_sites",
     "interleaved",
+    "sunny_share",
 ]
 
 # the package's ``car_park`` is the function; the module has the layout
@@ -289,7 +293,7 @@ class Terminals(SpecModel):
 _LEAST_SUNNY = 0.01  # below this a draw takes hundreds of tries, or fails
 
 
-def _sunny_share(sun: "Sun") -> float:
+def sunny_share(sun: "Sun") -> float:
     """The share of the times and latitudes of ``sun`` at which the sun is high enough, from
     ``cos z = sin(lat) sin(dec) + cos(lat) cos(dec) cos(15 (hour - 12))`` with Cooper's
     declination ``23.45 sin(2 pi (284 + day) / 365)``. No refraction or equation of time: it
@@ -336,7 +340,7 @@ class Sun(SpecModel):
                     self.max_zenith_deg,
                 )
             )
-        if not problems and (share := _sunny_share(self)) < _LEAST_SUNNY:
+        if not problems and (share := sunny_share(self)) < _LEAST_SUNNY:
             problems.append(
                 Problem(
                     ("max_zenith_deg",),
@@ -361,8 +365,8 @@ class Air(SpecModel):
         default=0.5, ge=0, le=2, description="Standard deviation of ln(AOD): log-normal."
     )
     aod_550nm_limits: Range = _span(0.03, 0.6, "The log-normal draw is kept within these.")
-    water_vapour_summer_cm: Range = _span(1.5, 4.0, "Water vapour from April, cm.")
-    water_vapour_winter_cm: Range = _span(0.4, 1.4, "Water vapour from October, cm.")
+    water_vapour_summer_cm: Range = _span(1.5, 3.8, "Water vapour from April, cm.")
+    water_vapour_winter_cm: Range = _span(0.4, 1.1, "Water vapour from October, cm.")
     continental_share: Share = Field(default=0.6, description="Share with continental aerosol.")
     urban_share: Share = Field(default=0.25, description="Share with urban aerosol.")
     maritime_share: Share = Field(default=0.15, description="Share with maritime aerosol.")
@@ -522,6 +526,70 @@ class Samples(SpecModel):
     )
 
 
+Area = tuple[Number, Number, Number, Number]
+
+
+class SitePlan(SpecModel):
+    """Chips of one saved scene (recipe 'site'). Of each chip the camera's place, the turn of
+    the picture and the view are drawn (``view``), and what is switched on here. Objects the
+    scene places by hand or by table stay where they are."""
+
+    scene: RelativePath = Field(
+        description="The saved scene, a path from the folder of the dataset document; in a "
+        "project 'scenes/<name>.yaml'."
+    )
+    area_m: Area | None = Field(
+        default=None,
+        description="The site's ground [west, south, east, north] in scene metres. Default: "
+        "the bounds of what the scene places (objects and scatter regions). No chip sees "
+        "ground beyond it.",
+    )
+    vary_sun: Annotated[bool, Strict()] = Field(
+        default=True,
+        description="Draw date and hour (sun) at the scene's latitude; without an origin the "
+        "latitude too. false: the scene's own sun for every chip.",
+    )
+    vary_scatter: Annotated[bool, Strict()] = Field(
+        default=True,
+        description="Draw a new seed for each scatter entry that is not a table, so that its "
+        "copies stand elsewhere in every chip.",
+    )
+    vary_air: Annotated[bool, Strict()] = Field(
+        default=True,
+        description="Draw the atmosphere (air), as the other recipes do. false: the same for "
+        "every chip, the median aerosol and the middle of the summer's water vapour.",
+    )
+    buffer_m: float = Field(
+        default=5.0,
+        ge=0,
+        le=1000,
+        allow_inf_nan=False,
+        description="Least distance between the ground that chips of different splits see. 5 m "
+        "covers cars, not halls. 0: the grounds may touch.",
+    )
+    samples_per_pixel: StrictInt = Field(
+        default=64, ge=4, le=4096, description="Render samples of a chip."
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.area_m is not None:
+            west, south, east, north = self.area_m
+            if not (west < east and south < north and max(map(abs, self.area_m)) <= 50_000):
+                raise_problems(
+                    [
+                        Problem(
+                            ("area_m",),
+                            IssueCode.OUT_OF_RANGE,
+                            "must be [west, south, east, north] with west below east, south "
+                            "below north and none beyond 50000 m",
+                            list(self.area_m),
+                        )
+                    ]
+                )
+        return self
+
+
 class DatasetSpec(SpecModel):
     """Dataset document v0."""
 
@@ -529,6 +597,14 @@ class DatasetSpec(SpecModel):
     schema_version: SchemaVersion = Field(description="Version of the dataset document; 0.")
     metadata: Metadata = Field(default=Metadata(), description="Name, description and references.")
     seed: StrictInt = Field(ge=0, le=2**63 - 1, description="Same seed, same draws.")
+    recipe: Annotated[Literal["site"] | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="'site': chips of one saved scene, described by 'site' (splits then "
+        "default to 14 : 2 : 2 with no test_assets). Without it, scenes are generated.",
+    )
+    site: Annotated[SitePlan | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description="The saved scene and what varies; with recipe 'site'."
+    )
     count: StrictInt = Field(default=100, ge=1, le=100_000, description="Scenes, one chip each.")
     splits: SplitCounts = Field(
         default_factory=SplitCounts, description="How scenes are shared between splits."
@@ -563,9 +639,57 @@ class DatasetSpec(SpecModel):
         default_factory=Samples, description="Render samples; more is less noise."
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _site_defaults(cls, data: Any) -> Any:
+        """A site's vehicles are the scene's own, so no model is held out."""
+        if isinstance(data, dict) and data.get("recipe") == "site":
+            data = dict(data)
+            data.setdefault("held_out_assets", ())
+            splits = data.get("splits", {})
+            if isinstance(splits, dict):
+                data["splits"] = {"test_assets": 0} | splits
+        return data
+
+    def samples_of(self, recipe: str) -> int:
+        """Samples per pixel of the chips of ``recipe``."""
+        if recipe == "site":
+            assert self.site is not None  # noqa: S101 - checked by the model
+            return self.site.samples_per_pixel
+        return int(getattr(self.samples_per_pixel, recipe))
+
+    def _site_problems(self) -> list[Problem]:
+        problems: list[Problem] = []
+        if self.site is None:
+            problems.append(
+                Problem(
+                    ("site",),
+                    IssueCode.MISSING_DEPENDENCY,
+                    "is required with recipe 'site': give site: {scene: scenes/<name>.yaml}",
+                )
+            )
+        if self.splits.test_assets:
+            problems.append(
+                Problem(
+                    ("splits", "test_assets"),
+                    IssueCode.CONFLICTING_FIELDS,
+                    "must be 0 with recipe 'site': the vehicles of a saved scene are its own, "
+                    "so no chip has models seen nowhere else",
+                    self.splits.test_assets,
+                )
+            )
+        return problems
+
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.recipe == "site":
+            raise_problems(self._site_problems())
+            return self
         problems: list[Problem] = []
+        if self.site is not None:
+            problems.append(
+                Problem(("site",), IssueCode.CONFLICTING_FIELDS, "goes with recipe 'site'; add it")
+            )
         if len(set(self.held_out_assets)) != len(self.held_out_assets):
             problems.append(
                 Problem(

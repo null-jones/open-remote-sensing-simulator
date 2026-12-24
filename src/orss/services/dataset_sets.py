@@ -8,15 +8,18 @@ a path.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from orss import _os
 from orss.errors import (
@@ -27,8 +30,15 @@ from orss.errors import (
     ProjectBusyError,
     RevisionConflictError,
 )
-from orss.services.dataset_kinds import dataset_document, kind_of
-from orss.services.dataset_view import JOURNAL, open_view, read_journal, time_left_s
+from orss.services.dataset_kinds import Quality, dataset_document, kind_of, quality_of
+from orss.services.dataset_timing import estimate_time, read_timings
+from orss.services.dataset_view import (
+    JOURNAL,
+    BuildView,
+    open_view,
+    read_journal,
+    time_left_s,
+)
 from orss.services.file_lock import held
 from orss.services.jobs.models import ACTIVE_STATES, JobStatus
 from orss.services.projects import (
@@ -46,6 +56,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DatasetList",
+    "DatasetProblem",
     "DatasetSummary",
     "DeletedDataset",
     "create_dataset",
@@ -64,6 +75,14 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class DatasetProblem(_Model):
+    """Why a set's build ended before every image was made."""
+
+    cause: Literal["disk_full", "images_failed", "other"]
+    detail: str = Field(description="One line: the most frequent cause, or what was said.")
+    failed: int = 0
+
+
 class DatasetSummary(_Model):
     """One set: what it is and where it stands."""
 
@@ -75,11 +94,37 @@ class DatasetSummary(_Model):
     job_id: str | None = None
     preview_job_id: str | None = None
     changed: bool = False
+    preview_changed: bool = Field(
+        default=False,
+        description=(
+            "The preview shows older choices: the document has changed since, in more than "
+            "its number of images and its description."
+        ),
+    )
     state: SetState
     left_s: float | None = None
     bytes: int = 0
     cover: tuple[str, ...] = ()
+    finishable: int = Field(
+        default=0,
+        description="The images a set finished now would have: those made from the first on.",
+    )
+    problem: DatasetProblem | None = None
     updated_utc: datetime
+    quality: Quality | None = Field(
+        default=None,
+        description=(
+            "Quick or full, by the samples of the build shown, else of the document; None for "
+            "other numbers."
+        ),
+    )
+    folder: str | None = Field(
+        default=None, description="Where a finished set is on this computer."
+    )
+    preview_left_s: float | None = Field(
+        default=None,
+        description="About the seconds a preview at work still needs; None when none is.",
+    )
 
 
 class DatasetList(_Model):
@@ -145,6 +190,12 @@ def _size(folder: Path) -> int:
     return total
 
 
+@lru_cache(maxsize=200_000)
+def _image_size(folder: str) -> int:
+    """The bytes of a made image, which does not change."""
+    return _size(Path(folder))
+
+
 def _state(job: JobStatus, complete: bool) -> SetState:
     if job.state == "queued":
         return "queued"
@@ -159,12 +210,97 @@ def _state(job: JobStatus, complete: bool) -> SetState:
     return "ready" if complete else "failed"
 
 
+_MOST_DETAIL = 120
+
+
+def _stopped(folder: Path) -> tuple[str, str]:
+    """Why a build that wrote its set stopped early, as its marker says: in words and as a
+    code. Sets written before there was a code are told by their words."""
+    from orss.services.datasets import STOPPED_DISK_FULL
+
+    try:
+        marker = json.loads((folder / "dataset.json").read_text("utf-8"))
+        said = str(marker.get("stopped", ""))
+        code = marker.get("stopped_code")
+    except (OSError, ValueError, AttributeError):
+        return "", ""
+    if code is None and "disk was free" in said:
+        code = STOPPED_DISK_FULL
+    return said, str(code or "")
+
+
+def _problem(job: JobStatus, view: BuildView) -> DatasetProblem:
+    """What ended the failed build ``job``."""
+    from orss.services.datasets import STOPPED_DISK_FULL
+
+    failed = len(view.failed)
+    stopped, code = _stopped(view.folder)
+    said = job.error.message if job.error is not None else stopped
+    if (job.error is not None and job.error.code == "disk_full") or code == STOPPED_DISK_FULL:
+        cause: Literal["disk_full", "images_failed", "other"] = "disk_full"
+    elif job.error is None and view.failed:
+        cause = "images_failed"
+        said = Counter(view.failed.values()).most_common(1)[0][0]
+        said = re.sub(r"^[A-Za-z]*(Error|Exception): ", "", said)
+    else:
+        cause = "other"
+    line = " ".join(said.split())
+    if len(line) > _MOST_DETAIL:
+        line = line[: _MOST_DETAIL - 1] + "…"
+    return DatasetProblem(cause=cause, detail=line, failed=failed)
+
+
 def _preview_of(runner: JobRunner, previews: list[JobStatus]) -> str | None:
     """The preview to show: a running one, else the newest with an image, else the newest."""
     for job in previews:
         if job.state in ACTIVE_STATES or open_view(runner, job.job_id).made:
             return job.job_id
     return previews[0].job_id if previews else None
+
+
+def _preview_is_old(root: str, name: str, spec: DatasetSpec, job: JobStatus | None) -> bool:
+    if job is None:
+        return False
+    pinned = next(i for i in job.inputs if i.kind == "dataset")
+    shown = _spec(root, name, pinned.revision_id)
+    skip = {"count", "metadata"}
+    return shown.model_dump(exclude=skip) != spec.model_dump(exclude=skip)
+
+
+def _preview_left(runner: JobRunner, root: str, name: str, job: JobStatus | None) -> float | None:
+    """From the images it has timed, else from what images take on this computer."""
+    from orss.services.dataset_jobs import preview_spec
+
+    if job is None or job.state not in ACTIVE_STATES:
+        return None
+    view = open_view(runner, job.job_id)
+    seconds = [
+        float(line["seconds"])
+        for line in view.own.values()
+        if isinstance(line.get("seconds"), float | int)
+    ]
+    todo = view.count - len(view.made) - len(view.failed)
+    if seconds:
+        return todo * math.fsum(seconds) / len(seconds)
+    pinned = next(i for i in job.inputs if i.kind == "dataset")
+    spec = preview_spec(_spec(root, name, pinned.revision_id), view.count or 4)
+    total = estimate_time(spec, range(spec.count), read_timings()).central_s
+    started = job.started_utc
+    elapsed = 0.0 if started is None else (datetime.now(UTC) - started).total_seconds()
+    return max(0.0, total - elapsed)
+
+
+def _scene_changed(root: str, job: JobStatus) -> bool:
+    """Whether a site's scene has changed since the build of ``job`` was started."""
+    for item in job.inputs:
+        if item.kind == "scene":
+            try:
+                head = get_document(root, "scene", item.name).revision
+                built = get_document(root, "scene", item.name, item.revision_id).revision
+            except OrssError:
+                return True  # deleted
+            return built.content_hash != head.content_hash
+    return False
 
 
 def _summary(
@@ -180,17 +316,23 @@ def _summary(
     view = open_view(runner, latest.job_id) if latest else None
     made = tuple(sorted(view.made)) if view else ()
     changed = False
+    shown_spec = spec
     updated = head.timestamp_utc
     if latest is not None:
         pinned = next(i for i in latest.inputs if i.kind == "dataset")
         built = get_document(root, "dataset", name, pinned.revision_id).revision
-        changed = built.content_hash != head.content_hash
+        changed = built.content_hash != head.content_hash or _scene_changed(root, latest)
+        shown_spec = _spec(root, name, pinned.revision_id)
         updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
     state: SetState = "draft"
     size = 0
     if latest is not None and view is not None:
         state = _state(latest, view.finished and len(made) >= view.count)
-        size = sum(_size(view.made[k]) for k in made)
+        size = sum(_image_size(str(view.made[k])) for k in made)
+        # finished early: the set has fewer images than its document asks for
+        changed = changed or (state == "ready" and view.count != spec.count)
+    shown = _preview_of(runner, previews or [])
+    preview = next((j for j in previews or [] if j.job_id == shown), None)
     return DatasetSummary(
         name=name,
         title=_title(name, spec),
@@ -198,13 +340,19 @@ def _summary(
         count=view.count if view and view.count else spec.count,
         made=len(made),
         job_id=None if latest is None else latest.job_id,
-        preview_job_id=_preview_of(runner, previews or []),
+        preview_job_id=shown,
         changed=changed,
+        preview_changed=_preview_is_old(root, name, spec, preview),
         state=state,
         left_s=time_left_s(view) if view else None,
         bytes=size,
         cover=made[:_COVER],
+        finishable=view.finishable if view else 0,
+        problem=_problem(latest, view) if state == "failed" and latest and view else None,
         updated_utc=updated,
+        quality=quality_of(shown_spec),
+        folder=str(view.folder) if view and state == "ready" else None,
+        preview_left_s=_preview_left(runner, root, name, preview),
     )
 
 
@@ -266,6 +414,7 @@ def create_dataset(
     kind: str | None = None,
     copy_of: str | None = None,
     name: str | None = None,
+    quality: Quality | None = None,
 ) -> DatasetSummary:
     """A new set of ``kind``, or a copy of the set ``copy_of`` that differs only in its name
     and its seed. Without ``name`` a free one is chosen; the seed is one above the highest of
@@ -293,7 +442,7 @@ def create_dataset(
             base = copy_of
         else:
             assert kind is not None  # noqa: S101 - checked above
-            content = dataset_document(kind, seed).model_dump(mode="json")
+            content = dataset_document(kind, seed, quality=quality).model_dump(mode="json")
             base = kind
         chosen = name or _free_name(base, names)
         try:

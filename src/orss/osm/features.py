@@ -1160,6 +1160,7 @@ def features_from_extract(
     frame: LocalFrame,
     *,
     select_m: tuple[float, float, float, float] | None = None,
+    max_area_edges: int | None = None,
 ) -> Features:
     """The features of ``extract`` in the metres of ``frame``.
 
@@ -1168,12 +1169,16 @@ def features_from_extract(
         frame: the scene's local frame; x east and y north of its origin, in metres.
         select_m: ``(min_x, min_y, max_x, max_y)``; only features that touch this rectangle
             are returned, whole and unaltered, and what is reported is what lies near it.
+        max_area_edges: edges all the areas together may have; default
+            :data:`orss.osm.limits.MAX_AREA_EDGES`.
 
     Raises:
         OsmLimitError: every feature lies beyond :data:`MAX_DISTANCE_M` from the origin, or the
             areas are beyond the limits of :mod:`orss.osm.limits`.
     """
     builder = _Builder(extract, frame)
+    if max_area_edges is not None:
+        builder.budget = WorkBudget(limits.MAX_SEGMENT_TESTS, max_area_edges)
     if select_m is not None:
         min_x, min_y, max_x, max_y = select_m
         if not (min_x <= max_x and min_y <= max_y):

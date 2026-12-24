@@ -83,6 +83,13 @@ class ChipSummary(_Model):
     objects: dict[str, int] = Field(description="Objects with boxes, by class.")
     seconds: float | None = None
     noise_over_rule: bool = False
+    samples_needed: int | None = Field(
+        default=None,
+        description=(
+            "Where the noise is over the rule: about the samples per pixel at which it would "
+            "not be, from this image's own noise."
+        ),
+    )
     error: str | None = None
 
 
@@ -186,6 +193,23 @@ class _Facts:
     class_pixels: Mapping[str, int]
     pixels: int
     noise_over_rule: bool
+    samples_needed: int | None
+
+
+def _samples_needed(chip: Mapping[str, Any]) -> int | None:
+    """The noise of a render falls with the square root of its samples, so the worst region that
+    holds a set back says how many it would have taken."""
+    from orss.factory.checks import chip_noise
+    from orss.factory.noise import HELD, NOISE_LIMIT
+
+    noise = chip_noise(chip)
+    worst = max(
+        (ratio for region, (ratio, _) in noise.ratios.items() if region in HELD[noise.recipe]),
+        default=0.0,
+    )
+    if worst <= NOISE_LIMIT:
+        return None
+    return math.ceil(int(chip["samples_per_pixel"]) * (worst / NOISE_LIMIT) ** 2)
 
 
 def _named(document: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
@@ -215,6 +239,7 @@ def _facts_at(folder: str, _stamp: int) -> _Facts:
         pixels,
         int(numbers.sum()),
         chip_noise(chip).state == "above",
+        _samples_needed(chip),
     )
 
 
@@ -375,13 +400,13 @@ def _summary(view: BuildView, key: str) -> ChipSummary | None:
             objects=dict(facts.objects),
             seconds=seconds if isinstance(seconds, float | int) else None,
             noise_over_rule=facts.noise_over_rule,
+            samples_needed=facts.samples_needed,
         )
     split, recipe = line.get("split"), line.get("recipe")
     if (split is None or recipe is None) and view.spec is not None:
-        from orss.factory.draws import draw_scene
+        from orss.factory.draws import split_and_recipe
 
-        draw = draw_scene(view.spec, int(key))
-        split, recipe = draw.split, draw.recipe
+        split, recipe = split_and_recipe(view.spec, int(key))
     return ChipSummary(
         id=key,
         split=str(split or ""),
@@ -512,7 +537,7 @@ def split_counts(view: BuildView, ids: Iterable[str]) -> tuple[tuple[str, int, i
 def time_left_s(view: BuildView) -> float | None:
     """Seconds this build still needs, from the images it made itself, by kind of scene; None
     until it has timed two."""
-    from orss.factory.draws import draw_scene
+    from orss.factory.draws import split_and_recipe
     from orss.services.dataset_jobs import chip_seconds
 
     if view.status.state != "running" or view.spec is None:
@@ -532,7 +557,7 @@ def time_left_s(view: BuildView) -> float | None:
         for i in range(view.count)
         if f"{i:05d}" not in view.made and f"{i:05d}" not in view.failed
     ]
-    drawn = [draw_scene(spec, i).recipe for i in todo[:_DRAWN]]
+    drawn = [split_and_recipe(spec, i)[1] for i in todo[:_DRAWN]]
     if not drawn:
         return 0.0
     total = math.fsum(means.get(r, ratio * chip_seconds(spec, r)) for r in drawn)
@@ -683,7 +708,8 @@ def _draw(folder: Path, layer: str, size: int) -> Image.Image:
         resample = exact
     else:
         base = Image.fromarray(read_png(folder / "rgb.png"))
-        resample = Image.Resampling.BOX if size < max(base.size) else exact
+        # enlarged smoothly: boxes drawn afterwards stay sharp over a picture that is not blocky
+        resample = Image.Resampling.BOX if size < max(base.size) else Image.Resampling.BICUBIC
     factor = size / max(base.size)
     shape = (max(1, round(base.width * factor)), max(1, round(base.height * factor)))
     picture = base.resize(shape, resample)
@@ -697,8 +723,11 @@ def _draw(folder: Path, layer: str, size: int) -> Image.Image:
         (160, 160, 160) if a["iscrowd"] else (255, 60, 60) if a["truncated"] else (255, 220, 0)
         for a in annotations
     ]
-    for vehicle, colour in zip(annotations, colours, strict=True):
-        mask = seen == vehicle["instance_id"]
+    for colour in sorted(set(colours)):  # one pass of the image for each colour
+        numbers = [
+            a["instance_id"] for a, c in zip(annotations, colours, strict=True) if c == colour
+        ]
+        mask = np.isin(seen, numbers)
         tinted[mask] = 0.6 * tinted[mask] + 0.4 * np.array(colour)
     picture = Image.fromarray(tinted.astype(np.uint8))
     draw = ImageDraw.Draw(picture)
@@ -709,5 +738,5 @@ def _draw(folder: Path, layer: str, size: int) -> Image.Image:
             max(low[0], round((x + w) * factor) - 1),
             max(low[1], round((y + h) * factor) - 1),
         )
-        draw.rectangle([*low, *high], outline=colour)
+        draw.rectangle([*low, *high], outline=colour, width=max(1, round(size / 256)))
     return picture

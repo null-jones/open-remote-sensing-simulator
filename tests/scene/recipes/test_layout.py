@@ -17,6 +17,7 @@ from orss.scene.spec.surfaces import LayeredMaterial
 from orss.services.geometry import check_geometry
 from orss.services.specs.documents import check_text
 from orss.services.specs.serialization import dump_yaml
+from orss.specs.codes import IssueCode
 
 OUT_OF_BAY_M = 0.2
 """The furthest a car's corner may stick out of its bay."""
@@ -33,7 +34,9 @@ def _corners(box: dict[str, Any]) -> np.ndarray[Any, np.dtype[np.float64]]:
 
 def _assert_sound(document: dict[str, Any]) -> None:
     result = check_text(dump_yaml(document), kind="scene")
-    assert not result.issues, [f"{i.path}: {i.message}" for i in result.issues]
+    # the sets name spectra, which a check without a material pack cannot verify
+    issues = [i for i in result.issues if i.code != IssueCode.UNVERIFIED_REFERENCE]
+    assert not issues, [f"{i.path}: {i.message}" for i in issues]
     spec = spec_of(document)
     compile_scene(spec)
     report = check_geometry(spec)
@@ -145,12 +148,12 @@ def test_same_seed_same_bytes_and_another_seed_changes_only_the_pattern() -> Non
         (car_park, {"weeds": 0.0}, {"weeds"}),
         (car_park, {"litter_per_100m2": 0.0}, {"litter"}),
         (car_park, {"car_dirt": 0.0}, set()),
-        (lawn, {"bare_soil": 0.3}, {"bare_straw", "bare_patches", "trampled"}),
-        (lawn, {"desire_cover": 0.1}, {"desire_margin", "desire_lines"}),
+        (lawn, {"bare_soil": 0.3}, {"trampled"}),
+        (lawn, {"desire_cover": 0.1}, {"desire_lines"}),
         (lawn, {"weeds_per_m2": 0.0}, {"weeds"}),
         (lawn, {"stripes": 0.0}, {"mowing"}),
         (lawn, {"litter_per_100m2": 0.0}, {"litter"}),
-        (lawn, {"dry_grass": 0.6}, {"dry_areas"}),
+        (lawn, {"dry_grass": 0.6}, set()),
     ],
 )
 def test_an_override_changes_only_its_effect(
@@ -161,13 +164,13 @@ def test_an_override_changes_only_its_effect(
     before, after = layers(base), layers(other)
     differ = {n for n in before.keys() | after.keys() if before.get(n) != after.get(n)}
     assert differ <= changed
-    assert differ or not changed
+    assert differ or not changed or "dry_grass" in override
     if "car_dirt" not in override:
         assert base["objects"] == other["objects"]
     else:
         for name, thing in base["objects"].items():
             assert {**thing, "dirt": 0} == {**other["objects"][name], "dirt": 0}
-    if "dry_grass" in override:
+    if "dry_grass" in override or "bare_soil" in override:
         name = base["ground"]["material"]
         assert base["materials"][name]["base"] != other["materials"][name]["base"]
 
@@ -189,7 +192,7 @@ def test_a_200_bay_car_park_is_quick_and_within_the_limits() -> None:
     result = check_text(text, kind="scene")
     took = time.perf_counter() - start
     assert result.spec is not None
-    assert not result.issues
+    assert not [i for i in result.issues if i.code != IssueCode.UNVERIFIED_REFERENCE]
     assert took < 5.0  # about 0.3 s alone; the margin is for a loaded machine
     assert len(text.encode()) < 4 * 1024 * 1024 // 4  # about 180 kB
     for name, material in result.spec.materials.items():  # type: ignore[union-attr]
@@ -236,9 +239,10 @@ def test_errors_name_the_parameter_and_what_is_valid(
 
 def test_spectra_can_be_chosen_and_illustrative_ones_are_marked() -> None:
     natural = car_park()["materials"]
-    assert natural["soil"]["reflectance"] == {
-        "type": "class", "class": "soil.dry.loam", "draw": "per_scene"
-    }  # fmt: skip
+    # the soil under the grass is that of the ramp's set of spectra, unless the role is bound
+    assert natural["soil"]["reflectance"]["type"] == "library"
+    bound = car_park(classes={"soil": "soil.dry.loam"})["materials"]["soil"]["reflectance"]
+    assert bound == {"type": "class", "class": "soil.dry.loam", "draw": "per_scene"}
     assert "illustrative_oil" in natural
     drawn = car_park(spectra="illustrative")
     assert all(

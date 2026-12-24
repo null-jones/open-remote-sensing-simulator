@@ -18,13 +18,24 @@ const show = (value: number, digits: number) =>
 
 /** A number typed exactly. Enter or leaving the field applies it, Escape takes it back, the up and
  * down keys move by a step (ten with Shift). A value outside the limits is refused and says so. */
-export function NumberField(props: NumberProps & { hideLabel?: boolean }) {
+export function NumberField(
+  props: NumberProps & {
+    hideLabel?: boolean;
+    /** A refusal that came from elsewhere, said at the field. */
+    problem?: string;
+    /** A typed value outside min and max is passed on, for somebody else to refuse; the arrow
+     * keys still stop there. */
+    passOutside?: boolean;
+  },
+) {
   const { label, value, onChange, unit = '', min, max, step, disabled, hideLabel } = props;
   const id = useId();
   const [draft, setDraft] = useState<string>();
-  const read = draft === undefined ? undefined : readNumber(draft, { min, max });
+  const limits = props.passOutside ? { min: -Infinity, max: Infinity } : { min, max };
+  const read = draft === undefined ? undefined : readNumber(draft, limits);
   const [refused, setRefused] = useState(false);
-  const problem = refused && read && 'problem' in read ? read.problem : undefined;
+  const own = refused && read && 'problem' in read ? read.problem : undefined;
+  const problem = own ?? (draft === undefined ? props.problem : undefined);
   const digits = props.digits ?? decimals(step);
 
   const reset = () => {

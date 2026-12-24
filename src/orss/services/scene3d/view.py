@@ -6,6 +6,11 @@ and surfaces compiled by the same functions, object transforms are those of
 and layered surfaces are baked from the very weights the renderer samples. What differs is only
 the lighting and the colour: see :mod:`orss.services.scene3d.colour`.
 
+On terrain the ground is the simulation's own elevation mesh, cut and reduced for drawing
+(:mod:`orss.services.scene3d.terrain`), and objects stand where
+:func:`~orss.scene.placement.seat_scene` puts them on the simulation's mesh, the same call as the
+renderer makes.
+
 Positions in the GLB are relative to a local origin (whole metres, at the middle of the
 objects), because it holds 32-bit floats: 1 mm at 10 km from the scene origin would be lost.
 """
@@ -26,10 +31,14 @@ from PIL import Image
 from pydantic import ValidationError
 
 from orss.errors import OrssError, ViewTooLargeError
-from orss.render.scene import sphere_level
+from orss.geo import TerrainSurface
+from orss.render.scene import _plinth_material, sphere_level
 from orss.render.water import WATER_LABEL
-from orss.render.water_document import bottom_materials
+from orss.render.water_document import bottom_materials, compile_water, document_optics
+from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface, compile_scene
+from orss.scene.placement import Placement, objects_extent, seat_scene
+from orss.scene.plinth import plinth_mesh
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import (
     Box,
@@ -46,6 +55,7 @@ from orss.scene.spec.models import (
     SceneSpec,
     Sphere,
     TabulatedSpectrum,
+    TerrainGround,
 )
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, rectangle_corners
 from orss.scene.spec.surfaces import AreaShape, LayeredMaterial
@@ -55,9 +65,10 @@ from orss.scene.terrain import refuse_terrain
 from orss.services._common import escape_text
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
-from orss.services.geometry.instances import Instances, instances_of
+from orss.services.geometry.instances import Instances, instances_of, seated
 from orss.services.geometry.models import GeometryReport
 from orss.services.geometry.plan import water_sentence
+from orss.services.run.water import clarity_sentence, document_clarity
 from orss.services.scene3d.colour import (
     linear_to_srgb,
     reflectance_to_linear_rgb,
@@ -69,6 +80,7 @@ from orss.services.scene3d.meshes import (
     MeshLoader,
     SimpleMesh,
     ViewMesh,
+    _from_render,
     extruded,
     primitive,
 )
@@ -79,21 +91,25 @@ from orss.services.scene3d.models import (
     ViewGround,
     ViewObject,
     ViewSun,
+    ViewTerrain,
     ViewTexture,
     ViewWater,
     ViewWaterZone,
 )
+from orss.services.scene3d.terrain import MAX_GROUND_TRIANGLES, DrawnGround, draw_ground
 from orss.services.scene3d.water import WATER_NM, seen_through_water
 from orss.services.view_cache import cached_arrays, digest_of
 
 __all__ = [
     "DEFAULT_TEXTURE_PX",
     "MAX_GLB_BYTES",
+    "MAX_GROUND_TRIANGLES",
     "MAX_STORED_TRIANGLES",
     "MAX_TEXTURE_PX",
     "MAX_TRIANGLES",
     "SceneView",
     "SpectrumLookup",
+    "terrain_cover",
     "view_of",
 ]
 
@@ -133,6 +149,10 @@ _OBJECT_TEXTURE_PX = 256
 _FINEST_TEXEL_M = 0.005
 _MEAN_SAMPLES = 16
 _MIN_GROUND_M = 20.0
+_MIN_TERRAIN_M = 200.0
+"""Least width and height of ground drawn on terrain: relief shows over more than a few posts."""
+_FRAMED_M = 150.0
+"""Least width and height of the ground round the objects that the camera frames on terrain."""
 _CHUNK = 250_000
 _COARSE_STEP = 4
 """A first, coarse bake has this many times fewer texels per side."""
@@ -518,6 +538,8 @@ class _Writer:
         self.ready: dict[tuple[str, int], _Baked] = {}
         self._written: set[tuple[str, int, bool]] = set()
         self.states = {id(surface): _state(surface) for surface in compiled.surfaces}
+        self.seats: Mapping[str, Placement] = {}
+        """Where each object stands on terrain; empty on flat ground."""
 
     def shared_part(
         self, key: str, number: int, mesh: ViewMesh, faces: NDArray[np.int64], material: int
@@ -801,6 +823,8 @@ class _Kind:
     thin: bool = False
     simplified: bool = False
     """A box in place of a shape, to keep the view within its limits."""
+    draped: bool = False
+    """The mesh is in the scene's frame already."""
     slot: str | None = None
     """For a box: the slot of the replaced mesh whose material it shows."""
 
@@ -831,6 +855,7 @@ def view_of(
     texture_px: int = DEFAULT_TEXTURE_PX,
     coarse: bool = False,
     notes: tuple[str, ...] = (),
+    terrain: TerrainSurface | None = None,
 ) -> SceneView:
     """The view of an expanded scene (no ``scatter``).
 
@@ -839,20 +864,32 @@ def view_of(
     shown in a placeholder grey (``pack_problem`` says why a configured pack was not read) and no
     colour. ``texture_px`` is the longest side of the ground texture, at most
     :data:`MAX_TEXTURE_PX`. ``coarse`` bakes layered surfaces with a sixteenth of the texels,
-    for a first picture: ``info.coarse`` then says that the full view will differ.
+    for a first picture: ``info.coarse`` then says that the full view will differ. ``terrain`` is
+    the simulation's mesh of a scene on an elevation model (see
+    :func:`orss.scene.terrain.load_terrain`); without it such a scene is refused.
 
     Raises:
         ViewTooLargeError: more triangles or bytes than the view draws.
     """
     if scene.scatter:
         raise ValueError("expand the scene's scatter first")
-    refuse_terrain(scene, "the 3D view")
+    if terrain is None:
+        refuse_terrain(scene, "the 3D view")
     texture_px = min(max(texture_px, 64), MAX_TEXTURE_PX)
     items = instances_of(scene, mesh_bounds)
+    seats: dict[str, Placement] = {}
+    if terrain is not None:
+        seats = seat_scene(scene, terrain, mesh_bounds)
+        items = seated(items, seats)
+        camera = _camera_on(camera, terrain)
     index_of = {n: i for i, n in enumerate(items.names)}
     said = list(notes)
     report = geometry or check_geometry(
-        scene, mesh_bounds=mesh_bounds, scatter_ids=scatter_ids, table_ids=table_ids
+        scene,
+        mesh_bounds=mesh_bounds,
+        scatter_ids=scatter_ids,
+        table_ids=table_ids,
+        terrain=terrain,
     )
 
     # Mesh files and primitives, and the triangle count before anything large is made.
@@ -868,6 +905,11 @@ def view_of(
     unknown: list[str] = []
     for object_id, obj in scene.objects.items():
         shape = _shape(obj)[0]
+        if object_id in seats and seats[object_id].seat == "drape":
+            assert terrain is not None  # noqa: S101 - there are seats
+            draped = _from_render(draped_mesh(object_id, obj, terrain))
+            kinds[object_id] = (f"mesh:drape-{object_id}", _Kind(draped, draped=True))
+            continue
         if shape == "sphere":
             key, level = _sphere_key(obj, counts["sphere"], gsd_m)
             if key not in shared:
@@ -924,8 +966,12 @@ def view_of(
             failed[object_id] = f"{found}. {remedy}."
             if object_id in index_of:
                 kinds[object_id] = ("placeholder", _Kind(shared["box"], placeholder=True))
-    kinds |= _simplify(scene, items, kinds, shared["box"])
-    triangles = sum(len(k.mesh.faces) for _, k in kinds.values()) + 10
+    ground_mesh = None
+    if terrain is not None:
+        ground_mesh = draw_ground(terrain, _ground_rects(scene, items, camera, terrain)[0])
+    ground_faces = 10 if ground_mesh is None else len(ground_mesh.faces)
+    kinds |= _simplify(scene, items, kinds, shared["box"], ground_faces)
+    triangles = sum(len(k.mesh.faces) for _, k in kinds.values()) + ground_faces
     if triangles > MAX_TRIANGLES:
         raise ViewTooLargeError(
             f"the scene has {triangles} triangles to draw; the 3D view shows at most "
@@ -941,14 +987,22 @@ def view_of(
     origin = np.round((low + high) / 2)
     origin[2] = 0.0
 
-    compiled = compile_scene(scene, mesh_bounds)
+    compiled = compile_scene(_with_plinth_slots(scene, seats), mesh_bounds)
     colours = _Colours(scene, spectra)
     budget = _Budget(coarse)
     writer = _Writer(scene, compiled, colours, origin, budget)
+    writer.seats = seats
 
     # The ground first: it gets the largest share of the texture budget.
-    ground_info = _ground(writer, scene, items, camera, texture_px)
-    water_info = _water(writer, scene, ground_info.extent_m)
+    if ground_mesh is None:
+        ground_info = _ground(writer, scene, items, camera, texture_px)
+    else:
+        assert terrain is not None  # noqa: S101 - there is a drawn ground
+        ground_info = _terrain_ground(
+            writer, scene, items, camera, terrain, ground_mesh, texture_px
+        )
+    sun_zenith = None if sun is None else sun.zenith_deg
+    water_info = _water(writer, scene, ground_info.extent_m, sun_zenith)
 
     _bake_objects(writer, scene, index_of, items, kinds)
     kinds |= _fit_bytes(writer, scene, index_of, items, kinds, shared["box"])[0]
@@ -978,14 +1032,17 @@ def view_of(
             "problems": flagged,
         }
         if i is None or kind_entry is None:
+            # on terrain heights are above the ground under the object
+            under = 0.0 if object_id not in seats else float(seats[object_id].pivot[2])
+            place = (t.translation_m[0], t.translation_m[1], under + t.translation_m[2])
             infos.append(
                 ViewObject.model_validate(
                     {
                         **common,
                         "size_m": None,
                         "height_m": None,
-                        "base_m": t.translation_m[2],
-                        "center_m": t.translation_m,
+                        "base_m": place[2],
+                        "center_m": place,
                         "colour": None,
                         "no_colour": None,
                         "textured": False,
@@ -998,7 +1055,7 @@ def view_of(
             )
             continue
         key, kind = kind_entry
-        placed = _placed(object_id, i, obj, kind, items, origin)
+        placed = _placed(object_id, i, obj, kind, items, writer)
         colour, textured, triangle_count = _place(writer, key, kind, placed)
         writer.triangles += triangle_count
         infos.append(
@@ -1020,6 +1077,7 @@ def view_of(
             )
         )
     _write_groups(writer)
+    _write_plinths(writer, scene, mesh_bounds)
 
     if writer.textured >= MAX_TEXTURED_OBJECTS:
         said.append(
@@ -1053,13 +1111,20 @@ def view_of(
         )
 
     if scene.water is not None:
+        clear = clarity_sentence(scene.water, None if sun is None else sun.zenith_deg)
         said.append(
             f"{water_sentence(scene.water)}; its colour is an estimate of the bottom seen "
-            "through it"
+            f"through it. {clear}"
         )
 
     content_low = low if len(items) else np.array([-5.0, -5.0, 0.0])
     content_high = high if len(items) else np.array([5.0, 5.0, 0.0])
+    terrain_info = None
+    if ground_mesh is not None:
+        terrain_info, content_low, content_high = _terrain_info(
+            scene, items, camera, ground_mesh, low, high
+        )
+        said += _terrain_notes(ground_mesh)
     camera_info = None
     if camera is not None:
         right, up, forward = camera.axes
@@ -1091,6 +1156,7 @@ def view_of(
         bounds_max_m=_vec3(content_high),
         objects=tuple(infos),
         ground=ground_info,
+        terrain=terrain_info,
         water=water_info,
         camera=camera_info,
         sun=sun,
@@ -1104,6 +1170,68 @@ def view_of(
         material_notice=_material_notice(colours.stand_ins, pack_problem),
     )
     return SceneView(info, glb)
+
+
+def _camera_on(camera: Camera | None, terrain: TerrainSurface) -> Camera | None:
+    """The camera flying over ``terrain``; ``None`` if it looks at ground the file does not
+    hold or is not above the ground beneath it (the checks say so)."""
+    if camera is None:
+        return None
+    over = replace(camera, terrain=terrain)
+    if np.isnan(terrain.height(*over.target_m, outside_nan=True)):
+        return None
+    position = over.position_m
+    beneath = terrain.height(position[0], position[1], outside_nan=True)
+    return None if position[2] <= beneath else over
+
+
+def _with_plinth_slots(scene: SceneSpec, seats: Mapping[str, Placement]) -> SceneSpec:
+    """``scene`` with the material of each plinth as a slot, so that its surface is compiled;
+    for colouring only (the copy is not a valid document)."""
+    names = [n for n, s in seats.items() if s.seat == "plinth"]
+    if not names:
+        return scene
+    objects = dict(scene.objects)
+    for name in names:
+        obj = objects[name]
+        slots = {**(obj.slots or {}), "plinth": _plinth_material(scene, name)}
+        objects[name] = obj.model_copy(update={"slots": slots})
+    return scene.model_copy(update={"objects": objects})
+
+
+def _write_plinths(writer: "_Writer", scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]) -> None:
+    """The walls under a ``plinth`` object, drawn as the renderer builds them, under its id."""
+    for name, seat in writer.seats.items():
+        if seat.seat != "plinth":
+            continue
+        obj = scene.objects[name]
+        mesh = plinth_mesh(name, obj, seat, mesh_bounds)
+        if mesh is None:
+            continue
+        surface = writer.compiled.surface(obj.instance_id, "plinth", object_id=name)
+        if writer.is_layered(_plinth_material(scene, name)):
+            rect = _surface_rect(mesh.vertices)
+            colour = _mean_colour(
+                surface,
+                writer.surface_colours(surface, obj.instance_id),
+                rect,
+                writer.states[id(surface)],
+            )
+        else:
+            colour = writer.solid_colour(surface, obj.instance_id)
+        material = writer.material(colour, double_sided=True)
+        drawn = writer.glb.mesh(
+            [Primitive(mesh.vertices - writer.origin, mesh.faces, material, None)]
+        )
+        writer.triangles += len(mesh.faces)
+        extras = {
+            "id": name,
+            "group": obj.group,
+            "instance_id": obj.instance_id,
+            "class": obj.semantic_class,
+            "material": _plinth_material(scene, name),
+        }
+        writer.glb.node(f"{name} plinth", drawn, np.zeros(3), np.eye(3), np.ones(3), extras)
 
 
 def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
@@ -1195,7 +1323,7 @@ def _bake_objects(
             material = material or obj.material
             if material is None or mask >= 0 or not writer.is_layered(material):
                 continue
-            placed = _placed(name, i, obj, kind, items, writer.origin)
+            placed = _placed(name, i, obj, kind, items, writer)
             positions = _world(kind.mesh, placed) + writer.origin
             surface = writer.compiled.surface(obj.instance_id, slot, object_id=name)
             writer.bake_ahead(placed, number, surface, material, positions)
@@ -1314,6 +1442,7 @@ def _simplify(
     items: Instances,
     kinds: Mapping[str, tuple[str, _Kind]],
     box: SimpleMesh,
+    ground_faces: int = 10,
 ) -> dict[str, tuple[str, _Kind]]:
     """The objects to draw as boxes so that the view stays within :data:`MAX_TRIANGLES` and
     :data:`MAX_STORED_TRIANGLES`: none if everything fits, else the last by :func:`_by_size`.
@@ -1323,7 +1452,7 @@ def _simplify(
     drawn = sum(len(k.mesh.faces) for _, k in kinds.values()) - sum(
         len(kinds[n][1].mesh.faces) for n in costly
     )
-    drawn += 12 * len(costly) + 10  # as if every one were a box
+    drawn += 12 * len(costly) + ground_faces  # as if every one were a box
     stored = own = 0
     held: set[str] = set()
     boxed: dict[str, tuple[str, _Kind]] = {}
@@ -1366,12 +1495,19 @@ def _extras(name: str, obj: SceneObject, kind: _Kind) -> dict[str, object]:
 
 
 def _placed(
-    name: str, i: int, obj: SceneObject, kind: _Kind, items: Instances, origin: FloatArray
+    name: str, i: int, obj: SceneObject, kind: _Kind, items: Instances, writer: "_Writer"
 ) -> _Placed:
     """Where an object's mesh goes: its own transform, or the box of its extent."""
+    origin, seat = writer.origin, writer.seats.get(name)
     if kind.placeholder or kind.simplified:
         translation = items.center[i] - origin
         scale = 2 * items.half[i]
+    elif kind.draped:
+        return _Placed(name, i, obj, -origin, np.eye(3), np.ones(3))
+    elif seat is not None:  # as the renderer places it (Placement.apply)
+        offset = np.array(obj.transform.translation_m) - (seat.pivot[0], seat.pivot[1], 0.0)
+        translation = seat.pivot + seat.rotation @ offset - origin
+        scale = np.array(obj.transform.scale) * np.array(_shape(obj)[1])
     else:
         translation = np.array(obj.transform.translation_m) - origin
         scale = np.array(obj.transform.scale) * np.array(_shape(obj)[1])
@@ -1471,21 +1607,19 @@ def _write_groups(writer: _Writer) -> None:
         )
 
 
-def _ground(
-    writer: _Writer,
+def _ground_rects(
     scene: SceneSpec,
     items: Instances,
     camera: Camera | None,
-    texture_px: int,
-) -> ViewGround:
-    """The ground: a rectangle round everything, its detail part finely textured."""
-    material = scene.materials[scene.ground.material]
-    layered = material if isinstance(material, LayeredMaterial) else None
+    terrain: TerrainSurface | None,
+) -> tuple[tuple[float, float, float, float], tuple[float, float, float, float]]:
+    """The ground to draw, ``(west, south, east, north)``, and its finely textured part."""
     content: tuple[float, float, float, float] | None = None
     if len(items):
         low, high = items.low.min(axis=0), items.high.max(axis=0)
         content = (float(low[0]), float(low[1]), float(high[0]), float(high[1]))
-    area = None if layered is None else _area_bounds(layered)
+    material = scene.materials[scene.ground.material]
+    area = _area_bounds(material) if isinstance(material, LayeredMaterial) else None
     water = scene.water
     wet: list[tuple[float, float]] = []
     if water is not None:
@@ -1500,8 +1634,16 @@ def _ground(
     if footprint is not None:
         xs, ys = [p[0] for p in footprint], [p[1] for p in footprint]
         seen = (min(xs), min(ys), max(xs), max(ys))
-    everything = _union(_union(content, area), seen) or (-25.0, -25.0, 25.0, 25.0)
-    view = _padded(everything, 0.1, _MIN_GROUND_M)
+    everything = _union(_union(content, area), seen)
+    least = _MIN_GROUND_M
+    if terrain is not None:
+        ground = scene.ground
+        if isinstance(ground, TerrainGround):
+            everything = _union(everything, ground.elevation.extent_m)
+        least = _MIN_TERRAIN_M
+        everything = everything or (0.0, 0.0, 0.0, 0.0)
+    everything = everything or (-25.0, -25.0, 25.0, 25.0)
+    view = _padded(everything, 0.1, least)
     detail = _padded(area or content or everything, 0.05, 10.0)
     detail = (
         max(detail[0], view[0]),
@@ -1509,6 +1651,190 @@ def _ground(
         min(detail[2], view[2]),
         min(detail[3], view[3]),
     )
+    return view, detail
+
+
+def terrain_cover(
+    scene: SceneSpec, mesh_bounds: Mapping[str, Bounds]
+) -> tuple[float, float, float, float]:
+    """The ground a view of a terrain scene without a camera wants: round its objects and
+    painted areas, at least :data:`_MIN_TERRAIN_M` wide."""
+    material = scene.materials[scene.ground.material]
+    area = _area_bounds(material) if isinstance(material, LayeredMaterial) else None
+    wanted = _union(objects_extent(scene, mesh_bounds), area) or (0.0, 0.0, 0.0, 0.0)
+    return _padded(wanted, 0.1, _MIN_TERRAIN_M)
+
+
+def _terrain_ground(
+    writer: _Writer,
+    scene: SceneSpec,
+    items: Instances,
+    camera: Camera | None,
+    terrain: TerrainSurface,
+    drawn: DrawnGround,
+    texture_px: int,
+) -> ViewGround:
+    """The drawn elevation mesh, coloured as the ground's surface."""
+    material = scene.materials[scene.ground.material]
+    layered = material if isinstance(material, LayeredMaterial) else None
+    _, detail = _ground_rects(scene, items, camera, terrain)
+    vertices = drawn.vertices_m.reshape(-1, 3)
+    faces = drawn.faces
+    middle = vertices[faces].mean(axis=1)
+    near = (
+        (middle[:, 0] >= detail[0])
+        & (middle[:, 0] <= detail[2])
+        & (middle[:, 1] >= detail[1])
+        & (middle[:, 1] <= detail[3])
+    )
+    if not near.any():
+        near[:] = True
+    view = _surface_rect(vertices)
+    detail = _surface_rect(vertices[np.unique(faces[near])])
+    surface = writer.compiled.surface(0)
+
+    def plate(
+        chosen: NDArray[np.bool_],
+        material_index: int,
+        texture_rect: tuple[float, float, float, float] | None,
+        name: str,
+    ) -> None:
+        used, indices = np.unique(faces[chosen], return_inverse=True)
+        points = vertices[used]
+        uvs = None
+        if texture_rect is not None:
+            uvs = _planar(points, texture_rect)
+        elif material_index in writer.patterned:  # the pattern repeats every 2 m
+            uvs = points[:, :2] / 2.0
+        primitive_ = Primitive(
+            points - writer.origin,
+            indices.reshape(-1, 3),
+            material_index,
+            uvs,
+            drawn.normals[used],
+        )
+        writer.triangles += int(chosen.sum())
+        writer.glb.node(
+            name,
+            writer.glb.mesh([primitive_]),
+            np.zeros(3),
+            np.eye(3),
+            np.ones(3),
+            {
+                "ground": True,
+                "id": "ground",
+                "instance_id": 0,
+                "class": scene.ground.semantic_class,
+                "material": scene.ground.material,
+            },
+        )
+
+    everywhere = np.ones(len(faces), bool)
+    if layered is None:
+        colour = writer.solid_colour(surface, 0)
+        plate(everywhere, writer.material(colour), None, "ground")
+    else:
+        colours = writer.surface_colours(surface, 0)
+        cost = estimate_seconds_per_million(layered)
+        split = (view[2] - view[0]) * (view[3] - view[1]) > 1.3 * (
+            (detail[2] - detail[0]) * (detail[3] - detail[1])
+        )
+        if not split:
+            detail, near = view, everywhere
+        parts = [(detail, "ground", texture_px, 0.75, near)]
+        if split:
+            parts.append((view, "ground (surroundings)", texture_px // 2, 0.5, ~near))
+        for rect, label, side, share, chosen in parts:
+            columns, rows, samples = writer.budget.size(
+                cost, rect[2] - rect[0], rect[3] - rect[1], side, share
+            )
+            pixels = _bake(
+                surface, colours, rect, columns, rows, samples, writer.states[id(surface)]
+            )
+            index = writer.glb.material(
+                f"surface:{label}", texture=writer.glb.texture(_png(_srgb8(pixels)))
+            )
+            writer.textures.append(
+                ViewTexture(
+                    target=label,
+                    width=columns,
+                    height=rows,
+                    texel_cm=100 * max((rect[2] - rect[0]) / columns, (rect[3] - rect[1]) / rows),
+                )
+            )
+            plate(chosen, index, rect, label)
+        colour = _mean_colour(surface, colours, detail, writer.states[id(surface)])
+    return ViewGround(
+        material=scene.ground.material,
+        semantic_class=scene.ground.semantic_class,
+        colour=_hex(colour.rgb),
+        no_colour=colour.reason,
+        extent_m=view,
+    )
+
+
+def _terrain_info(
+    scene: SceneSpec,
+    items: Instances,
+    camera: Camera | None,
+    drawn: DrawnGround,
+    low: FloatArray,
+    high: FloatArray,
+) -> tuple[ViewTerrain, FloatArray, FloatArray]:
+    """What is said of the drawn ground, and the box that the view is framed on: the objects
+    and the ground round them (enough to show its relief), or without objects the finely drawn
+    ground."""
+    points = drawn.vertices_m.reshape(-1, 3)
+    if len(items):
+        rect = _padded((low[0], low[1], high[0], high[1]), 0.25, _FRAMED_M)
+    else:
+        rect = _ground_rects(scene, items, camera, None)[1] if camera else _surface_rect(points)
+    inside = points[
+        (points[:, 0] >= rect[0])
+        & (points[:, 0] <= rect[2])
+        & (points[:, 1] >= rect[1])
+        & (points[:, 1] <= rect[3])
+    ]
+    if not len(inside):
+        inside = points
+    under_low, under_high = inside.min(axis=0), inside.max(axis=0)
+    if len(items):
+        under_low = np.minimum(low, under_low)
+        under_high = np.maximum(high, under_high)
+    info = ViewTerrain(
+        edge_m=tuple(_vec3(p) for p in drawn.edge_m()),
+        lowest_m=float(points[:, 2].min()),
+        highest_m=float(points[:, 2].max()),
+        step=drawn.step,
+        height_error_m=drawn.height_error_m,
+        triangles=len(drawn.faces),
+    )
+    return info, under_low, under_high
+
+
+def _terrain_notes(drawn: DrawnGround) -> list[str]:
+    if drawn.step == 1:
+        return ["the ground is the elevation mesh that the simulation traces"]
+    return [
+        f"the ground is drawn from every {drawn.step}th vertex of the elevation mesh, "
+        f"{len(drawn.faces)} triangles: its height differs from the simulation's by at most "
+        f"{drawn.height_error_m:.2g} m, and what stands on it, placed as simulated, may float "
+        "or sink by that much"
+    ]
+
+
+def _ground(
+    writer: _Writer,
+    scene: SceneSpec,
+    items: Instances,
+    camera: Camera | None,
+    texture_px: int,
+) -> ViewGround:
+    """The ground: a rectangle round everything, its detail part finely textured."""
+    material = scene.materials[scene.ground.material]
+    layered = material if isinstance(material, LayeredMaterial) else None
+    water = scene.water
+    view, detail = _ground_rects(scene, items, camera, None)
     surface = writer.compiled.surface(0)
     origin = writer.origin
 
@@ -1650,29 +1976,63 @@ def _bottom_plates(
     everywhere: tuple[float, float, float, float],
 ) -> list[list[tuple[float, float, float, float]]]:
     """Where each zone's bottom is drawn, as rectangles ``(west, south, east, north)``, the
-    deepest first. The deepest lies under all of ``everywhere``, so that no look through the
-    surface goes past it. A zone lies, within ``extent``, where its areas
-    are in the water, and under the bank where the nearest point of the water is in it, as the
-    renderer has it (:class:`~orss.render.water_bank.Bank`). There are no sides to draw: walls
-    are not simulated."""
+    deepest first. A level rest lies under all of ``everywhere``, under the ground wherever
+    there is no water, so that no look through the surface goes past it; a sloping one lies
+    where it is in the water. A zone lies, within ``extent``, where its areas are in the
+    water. The sides are drawn by :func:`_water_walls`."""
     west, south, east, north = extent
+    sloping = water.bottom.depth.type == "slope" and water.bottom.depth.slope_deg > 0
     plates: list[list[tuple[float, float, float, float]]] = [[everywhere]]
-    if not water.bottom.zones:
+    if not water.bottom.zones and not sloping:
         return plates
     x_edges = np.linspace(west, east, _PLATE_CELLS + 1)
     y_edges = np.linspace(south, north, _PLATE_CELLS + 1)
     x, y = np.meshgrid((x_edges[:-1] + x_edges[1:]) / 2, (y_edges[:-1] + y_edges[1:]) / 2)
     points = np.stack([x.ravel(), y.ravel()], axis=1)
+    wet = np.ones(len(points), bool)
     if water.outline is not None:
-        from orss.render.water_bank import Bank  # most views have no water
-
         outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
-        points = Bank(outline).place(points)
+        wet = outline.evaluate(points) > 0
+    zoned = np.zeros(len(points), bool)
     for zone in water.bottom.zones:
         areas = InsideAreas([(a.outer_m, a.holes_m) for a in zone.areas])
-        held = (areas.evaluate(points) > 0).reshape(_PLATE_CELLS, _PLATE_CELLS)
-        plates.append(_rectangles(held, x_edges, y_edges))
+        held = (areas.evaluate(points) > 0) & wet
+        zoned |= held
+        plates.append(_rectangles(held.reshape(_PLATE_CELLS, _PLATE_CELLS), x_edges, y_edges))
+    if sloping:
+        rest = (wet & ~zoned).reshape(_PLATE_CELLS, _PLATE_CELLS)
+        plates[0] = _rectangles(rest, x_edges, y_edges)
     return plates
+
+
+def _water_walls(writer: _Writer, water: WaterBody, materials: Sequence[int]) -> None:
+    """The upright walls of the bed, each in the colour of the shallower part beside it (at the
+    outline, of the part it borders)."""
+    compiled = compile_water(
+        water, [0] * (len(water.bottom.zones) + 1 + (water.bottom.wall_material is not None))
+    )
+    zones = [zone.depth_m for zone in water.bottom.zones]
+    # one mesh for each pair of parts with a wall between them
+    between: dict[tuple[int, int], list[FloatArray]] = {}
+    for ends, top, bottom, shallower, deeper in compiled.bed.walls():
+        corners = np.array(
+            [
+                (*ends[0], water.level_m - top[0]),
+                (*ends[1], water.level_m - top[1]),
+                (*ends[1], water.level_m - bottom[1]),
+                (*ends[0], water.level_m - bottom[0]),
+            ]
+        )
+        between.setdefault((shallower, deeper), []).append(corners)
+    for number, ((shallower, deeper), quads) in enumerate(sorted(between.items())):
+        part = shallower if shallower >= 0 else deeper
+        last = part == len(zones)  # the bed numbers the rest last, the view first
+        index = 0 if last else part + 1
+        first = 4 * np.arange(len(quads))[:, None, None]
+        faces = (first + np.array([[0, 1, 2], [0, 2, 3]])).reshape(-1, 3)
+        front = water.bottom.depth.depth_m if deeper == len(zones) else zones[deeper]
+        _water_node(writer, f"water-wall-{number}", np.concatenate(quads), faces,
+                    materials[index], front, wall=True)  # fmt: skip
 
 
 def _rectangles(
@@ -1783,13 +2143,16 @@ def _water_colours(
     rects: Sequence[tuple[float, float, float, float]],
 ) -> list[_Colour]:  # fmt: skip
     """The colour of the water over each zone's bottom."""
+    assert scene.water is not None  # noqa: S101 - callers check
+    optics = document_optics(scene.water)
     colours = []
     for name, depth, rect in zip(names, depths, rects, strict=True):
         bottom, why = _bottom_colour(writer, scene, name, rect)
         if bottom is None:
             colours.append(_Colour(None, why))
             continue
-        rgb = reflectance_to_linear_rgb(WATER_NM, seen_through_water(bottom, depth))
+        seen = seen_through_water(bottom, depth, optics=optics)
+        rgb = reflectance_to_linear_rgb(WATER_NM, seen)
         assert rgb is not None  # noqa: S101 - WATER_NM covers the visible
         colours.append(_Colour((float(rgb[0]), float(rgb[1]), float(rgb[2])), why, bool(why)))
     return colours
@@ -1797,9 +2160,10 @@ def _water_colours(
 
 def _water_node(
     writer: _Writer, name: str, vertices: FloatArray, faces: NDArray[np.int64], material: int,
-    depth_m: float | None,
+    depth_m: float | None, wall: bool = False,
 ) -> None:  # fmt: skip
-    """One part of the water: its surface (``depth_m`` None), or a bottom that deep."""
+    """One part of the water: its surface (``depth_m`` None), a bottom that deep, or a wall of
+    the water that deep."""
     drawn = writer.glb.mesh(
         [Primitive(vertices - writer.origin, faces, material, vertices[:, :2] / 2.0)]
     )
@@ -1813,20 +2177,26 @@ def _water_node(
     }
     if depth_m is not None:
         extras["depth_m"] = depth_m
+    if wall:
+        extras["wall"] = True
     writer.glb.node(name, drawn, np.zeros(3), np.eye(3), np.ones(3), extras)
 
 
 def _water(
-    writer: _Writer, scene: SceneSpec, view: tuple[float, float, float, float]
+    writer: _Writer,
+    scene: SceneSpec,
+    view: tuple[float, float, float, float],
+    sun_zenith_deg: float | None,
 ) -> ViewWater | None:
-    """The water: its surface at its level inside the outline, faint, over a level bottom
-    per zone, without sides, whose colour is what is seen of it through the water
+    """The water: its surface at its level inside the outline, faint, over a bottom per zone,
+    with its walls, whose colour is what is seen of it through the water
     (:mod:`orss.services.scene3d.water`). The faint surface and the bottom under it blend to
     exactly that colour, looking straight down."""
     water = scene.water
     if water is None:
         return None
     names = bottom_materials(scene)
+    names = names[: 1 + len(water.bottom.zones)]  # without the walls' own material
     depths = [water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)]
     west, south, east, north = view
     everywhere: Ring = ((west, south), (east, south), (east, north), (west, north))
@@ -1867,13 +2237,7 @@ def _water(
             mesh = _prism(outer, (), level - 1.0, level)
         _water_node(writer, f"water-surface-{part}", mesh.vertices,
                     mesh.faces[_faces_at(mesh, level)], surface, None)  # fmt: skip
-    extent = view
-    if water.outline is not None:
-        # as far under the bank as a level look through the surface can reach: a refracted ray
-        # is at most 48.3 degrees from straight down, so 1.12 times the depth
-        margin = 1.2 * deepest
-        w, s, e, n = rects[0]
-        extent = (w - margin, s - margin, e + margin, n + margin)
+    extent = view if water.outline is None else rects[0]
     # the deepest bottom is one rectangle, under the ground wherever there is no water: wide
     # enough for a look 79 degrees from straight down
     far = 5.0 * deepest
@@ -1883,14 +2247,27 @@ def _water(
         max(view[2], rects[0][2] + far),
         max(view[3], rects[0][3] + far),
     )
+    materials = [writer.material(u, double_sided=True) for u in under]
+    sloped = water.bottom.depth
     for number, (plates, depth) in enumerate(
         zip(_bottom_plates(water, extent, everywhere_m), depths, strict=True)
     ):
         if plates:
-            material = writer.material(under[number], double_sided=True)
             vertices, faces = _flat(plates, level - depth)
-            _water_node(writer, f"water-bottom-{number}", vertices, faces, material, depth)
+            if number == 0 and sloped.type == "slope" and sloped.slope_deg > 0:
+                azimuth = math.radians(sloped.down_toward_deg)
+                along = (vertices[:, 0] - sloped.at_m[0]) * math.sin(azimuth) + (
+                    vertices[:, 1] - sloped.at_m[1]
+                ) * math.cos(azimuth)
+                deeper = depth + math.tan(math.radians(sloped.slope_deg)) * along
+                vertices[:, 2] = level - np.maximum(deeper, 0.0)
+            _water_node(writer, f"water-bottom-{number}", vertices, faces, materials[number], depth)
+    _water_walls(writer, water, materials)
+    clarity = document_clarity(water, sun_zenith_deg)
     return ViewWater(
+        preset=water.preset,
+        kd_490_per_m=clarity.kd_490_per_m,
+        secchi_m=clarity.secchi_m,
         level_m=level,
         outline=water.outline is not None,
         zones=tuple(

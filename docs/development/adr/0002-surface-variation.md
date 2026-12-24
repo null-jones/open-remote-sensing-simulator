@@ -156,3 +156,50 @@ charge does not know it. The dearest place can be several times dearer than the 
 ground, and it is the dearest place that is charged.
 
 **A new layer kind** needs one entry each in `LAYER_WORK` and `ADVICE` and a run of the script.
+
+## Amendment 3: the layer kind `ramp` (WP-1.13p-1)
+
+**Why.** Grass, fields and worn ground are a few materials that lie in an order: soil inside dry
+grass, dry inside thin. `blend` puts any material beside any other and needs one noise for each.
+The design and its evidence are in [open ground](../design/open-ground.md).
+
+**Format.** `type: ramp` as the `base` of a layered surface or as a layer (with `coverage`,
+`masks` and `name` like any layer): `stops` (2 to 8: a material or class, `share`, optionally
+`brightness` and `semantic_class`), `scales_m`, `mix` (0.02 to 1), `stretch` (1 to 20),
+`direction_deg` and `areas` (outlines with holes, each with `from` and `to`, its part of the
+ramp; the last of overlapping areas counts, and outside all of them the whole ramp is used).
+
+**Weights.** One uniform noise `u` per point. The weight of all stops up to the summed share `c`
+is the conditional distribution of the Plackett copula with odds ratio `1 / mix^2`
+(`orss.scene.surface.ramp`), so weights are at least 0 and sum to 1, and the mean share of each
+stop is its `share` for every `mix`, or a closed-form integral inside an area. Shares over the
+ground are as good as the noise's measured distribution function, about 0.002, **over ground
+several times the largest scale**. On less, one seed differs from the next: with 48 m as the
+largest scale a 20 m lawn asked for 55 % lush can get 23 %. `open_ground` therefore takes its
+largest scale from the size of the place (WP-1.13p-2). Neither `brightness` nor a label of a
+stop moves the pattern of an unnamed layer.
+
+**Mixing is linear.** The abundances mix linearly. Real grass over soil mixes intimately: light
+scattered between neighbouring plants makes the near infrared nonlinear (Chen and Vierling 2006,
+doi:10.1016/j.rse.2005.05.023, seen only as a search summary). ORSS does not model it.
+
+**Cost.** The check of the flat sum counts 0.15 per scale plus 0.1, and areas by edge tests; the
+ground charge (amendment 2) counts 0.13 per scale, 0.1 per stop, the brightness of stops, and areas by
+edge tests, dearer above 24 of them. The Rust tracing
+loop does not trace ramps yet (`ramp covers` in its list of what it does not do).
+
+## Amendment 4: cover follows terrain (WP-1.13p-3)
+
+**Format.** `follow: {type: terrain, quantity: wetness | slope | height, strength: 0 to 0.8}` on a
+ramp (base or layer), and the mask `{type: terrain, quantity, from_*, to_*}` (`from_deg`/`to_deg`
+for slope, `from_m`/`to_m` for height, `from_rank`/`to_rank` for wetness, ranks being the only
+form of the index that does not depend on the cell size). Both need `ground.type: terrain` and a
+surface only the ground wears.
+
+**The grid** comes from the elevation file's posts, not from the mesh, so it does not depend on
+the camera or the pixel (`orss.geo.heights`); it is attached to the loaded terrain. Details,
+formulas and limits: [cover that follows terrain](../../science/physics/terrain-cover.md).
+
+`follow` is not part of a layer's identity: adding it keeps the layer's noise, so that the two
+pictures of one slope differ by the terrain alone.
+

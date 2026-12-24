@@ -9,11 +9,14 @@ import pytest
 from tests.scene.recipes.helpers import (
     coverage,
     layers,
+    only,
     seeds,
     segment_points,
+    spec_of,
     z_score,
 )
 
+from orss.scene.layered import compile_scene
 from orss.scene.recipes import car_park, lawn
 
 CONDITIONS = (0.0, 0.25, 0.5, 0.75, 1.0)
@@ -60,7 +63,10 @@ def test_bare_soil_fraction_matches_the_request(wanted: float) -> None:
     for seed in seeds(3, 8):
         document = lawn(bare_soil=wanted, seed=seed)
         points = np.random.default_rng(seed).uniform((-20, -15), (20, 15), (60_000, 2))
-        found.append(float(coverage(document, "bare_patches", points).mean()))
+        surface = compile_scene(spec_of(only(document))).surface(0)
+        compiled = compile_scene(spec_of(only(document)))
+        soil = [compiled.materials[i].material_id == "soil" for i in surface.indices]
+        found.append(float(surface.weights(points)[soil].sum(0).mean()))
     assert abs(z_score(found, wanted)) < 5
 
 
@@ -68,7 +74,7 @@ def _stated(condition: float) -> dict[str, float]:
     """What the documents of one condition ask for."""
     park = layers(car_park(condition=condition, seed=4))
     turf = lawn(condition=condition, seed=4)
-    shares = {p["material"]: p["share"] for p in turf["materials"]["lawn"]["base"]["blend"]}
+    shares = {p["material"]: p["share"] for p in turf["materials"]["lawn"]["base"]["stops"]}
     grass = layers(turf)
     cracks = [park[n] for n in ("cracks", "cracks_sealed") if n in park]
     return {
@@ -76,8 +82,8 @@ def _stated(condition: float) -> dict[str, float]:
         "cracked": sum(1.0 / x["spacing_m"] for x in cracks),
         "patched": park.get("patches", {}).get("coverage", 0.0),
         "dirt": park.get("dirt", {}).get("coverage", 0.0),
-        "bare": grass.get("bare_patches", {}).get("coverage", 0.0),
-        "dry": shares.get("grass_dry", 0.0),
+        "bare": shares.get("soil", 0.0),
+        "dry": shares.get("grass_dry", 0.0) + shares.get("thatch", 0.0),
         "desire": grass.get("desire_lines", {}).get("strength", 0.0),
     }
 
@@ -100,7 +106,7 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     assert new == {
         "concrete", "slab_joints", "bay_lines", "accessible_marks", "aisle_marks", "drains",
         # grass outside the lot is never one flat mixture
-        "verge", "verge_drier", "verge_edge",
+        "verge", "verge_drifts", "verge_leaves", "verge_edge",
         # sound asphalt is not flat: paving passes and drawn-out bands show from the first day
         "paving_strips", "bands_dark",
     }  # fmt: skip
@@ -113,19 +119,9 @@ def test_condition_zero_is_clean_and_one_has_every_effect() -> None:
     } <= old  # fmt: skip
     assert all("dirt" not in o for o in car_park(condition=0.0)["objects"].values())
     assert any("dirt" in o for o in car_park(condition=1.0)["objects"].values())
-    assert set(layers(lawn(condition=0.0))) == {
-        "mowing",
-        "walks",
-        "walk_joints",
-        "streaks_pale",
-        "streaks_dark",
-        "swathes_pale",
-        "swathes_dark",  # turf is never flat
-    }
+    assert set(layers(lawn(condition=0.0))) == {"leaves", "mowing", "walks", "walk_joints"}
     assert {
-        "weeds", "bare_straw", "bare_patches", "trampled", "under_trees", "desire_margin",
-        "desire_lines",
-        "edge_wear", "overgrowth", "litter",
+        "weeds", "trampled", "under_trees", "desire_lines", "edge_wear", "overgrowth", "litter",
     } <= set(layers(lawn(condition=1.0)))  # fmt: skip
 
 

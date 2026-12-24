@@ -1,14 +1,18 @@
 """WP-8.3a: the ``water`` block of a scene document and what it refuses (ADR-0009)."""
 
+import hashlib
+import json
 from typing import Any
 
 import numpy as np
 import pytest
 import yaml
 
+from orss.scene.spec.models import SceneSpec
 from orss.services.recipes import recipe_document
 from orss.services.specs.documents import check_text
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import INPUT_HASH, hashed_form
 
 SQUARE = [[0, 0], [10, 0], [10, 10], [0, 10]]
 
@@ -55,8 +59,7 @@ def test_a_depth_of_zero_or_less_is_refused_at_its_path(depth: float) -> None:
     [
         ({"waves": {"wind_m_s": 3}}, "/water/waves"),
         ({"turbidity": 1}, "/water/turbidity"),
-        ({"content": {"chlorophyll_mg_m3": 3}}, "/water/content"),
-        ({"preset": "bloom_lake"}, "/water/preset"),
+        ({"secchi_m": 2}, "/water/secchi_m"),
         ({"bottom": {"depth": {"type": "grid", "path": "x.tif"}}}, "/water/bottom/depth/type"),
     ],
 )
@@ -200,7 +203,7 @@ def test_review_h2_a_zone_deeper_than_the_rest_is_refused() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["waves", "scum", "content", "turbidity", "secchi_m", "salinity", "tide_m", "datum",
+    ["waves", "scum", "turbidity", "secchi_m", "layers", "tide_m", "datum",
      "datum_offset_m", "optics"],
 )  # fmt: skip
 def test_review_h2_every_part_that_is_not_built_is_refused_by_name(name: str) -> None:
@@ -220,3 +223,107 @@ def test_review_h2_a_bottoms_materials_are_among_the_spectra_of_the_scene() -> N
     assert checked.spec is not None
     materials, _ = used_spectra(checked.spec)
     assert "b" in materials
+
+
+# -- WP-8.9a: walls and sloping bottoms -----------------------------------------------------
+
+
+def sloped(slope_deg: float, *, depth_m: float = 2.0, outline: bool = True) -> dict[str, Any]:
+    depth = {
+        "type": "slope",
+        "depth_m": depth_m,
+        "at_m": [5, 5],
+        "slope_deg": slope_deg,
+        "down_toward_deg": 90,
+    }
+    water: dict[str, Any] = {"bottom": {"depth": depth}}
+    if outline:
+        water["outline"] = {"areas": [{"outer_m": SQUARE}]}
+    return document(water)
+
+
+def found(scene: dict[str, Any]) -> list[tuple[str, str, str]]:
+    issues = check_text(yaml.safe_dump(scene), kind="scene").issues
+    return [(i.severity, i.code.value, i.message) for i in issues]
+
+
+def test_wp89a_a_sloping_bottom_is_accepted_and_a_zone_may_lie_over_it() -> None:
+    scene = sloped(10.0)
+    scene["water"]["bottom"]["zones"] = [zone(2.5, 0, 5)]
+    assert errors(scene) == []
+
+
+def test_wp89a_a_slope_above_20_degrees_is_accepted_with_a_warning() -> None:
+    assert [f for f in found(sloped(20.0, depth_m=3.0)) if f[0] == "warning"] == []
+    warned = [f for f in found(sloped(21.0, depth_m=3.0)) if f[0] == "warning"]
+    assert [(f[1], "20" in f[2]) for f in warned] == [(IssueCode.APPROXIMATED.value, True)]
+    assert errors(sloped(21.0, depth_m=3.0)) == []
+
+
+def test_wp89a_a_bottom_above_the_water_is_refused_saying_where_and_what_to_change() -> None:
+    (only,) = [f for f in found(sloped(30.0)) if f[0] == "error"]
+    assert only[1] == IssueCode.INVALID_RANGE.value
+    # 5 m west of the point the plane is 5 tan 30 = 2.887 m higher than there
+    for words in ("(0, ", "depth_m", "slope_deg"):
+        assert words in only[2]
+    assert "at least 2.887" in only[2]  # the depth_m that would do
+
+
+def test_wp89a_a_slope_without_an_outline_is_refused() -> None:
+    assert [c for c, _ in errors(sloped(5.0, outline=False))] == [
+        IssueCode.CONFLICTING_FIELDS.value
+    ]
+
+
+def test_wp89a_the_wall_material_is_a_matt_material_of_the_scene() -> None:
+    assert errors(document({"bottom": {"depth": 4, "wall_material": "m"}})) == []
+    for name in ("g", "nope"):
+        bad = errors(document({"bottom": {"depth": 4, "wall_material": name}}))
+        assert [p for _, p in bad] == ["/water/bottom/wall_material"]
+
+
+def test_wp89a_an_old_document_keeps_its_hash() -> None:
+    """The value was written by the code before walls and slopes (integrate/sixth, a31b0c5e)."""
+    corners = [[-6, -6], [6, -6], [6, 6], [-6, 6]]
+    west = [[-6, -6], [-2, -6], [-2, 6], [-6, 6]]
+    old = {
+        "kind": "scene",
+        "schema_version": 0,
+        "metadata": {"name": "p"},
+        "sun": {"type": "angles", "solar_zenith_deg": 35.0, "solar_azimuth_deg": 160.0},
+        "ground": {"material": "g", "semantic_class": "ground"},
+        "materials": {"g": {"reflectance": {"type": "constant", "value": 0.2}}},
+        "water": {
+            "outline": {"areas": [{"outer_m": corners}]},
+            "bottom": {"depth": 10, "zones": [{"depth_m": 1.0, "areas": [{"outer_m": west}]}]},
+        },
+    }
+    form = hashed_form(SceneSpec.model_validate(old), INPUT_HASH)
+    digest = hashlib.sha256(json.dumps(form, sort_keys=True).encode()).hexdigest()
+    assert digest == "5c06da8ae3b294ab06e5c6d8cbbefdb4d3aa8a3e708f4f116f34f9020eea7f4f"
+
+
+def test_wp89a_a_slope_of_zero_is_a_constant_depth_to_the_check_too() -> None:
+    """Deeper zones are for sloping bottoms: with 0 degrees it is refused as with a number."""
+    for slope_deg, refused in ((0.0, True), (5.0, False)):
+        scene = sloped(slope_deg)
+        scene["water"]["bottom"]["zones"] = [zone(3.0, 0, 5)]
+        bad = errors(scene)
+        assert [p for _, p in bad] == (["/water/bottom/zones/0/depth_m"] if refused else [])
+
+
+@pytest.mark.parametrize("kind", ["ramp", ["slope"], 3])
+def test_wp89a_a_wrong_kind_of_depth_is_told_every_kind_there_is(kind: Any) -> None:
+    scene = document({"bottom": {"depth": {"type": kind, "depth_m": 2.0}}})
+    (only,) = [f for f in found(scene) if f[0] == "error"]
+    assert "'constant'" in only[2]
+    assert "'slope'" in only[2]
+
+
+def test_wp89a_a_wall_material_without_walls_is_warned_of() -> None:
+    warned = found(document({"bottom": {"depth": 4, "wall_material": "m"}}))
+    assert any("no walls" in message for severity, _, message in warned if severity == "warning")
+    walled = document(
+        {"outline": {"areas": [{"outer_m": SQUARE}]}, "bottom": {"depth": 4, "wall_material": "m"}}
+    )
+    assert not any("no walls" in message for _, _, message in found(walled))

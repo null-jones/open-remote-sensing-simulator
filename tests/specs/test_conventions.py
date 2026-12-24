@@ -20,22 +20,30 @@ from orss.specs.base import SpecModel
 DIMENSIONLESS = {
     "value",  # fraction 0-1
     "factor",  # ratio of reflectances
+    "from_rank",  # fraction 0-1 (WP-1.13p-3)
+    "to_rank",  # fraction 0-1
     "roughness",  # GGX alpha (WP-1.15d)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
+    "aod",  # optical depth
+    "angstrom_exponent",
+    "single_scattering_albedo",  # fraction 0-1
+    "asymmetry_parameter",
     "scale",  # ratio
     "max_change",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
     "relative_response",  # relative, peak 1 by convention
     "bit_depth",
+    "minerals_backscatter_fraction",  # share of the scattering, 0-1 (WP-8.5a)
     "shadow_splits",  # a count of ways
     "max_triangles",  # count
     "nodata",  # the sentinel as written in an elevation file, in the file's own values
     "prnu_relative_std",  # relative standard deviation of a gain (WP-1.6a)
     "drnu_relative_std",  # relative standard deviation of a rate factor (WP-1.6a)
     "pattern_seed",  # which specimen of a sensor (WP-2.15d)
+    "options",  # importer options by name; the name of each carries its unit (WP-2.10c2)
     "columns",
     "rows",
     "instance_id",
@@ -71,6 +79,11 @@ DIMENSIONLESS = {
     "softness",
     "strength",
     "wear",
+    # a ramp (WP-1.13p-1): a ratio, a factor, and places on a scale from 0 to 1
+    "mix",
+    "stretch",
+    "from_place",
+    "to_place",
     # the dataset document (WP-2.7): shares and ratios, counts, the two recipes' samples, the
     # splits' scenes per block, and a range's ends, whose unit the field holding it names
     "aod_550nm_median",
@@ -98,6 +111,9 @@ DIMENSIONLESS = {
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)
     "_per_m2",
+    "_per_m",  # per metre: an absorption coefficient (WP-8.5a)
+    "_mg_l",  # concentration in mg/L (WP-8.5a)
+    "_mg_m3",  # concentration in mg/m3 (WP-8.5a)
     "_percent",
     "_deg",
     "_nm",
@@ -230,8 +246,9 @@ def test_type_tags(model: type[BaseModel]) -> None:
         return
     field = model.model_fields["type"]
     assert get_origin(field.annotation) is typing.Literal
-    # flat ground is the default member of its union, so that ``ground`` may leave ``type`` out
-    if model in UNION_MEMBERS and model.__name__ != "FlatGround":
+    # flat ground and a constant depth are the default members of their unions, so that
+    # ``ground`` and ``water.bottom.depth`` may leave ``type`` out
+    if model in UNION_MEMBERS and model.__name__ not in ("FlatGround", "ConstantDepth"):
         assert field.is_required(), f"{model.__name__}.type must be required in its union"
     else:
         assert not field.is_required(), f"{model.__name__}.type should default (single variant)"

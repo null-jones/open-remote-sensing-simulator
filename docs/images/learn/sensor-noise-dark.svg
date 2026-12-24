@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 448" width="480" height="448" role="img" font-family="'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>Where does a camera's noise come from?</title>
+<desc>The noise of a made-up camera as a share of its signal, against brightness. All noise falls as the scene gets brighter. In the dark the noise of reading the detector is the largest part. In bright light the noise of the light itself is the largest. Rounding to whole numbers is always smaller than the noise of reading.</desc>
+<rect width="480" height="448" rx="8" fill="#171717"/>
+<path d="M20 19L46 19" fill="none" stroke="#ececec" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="53" y="24" font-size="16" fill="#ececec">all noise</text>
+<path d="M167.3 19L193.3 19" fill="none" stroke="#e69f00" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 5"/>
+<text x="200.3" y="24" font-size="16" fill="#ececec">from the light itself</text>
+<path d="M20 45L46 45" fill="none" stroke="#56b4e9" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="1.5 5"/>
+<text x="53" y="50" font-size="16" fill="#ececec">from reading</text>
+<path d="M192.8 45L218.8 45" fill="none" stroke="#d98bb8" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="225.8" y="50" font-size="16" fill="#ececec">from rounding</text>
+<text x="20" y="88" font-size="16" fill="#ececec" font-weight="600">Noise, as a share of the signal</text>
+<path d="M64 388L450 388" fill="none" stroke="#363636" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="393" font-size="15" fill="#a8a8a8" text-anchor="end">0.1%</text>
+<path d="M64 294.7L450 294.7" fill="none" stroke="#363636" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="299.7" font-size="15" fill="#a8a8a8" text-anchor="end">1%</text>
+<path d="M64 201.3L450 201.3" fill="none" stroke="#363636" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="206.3" font-size="15" fill="#a8a8a8" text-anchor="end">10%</text>
+<path d="M64 108L450 108" fill="none" stroke="#363636" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="56" y="113" font-size="15" fill="#a8a8a8" text-anchor="end">100%</text>
+<path d="M107.1 388L107.1 393" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M250.1 388L250.1 393" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M393.1 388L393.1 393" fill="none" stroke="#a8a8a8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="257" y="431" font-size="15" fill="#a8a8a8" text-anchor="middle">brightness (radiance), W per m² sr nm</text>
+<text x="107.1" y="409" font-size="15" fill="#a8a8a8" text-anchor="middle">0.001</text>
+<text x="250.1" y="409" font-size="15" fill="#a8a8a8" text-anchor="middle">0.01</text>
+<text x="393.1" y="409" font-size="15" fill="#a8a8a8" text-anchor="middle">0.1</text>
+<path d="M64 201.5L73.9 204.7L83.8 207.9L93.7 211.2L103.6 214.4L113.5 217.6L123.4 220.9L133.3 224.1L143.2 227.3L153.1 230.6L163 233.8L172.9 237L182.8 240.2L192.7 243.5L202.6 246.7L212.5 249.9L222.4 253.2L232.3 256.4L242.2 259.6L252 262.9L262 266.1L271.8 269.3L281.7 272.5L291.6 275.8L301.5 279L311.4 282.2L321.3 285.5L331.2 288.7L341.1 291.9L351 295.1L360.9 298.4L370.8 301.6L380.7 304.8L390.6 308.1L400.5 311.3L410.4 314.5L420.3 317.8L430.2 321L440.1 324.2L450 327.4" fill="none" stroke="#e69f00" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="8 5"/>
+<path d="M64 173.5L73.9 180L83.8 186.5L93.7 192.9L103.6 199.4L113.5 205.8L123.4 212.3L133.3 218.8L143.2 225.2L153.1 231.7L163 238.1L172.9 244.6L182.8 251.1L192.7 257.5L202.6 264L212.5 270.4L222.4 276.9L232.3 283.4L242.2 289.8L252 296.3L262 302.7L271.8 309.2L281.7 315.6L291.6 322.1L301.5 328.6L311.4 335L321.3 341.5L331.2 347.9L341.1 354.4L351 360.8L360.9 367.3L370.8 373.8L380.7 380.2L390.6 386.7" fill="none" stroke="#56b4e9" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="1.5 5"/>
+<path d="M64 187.7L73.9 194.1L83.8 200.6L93.7 207.1L103.6 213.5L113.5 220L123.4 226.4L133.3 232.9L143.2 239.4L153.1 245.8L163 252.3L172.9 258.7L182.8 265.2L192.7 271.7L202.6 278.1L212.5 284.6L222.4 291L232.3 297.5L242.2 304L252 310.4L262 316.9L271.8 323.3L281.7 329.8L291.6 336.2L301.5 342.7L311.4 349.2L321.3 355.6L331.2 362.1L341.1 368.5L351 375L360.9 381.5L370.8 387.9" fill="none" stroke="#d98bb8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M64 162.2L73.9 168.2L83.8 174.1L93.7 179.9L103.6 185.6L113.5 191.2L123.4 196.7L133.3 202.2L143.2 207.5L153.1 212.7L163 217.7L172.9 222.7L182.8 227.5L192.7 232.1L202.6 236.7L212.5 241.1L222.4 245.4L232.3 249.6L242.2 253.7L252 257.7L262 261.6L271.8 265.5L281.7 269.2L291.6 272.9L301.5 276.5L311.4 280.1L321.3 283.6L331.2 287.1L341.1 290.6L351 294L360.9 297.4L370.8 300.8L380.7 304.1L390.6 307.4L400.5 310.8L410.4 314.1L420.3 317.4L430.2 320.6L440.1 323.9L450 327.2" fill="none" stroke="#ececec" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

@@ -47,14 +47,14 @@ import subprocess
 import sys
 import threading
 import tomllib
-from collections.abc import Callable, Mapping, MutableMapping
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Literal
 
 import orss
-from orss import _os
+from orss import _os, rust_core
 from orss._folders import data_dir, included_dir
 from orss.services import settling
 from orss.services.data_files import DATA_VERSION, GAS_FILE, LEAVES_FOUND, SPECTRA_FOUND
@@ -67,6 +67,7 @@ __all__ = [
     "Findings",
     "components",
     "data_absence",
+    "data_in_brief",
     "data_in_use",
     "doctor_report",
     "find_data",
@@ -77,6 +78,7 @@ __all__ = [
     "refresh_data",
     "sun_problem",
     "use_data",
+    "use_fetched_pack",
     "use_found_data",
     "use_spectra",
 ]
@@ -159,14 +161,53 @@ class Findings:
         """The variables to set so that what was found is used."""
         return {f.variable: str(f.path) for *_, f in self.named() if f.path is not None}
 
+    def instead(self, name: str, finding: Finding) -> str | None:
+        """What a run uses of a kind nothing was found of, or ``None``: with a material pack it
+        needs no spectra release, and a release builds the packs."""
+        if finding.path is not None or finding.given:
+            return None
+        if name == "spectra" and self.pack is not None and self.pack.path is not None:
+            return "a run takes them from the material pack"
+        if name in ("material pack", "leaf pack") and self.spectra.path is not None:
+            return "built from the spectra release when a run needs it"
+        return None
+
+    def line(self, name: str, finding: Finding) -> str:
+        """The line for whoever starts the server."""
+        instead = self.instead(name, finding)
+        if instead is not None:
+            return f"Data: {name}: {instead} [{finding.variable}]"
+        return _line(name, finding)
+
     def lines(self) -> tuple[str, ...]:
         """One line of each kind for whoever starts the server."""
-        return tuple(_line(name, finding) for name, _, finding in self.named())
+        return tuple(self.line(name, finding) for name, _, finding in self.named())
+
+
+#: how to get what is not here, for the lines and ``orss doctor``
+_GET = {
+    "material pack": "`orss data get` fetches the spectra",
+    "leaf pack": "`orss data get` fetches it",
+    "spectra": "`orss data get` fetches them",
+    "models": "`orss data get models --scene FILE` fetches what a scene needs",
+    "measured sun": "`orss data get solar` gets it",
+    "gas table": "`orss data get gas-table` gets it",
+}
+
+
+def _how_to_get(name: str, finding: Finding) -> str:
+    if finding.given or "extra is not installed" in finding.note:
+        return ""
+    return _GET[name]
 
 
 def _line(name: str, finding: Finding) -> str:
+    if finding.given and finding.note.startswith("set by "):
+        # the user's own setting is used; "no ..." would say that there is none
+        return f"Data: {name} as {finding.note.removeprefix('set by ')} says [{finding.variable}]"
     if finding.path is None:
-        return f"Data: no {name}{_bracket(finding.note)} [{finding.variable}]"
+        said = "; ".join(t for t in (_how_to_get(name, finding), finding.note) if t)
+        return f"Data: no {name}{_bracket(said)} [{finding.variable}]"
     return f"Data: {name} {finding.path}{_bracket(finding.note)} [{finding.variable}]"
 
 
@@ -287,6 +328,8 @@ def use_found_data(
     say: Callable[[str], None],
     environ: MutableMapping[str, str] | None = None,
     package_file: str | os.PathLike[str] | None = None,
+    *,
+    brief: bool = False,
 ) -> threading.Thread | None:
     """Put what :func:`find_data` finds into ``environ`` for a server that is starting.
 
@@ -295,6 +338,10 @@ def use_found_data(
     and an asset library that does not load is taken out again. Jobs wait for that
     (:func:`orss.services.settling.wait_for_data`); what takes longer than they wait is not
     used until the server is started again.
+
+    With ``brief`` (``orss studio``, read by a person) there is one line at most, naming what a
+    run is without, once everything has been looked at, and none if nothing is. The kinds a
+    person switched off or named are not mentioned, nor the asset library that is not there.
     """
     environ = os.environ if environ is None else environ
     environ[_FOUND_MARK] = _change_mark()
@@ -303,13 +350,19 @@ def use_found_data(
         return None
     environ.setdefault(_FOUND, _NOTHING)
     later = [f for f in (findings.sun, findings.gas) if f.path is not None]
+    lacking = _Lacking(say)
+    each = (lambda _: None) if brief else say
     for name, _, finding in findings.named():
         if finding not in later:
             if finding.path is not None:
                 _set(environ, finding)
-            say(_line(name, finding))
+            elif not finding.given and name != "models" and not findings.instead(name, finding):
+                lacking.missing(name)
+            each(findings.line(name, finding))
     models = findings.models.path
     if models is None and not later:
+        if brief:
+            lacking.say_line()
         return None
     unchecked = [name for name, _, finding in findings.named() if finding in later]
     if models is not None:
@@ -319,6 +372,7 @@ def use_found_data(
         # in the environment since the start, so that pages could show it
         if "models" in unchecked:
             environ.pop(ASSET_VARIABLE, None)
+        lacking.said = True  # this is the line
         say(
             f"Data: {', '.join(unchecked)} not checked within {settling.LIMIT_S:.0f} s, so this "
             "server runs without; restart orss serve to try again."
@@ -331,17 +385,56 @@ def use_found_data(
             for name, _, finding in findings.named():
                 if finding in later:
                     tried = _tried(finding)
-                    if look.use(partial(_take, environ, tried, say, _line(name, tried))):
+                    if look.use(partial(_take, environ, tried, each, _line(name, tried))):
                         unchecked.remove(name)
+                    if tried.path is None:
+                        lacking.unusable(name)
             if models is not None:
                 loads = library_loads(models)
-                look.use(partial(_keep_library, environ, models, loads, say))
+                look.use(partial(_keep_library, environ, models, loads, each))
+                if not loads:
+                    lacking.unusable("3D model library")
         finally:
             look.done()
+            if brief:
+                lacking.say_line()
 
     thread = threading.Thread(target=check, name="orss-find-data", daemon=True)
     thread.start()
     return thread
+
+
+class _Lacking:
+    """What ``orss studio`` has to say about data, gathered into one line."""
+
+    def __init__(self, say: Callable[[str], None]) -> None:
+        self._say = say
+        self._missing: list[str] = []
+        self._unusable: list[str] = []
+        self.said = False
+
+    def missing(self, name: str) -> None:
+        # the packs and the release are one thing to the person: the colours of the materials
+        if name in ("material pack", "leaf pack", "spectra"):
+            name = "material spectra"
+        if name not in self._missing:
+            self._missing.append(name)
+
+    def unusable(self, name: str) -> None:
+        self._unusable.append(name)
+
+    def say_line(self) -> None:
+        parts = []
+        if self._missing:
+            parts.append(
+                f"Data not here yet: {', '.join(self._missing)}; the Studio's Get data button "
+                "fetches it (`orss data list` shows more)."
+            )
+        if self._unusable:
+            parts.append(f"Not usable: {', '.join(self._unusable)} (`orss doctor` says why).")
+        if parts and not self.said:
+            self.said = True
+            self._say(" ".join(parts))
 
 
 def _take(
@@ -454,6 +547,34 @@ def use_data(
     return tuple(lines)
 
 
+#: the names of :func:`use_data`'s lines, and the one each is said by in a brief line
+_BRIEF_NAMES = {
+    "material pack": "spectra",
+    "leaf pack": "spectra",
+    "spectra": "spectra",
+    "measured sun": "measured sun",
+    "gas table": "gas table",
+}
+
+
+def data_in_brief(lines: Sequence[str]) -> str | None:
+    """:func:`use_data`'s lines as one short line without folders: what there is none of,
+    else what is used; ``None`` if ``lines`` is empty."""
+    used: dict[str, None] = {}
+    lacking: dict[str, None] = {}
+    for line in lines:
+        said = line.removeprefix("Data: ")
+        none = said.startswith("no ")
+        said = said.removeprefix("no ")
+        for name, short in _BRIEF_NAMES.items():
+            if said.startswith(name):
+                (lacking if none else used)[short] = None
+    if lacking:
+        get = "`orss data get`; " if any("`orss data get" in line for line in lines) else ""
+        return f"Data: {', '.join(f'no {n}' for n in lacking)} ({get}--verbose says more)"
+    return f"Data: {', '.join(used)} (--verbose shows where)" if used else None
+
+
 def library_loads(path: Path) -> bool:
     """Whether the asset library at ``path`` opens, tried in another process."""
     try:
@@ -470,22 +591,33 @@ def library_loads(path: Path) -> bool:
 
 
 def components(findings: Findings | None) -> tuple[ComponentStatus, ...]:
-    """The findings as ``orss doctor`` lists them."""
+    """The findings as ``orss doctor`` lists them: what a run would use."""
     if findings is None:
         return ()
     listed = []
-    for _, name, finding in findings.named():
-        if finding.given:
-            detail = finding.note
-        elif finding.path is not None:
-            detail = f"`orss serve` finds {finding.path}{_bracket(finding.note)}"
-        else:
-            detail = f"`orss serve` finds none{_bracket(finding.note)}; set {finding.variable}"
+    for short, name, finding in findings.named():
+        instead = findings.instead(short, finding)
         available = finding.path is not None or (
             finding.given and finding.note.startswith("set by")
         )
+        if finding.given:
+            detail = finding.note
+        elif finding.path is not None:
+            detail = f"a run uses {finding.path}{_bracket(finding.note)}"
+        elif instead is not None:
+            detail, available = instead, True
+        elif short == "models" and (fetched := _published_fetched()):
+            detail, available = f"a run uses the {fetched} published models fetched", True
+        else:
+            detail = f"none: {_how_to_get(short, finding) or 'not used'}{_bracket(finding.note)}"
         listed.append(ComponentStatus(name, False, available, detail))
     return tuple(listed)
+
+
+def _published_fetched() -> int:
+    from orss.services.models import published_state
+
+    return published_state()[0]
 
 
 def renderer_component(state: RendererState) -> ComponentStatus:
@@ -497,6 +629,18 @@ def renderer_component(state: RendererState) -> ComponentStatus:
     return ComponentStatus("Renderer", False, bool(state.can_simulate), detail)
 
 
+def rust_component() -> ComponentStatus:
+    """The compiled core as ``orss doctor`` lists it, with what its absence costs."""
+    version, problem = rust_core.state()
+    return ComponentStatus(
+        "Rust core",
+        False,
+        version is not None,
+        f"orss-core {problem}" if problem else "used where ported",
+        version,
+    )
+
+
 def in_checkout(package_file: str | os.PathLike[str] | None = None) -> bool:
     """Whether ORSS runs from a source checkout."""
     return _checkout(Path(package_file or orss.__file__).resolve()) is not None
@@ -506,7 +650,8 @@ def doctor_report() -> EnvironmentReport:
     """:func:`~orss.services.environment.collect_report` with what :func:`find_data` finds."""
     report = collect_report()
     renderer = renderer_component(check_renderer())
-    return replace(report, components=(*report.components, renderer, *components(find_data())))
+    listed = (*report.components, renderer, rust_component(), *components(find_data()))
+    return replace(report, components=listed)
 
 
 def _project_name(folder: Path) -> str | None:
@@ -729,6 +874,19 @@ def use_spectra(
             _set(environ, finding, mark)
             lines.append(_line(name, finding))
     return tuple(lines)
+
+
+def use_fetched_pack(
+    environ: MutableMapping[str, str] | None = None,
+    package_file: str | os.PathLike[str] | None = None,
+) -> None:
+    """For a command that only writes a scene: put into ``environ`` the material pack that
+    ``orss data get`` fetched, if a run would take it, so that spectrum ids are looked up in it.
+    Nothing is built."""
+    environ = os.environ if environ is None else environ
+    findings = find_data(_theirs(environ), package_file, load=False)
+    if findings is not None and findings.pack is not None and findings.pack.path is not None:
+        _set(environ, findings.pack, False)
 
 
 def data_in_use(

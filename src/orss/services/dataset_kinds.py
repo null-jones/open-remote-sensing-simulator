@@ -5,6 +5,7 @@ scenes, sensors, controls over the ranges of variation, label layers and classes
 A kind is data: a new scene is a new entry with its document patch, not a new screen.
 """
 
+import math
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, Literal
@@ -127,6 +128,10 @@ class TimeEstimate(_Model):
     low_s: float
     high_s: float
     measured_here: bool = Field(description="Whether this computer's own images were timed.")
+    basis: Literal["guess", "preview", "images"] = Field(
+        default="guess",
+        description="What the figures rest on: no timing, preview images, or images of builds.",
+    )
 
 
 class ClassForecast(_Model):
@@ -157,6 +162,42 @@ class FirstSet(_Model):
     time: TimeEstimate
     bytes: int
     classes: tuple[ClassForecast, ...] = ()
+    values: dict[str, float | NumberRange] = Field(
+        default_factory=dict, description="Where each control of the kind stands, by its id."
+    )
+
+
+class Samples(_Model):
+    """``samples_per_pixel`` of a dataset document."""
+
+    car_park: int
+    lawn: int
+    terminal: int
+
+
+class Qualities(_Model):
+    """The samples of the two choices of quality. ``full`` meets the noise rule of a release in
+    most images; ``quick`` takes about a quarter of the time and is for trying."""
+
+    quick: Samples
+    full: Samples
+
+
+QUALITIES = Qualities(
+    quick=Samples(car_park=32, lawn=8, terminal=8),
+    full=Samples(car_park=192, lawn=32, terminal=32),
+)
+
+Quality = Literal["quick", "full"]
+
+
+def quality_of(spec: DatasetSpec) -> Quality | None:
+    """The quality whose samples ``spec`` has; None for other numbers."""
+    have = spec.samples_per_pixel.model_dump()
+    for name in ("quick", "full"):
+        if have == getattr(QUALITIES, name).model_dump():
+            return name
+    return None
 
 
 class DatasetKind(_Model):
@@ -172,6 +213,7 @@ class DatasetKind(_Model):
     )
     unavailable: str | None = None
     first: FirstSet
+    quality: Qualities = QUALITIES
 
 
 _LAYERS = {
@@ -341,7 +383,7 @@ _KIND_PATCH: dict[str, dict[str, Any]] = {
     "lawns": _LAWNS_PATCH,
     "terminals": _TERMINALS_PATCH,
 }
-_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None}
+_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None, "site": None}
 
 _TERMINAL_CONTROLS = (
     _control(
@@ -419,6 +461,8 @@ def _sensor(kind: str) -> SensorChoice:
 
 def kind_of(spec: DatasetSpec) -> str:
     """The kind a dataset document belongs to."""
+    if spec.recipe == "site":
+        return "site"  # not one a person starts from here: it needs a saved scene
     if spec.lawn.share >= 1 and spec.splits.test_assets == 0:
         return "lawns"
     return "terminals" if spec.terminal.share >= 0.5 else "car-parks"
@@ -437,19 +481,36 @@ def require_kind(kind: str) -> str:
     return kind
 
 
-def dataset_document(kind: str, seed: int, count: int = FIRST_COUNT) -> DatasetSpec:
-    """The document of a new set of ``kind``, every field written out."""
+def dataset_document(
+    kind: str, seed: int, count: int = FIRST_COUNT, quality: Quality | None = None
+) -> DatasetSpec:
+    """The document of a new set of ``kind``, every field written out; without ``quality`` it
+    has the samples a document has by default."""
     patch = _KIND_PATCH[require_kind(kind)]
     base: dict[str, Any] = {"kind": "dataset", "schema_version": 0, "seed": seed, "count": count}
+    if quality is not None:
+        base["samples_per_pixel"] = getattr(QUALITIES, quality).model_dump()
     return DatasetSpec.model_validate({**base, **patch})
 
 
-def _first(kind: str) -> FirstSet:
+def _first(kind: str, controls: tuple[Control, ...]) -> FirstSet:
     from orss.services.dataset_jobs import estimate_of_spec
+    from orss.services.dataset_timing import estimate_time
 
-    seconds, disk, _, _ = estimate_of_spec(dataset_document(kind, 1))
-    time = TimeEstimate(low_s=round(seconds), high_s=round(seconds), measured_here=False)
-    return FirstSet(count=FIRST_COUNT, time=time, bytes=disk)
+    spec = dataset_document(kind, 1, quality="full")
+    disk = estimate_of_spec(spec)[1]
+    guess = estimate_time(spec, range(spec.count), [])
+    time = TimeEstimate(
+        low_s=math.floor(guess.low_s), high_s=math.ceil(guess.high_s), measured_here=False
+    )
+    document = spec.model_dump(mode="json")
+    values = {}
+    for control in controls:
+        value: Any = document
+        for part in control.path[1:].split("/"):
+            value = value[part]
+        values[control.id] = value
+    return FirstSet(count=FIRST_COUNT, time=time, bytes=disk, values=values)
 
 
 @lru_cache(maxsize=1)
@@ -473,7 +534,7 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             layers=tuple(_LAYERS.values()),
             classes=classes,
             main_class=main_class("car-parks"),
-            first=_first("car-parks"),
+            first=_first("car-parks", _CAR_PARK_CONTROLS),
         ),
         DatasetKind(
             id="lawns",
@@ -483,7 +544,7 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             controls=_LAWN_CONTROLS,
             layers=tuple(_LAYERS[i] for i in ("classes", "materials", "shadow")),
             classes=ground,
-            first=_first("lawns"),
+            first=_first("lawns", _LAWN_CONTROLS),
         ),
         DatasetKind(
             id="terminals",
@@ -494,6 +555,6 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             layers=tuple(_LAYERS.values()),
             classes=terminal,
             main_class=main_class("terminals"),
-            first=_first("terminals"),
+            first=_first("terminals", _TERMINAL_CONTROLS),
         ),
     )

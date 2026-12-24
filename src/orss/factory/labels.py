@@ -35,6 +35,7 @@ from orss.scene.spec.models import (
     SceneSpec,
     Sphere,
 )
+from orss.truth.instances import Instances, instance_statistics
 
 __all__ = [
     "CLASSES",
@@ -120,8 +121,9 @@ _SURFACE_OF = {
     "concrete": ("concrete", "concrete_new", "footway_concrete", "slab_darker", "slab_dirtier",
                  "coping", "joint", "far_paving"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
-    "grass": ("grass_lush", "grass_thin", "grass_dry", "thatch", "turf_pale", "turf_dark",
-              "far_lush_field", "far_pasture_field", "far_stubble_field", "straw"),
+    "grass": ("lawn", "grass_lush", "grass_thin", "grass_dry", "grass_leaf", "grass_herb", "thatch",
+              "turf_pale", "turf_dark", "far_lush_field", "far_pasture_field",
+              "far_stubble_field", "straw"),
     "soil": ("soil", "dirt", "far_ploughed_field", "far_gravel", "rut"),
     "foliage": ("leaves", "needles", "weeds", "hedge", "hedge_light"),
     "roof": ("roof", "membrane"),
@@ -174,18 +176,29 @@ def class_map(mask: NDArray[Any], names: Mapping[str, str]) -> NDArray[np.uint8]
 
 
 def surface_abundance(
-    abundance: NDArray[Any], materials: list[str], ground: NDArray[np.bool_]
+    abundance: NDArray[Any],
+    materials: list[str],
+    ground: NDArray[np.bool_],
+    *,
+    others: bool = False,
 ) -> NDArray[np.float32]:
     """``(rows, columns, len(SURFACES))``: the run's abundances ``(rows, columns, materials)``
     summed by surface group (fractions of the pixel). Grime counts as asphalt in ``ground``
-    pixels and as ``other`` on objects."""
+    pixels and as ``other`` on objects. With ``others`` a material without a group is
+    ``other`` (a saved scene names its materials as it likes); else it is refused."""
     out = np.zeros((*abundance.shape[:2], len(SURFACES)), np.float32)
     for i, material in enumerate(materials):
         if material.removeprefix("illustrative_") == "grime":
             out[:, :, SURFACES.index("asphalt")] += np.where(ground, abundance[:, :, i], 0)
             out[:, :, SURFACES.index("other")] += np.where(ground, 0, abundance[:, :, i])
         else:
-            out[:, :, surface_index(material)] += abundance[:, :, i]
+            try:
+                group = surface_index(material)
+            except OrssError:
+                if not others:
+                    raise
+                group = SURFACES.index("other")
+            out[:, :, group] += abundance[:, :, i]
     return out
 
 
@@ -241,7 +254,11 @@ def _area(filled: NDArray[np.bool_]) -> NDArray[np.float32]:
 
 
 def _cargo_of(
-    scene: SceneSpec, files: AssetFiles, loaded: dict[str, TriangleMesh], ship: str
+    scene: SceneSpec,
+    files: AssetFiles,
+    loaded: dict[str, TriangleMesh],
+    ship: str,
+    containers: list[tuple[int, tuple[float, float]]],
 ) -> list[int]:
     """The instance ids of the containers that stand on the ship called ``ship``: their places
     lie within the ship's length and width."""
@@ -258,11 +275,10 @@ def _cargo_of(
     hull = placed[:, :2] @ turn.T
     low, high = hull.min(axis=0), hull.max(axis=0)
     found = []
-    for obj in scene.objects.values():
-        if obj.semantic_class == "container" and obj.instance_id is not None:
-            at = turn @ np.array(obj.transform.translation_m[:2])
-            if np.all((at >= low) & (at <= high)):
-                found.append(obj.instance_id)
+    for instance, place in containers:
+        at = turn @ np.array(place)
+        if np.all((at >= low) & (at <= high)):
+            found.append(instance)
     return found
 
 
@@ -376,46 +392,50 @@ class VehicleLabel:
 
 
 def vehicle_labels(
-    instance_mask: NDArray[Any], scene: SceneSpec, assets_dir: Path, camera: Camera
+    instance_mask: NDArray[Any],
+    scene: SceneSpec,
+    assets_dir: Path,
+    camera: Camera,
+    seen_instances: Instances | None = None,
 ) -> list[VehicleLabel]:
     """The objects of :data:`INSTANCE_CLASSES` (vehicles, trucks, containers, ships and cranes)
     with at least one visible pixel, by instance id. Objects outside the image, or wholly hidden,
-    are not listed."""
+    are not listed.
+
+    ``seen_instances`` is :func:`~orss.truth.instances.instance_statistics` of the mask, if the
+    caller has it already."""
+    stats = instance_statistics(instance_mask) if seen_instances is None else seen_instances
     named = {
         obj.instance_id: name
         for name, obj in scene.objects.items()
         if obj.semantic_class in INSTANCE_CLASSES
     }
-    present = sorted(set(np.unique(instance_mask).tolist()) & set(named))
+    present = [i for i in stats.ids.tolist() if i in named]
     files, loaded = AssetFiles(assets_dir), dict[str, TriangleMesh]()
-    cargo = {
-        i: _cargo_of(scene, files, loaded, named[i])
-        for i in present
-        if scene.objects[named[i]].semantic_class == "ship"
-    }
+    ships = [i for i in present if scene.objects[named[i]].semantic_class == "ship"]
+    containers = [
+        (o.instance_id, o.transform.translation_m[:2])
+        for o in (scene.objects.values() if ships else ())
+        if o.semantic_class == "container" and o.instance_id is not None
+    ]
+    cargo = {i: _cargo_of(scene, files, loaded, named[i], containers) for i in ships}
     found = silhouettes(scene, assets_dir, camera, present, cargo)
     out = []
     for instance in present:
-        mask = instance_mask == instance
-        rows, columns = np.flatnonzero(mask.any(axis=1)), np.flatnonzero(mask.any(axis=0))
-        count = int(mask.sum())
+        place = stats.place(instance)
+        assert place is not None  # noqa: S101 - present are those seen
+        x, y, w, h = stats.boxes[place].tolist()
+        count = int(stats.counts[place])
         # a ship's own cargo is not cover: what shows of the ship and its boxes together
-        seen = count
-        if aboard := cargo.get(instance):
-            seen += int(np.isin(instance_mask, aboard).sum())
+        seen = count + stats.pixels(cargo.get(instance, ()))
         whole = found[instance]
         inside = min(whole.inside_px / whole.full_px, 1.0)
         out.append(
             VehicleLabel(
                 instance,
                 named[instance],
-                (
-                    int(columns[0]),
-                    int(rows[0]),
-                    int(columns[-1] - columns[0] + 1),
-                    int(rows[-1] - rows[0] + 1),
-                ),
-                uncompressed_rle(mask),
+                (x, y, w, h),
+                stats.rle(place),
                 count,
                 round(min(seen / whole.full_px, 1.0), 4),
                 round(inside, 4),

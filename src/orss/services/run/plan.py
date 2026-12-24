@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -20,7 +21,13 @@ from orss.atmosphere.gas_tables import stated_range_nm
 from orss.atmosphere.solar_irradiance import SolarSpectrum
 from orss.atmosphere.spec.models import StandardProfileAtmosphere
 from orss.core import BandSet, SpectralGrid
-from orss.errors import OrssError, RenderError, SpecValidationError, StarterPackDataError
+from orss.errors import (
+    FrameOutsideTerrainError,
+    OrssError,
+    RenderError,
+    SpecValidationError,
+    StarterPackDataError,
+)
 from orss.instrument import (
     SensorBlur,
     band_radiance,
@@ -39,6 +46,7 @@ from orss.render.view_geometry import slant_range_m
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec import SceneSpec
 from orss.scene.spec.models import TerrainGround
+from orss.scene.terrain import follow_memory_bytes
 from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_atmosphere
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
@@ -82,6 +90,8 @@ __all__ = [
     "open_leaves",
     "open_materials",
     "plan_run",
+    "refuse_atmosphere",
+    "run_blur",
     "run_needs_spectra",
     "spectra_issues",
 ]
@@ -211,16 +221,33 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    digest.update(_map_grid_mark(bundle))
+    model = bundle.atmosphere.model
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
-        # The gases took the US Standard atmosphere whatever the profile, until the profile
-        # took effect: the same documents now give another image.
-        model = bundle.atmosphere.model
-        if isinstance(model, StandardProfileAtmosphere) and model.profile != "us_standard_1976":
-            digest.update(b"|gas-profile:1")
+    if isinstance(model, StandardProfileAtmosphere):
+        # The marks of what changed the image of unchanged documents: the gases took ORSS's own
+        # US Standard shapes whatever the profile, and so did the surface pressure, until the
+        # profile took effect and us_standard_1976 took the shapes of the AFGL table.
+        if model.profile != "us_standard_1976" and model.surface_pressure_hpa is None:
+            digest.update(b"|surface-pressure:profile")
+        if gas_sha256 is not None:
+            digest.update(b"|gas-profile:2")
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
+
+
+def _map_grid_mark(bundle: RunBundle) -> bytes:
+    """What the input hash holds of how a map grid is seen: a tilted view's rays changed, for
+    unchanged documents, so its old results must not be taken for new ones."""
+    asked = bundle.run.acquisition
+    if asked is None or asked.map_grid is None:
+        return b""
+    zenith = asked.view_zenith_deg
+    if zenith is None:
+        zenith = bundle.sensor.platform.view_zenith_deg
+    return b"|map-grid:level" if zenith > 0 else b""
 
 
 def _blur_warnings(sensor: SensorSpec, blur: SensorBlur, camera: Camera) -> list[Issue]:
@@ -391,7 +418,16 @@ def load_run(
         SpecLoadError, SpecValidationError: as :func:`load_run_bundle`.
     """
     path = Path(run_path)
-    bundle = load_run_bundle(path)
+    try:
+        bundle = load_run_bundle(path)
+    except SpecValidationError as exc:
+        # with a pack here, "cannot be checked without one" is not so: it is checked below,
+        # once the other problems are gone
+        kept = [i for i in exc.issues if i.code is not IssueCode.UNVERIFIED_REFERENCE]
+        named = materials or os.environ.get(MATERIAL_PACK_VARIABLE)
+        if not named or len(kept) == len(exc.issues):
+            raise
+        raise SpecValidationError(kept) from None
     surroundings = bundle.run.surroundings
     if not needs_pack(
         bundle.expanded_scene, None if surroundings is None else surroundings.reflectance
@@ -566,6 +602,36 @@ _BEYOND_SHARE = 0.01
 _BEYOND_NAMED = 8
 
 
+def _held_aerosol_optics(atmosphere: AtmosphereSetup, sensor: SensorSpec) -> list[Issue]:
+    """Which bands lie outside the wavelengths an aerosol optic was given at, so that its
+    nearest value is used there."""
+    found = []
+    for field, spectrum in (
+        ("single_scattering_albedo", atmosphere.state.ssa_spectrum),
+        ("asymmetry_parameter", atmosphere.state.asymmetry_spectrum),
+    ):
+        if spectrum is None:
+            continue
+        low, high = spectrum[0][0], spectrum[-1][0]
+        outside = [
+            f"{band.center_nm:g}"
+            for band in sensor.band_table()
+            if not low <= band.center_nm <= high
+        ]
+        if outside:
+            found.append(
+                Issue(
+                    "atmosphere",
+                    f"/model/{field}",
+                    IssueCode.APPROXIMATED,
+                    f"given from {low:g} to {high:g} nm: the bands at {', '.join(outside)} nm "
+                    "lie outside and take the nearest value",
+                    severity=Severity.WARNING,
+                )
+            )
+    return found
+
+
 def _beyond_gas_table(
     atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
 ) -> list[Issue]:
@@ -685,6 +751,35 @@ def _heaviest(scene: RenderScene, document: SceneSpec) -> tuple[str, int, int] |
     return key, *found[key]
 
 
+def refuse_atmosphere(bundle: RunBundle, base_dir: str | os.PathLike[str]) -> None:
+    """Refuse, in the words of a run, a sun, air or site the atmosphere cannot compute, such as
+    a sun more than 70 degrees from the zenith. Nothing is rendered or computed.
+
+    Args:
+        bundle: from :func:`load_run_bundle`.
+        base_dir: the run document's directory (a terrain file is read from there).
+
+    Raises:
+        SpecValidationError: as :func:`plan_run` for its atmosphere.
+    """
+    seen = bundle
+    if isinstance(bundle.expanded_scene.ground, TerrainGround):
+        camera = Camera.of(bundle.sensor, bundle.acquisition)
+        margin = run_blur(bundle, camera).margin(camera.rows, camera.columns)
+        scene_dir = bundle.run.scene.path.rpartition("/")[0]
+        # A frame past the file is the geometry report's to say, with the rest of what it finds;
+        # the sun and the air are then looked at for the ground at the scene's origin.
+        with contextlib.suppress(FrameOutsideTerrainError):
+            if ground := _ground(bundle, Path(base_dir), scene_dir, camera, margin):
+                seen = _over_terrain(bundle, ground)
+    resolve_atmosphere(
+        seen.atmosphere,
+        acquisition=seen.acquisition,
+        solar_1au=open_solar().spectrum,
+        grid=SpectralGrid(np.array(bundle.spectral_grid.wavelengths_nm())),
+    )
+
+
 def plan_run(
     bundle: RunBundle,
     base_dir: str | os.PathLike[str],
@@ -765,6 +860,7 @@ def plan_run(
         warnings.extend(ground.warnings[said:])
     warnings.extend(atmosphere.warnings)
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
+    warnings.extend(_held_aerosol_optics(atmosphere, sensor))
 
     resolver = _run_spectra(bundle, transfer_nm, pack, leaves)
     surroundings, compiled = _compile(
@@ -803,7 +899,10 @@ def plan_run(
     )
     estimate = replace(
         estimate,
-        memory_bytes=traced + estimate.beside_bytes,
+        memory_bytes=traced
+        + estimate.beside_bytes
+        + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
+        follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         heaviest=_heaviest(compiled, bundle.scene),
         terrain_bytes=0
         if ground is None
@@ -831,7 +930,13 @@ def plan_run(
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
         _input_hash(
-            bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256, solar_1au
+            bundle,
+            compiled.files,
+            shas,
+            preview,
+            samples,
+            atmosphere.gas_table_sha256,
+            solar_1au,
         ),
         estimate,
         solar_1au,
