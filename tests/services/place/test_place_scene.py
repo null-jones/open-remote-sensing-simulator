@@ -609,7 +609,14 @@ def test_wp210c2_a_failure_while_writing_leaves_the_project_as_it_was(
         real_install(*args, **kwargs)
         raise OSError(28, "No space left on device")
 
+    def save_run(*args: Any, **kwargs: Any) -> Any:
+        if broken == "run":
+            raise OSError(28, "No space left on device")
+        return real_save_run(*args, **kwargs)
+
+    real_save_run = place_job.save_run_before_scene
     monkeypatch.setattr(place_job, "save_document", save)
+    monkeypatch.setattr(place_job, "save_run_before_scene", save_run)
     if broken == "models":
         monkeypatch.setattr(place_job, "install_assets", install)
     with pytest.raises(OSError, match="No space"):

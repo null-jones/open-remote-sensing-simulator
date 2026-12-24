@@ -7,10 +7,15 @@ options: the same input gives the same scene, byte for byte, on the same version
 the same 3D models chosen from.
 
 **All or nothing.** Everything is built and checked before anything is written. The scene
-document, which holds its own credit, is what makes the scene exist: the model files it needs
-beside it are written before it, and are taken away again, with whatever else was written, if a
-step fails or the job is cancelled. A scene or run of the same name is left as it is unless
+document is written last: it is what makes the scene exist, so a process that is killed while
+writing leaves no scene that looks finished. What was written before it is taken away again if a
+step fails or the job is cancelled; a run that a killed process left without its scene does not
+stand in the way of the next attempt. A scene or run of the same name is left as it is unless
 ``replace`` is given; replacing adds a revision, so the one before can be restored.
+
+**The first picture.** The camera looks at the point nearest the middle of the box where
+something stands, from a height at which the picture is at least 150 m across, or half the
+box's longer side if that is more.
 """
 
 import contextlib
@@ -18,12 +23,13 @@ import math
 import os
 import signal
 import threading
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 import orss
@@ -64,10 +70,12 @@ from orss.services.place_map import (
 from orss.services.projects import (
     delete_document,
     document_history,
+    get_document,
     list_documents,
     open_project,
     restore_revision,
     save_document,
+    save_run_before_scene,
 )
 from orss.services.recipes import (
     asset_library,
@@ -89,8 +97,10 @@ __all__ = [
 PLACE_OPERATION = "scene.from_map"
 SENSOR = "uav_multispectral"
 """The example sensor the run uses: a drone's five-band camera."""
-MIN_ALTITUDE_M = 120.0
-"""Height of the drone camera above the ground, more where a building needs it."""
+MIN_ACROSS_M = 150.0
+"""The least ground the first picture shows along its shorter side."""
+ACROSS_OF_BOX = 0.5
+"""Its share of the box's longer side, where that is more."""
 _CLEARANCE_M = 60.0
 _AUTHOR = "scene of a place"
 _MESSAGE = "Made from a map file"
@@ -124,6 +134,27 @@ class PlaceParameters(BaseModel):
     replace: bool = Field(
         default=False, description="Replace a scene and run of this name (they keep their history)."
     )
+    sensor_altitude_m: float | None = Field(
+        default=None,
+        ge=30,
+        le=5000,
+        description="Height of the run's camera above the ground; left out, one is chosen so that "
+        "the picture is at least 150 m across.",
+    )
+
+
+class Camera(BaseModel):
+    """What the run's camera was given."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    sensor_altitude_m: float = Field(description="Height above the ground.")
+    scene_centre_offset_m: tuple[float, float] = Field(
+        description="Where it looks, east and north of the middle of the box."
+    )
+    image_width_m: float = Field(description="Ground across the picture.")
+    image_height_m: float = Field(description="Ground from its top to its bottom.")
+    note: str = Field(description="The same in one sentence.")
 
 
 class PlaceResult(BaseModel):
@@ -142,6 +173,10 @@ class PlaceResult(BaseModel):
     width_m: float
     height_m: float
     seed: int
+    camera: Camera
+    models_note: str | None = Field(
+        description="Which things are simple shapes or left out for want of 3D models."
+    )
     objects: dict[str, int] = Field(
         description="Things in the scene by class (buildings, cars, trees, hedges, lamps)."
     )
@@ -164,11 +199,22 @@ def _check_free(root: str, name: str, replace: bool) -> None:
     if replace:
         return
     for kind in ("scene", "run"):
+        if kind == "run" and _left_over(root, name):
+            continue
         if any(d.name == name for d in list_documents(root, kind).documents):
             raise TargetExistsError(
                 f"name: the project has a {kind} {name!r} already, which is not overwritten; "
                 "give another name, or replace: true to make a new revision of it"
             )
+
+
+def _left_over(root: str, name: str) -> bool:
+    """Whether the run of this name is one that a killed job wrote and no one has touched since:
+    it has no scene."""
+    if _head(root, "scene", name) is not None or _head(root, "run", name) is None:
+        return False
+    head = document_history(root, "run", name, limit=1).revisions[0]
+    return head.author == _AUTHOR and head.message == _MESSAGE
 
 
 def _head(root: str, kind: str, name: str) -> int | None:
@@ -214,7 +260,7 @@ def _summer_sun(latitude: float, longitude: float) -> tuple[datetime, dict[str, 
 
 
 def _run_document(
-    name: str, moment: datetime, latitude: float, longitude: float, altitude_m: float, seed: int
+    name: str, moment: datetime, latitude: float, longitude: float, camera: Camera, seed: int
 ) -> dict[str, object]:
     return {
         "kind": "run",
@@ -231,21 +277,126 @@ def _run_document(
             },
             "view_zenith_deg": 0,
             "view_azimuth_deg": 0,
-            "sensor_altitude_m": altitude_m,
-            "scene_centre_offset_m": [0, 0],
+            "sensor_altitude_m": camera.sensor_altitude_m,
+            "scene_centre_offset_m": list(camera.scene_centre_offset_m),
         },
         "seed": seed,
         "outputs": list(_OUTPUTS),
     }
 
 
-def _altitude(document: Mapping[str, Any]) -> float:
-    tops = [
-        o["geometry"]["top_m"]
-        for o in document["objects"].values()
-        if o.get("geometry", {}).get("type") == "extruded_polygon"
-    ]
-    return max(MIN_ALTITUDE_M, float(math.ceil(max(tops, default=0.0) + _CLEARANCE_M)))
+def _framing(root: str) -> tuple[float, float]:
+    """Ground width and height of the picture per metre of altitude, looking straight down,
+    with the project's drone camera, or the example's if the project has none that says."""
+    texts = [get_example("sensor", SENSOR).text]
+    if _head(root, "sensor", SENSOR) is not None:
+        texts.insert(0, get_document(root, "sensor", SENSOR).text)
+    for text in texts:
+        with contextlib.suppress(yaml.YAMLError, KeyError, TypeError, ValueError):
+            camera = yaml.safe_load(text)["camera"]
+            pitch_mm = float(camera["pixel_pitch_um"]) / 1000
+            focal_mm = float(camera["focal_length_mm"])
+            width = int(camera["columns"]) * pitch_mm / focal_mm
+            height = int(camera["rows"]) * pitch_mm / focal_mm
+            if width > 0 and height > 0:
+                return width, height
+    raise PlaceMapError(f"the sensor {SENSOR} of the project is not a frame camera")
+
+
+def _nearest_of_ring(ring: Sequence[Sequence[float]]) -> tuple[float, float]:
+    """The point of a polygon nearest the origin: the origin itself if it is inside."""
+    best, inside = (math.inf, 0.0, 0.0), False
+    for (ax, ay), (bx, by) in zip(ring, [*ring[1:], ring[0]], strict=True):
+        dx, dy = bx - ax, by - ay
+        length = dx * dx + dy * dy
+        t = min(max(-(ax * dx + ay * dy) / length, 0.0), 1.0) if length else 0.0
+        x, y = ax + t * dx, ay + t * dy
+        best = min(best, (math.hypot(x, y), x, y))
+        if (ay > 0) != (by > 0) and ax - ay * dx / dy > 0:
+            inside = not inside
+    return (0.0, 0.0) if inside else (best[1], best[2])
+
+
+def _aim(document: Mapping[str, Any]) -> tuple[float, float] | None:
+    """Where something stands nearest the middle, or ``None`` for bare ground."""
+    found: tuple[float, float, float] | None = None
+    for entry in document["objects"].values():
+        geometry = entry["geometry"]
+        placed = entry.get("transform", {}).get("translation_m")
+        if placed is not None:  # its shape is round this point
+            x, y = placed[:2]
+        else:
+            x, y = _nearest_of_ring(geometry["outer_m"])
+        here = (math.hypot(x, y), x, y)
+        if found is None or here < found:
+            found = here
+    return None if found is None else (round(found[1], 1), round(found[2], 1))
+
+
+def _camera(
+    root: str,
+    document: Mapping[str, Any],
+    box_side_m: float,
+    altitude_m: float | None,
+) -> Camera:
+    width, height = _framing(root)
+    aim = _aim(document)
+    if altitude_m is None:
+        across = max(MIN_ACROSS_M, ACROSS_OF_BOX * box_side_m)
+        tops = [
+            o["geometry"]["top_m"]
+            for o in document["objects"].values()
+            if o["geometry"]["type"] == "extruded_polygon"
+        ]
+        needed = max(across / min(width, height), max(tops, default=0.0) + _CLEARANCE_M)
+        altitude_m = float(math.ceil(needed / 10) * 10)
+    offset = aim or (0.0, 0.0)
+    looks = (
+        "at the middle of the box, where nothing stands"
+        if aim is None
+        else "at the middle of the box"
+        if offset == (0.0, 0.0)
+        else f"{offset[0]:g} m east and {offset[1]:g} m north of the middle of the box, at the "
+        "nearest thing that stands"
+    )
+    return Camera(
+        sensor_altitude_m=altitude_m,
+        scene_centre_offset_m=offset,
+        image_width_m=round(width * altitude_m, 1),
+        image_height_m=round(height * altitude_m, 1),
+        note=(
+            f"The camera is {altitude_m:g} m up and looks {looks}; the picture covers "
+            f"{width * altitude_m:.0f} x {height * altitude_m:.0f} m."
+        ),
+    )
+
+
+_GET_MODELS = "get them with `orss data get models`"
+
+
+def _models_note(
+    document: Mapping[str, Any], library: AssetLibrary | None, cars: bool
+) -> str | None:
+    """One sentence on what is a simple shape or missing for want of 3D models."""
+    words = {"tree": "trees", "pole": "street lamps"}
+    simple = sorted(
+        {
+            words[o["semantic_class"]]
+            for o in document["objects"].values()
+            if o.get("semantic_class") in words and o["geometry"]["type"] != "mesh"
+        },
+        reverse=True,
+    )
+    parts = []
+    if simple:
+        parts.append(f"{' and '.join(simple)} are simple shapes")
+    if cars:
+        parts.append("there are no cars")
+    if not parts:
+        return None
+    why = "no 3D models are here" if library is None else "the 3D models here do not include them"
+    said = " and ".join(parts)
+    return f"{said[0].upper()}{said[1:]} because {why}; {_GET_MODELS}."
 
 
 def _counts(document: Mapping[str, Any]) -> dict[str, int]:
@@ -416,7 +567,16 @@ def make_place_scene(
         "builder": f"orss {orss.__version__}",
         "models": models,
     }
-    run = _run_document(name, moment, latitude, longitude, _altitude(document), parameters.seed)
+    note = _models_note(
+        document,
+        library,
+        cars=options.occupancy == 0 and parameters.options.occupancy > 0
+        and any(a.category == "parking" for a in selection.features.areas),
+    )  # fmt: skip
+    if note:
+        document["metadata"]["description"] += "\n" + note
+    camera = _camera(root, document, max(parameters.box.size_m()), parameters.sensor_altitude_m)
+    run = _run_document(name, moment, latitude, longitude, camera, parameters.seed)
     sensor = get_example("sensor", SENSOR).text
     previous = {kind: _head(root, kind, name) for kind in ("scene", "run")}
     checked = save_document(
@@ -454,6 +614,8 @@ def make_place_scene(
         width_m=round(width, 1),
         height_m=round(height, 1),
         seed=parameters.seed,
+        camera=camera,
+        models_note=note,
         objects=_counts(document),
         buildings=buildings,
         heights_guessed=guessed,
@@ -498,6 +660,7 @@ def _commit(
                 raise UnsafePathError(f"{part.name} is a link; nothing is written")
         written = _Written(root, frozenset(_files(scenes)), [])
         previous = {kind: _head(root, kind, name) for kind in ("scene", "run")}
+        leftover = _left_over(root, name)
         try:
             with contextlib.suppress(TargetExistsError):
                 atomic_write(maps, kept_name, data, overwrite=False)
@@ -509,11 +672,17 @@ def _commit(
             if _head(root, "sensor", SENSOR) is None:
                 save_document(root, "sensor", SENSOR, sensor, author=_AUTHOR, message=_MESSAGE)
                 written.documents.append(("sensor", SENSOR, None))
-            for kind, content in (("scene", document), ("run", run)):
-                result = save_document(
-                    root, kind, name, content, base_revision=previous[kind], author=_AUTHOR,
-                    message=_MESSAGE,
-                )  # fmt: skip
+            for kind, content in (("run", run), ("scene", document)):  # the scene last
+                if kind == "run":
+                    result = save_run_before_scene(
+                        root, name, content, name, document, base_revision=previous[kind],
+                        author=_AUTHOR, message=_MESSAGE,
+                    )  # fmt: skip
+                else:
+                    result = save_document(
+                        root, kind, name, content, base_revision=previous[kind], author=_AUTHOR,
+                        message=_MESSAGE,
+                    )  # fmt: skip
                 if not result.valid:
                     raise SpecValidationError(list(result.issues))  # type: ignore[arg-type]
                 if result.created:
@@ -521,7 +690,7 @@ def _commit(
         except BaseException:
             written.remove()
             raise
-    return any(previous[kind] is not None for kind in previous)
+    return previous["scene"] is not None or (previous["run"] is not None and not leftover)
 
 
 # ------------------------------------------------------------------------------ the job

@@ -1,7 +1,10 @@
 """A small invented place in metres round ``ORIGIN``, as OSM XML. No real map is in it."""
 
 from collections.abc import Sequence
+from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
+
+from tests.osm.test_pbf import data_block, delta, num, pbf, raw, tags, zig
 
 from orss.geo.frames import LocalFrame
 
@@ -72,3 +75,29 @@ def hamlet() -> Map:
         town.node(x, 45, natural="tree")
     town.node(70, 3, highway="street_lamp")
     return town
+
+
+def pbf_of(town: Map) -> bytes:
+    """The same map in the PBF form, read back from its XML."""
+    root = ElementTree.fromstring(town.xml())  # noqa: S314 - our own map
+    strings: dict[str, int] = {}
+
+    def refs(element: ElementTree.Element) -> bytes:
+        found = [
+            tuple(strings.setdefault(text, len(strings) + 1) for text in (t.get("k"), t.get("v")))
+            for t in element.findall("tag")
+        ]
+        return tags(*found)
+
+    nodes = [
+        raw(1, num(1, zig(int(n.get("id"))))
+            + num(8, zig(round(float(n.get("lat")) * 1e7)))
+            + num(9, zig(round(float(n.get("lon")) * 1e7))) + refs(n))
+        for n in root.findall("node")
+    ]  # fmt: skip
+    ways = [
+        raw(3, num(1, int(w.get("id"))) + delta(8, [int(d.get("ref")) for d in w.findall("nd")])
+            + refs(w))
+        for w in root.findall("way")
+    ]  # fmt: skip
+    return pbf(data_block(list(strings), b"".join(nodes), b"".join(ways)))

@@ -41,6 +41,7 @@ if TYPE_CHECKING:
         patch_document,
         restore_revision,
         save_document,
+        save_run_before_scene,
         snapshot_run,
         verify_project,
     )
@@ -133,6 +134,7 @@ _MODULE_OF: dict[str, str] = {
     "resolve_in_project": "orss.services.projects._paths",
     "restore_revision": "orss.services.projects.documents",
     "save_document": "orss.services.projects.documents",
+    "save_run_before_scene": "orss.services.projects.documents",
     "snapshot_run": "orss.services.projects.documents",
     "candidate_run": "orss.services.projects.documents",
     "verify_project": "orss.services.projects.documents",
@@ -183,6 +185,7 @@ __all__ = [
     "restore_revision",
     "runs_using",
     "save_document",
+    "save_run_before_scene",
     "snapshot_run",
     "take_in_edits",
     "verify_project",

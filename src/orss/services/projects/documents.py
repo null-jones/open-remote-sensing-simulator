@@ -126,6 +126,7 @@ __all__ = [
     "patch_document",
     "restore_revision",
     "save_document",
+    "save_run_before_scene",
     "snapshot_run",
     "verify_project",
 ]
@@ -243,7 +244,10 @@ def _is_file_below(base: Path, relative: str) -> bool:
 
 
 def _reference(
-    layout: Layout, run: RunSpec, which: Literal["scene", "sensor", "atmosphere"]
+    layout: Layout,
+    run: RunSpec,
+    which: Literal["scene", "sensor", "atmosphere"],
+    coming: tuple[str, AnySpec] | None = None,
 ) -> tuple[AnySpec | None, list[Issue], str]:
     ref = getattr(run, which)
     pointer = f"/{which}/path"
@@ -272,6 +276,8 @@ def _reference(
             path,
         )
     name = match.group(2)
+    if which == "scene" and coming is not None and name == coming[0]:
+        return coming[1], _mesh_issues(layout, coming[1], path), path
     head = head_revision(layout, which, name)
     if head is None:
         have = ", ".join(f"{n}.yaml" for n in list_document_names(layout, which)[:20]) or "none"
@@ -294,13 +300,15 @@ def _reference(
     return (result.spec if result.ok else None), issues, path
 
 
-def _run_issues(layout: Layout, run: RunSpec) -> list[Issue]:
+def _run_issues(
+    layout: Layout, run: RunSpec, coming: tuple[str, AnySpec] | None = None
+) -> list[Issue]:
     """Cross-document issues of ``run`` against the project's current documents."""
     issues: list[Issue] = []
     found: dict[str, AnySpec | None] = {}
     sources: dict[str, str] = {"run": ""}
     for which in ("scene", "sensor", "atmosphere"):
-        spec, problems, source = _reference(layout, run, which)
+        spec, problems, source = _reference(layout, run, which, coming)
         found[which] = spec
         sources[which] = source
         issues += problems
@@ -334,6 +342,7 @@ def _validated(
     name: str,
     content: object,
     text_format: TextFormat,
+    coming: tuple[str, AnySpec] | None = None,
 ) -> tuple[AnySpec | None, list[Issue]]:
     source = f"{KIND_DIRECTORIES[kind]}/{name}.yaml"
     if isinstance(content, str | bytes):
@@ -355,7 +364,7 @@ def _validated(
                 i.severity,
                 i.source or source,
             )
-            for i in _run_issues(layout, result.spec)
+            for i in _run_issues(layout, result.spec, coming)
         ]
     ok = result.spec is not None and not any(i.is_error for i in issues)
     return (result.spec if ok else None), issues
@@ -514,6 +523,53 @@ def save_document(
         InvalidDocumentNameError, InvalidProjectError, ProjectNotFoundError, UnsafePathError,
         ProjectIOError.
     """
+    return _save(
+        root, kind, name, content, base_revision=base_revision, author=author, message=message,
+        text_format=text_format, dry_run=dry_run, clock=clock,
+    )  # fmt: skip
+
+
+@public
+def save_run_before_scene(
+    root: str | os.PathLike[str],
+    name: str,
+    content: Mapping[str, object],
+    scene_name: str,
+    scene: Mapping[str, object],
+    *,
+    base_revision: RevisionRef | None = None,
+    author: str = "anonymous",
+    message: str = "",
+) -> SaveResult:
+    """:func:`save_document` of a run whose scene is to be saved next.
+
+    A writer of both saves the run first, so that a process killed in between leaves no scene
+    that looks finished. The run is checked against ``scene``, the content about to be saved as
+    ``scene_name``, instead of the scene of that name in the project.
+    """
+    checked = check_data(scene, "scene", catalog=class_catalog())
+    coming = None if checked.spec is None else (scene_name, checked.spec)
+    return _save(
+        root, "run", name, content, base_revision=base_revision, author=author, message=message,
+        coming=coming,
+    )  # fmt: skip
+
+
+def _save(
+    root: str | os.PathLike[str],
+    kind: str,
+    name: str,
+    content: str | bytes | Mapping[str, object],
+    *,
+    base_revision: RevisionRef | None,
+    author: str,
+    message: str,
+    text_format: TextFormat = "yaml",
+    dry_run: bool = False,
+    clock: Clock | None = None,
+    coming: tuple[str, AnySpec] | None = None,
+) -> SaveResult:
+    """The body of :func:`save_document`; ``coming`` is a scene not saved yet."""
     check_flag(dry_run, "dry_run")
     layout = open_layout(root)
     doc_kind = _kind(kind)
@@ -521,7 +577,7 @@ def save_document(
     author, message = _who(author, message)
     fmt = _check_text_format(text_format)
     content = _bounded_content(content)
-    spec, issues = _validated(layout, doc_kind, name, content, fmt)
+    spec, issues = _validated(layout, doc_kind, name, content, fmt, coming)
     found = prepare(layout, doc_kind, name, spec, issues, content, fmt)
     if found is None:
         return _invalid_result(
