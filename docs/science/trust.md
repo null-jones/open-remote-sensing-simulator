@@ -2,7 +2,7 @@
 
 **At the end:** you know what was tested, how close it came, and what was never tested.
 
-The short answer: the parts are tested, the whole is not. **No simulated image has ever been compared with a picture from a real camera, in the field, from an aircraft or from a satellite.** Do not use ORSS output as a measurement.
+The short answer: the parts are tested, the whole is not. **No simulated image has ever been compared with a picture from a real camera, in the field, from an aircraft or from a satellite.** The one comparison with measurements made outdoors is of the colour of water, not of a picture. Do not use ORSS output as a measurement.
 
 ## What was compared with what
 
@@ -17,6 +17,8 @@ The short answer: the parts are tested, the whole is not. **No simulated image h
 | Camera blur | An exact calculation | About 2 % of the contrast on average, 8 % in the worst pixel |
 | Water | A second simulation, made by a reviewer | Mid-pool sunlight: 1 to 14 % too bright. Next to walls and hulls: up to twice the true value |
 | Water | The same | A dark patch on a bright bottom: 1 to 62 % too dark |
+| Algae in water | [Measured lakes and rivers](../guides/water.md#how-it-compares-with-measured-water) (GLORIA) | A colour ratio of blooms: about 10 % below the measured middle value |
+| Mud in water | The same | Near-infrared brightness: up to 27 % below the measured middle value |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/learn/known-answers-dark.svg">
@@ -45,7 +47,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 - One quantum efficiency (the share of photons counted) is used for all bands.
 - Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot be written.
 - One reflectance for the land around the picture.
-- Water is flat and clear; a pool has no walls yet ([water](../guides/water.md)).
+- Water has no waves; a pool has no walls yet ([water](../guides/water.md)).
 
 ## What limits your picture most
 
