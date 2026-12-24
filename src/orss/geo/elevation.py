@@ -252,6 +252,20 @@ def vertical_of(path: Path) -> tuple[bool, str | None]:
     return unit_named, datum
 
 
+def elevation_shape(path: Path) -> tuple[int, int, float, float, bool]:
+    """``(rows, cols, x_step, y_step, geographic)`` of the GeoTIFF at ``path``, from its header
+    alone; no sample is read. The steps are degrees where ``geographic``, else metres.
+
+    Raises:
+        As :func:`read_elevation` of the header.
+    """
+    handle, size = open_untrusted(Path(path), "elevation file")
+    with handle:
+        _tiff.check_directories(handle, size)
+        image = _Image.read(handle, size, ElevationLimits())
+    return image.height, image.width, image.x_step, image.y_step, image.crs.zone is None
+
+
 def read_elevation(
     path: Path,
     *,

@@ -8,6 +8,7 @@ a document without ``follow``, taken before this work.
 import hashlib
 import json
 import math
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -19,6 +20,8 @@ from scipy.stats import rankdata
 from orss.errors import InvalidSurfaceParameterError
 from orss.geo import ElevationGrid, GridCrs, HeightGrid, LocalFrame, regular_heights, to_utm
 from orss.scene.layered import _layer_keys, compile_scene, layer_seed
+from orss.scene.recipes._common import Materials, RecipeParams
+from orss.scene.recipes.ground import open_ground
 from orss.scene.spec.models import SceneSpec
 from orss.scene.spec.surface_cost import charge
 from orss.scene.surface import (
@@ -452,3 +455,32 @@ def test_follow_costs_in_the_check() -> None:
     plain = SceneSpec.model_validate(document(RAMP)).materials["g"]
     followed = SceneSpec.model_validate(document(RAMP | {"follow": FOLLOW})).materials["g"]
     assert charge(followed).seconds == pytest.approx(charge(plain).seconds + 0.5)  # type: ignore[arg-type]
+
+
+def test_follow_works_with_the_warp_and_brightness_of_the_grass() -> None:
+    """WP-1.13p-3 with WP-1.13p-2b: the lawn recipe's ramp (bent, stretched, light and shade)
+    with 'follow'. The noise is read at the bent positions, the terrain where the point is."""
+    use = Materials(RecipeParams(seed=3))
+    ground = open_ground(use, "pasture", 0.5, seed=3)
+    assert {"warp", "brightness", "stretch"} <= set(ground.ramp)
+    data = document(ground.ramp | {"follow": FOLLOW | {"strength": 0.8}})
+    data["materials"] = {**use.table, "g": data["materials"]["g"]}
+    grid = hills()
+    compiled = compile_scene(SceneSpec.model_validate(data), heights=grid).surfaces[0]
+    paint = compiled._paints[0]
+    ramp = paint.ramp
+    assert ramp is not None
+    assert ramp.follow is not None
+    assert ramp.warps
+    assert all(split is not None for split in paint.split)
+
+    points = inside(grid, 40_000, 11)
+    plain = replace(ramp, follow=None)
+    u = plain.places(points)
+    places = ramp.places(points)
+    assert places == pytest.approx(ramp.follow.places(points, u), abs=1e-12)
+    below, upto = ramp.follow.terrain.ranks(ramp.follow.terrain.at(points))
+    wet = 0.5 * (below + upto)
+    assert np.corrcoef(places, 1 - wet)[0, 1] == pytest.approx(0.8, abs=0.05)
+    assert abs(np.corrcoef(u, 1 - wet)[0, 1]) < 0.2
+    assert compiled.weights(points).sum(axis=0) == pytest.approx(1, abs=1e-12)

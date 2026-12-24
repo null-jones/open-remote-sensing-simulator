@@ -11,7 +11,7 @@ A picture from a satellite is a table of numbers. Where does one of them come fr
 
 The six steps for one red [band](glossary.md#band) over grass. All numbers were computed by ORSS for London at 10:30 UTC on 21 June in clear air.
 
-<sub>Grass spectrum: USGS Spectral Library 7, public domain. Sun: TSIS-1 HSRS (LASP), CC BY 4.0. Camera: the Dragonette-004 preset, whose aperture and exposure time are assumed.</sub>
+<sub>Grass spectrum: USGS Spectral Library 7, public domain. Sun: TSIS-1 HSRS (LASP), CC BY 4.0. Camera: an example camera that is made up: 100 mm aperture, 5 ms exposure, 5 m pixels at 500 km, 10 bits.</sub>
 
 ## Follow the light
 
@@ -24,7 +24,7 @@ Read the drawing from the top.
 5. The camera collects that light through an opening, its [aperture](glossary.md#aperture). The light frees electrons in the sensor. Step 5 counts them.
 6. The camera turns the count into a whole number, the [digital number](glossary.md#digital-number). Step 6 shows it. This is what a raw image file holds.
 
-All steps use one band, a narrow range of colours: the red band of one camera, around 669 [nanometres](glossary.md#nanometre) (nm) ([its file](../guides/sensors.md)). The camera in the drawing is the Dragonette-004 [preset](glossary.md#preset). Its aperture and exposure time are assumed values, so the counts are an example, not a fact about that satellite.
+All steps use one band, a narrow range of colours: the red band of a camera, around 665 [nanometres](glossary.md#nanometre) (nm). The camera in the drawing is made up, with round values: a 100 mm opening, a 5 ms exposure and 5 m pixels seen from 500 km. ORSS has [ready-made sensors](../guides/sensors.md), called [presets](glossary.md#preset), for real ones.
 
 ## Two words that matter
 

@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from numpy.polynomial.legendre import leggauss
 from PythonicDISORT.pydisort import pydisort
+from tests.services.test_profiles import water_table
 
 from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth, spectral_value
 from orss.atmosphere.analytic import RAYLEIGH_SECOND_MOMENT, rayleigh_optical_depth
@@ -14,8 +15,9 @@ from orss.atmosphere.cache import TableCache
 from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, _Solver
 from orss.atmosphere.model import AtmosphereState, SunViewGeometry
 from orss.atmosphere.solar_irradiance import solar_irradiance_from_arrays
+from orss.atmosphere.views import ViewNode
 from orss.core import SpectralGrid
-from orss.errors import InvalidAtmosphereStateError
+from orss.errors import InvalidAtmosphereStateError, OutsideAnalyticValidityError
 
 FLAT = solar_irradiance_from_arrays([300.0, 2600.0], [1.5, 1.5], label="flat (test)")
 # Invented, curved as real spectra are.
@@ -323,3 +325,43 @@ def test_wp14n_spectra_are_part_of_the_cache_key(tmp_path: Path) -> None:
     )
     assert swapped.canonical_bytes() != air.canonical_bytes()
     assert cache.get(backend, swapped, view(), grid) is None
+
+
+def test_wp14n_measured_depth_reaches_the_solves_of_a_gas_table() -> None:
+    # a spectrum far from any power law: 550 nm's law would give about half again at 880 nm
+    measured = ((440.0, 0.30), (675.0, 0.30), (870.0, 0.10), (1020.0, 0.08))
+    air = state(
+        aod_550nm=float(measured_optical_depth(550.0, measured)),
+        angstrom_exponent=angstrom_fit(measured),
+        aod_measured=measured,
+    )
+    backend = DiscreteOrdinatesBackend(FLAT, gas_table=water_table())
+    # both bins are outside the table's water band (930-950 nm)
+    grid = SpectralGrid([880.0, 881.0])
+    tables = backend.compute(air, view(view_deg=20.0), grid)
+    slope = float(
+        np.polyfit(np.log([w for w, _ in measured]), np.log([t for _, t in measured]), 1)[0]
+    )
+    wrong = measured[1][1] * (880.0 / 550.0) ** slope
+    expected = []
+    for w in (880.0, 881.0):
+        tau = float(np.exp(np.interp(np.log(w), np.log([870.0, 1020.0]), np.log([0.10, 0.08]))))
+        assert abs(tau - wrong) > 0.02  # the law from 550 nm would fail below
+        total = float(rayleigh_optical_depth(w, 1013.25)) + tau
+        expected.append(math.exp(-total / math.cos(math.radians(20.0))))
+    # 0.2 %: each bin's cell is solved at one wavelength, up to 1 nm from the bin's centre
+    assert tables.transmittance_up == pytest.approx(expected, rel=2e-3, abs=0)
+
+
+def test_wp14n_the_asymmetry_limits_hold_at_every_listed_wavelength() -> None:
+    def air(at_440: float) -> AtmosphereState:
+        spectrum = ((440.0, at_440), (550.0, 0.70), (870.0, 0.65))
+        return state(aerosol_asymmetry=0.70, asymmetry_spectrum=spectrum)
+
+    backend = DiscreteOrdinatesBackend(FLAT)
+    grid = SpectralGrid([865.0, 866.0])  # far from the wavelength that exceeds the limit
+    with pytest.raises(OutsideAnalyticValidityError, match=r"0\.97"):
+        backend.compute(air(0.97), view(), grid)
+    with pytest.raises(OutsideAnalyticValidityError, match=r"0\.9\b"):
+        backend.compute_views(air(0.90), view(), grid, [ViewNode(0, 0)])
+    backend.compute(air(0.90), view(), grid)  # under the 0.95 of one view

@@ -2,6 +2,8 @@
 
 import copy
 import hashlib
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,7 @@ import orss.scene.terrain
 from orss.errors import ElevationLimitError
 from orss.render.scene import compile_scene
 from orss.scene.spec.models import SceneSpec
-from orss.scene.terrain import load_terrain
+from orss.scene.terrain import follow_memory_bytes, load_terrain
 
 STOPS = [{"material": "lush", "share": 0.5}, {"material": "dry", "share": 0.5}]
 
@@ -101,3 +103,62 @@ def test_a_file_too_large_to_follow_names_extent_m(
     small = load_terrain(SceneSpec.model_validate(data), tmp_path).heights
     assert small is not None
     assert small.elevation_m.size < 1000
+
+
+# The child reads the file and works out the grid, and reports the rise of its peak resident
+# memory. Linux's ru_maxrss is inherited from the parent, VmHWM is the process's own.
+MEASURE = """
+import resource, sys
+from pathlib import Path
+import scipy.sparse.linalg
+from orss.scene.surface.follow import TerrainFields
+from orss.scene.terrain import follow_memory_bytes, load_terrain
+from orss.scene.spec.models import SceneSpec
+
+def peak():
+    if sys.platform == "darwin":
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    status = Path("/proc/self/status").read_text()
+    return int(status.split("VmHWM:")[1].split()[0]) * 1024
+
+from orss.scene.terrain import _heights
+from tests.scene.test_terrain_document import LAT, LON
+path, sha = sys.argv[1:]
+before = peak()
+heights = _heights(path, sha, "m", "NAVD88", None, (LAT, LON), None)
+TerrainFields(heights).quantity("wetness").varies
+print(peak() - before)
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
+@pytest.mark.parametrize("side", [700, 1500])
+def test_the_memory_estimate_holds_the_wetness_grid(tmp_path: Path, side: int) -> None:
+    """WP-1.13p-3: the estimate is not below the measured peak and at most 1.5 times it."""
+    y, x = np.mgrid[0:side, 0:side]
+    values = 500 + 100 * np.sin(x / 90) * np.cos(y / 70) + 5 * np.sin(x / 7) * np.sin(y / 9)
+    origin = (LON - side // 2 * STEP_DEG, LAT + side // 2 * STEP_DEG)
+    data = GeoTiff(
+        values.astype(np.float32), scale=(STEP_DEG, STEP_DEG), origin=origin, raster_type=2
+    ).bytes()
+    (tmp_path / "dem.tif").write_bytes(data)
+    sha = hashlib.sha256(data).hexdigest()
+    root = Path(__file__).resolve().parents[2]
+    done = subprocess.run(
+        [sys.executable, "-c", MEASURE, str(tmp_path / "dem.tif"), sha],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=root,
+    )
+    measured = int(done.stdout.split()[-1])
+    estimate = follow_memory_bytes(scene(sha, "wetness"), tmp_path)
+    assert measured <= estimate <= 1.5 * measured, (measured, estimate)
+
+
+def test_only_wetness_is_counted_and_an_unread_file_at_the_cap(tmp_path: Path) -> None:
+    sha = write_dem(tmp_path)
+    assert follow_memory_bytes(scene(sha, None), tmp_path) == 0
+    assert follow_memory_bytes(scene(sha, "slope"), tmp_path) == 0
+    small = follow_memory_bytes(scene(sha, "wetness"), tmp_path)
+    assert follow_memory_bytes(scene(sha, "wetness"), None) > small + 500_000_000

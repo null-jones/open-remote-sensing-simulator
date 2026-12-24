@@ -12,6 +12,7 @@ Computers & Geosciences 17, 413-422, 1991, with an exponent of 1).
 import math
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -74,6 +75,46 @@ def tan_slope_grid(elevation_m: FloatArray, cell_m: float) -> FloatArray:
     )
 
 
+def _drop(z: FloatArray, down: int, right: int) -> FloatArray:
+    """``drop / distance`` of each cell to its neighbour, 0 where that is not lower."""
+    out = np.fmax((z - _view(z, down, right)) / math.hypot(down, right), 0.0)  # NaN: none
+    return np.asarray(out, np.float64)
+
+
+def _receives(z: FloatArray, order: npt.NDArray[np.int32], place: npt.NDArray[np.int32]) -> Any:
+    """The lower triangular matrix with a row and column for each cell, highest first: 1 on the
+    diagonal, and minus the share that the column's cell gives the row's. It is filled in place
+    in its compressed form, to hold nothing else of its size."""
+    cols = z.shape[1]
+    n = z.size
+    total = np.zeros(z.shape)
+    count = np.ones(n, np.int32)  # the cell itself, and one for each higher neighbour
+    for down, right in _EAST_NORTH:
+        total += _drop(z, down, right)
+        count += (_view(z, down, right) > z).ravel()[order]
+    ends = np.zeros(n + 1, np.int32)
+    np.cumsum(count, out=ends[1:])
+    del count
+    columns = np.empty(int(ends[-1]), np.int32)
+    values = np.empty(int(ends[-1]))
+    free = ends[:-1].copy()  # the next free entry of each row
+    columns[free] = np.arange(n, dtype=np.int32)
+    values[free] = 1.0
+    free += 1
+    for down, right in _EAST_NORTH:
+        higher = _view(z, down, right)
+        drop = np.fmax((higher - z) / math.hypot(down, right), 0.0).ravel()
+        here = np.flatnonzero(drop > 0)
+        giver = here + down * cols + right
+        at = free[place[here]]
+        columns[at] = place[giver]
+        values[at] = -drop[here] / total.ravel()[giver]
+        free[place[here]] += 1
+    matrix = sparse.csr_array((values, columns, ends), shape=(n, n))
+    matrix.sort_indices()
+    return matrix
+
+
 def specific_area_m(elevation_m: FloatArray, cell_m: float) -> FloatArray:
     """The area draining through each cell per unit length of contour, ``a``, metres.
 
@@ -92,27 +133,18 @@ def specific_area_m(elevation_m: FloatArray, cell_m: float) -> FloatArray:
     order = np.argsort(-np.nan_to_num(z, nan=-np.inf), axis=None, kind="stable").astype(np.int32)
     place = np.empty(n, np.int32)
     place[order] = np.arange(n, dtype=np.int32)
-    total = np.zeros(z.shape)
-    for down, right in _EAST_NORTH:
-        total += np.fmax((z - _view(z, down, right)) / math.hypot(down, right), 0.0)
-    # one row of the matrix for each cell in that order: itself, then what it receives
-    columns = np.zeros((n, 9), np.int32)
-    values = np.zeros((n, 9))
-    columns[:, 0] = np.arange(n, dtype=np.int32)
-    values[:, 0] = 1.0
-    for number, (down, right) in enumerate(_EAST_NORTH, start=1):
-        higher = _view(z, down, right)
-        drop = np.fmax((higher - z) / math.hypot(down, right), 0.0).ravel()  # NaN: none
-        here = np.flatnonzero(drop > 0)
-        giver = here + down * cols + right
-        columns[place[here], number] = place[giver]
-        values[place[here], number] = -drop[here] / total.ravel()[giver]
-    used = values != 0.0
-    ends = np.concatenate([[0], np.cumsum(used.sum(axis=1, dtype=np.int32))]).astype(np.int32)
-    matrix = sparse.csr_array((values[used], columns[used], ends), shape=(n, n))
-    del columns, values, used
-    matrix.sort_indices()
-    area = spsolve_triangular(matrix, np.full(n, cell_m**2), lower=True)
+    matrix = _receives(z, order, place)
+    del place
+    # the diagonal is 1 and the matrix is this function's own, so it is solved without a copy
+    area = spsolve_triangular(
+        matrix,
+        np.full(n, cell_m**2),
+        lower=True,
+        overwrite_A=True,
+        overwrite_b=True,
+        unit_diagonal=True,
+    )
+    del matrix
     out = np.empty(n)
     out[order] = area
     return np.where(np.isfinite(z), out.reshape(rows, cols) / cell_m, np.nan)
@@ -127,9 +159,10 @@ def wetness_grid(elevation_m: FloatArray, cell_m: float) -> FloatArray:
     the slope say. NaN at missing cells. Reference: Beven and Kirkby (1979).
     """
     z = np.asarray(elevation_m, dtype=np.float64)
-    tan = np.maximum(tan_slope_grid(z, cell_m), MIN_TAN_SLOPE)
+    area = specific_area_m(z, cell_m)
     with np.errstate(invalid="ignore"):
-        out = np.log(specific_area_m(z, cell_m) / tan)
+        out = np.log(area / np.maximum(tan_slope_grid(z, cell_m), MIN_TAN_SLOPE))
+    del area
     higher = np.ones(z.shape, bool)
     any_neighbour = np.zeros(z.shape, bool)
     for down, right in _EAST_NORTH:

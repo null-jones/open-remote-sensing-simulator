@@ -42,7 +42,7 @@ Add `--json` for machines.
 
 ## 3D models
 
-Cars, trees and buildings in scenes are [published 3D models](recipes.md#published-models). ORSS fetches the ones a scene needs, when you ask. In the Studio press **Get data**. On the command line:
+Cars, trees and buildings in scenes are [published 3D models](recipes.md#published-models). ORSS fetches the ones a scene needs, when you ask. In the Studio press **Get data and models** (or **Get models**). On the command line:
 
 ```bash
 orss data get models --scene scene.yaml       # or --dataset dataset.yaml

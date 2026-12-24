@@ -235,7 +235,14 @@ def test_wp14n_water_above_saturation_is_warned_with_the_largest_column(
     (message,) = warnings(1.05 * limit_cm)
     found = re.search(r"stays below 100 % is ([0-9.]+) cm", message)
     assert found is not None
-    assert float(found.group(1)) == pytest.approx(limit_cm, rel=0.02, abs=0)
+    largest = float(found.group(1))
+    assert largest == pytest.approx(limit_cm, rel=0.02, abs=0)
+    # also from far above saturation, where the column and the humidity are less proportional
+    (far,) = warnings(10.0)
+    again = re.search(r"stays below 100 % is ([0-9.]+) cm", far)
+    assert again is not None
+    assert float(again.group(1)) == pytest.approx(largest, abs=0.011)  # both floored to 0.01
+    assert warnings(largest) == []
 
 
 @pytest.mark.parametrize(

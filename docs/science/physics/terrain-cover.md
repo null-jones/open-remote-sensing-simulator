@@ -45,7 +45,7 @@ Checked: exact on a plane that falls along an axis; on a cone `a` is within 20 %
 
 ## Mixing with the noise
 
-`r` is the rank of the point's value: the fraction of the ground (of the grid) below it, turned round for wetness, so that 0 is greenest. `u` is the ramp's noise, uniform on [0, 1] and independent of the terrain. Where much ground has one value, its ranks are shared out by a second noise. With `w = t r + (1 - t) u`, the place on the ramp is `F(w)`, `F` the (trapezoidal) distribution function of `w`, so it is uniform again and **each stop keeps its share over the whole grid**. A scene that shows part of the grid shows that part's share.
+`r` is the rank of the point's value: the fraction of the ground (of the grid) below it, turned round for wetness, so that 0 is greenest. `u` is the ramp's noise, uniform on [0, 1] and independent of the terrain. Where much ground has one value, its ranks are shared out by a second noise. With `w = t r + (1 - t) u`, the place on the ramp is `F(w)`, `F` the (trapezoidal) distribution function of `w`, so it is uniform again and **each stop keeps its share over the whole grid**. In words: the shares you ask for are those of the whole elevation file (or of `elevation.extent_m`), so a picture that shows only a valley or only a ridge can have much more or much less of a stop than its share.
 
 `strength` is the Pearson correlation of `F(w)` with `r`. With `L = min(t, 1-t) / max(t, 1-t)`:
 
@@ -58,6 +58,6 @@ Both follow from `corr = 12 E[F(w) (r - 1/2)] = 6 E[r (1 - r) dG/dr]`, `G(r)` th
 
 ## Cost
 
-Measured on one core of a busy laptop, a model of 4 million cells: the wetness grid takes about 4 s and slope or height under 0.2 s, once per compile; ranking adds 0.7 s; a lookup 0.5 to 0.7 microseconds per point. The wetness grid needs about 1.5 GB while it is worked out; reading and resampling a 2000 x 2000 GeoTIFF and its wetness together peaked at 1.75 GB.
+Measured on one core of a busy laptop, a model of 4 million cells: the wetness grid takes about 4 s and slope or height under 0.2 s, once per compile; ranking adds 0.7 s; a lookup 0.5 to 0.7 microseconds per point. Reading a 2000 x 2000 GeoTIFF and working out its wetness grid raised the process's peak memory by 0.73 GB. The run's memory estimate counts this (120 MB and 170 bytes a cell, and the limit of 4 million cells where the file has not been read).
 
 The Rust tracing loop traces neither ramps nor terrain yet, so these scenes are traced by the Python tracer.

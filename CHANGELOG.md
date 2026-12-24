@@ -22,7 +22,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
 - A run now applies `prnu_relative_std`, `drnu_relative_std` and `offset_nonuniformity_electrons` to its digital numbers. They were accepted and ignored. A sensor document with any of them above 0 gives other digital numbers than before. No shipped sensor preset sets one.
 - An atmosphere's `profile` now takes effect in a run with a gas table. Before, every profile used the US Standard 1976 atmosphere, and, where the document gave no column, 1.42 cm of water vapour and 344 DU of ozone. `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer` and `subarctic_winter` now use the temperature, pressure and the height distribution of water vapour and ozone of the AFGL atmospheres, and their own columns where the document gives none. Images with these profiles change, most in the water bands (720, 820, 940, 1140, 1400 and 1900 nm), and their input hashes change.
-- The surface pressure follows the atmosphere's `profile` where the document gives no `surface_pressure_hpa`: the sea-level pressure of its AFGL table, or its pressure at the ground's height (before: always US Standard 1976). It applies with and without a gas table, and the input hash of every run with another profile than `us_standard_1976` and no stated pressure changes. At sea level the change is small: on Sentinel-2A over a plate of reflectance 0.3 at most 1.1 % (B09, `subarctic_summer`); over high ground it is larger.
+- The surface pressure follows the atmosphere's `profile` where the document gives no `surface_pressure_hpa`: the sea-level pressure of its AFGL table, or its pressure at the ground's height (before: always US Standard 1976). It applies with and without a gas table, and the input hash of every run with another profile than `us_standard_1976` and no stated pressure changes. At sea level the change against the previous version is small: on Sentinel-2A over a plate of reflectance 0.3 at most about 0.2 % (B09, 0.028102 to 0.028150); over high ground it is larger.
 - `us_standard_1976` takes the height distribution of water vapour and ozone of AFGL table 1f in place of ORSS's own shapes (which put the water too low: half the column below about 1170 m, not 1560 m), and loses column over high ground like the other profiles where the document gives none (before: 1.42 cm and 344 DU at any height). Every `us_standard_1976` run with a gas table has a new input hash. On Sentinel-2A over a plate of reflectance 0.3, against the version before: at sea level B09 +2.1 %, other bands within 0.1 %; at 1000 m B05 +1.6 %, B09 +28 %, B03 (ozone) +0.2 %; at 2000 m B05 +2.7 %, B09 +52 %, B03 +0.3 %. The column at 1000 m is now 0.92 cm, at 2000 m 0.57 cm.
 - Two temperatures of the AFGL tables are corrected: subarctic winter at 8 km 220.6 K (was 220.9), subarctic summer at 27.5 km 231.0 K (was 231.1).
 - A water vapour column above what the profile's air can hold (relative humidity over 100 %) is used as before and now warned about, with the largest column below saturation.
@@ -38,6 +38,20 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
   | Glass pane, roughness 0.01 | −1.3 to +3.7 | −1.1 to +3.3 | −0.9 to +3.0 | −0.7 to +2.5 | −0.3 to +1.0 | −0.2 to +0.7 |
 
   Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
+
+  How near the reflected sky now is to the solved sky, to 60 degrees from the zenith: within 3.2 % for tables without a gas table, asymmetry 0.70 and a sun up to 65 degrees. With a gas table (the default) it is not: with the sun at 35 degrees and clear air, 10 % at 450 nm, 2.7 % at 560, 5.7 % at 670, 1.9 % at 865, 27 % at 1240, 42 % at 1640 and 48 % at 2200 nm, because the sky's shapes are taken at 518 and 896 nm only. Without a gas table and the sun at 70 degrees, 19.5 % at 450 nm (a shape is passed over), and with asymmetry 0.85, 6.2 %. At roughness 0.1, where glass and metal change from one lookup to the other, the reflected sky steps by -3.4 to +1.9 %.
+
+### Small things that stopped a new user
+
+- A scene whose 3D models are fetched but not copied beside it is said to be that (it was "0.0 MB to download"), with the command that copies them. Only scenes a recipe or `scene new osm` wrote are told to be written again without a network.
+- In the Studio a button that fetches is named for what it fetches: **Get data**, **Get data and models**, **Get spectra**. **Car park example** is first.
+- `orss studio` says at most one line about data at start; `orss data list` and `orss doctor` have the details.
+- `car_park_demo` (cars as boxes, for the release smoke test) is no longer listed as an example.
+- With a material pack to hand, saving a run on a server and `orss check` no longer say that a scene's spectrum ids "cannot be checked without" one.
+- Roofs that a recipe laid on building models no longer warn that they streak on steep faces.
+- `orss serve` on a taken port says so and names `--port`.
+- The `air:` line of `orss check` is short; `--verbose` adds what the profile does.
+- `orss check` refuses a run whose scene names models that are not there, as `orss run` does.
 
 ### Added
 

@@ -5,7 +5,7 @@ import stat
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,6 +14,7 @@ from orss import _os
 from orss.errors import (
     ElevationFileError,
     ElevationLimitError,
+    OrssError,
     TerrainBankError,
     TerrainError,
     TerrainUnsupportedError,
@@ -29,7 +30,8 @@ from orss.geo import (
     refine_terrain,
     regular_heights,
 )
-from orss.geo.elevation import ElevationLimits
+from orss.geo.elevation import ElevationLimits, elevation_shape
+from orss.geo.heights import MAX_FOLLOW_CELLS
 from orss.geo.terrain import MAX_POSTS, MAX_SUBDIVISION, MAX_TRIANGLES
 from orss.scene.grading import SHOULDER_M, grade_terrain, graded_extent
 from orss.scene.placement import objects_extent
@@ -230,6 +232,57 @@ def _heights(
             f"whole area, and {exc}",
         ) from exc
     return regular_heights(grid, frame)
+
+
+#: What working out the wetness grid takes at its peak: a part that does not depend on the
+#: file, and bytes for each cell (the heights read, the flow between the cells and the sample
+#: that ranks them). Measured as resident memory on files of 0.1 to 4 million posts.
+_WETNESS_FIXED_BYTES, _WETNESS_BYTES_PER_CELL = 120_000_000, 170
+
+
+def _uses_wetness(scene: SceneSpec) -> bool:
+    material = scene.materials.get(scene.ground.material)
+    if not isinstance(material, LayeredMaterial):
+        return False
+    for path in terrain_uses(material):
+        found: Any = material
+        for part in path:
+            found = found[part] if isinstance(part, int) else getattr(found, part)
+        if found.quantity == "wetness":
+            return True
+    return False
+
+
+def _follow_cells(ground: TerrainGround, latitude_deg: float, scene_dir: Path) -> int:
+    """About how many cells the grid of :func:`_heights` has, from the file's header."""
+    try:
+        rows, cols, x_step, y_step, geographic = elevation_shape(scene_dir / ground.elevation.path)
+    except OrssError:
+        return MAX_FOLLOW_CELLS  # the run reports what is wrong with the file
+    cells = rows * cols
+    extent = ground.elevation.extent_m
+    if extent is not None:
+        if geographic:
+            # metres of a degree of latitude, and of longitude at the scene's origin
+            x_step *= 111_320.0 * math.cos(math.radians(latitude_deg))
+            y_step *= 111_320.0
+        x0, y0, x1, y1 = extent
+        area = (x1 - x0 + 2 * COVER_MARGIN_M) * (y1 - y0 + 2 * COVER_MARGIN_M)
+        cells = min(cells, math.ceil(area / abs(x_step * y_step)))
+    return min(cells, MAX_FOLLOW_CELLS)
+
+
+def follow_memory_bytes(scene: SceneSpec, scene_dir: Path | None) -> int:
+    """Memory that working out the wetness grid takes at its peak, bytes; 0 for a scene whose
+    ground does not ask for wetness. Without ``scene_dir``, or where the file's header cannot
+    be read, the grid is taken at its limit of 4 million cells."""
+    ground = scene.ground
+    if not isinstance(ground, TerrainGround) or not _uses_wetness(scene):
+        return 0
+    cells = MAX_FOLLOW_CELLS
+    if scene_dir is not None and scene.origin is not None:
+        cells = _follow_cells(ground, scene.origin.latitude_deg, scene_dir)
+    return _WETNESS_FIXED_BYTES + cells * _WETNESS_BYTES_PER_CELL
 
 
 def post_spacing_m(surface: TerrainSurface) -> float:

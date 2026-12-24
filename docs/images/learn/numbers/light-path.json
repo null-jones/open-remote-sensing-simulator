@@ -1,1 +1,1 @@
-{"sun":1.477,"ground":1.155,"leaving":0.0149,"surviving":0.01411,"air_light":0.007515,"at_sensor":0.02163,"electrons":6463.0,"number":68,"bits":10,"gain_electrons_per_dn":97.75,"bias_dn":2.0,"band_centre_nm":668.88,"solar_zenith_deg":33.21,"earth_sun_distance_au":1.0162}
+{"sun":1.485,"ground":1.148,"leaving":0.01544,"surviving":0.0145,"air_light":0.007662,"at_sensor":0.02216,"electrons":4462.0,"number":93,"bits":10,"gain_electrons_per_dn":48.88,"bias_dn":2.0,"band_centre_nm":665.0,"solar_zenith_deg":33.21,"earth_sun_distance_au":1.0162}
