@@ -38,6 +38,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
   Straight down, a mirror also no longer depends on which azimuth sector the sun is in. Matt surfaces, and glass and metal rougher than that, give the same values as before. Atmosphere tables are computed again once.
 
+  How near the reflected sky now is to the solved sky, to 60 degrees from the zenith: within 3.2 % for tables without a gas table, asymmetry 0.70 and a sun up to 65 degrees. With a gas table (the default) it is not: with the sun at 35 degrees and clear air, 10 % at 450 nm, 2.7 % at 560, 5.7 % at 670, 1.9 % at 865, 27 % at 1240, 42 % at 1640 and 48 % at 2200 nm, because the sky's shapes are taken at 518 and 896 nm only. Without a gas table and the sun at 70 degrees, 19.5 % at 450 nm (a shape is passed over), and with asymmetry 0.85, 6.2 %. At roughness 0.1, where glass and metal change from one lookup to the other, the reflected sky steps by -3.4 to +1.9 %.
+
 ### Added
 
 - Terrain from an elevation file you have: `orss scene new terrain` (also `import_terrain` over MCP and `POST /api/v1/projects/{slug}/terrain`) cuts the area out and writes a scene on it, or adds it to one. A check and a run say which elevation was used and its resolution against the pixel, and warn of objects that float over or sink into a slope. New OpenStreetMap imports give buildings `seat: plinth`, and the parts of one building one level, so they stand level on a slope; scenes on flat ground look as before. The plan view shades the relief and draws contour lines. An object with `level_with` may now be in a `group`.
