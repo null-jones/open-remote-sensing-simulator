@@ -532,7 +532,8 @@ export class Stage {
     const pieces = this.ground ? 64 : 1;
     const along = (a: readonly number[], b: readonly number[], count: number) =>
       between(a, b, count).map(([east, north]) => this.onGround(east, north));
-    const points = corners.flatMap((c, i) => along(c, corners[(i + 1) % 4]!, pieces));
+    const sides = corners.flatMap((c, i) => along(c, corners[(i + 1) % 4]!, pieces).slice(0, -1));
+    const points = [...sides, this.onGround(corners[0]![0]!, corners[0]![1]!)];
     this.footprint.add(this.line(points, 0xffd000));
     const { columns, rows } = info.camera!;
     const lines = pixelLines(corners, columns, rows);
