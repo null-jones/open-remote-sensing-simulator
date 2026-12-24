@@ -47,6 +47,11 @@ DIMENSIONLESS = {
     "columns",
     "rows",
     "instance_id",
+    # a facade (WP-2.10e): counts and edge numbers; a door is [edge, metres along it]
+    "storeys",
+    "doors",
+    "blank",
+    "glass",
     "samples_per_pixel",
     "across_track",  # modulation transfer, 0-1 (WP-1.7d)
     "along_track",  # modulation transfer, 0-1 (WP-1.7d)

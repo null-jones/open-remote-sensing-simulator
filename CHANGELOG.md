@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for users of ORSS. ORSS is pre-alpha: no image has been compared with field or satellite measurements.
+What changed for users of ORSS. ORSS is pre-alpha. It has been compared with a satellite measurement only once, at one flat desert site on one day.
 
 ## Unreleased
 
@@ -11,6 +11,8 @@ No version has been released yet. This is what ORSS does so far.
 - Scenes of shapes and models with worn and patched surfaces, glass and metal, on flat ground or real terrain; car park and lawn recipes; scenes from OpenStreetMap extracts.
 - On terrain, ground cover can follow wetness, slope or height from the elevation file: lusher hollows, barer ridges, scree on steep faces, and scattered trees can keep to such layers. Level water is left out of the ranking.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
+- A first comparison with a satellite: at one flat desert site on one day, ORSS was 0 to 4 % brighter than Sentinel-2B in the ten bands that were judged ([how, and what it does not show](docs/science/trust.md#one-real-place-seen-by-a-satellite)).
+- Scenes with up to 250,000 scattered copies (20,000 before); checking them takes less than half the time and memory.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
@@ -21,6 +23,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- A scene built from a map again, without options, is a new scene: houses now have gabled or hipped roofs, eaves, chimneys, roof windows, windows (dark matt panes; `glass_windows` makes them glass), doors and several wall colours. `buildings: plain` (`--buildings plain`) builds what was built before. Scene documents you already have keep their hashes and pictures.
 - Water has walls: at its outline and at every step between bottom zones. A slanted view stops on them where before it passed under a step to the deepest bottom, or under the bank, so pixels near steps and edges, their `water_depth` and their radiance, and the shadows on the bottom beside steps, differ. A level pool away from its edges and steps gives the same bytes; a scene document's hash is unchanged. The light on walls is approximate: against Monte Carlo, walls to 20 m, the mean error is 15 % under a clear sky (from 97 % too dark to 69 % too bright) and 11 % under an overcast one (79 % too dark to 34 % too bright).
 - `acquisition.map_grid` with a tilted view now puts each pixel's ground exactly on its grid square. Before, pixels were off by an amount that grew with the tilt and the image (at 10 degrees off nadir, 0.23 pixel at the corners of a 420 m image of 10 m pixels and 1.4 pixels for 2.5 km). Those runs give other images, have new input hashes, so old cached results are not reused, and now get a map transform whatever the tilt. Runs at nadir, and runs without `map_grid`, are unchanged bit for bit.
 - Water scatters light: `pure_water` has its own molecular scattering as well as absorption. Every scene with water gives other values than before; deep water now has a faint blue glow.
@@ -60,6 +63,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Added
 
+- `extruded_polygon` takes an optional `roof` (flat, gabled or hipped, with overhangs, chimneys and roof windows) and `facade` (flush windows, doors and blank walls, `glass` panes); a scene is limited to 200 000 windows and doors.
+- Scenes from a map honour a mapped `roof:shape=hipped` (it was built flat) and `roof:material=slate` (it was replaced by an assumed one).
 - A sloping bottom of water: `bottom.depth: {type: slope, depth_m, at_m, slope_deg, down_toward_deg}`, and `bottom.wall_material` for the walls.
 - Labels at size: boxes, areas and masks of all objects come from one pass over the image (20,000 objects in 2000 x 2000 pixels: 0.3 s instead of 150). A chip's masks number only the objects seen, and `instances.csv` names them (chip format 2; older chips can still be checked). COCO ids stay the same when a set grows. `orss outlines` writes the objects' outlines of a nadir run as GeoJSON.
 - The Studio's 3D view shows terrain: the ground's relief, objects seated on it as a run seats them, and the sensor's footprint and pixels along the slope. Very large elevation files are thinned for the view to at most 500,000 triangles, and the view says so.

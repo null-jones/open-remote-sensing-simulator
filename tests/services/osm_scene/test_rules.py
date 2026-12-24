@@ -24,6 +24,7 @@ from orss.services.osm_scene import (
     assumptions,
     builder,
     ground,
+    houses,
     scene_from_extract,
 )
 from orss.services.osm_scene.geometry import offset_line
@@ -143,9 +144,15 @@ def test_tags_name_the_roof_and_wall_and_industry_has_concrete_walls() -> None:
     made.box(40, 0, 50, 10, building="house")
     slots = {k: v["slots"] for k, v in buildings(built(made)).items()}
     first, second, third = slots.values()
-    assert first == {"roof": "roof_bitumen", "walls": "timber"}
+    assert (first["roof"], first["walls"]) == ("roof_bitumen", "timber")
     assert second["walls"] == "concrete_wall"
-    assert third["walls"] == "brick_wall"
+    assert third["walls"] in (*houses.WALLS, "illustrative_render")
+    plain = buildings(built(made, options=BuilderOptions(buildings="plain")))
+    assert [v["slots"]["walls"] for v in plain.values()] == [
+        "timber",
+        "concrete_wall",
+        "brick_wall",
+    ]
 
 
 def test_the_roof_stock_follows_the_building() -> None:
@@ -502,7 +509,7 @@ def test_multi_storey_parking_and_parking_lots_name_what_is_assumed_per_layer() 
 
 def test_everything_not_built_is_counted() -> None:
     made = Map()
-    made.box(0, 0, 10, 10, building="house", roof__shape="hipped")
+    made.box(0, 0, 10, 10, building="house", roof__shape="dome")
     made.way([(-50, 30), (50, 30)], barrier="hedge")
     made.way([(-50, 40), (50, 40)], barrier="fence")
     made.box(-40, -40, -20, -20, landuse="allotments")

@@ -156,6 +156,11 @@ def test_noise_falls_with_the_samples_and_the_mean_stays(sky, monkeypatch):
             return self.rng.random((len(pixel), 2), dtype=np.float32)
 
     monkeypatch.setattr(tracer, "ScrambledNet", Random)
+    # independent points have no order: no blocks to link, and a split draws afresh
+    monkeypatch.setattr(tracer, "link_blocks", lambda *_: None)
+    monkeypatch.setattr(
+        tracer, "nested_points", lambda net, pixel, sample, *_: net.points(pixel, sample)
+    )
     plain = radiances(sky, 4096, 24)
     for mine in (few, many):
         error = np.sqrt(mine.var(0, ddof=1) / len(mine) + plain.var(0, ddof=1) / len(plain))

@@ -18,12 +18,15 @@ orss scene new osm area.osm --bbox 44.9993,-30.0012,45.0007,-29.9988 --seed 7 -o
 
 <!-- output -->
 ```text
-32 objects from 8 ways
+29 objects from 8 ways
 the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
 assumed for buildings: level height (1 of 1), roof material (3 of 3), roof pitch (1 of 1), roof shape (3 of 3) and 1 more
 assumed elsewhere: car parks bay positions (1 of 1), car parks cars (1 of 1), leisure areas surface (1 of 1), parking areas surface (1 of 1) and 2 more
+houses built flat, as a pitched roof does not fit them: 1 too narrow or too deep
 unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
--v lists all 20 lines
+invented on 2 houses: 63 windows, 2 doors, 1 chimney; none are mapped
+painted render on 2 house(s) has a hand-drawn spectrum, not a measured one
+-v lists all 23 lines
 Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
 note: 12 3D models of this scene are not here (79.3 MB to download); `orss data get models --scene scene.json` gets them
 ```
@@ -146,7 +149,8 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **From the map**
 
 - The flat ground, painted: land use, parks, paved and green areas, water, pavements, paths and roads.
-- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
+- Buildings. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
+- A house's mapped roof shape and material, wall material and levels.
 - Hedges, mapped trees, tree rows and street lamps.
 - Parking areas, with bays limited by `capacity` and turned by `orientation`.
 
@@ -154,9 +158,14 @@ Everything the map does not say is assumed, and the report names it (`services/o
 
 - Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
 - Trees in woods and gardens.
+- Roof shapes, windows, doors, chimneys and wall colours of houses.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
 - Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
+
+### Buildings
+
+`buildings: detailed` (the default, `--buildings`) gives [houses](specs.md#houses-of-map-scenes) roofs and facades; `plain` builds flat or gabled boxes. Windows are dark and matt unless `glass_windows` (`--glass-windows`) is set: that needs more samples and renders in Python, which is slower.
 
 **Not built yet**
 

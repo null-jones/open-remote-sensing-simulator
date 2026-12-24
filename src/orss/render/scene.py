@@ -46,6 +46,7 @@ from orss.render.materials import (
 from orss.render.meshio import load_mesh
 from orss.render.water import Water, with_water
 from orss.render.water_document import bottom_materials, check_above_water, compile_water
+from orss.scene.building import building_mesh
 from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, CompiledSurface, brightness_use
 from orss.scene.layered import compile_scene as compile_surfaces
@@ -392,7 +393,17 @@ def _map_uses(scene: SceneSpec) -> Iterator[tuple[str, str, str]]:
 
 
 def prism_mesh(geometry: ExtrudedPolygon) -> TriangleMesh:
-    """The mesh of an extruded polygon in its own frame, slots ``walls`` and ``roof``."""
+    """The mesh of an extruded polygon in its own frame, slots ``walls`` and ``roof``, and
+    those its roof and facade add (:mod:`orss.scene.building`)."""
+    if geometry.roof is not None or geometry.facade is not None:
+        built = building_mesh(geometry)
+        return TriangleMesh(
+            built.vertices,
+            built.faces,
+            uvs=built.uvs_m,
+            face_slot=built.face_slot,
+            slots=built.slots,
+        )
     prism = extrude(
         make_polygon(geometry.outer_m, geometry.holes_m), geometry.base_m, geometry.top_m
     )
@@ -470,6 +481,18 @@ def compile_scene(
         if key not in material_index:
             material_index[key] = len(materials)
             materials.append(specular_material(f"smooth:{name}", entry))
+            names.append(name)
+        return material_index[key]
+
+    def facade_glass() -> int:
+        """The table entry of the glass of ``facade.glass``."""
+        key = ("", "facade_glass", False)
+        if key not in material_index:
+            name = "facade_glass"
+            while name in scene.materials:
+                name += "_"
+            material_index[key] = len(materials)
+            materials.append(specular_material(f"smooth:{name}", GlassMaterial(type="glass")))
             names.append(name)
         return material_index[key]
 
@@ -658,6 +681,14 @@ def compile_scene(
             if chosen is None:
                 what = "faces without a named material" if slot is None else f"slot {slot!r}"
                 raise RenderError(f"object {object_id!r}: no material for its {what}")
+            if (
+                slot == "windows"
+                and isinstance(geometry, ExtrudedPolygon)
+                and geometry.facade is not None
+                and geometry.facade.glass
+            ):
+                per_slot.append(facade_glass())
+                continue
             if slot is not None and slot in detail:
                 per_slot.append(mapped.entry(obj, object_id, slot, chosen, meshes[index]))
                 continue

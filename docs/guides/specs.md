@@ -414,7 +414,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
 | `seed` | Seed for random surfaces and per-object draws, default 0 |
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
-| `objects` | By object id, at most 5000; 20 000 with the copies of `scatter` |
+| `objects` | By object id, at most 5000; 250 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
 | `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
 | `water` | A level body of water over a bottom, pure or with things in it ([water](water.md)). Without it there is no water |
@@ -455,7 +455,7 @@ Primitives are centred on the object's origin. Sizes are above 0 and at most 1 0
 | `sphere` | `radius_m` | Sphere |
 | `cylinder` | `radius_m`, `height_m` | Closed cylinder along z |
 | `mesh` | `path` | `.obj`, `.ply`, `.gltf` or `.glb`, in metres |
-| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m` | [Building](#extruded-polygons). Objects only, not scatter choices |
+| `extruded_polygon` | `outer_m`, `holes_m`, `base_m`, `top_m`, `roof`, `facade` | [Building](#extruded-polygons). Objects only, not scatter choices |
 
 A box on flat ground has `z` = half its height.
 
@@ -683,8 +683,68 @@ block:
 | Corners | `[x, y]` in the object's frame, either winding; edges may not cross or touch; 1 mm apart at least |
 | Height | `top_m` at least 1 cm above `base_m` |
 | Limits | 2 000 corners and 100 holes and 10 km wide per object; 60 000 corners per scene (a document holds at most 200 000 values, a corner being three) |
-| Layered surfaces | On the roof only. The walls need a `reflectance` material |
+| Layered surfaces | On the roof only. Every other slot needs a `reflectance` material, or glass or metal |
 | Overlap check | Judged by footprint: more than 5 cm of shared height and more than 0.5 m² of shared ground (or 10 % of the smaller footprint if less). Tilted polygons are judged by their boxes |
+
+#### Roofs and facades
+
+`roof` and `facade` are optional. With either, the polygon has more material slots: `windows`, `doors`, `trim` (the eaves' edge and underside) and `chimneys`, each only if the solid has that part.
+
+```yaml
+house:
+  geometry:
+    type: extruded_polygon
+    outer_m: [[0, 0], [9, 0], [9, 7], [0, 7]]
+    top_m: 5.6                      # the eaves
+    roof:
+      form: hipped                  # flat, gabled or hipped
+      ridge_deg: 0                  # counter-clockwise from east
+      rise_m: 3.1                   # ridge above the eaves
+      eave_m: 0.4
+      verge_m: 0.2                  # overhang at gable ends
+      parts:
+        - {type: chimney, at_m: [3, 3.6], height_m: 0.7}
+        - {type: roof_window, at_m: [5, 1.7]}
+    facade:
+      storeys: 2
+      window_m: [1.2, 1.3]          # left out: no windows
+      sill_m: 0.9
+      spacing_m: 2.8
+      doors: [[0, 3.1]]             # [edge of outer_m, metres along it]
+      blank: [1]                    # edges without openings or overhang: party walls
+      glass: false                  # true: panes of glass, see below
+  material: brick
+  slots: {roof: tiles, windows: glass, doors: paint, trim: paint, chimneys: brick}
+  semantic_class: building
+  instance_id: 1
+```
+
+| | Rule |
+|---|---|
+| Roof | Covers the smallest rectangle along `ridge_deg` that holds the outline, plus the overhangs, at one pitch; it is a slab 0.12 m thick. `gabled` and `hipped` need an outline without courtyards |
+| Edges | Numbered as in `outer_m`: edge `i` runs from point `i` to the next |
+| Windows | A wall of length `l` has `floor((l - 0.8) / spacing_m)` a storey, spread equally. One too high for its storey is made lower, or left out under 0.3 m. At most 5 000 openings |
+| Panes | Flush in the wall: no recess and no frame. They take the `windows` slot's material |
+| `glass: true` | The panes (roof windows too) are clear glass that mirrors sun and sky, whatever the slot says: it needs more samples (rare bright specks at the default 64) and traces the whole run in Python, which is slower |
+| Chimneys, roof windows | The whole foot lies inside the outline, on the roof; a roof window in one slope; no two share ground |
+| Corners under a roof | A gabled or hipped roof, or one with an overhang, takes an outline of at most 1960 points |
+| A scene | At most 200 000 windows and doors asked for, and 5 000 000 triangles (by an upper bound) of objects with a roof or facade, both checked before anything is built |
+| Seats | Not `drape` |
+
+#### Houses of map scenes
+
+`orss scene new osm` builds a house (a house value, or `building=yes` of 40 to 1000 m²) as one object with a roof and facade, unless `--buildings plain` (`options: {buildings: plain}`).
+
+| | |
+|---|---|
+| Roof | A mapped `gabled`, `hipped` or `flat`; else 70 % gabled, 25 % hipped, 5 % flat (guesses), one draw for a row of joined houses. A pitched roof fits an outline that fills 95 % of its rectangle and is 4.5 to 14 m deep; else the house is flat and the report says why |
+| Walls | Three colours of brick (measured), painted render (`illustrative_render`, hand drawn) and some timber. Party walls are blank; the door faces the nearest mapped road. Garages and sheds get one door and no windows |
+| Windows | Dark matt panes (a black plastic stands in); `glass_windows` (`--glass-windows`) makes them `facade.glass` |
+| Chimneys, roof windows | On about half and a third of houses, only where their whole foot is on the house; none at a `pixel_m` of 5 m or more |
+| Slate | Drawn with a slate-grey concrete tile: the material pack has no slate |
+| Limits | A scene over its limits gives up chimneys and roof windows, then windows and doors, then pitched roofs |
+
+The summary says how many windows and doors are invented, that painted render is hand drawn, and that slate is drawn as concrete tile.
 
 ### Material slots of a mesh
 
@@ -750,7 +810,7 @@ scatter:
 
 Without `count` every free place is filled. `density_per_ha`, `min_spacing_m` and `rotation_deg` are refused with rows.
 
-Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 20 000 objects and copies.
+Random copies avoid boxes, spheres, cylinders, extruded polygons and meshes (not planes or flat meshes). A region too full is an error. Raising `count` leaves earlier copies where they were. At most 100 entries and 250 000 objects and copies (above 99 999 copies the numbers in the names grow a digit, and a scatter id of 58 characters is refused). A run of so many is limited by the renderer and by planning, which still make an object for every copy: 200 000 spheres took 41 s and 2.2 GB for an image of 128 x 96 pixels.
 
 #### Trees on grass, not on paths and roofs
 
