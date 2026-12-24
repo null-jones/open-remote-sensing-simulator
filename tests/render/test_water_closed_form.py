@@ -9,11 +9,17 @@ of pure water.
 Water that only absorbs, lit by the sun alone (no sky), over a matt bottom of reflectance ``rho``
 at depth ``d``; radiance per unit irradiance normal to the sun:
 
-    L = (1 - F(view)) / n^2 * exp(-a d (1/mu_v + 1/mu_0)) * cos(sun) (1 - F(sun)) rho / pi
-        / (1 - s rho)
+    L = A(d) rho / (1 - s(d) rho),
+    A(d) = (1 - F(view)) / n^2 * exp(-a d (1/mu_v + 1/mu_0)) * cos(sun) (1 - F(sun)) / pi
 
 with ``mu`` the cosines in water (index 1.34), ``F`` Fresnel's law at ``n(lambda)`` and ``s``
-the share of the bottom's light that the surface and the water send back down to it.
+the share of the bottom's light that the surface and the water send back down to it. A wall of
+reflectance ``rho_w`` over a floor ``rho`` at depth ``D`` gets (ADR-0009, section 1.4)
+
+    L = [m_x A(d) + (1 - w) q rho g A(D) / ...] rho_w / (1 - s rho)
+
+``m_x`` its side towards the sun, ``q = s(D)/s(0)`` with ``s`` and the denominator of the second
+part at ``D``, ``g`` the share of the floor in front that is sunlit and ``w`` the sky's share.
 """
 
 from dataclasses import replace
@@ -116,6 +122,14 @@ def radiance(view_deg: float, depth: float, rho: float) -> np.ndarray:
     out = (1 - fresnel(cos[0], n)) / n**2 * np.exp(-a * depth * (1 / mu).sum())
     out *= cos[1] * (1 - fresnel(cos[1], n)) * rho / np.pi
     return out / (1 - returned(depth, a, n) * rho)
+
+
+def from_above() -> float:
+    """``w`` of an upright face under level water, by the midpoint rule."""
+    critical = np.arcsin(1 / INDEX)
+    t = (np.arange(20_000) + 0.5) * critical / 20_000
+    light = 1 - fresnel(np.sqrt(1 - (INDEX * np.sin(t)) ** 2), np.float64(INDEX))
+    return float(np.sum(light * np.sin(t) ** 2) / (np.pi * np.sum(light * np.sin(t) * np.cos(t))))
 
 
 def in_box(p: np.ndarray, box: tuple[float, ...]) -> np.ndarray:
@@ -241,10 +255,28 @@ def model(
     normal[at] = np.where((n @ under > 0)[:, None], -n, n)
     sun = np.array([np.sin(np.radians(SUN_AZIMUTH_DEG)), np.cos(np.radians(SUN_AZIMUTH_DEG))])
     sin = np.sin(np.radians(SUN_ZENITH_DEG)) / INDEX
-    facing[wall] = np.maximum(normal[wall] @ sun, 0.0) * sin / np.sqrt(1 - sin**2)
+    tangent = sin / np.sqrt(1 - sin**2)
+    facing[wall] = np.maximum(normal[wall] @ sun, 0.0) * tangent
     lit = facing > 0
     start = end + 1e-6 * normal
     lit &= clear_to_the_surface(start, towards_sun, depth, outline)
+
+    # the floor in front of each wall, at one place
+    floor = floor_at(end[at] + 1e-6 * normal[at], outline)
+    top = floor_at(end[at] - 1e-6 * normal[at], outline)
+    height = np.maximum(floor - depth[at], 0.0)
+    shadow = (floor - top) * np.maximum(-(normal[at] @ towards_sun), 0.0)
+    reach = np.hypot(height, shadow)
+    share = np.divide(height, reach, out=np.zeros(len(at)), where=reach > 0)
+    away = np.maximum(reach, 1e-6)
+    for _ in range(8):
+        away = np.where(floor_at(end[at] + away[:, None] * normal[at], outline) < depth[at],
+                        away / 2, away)  # fmt: skip
+    place = end[at] + away[:, None] * normal[at]
+    place_m = floor_at(place, outline)
+    share *= clear_to_the_surface(place, towards_sun, place_m, outline)
+    beside = rho_at(place, place)
+
     dry = np.cos(np.radians(SUN_ZENITH_DEG)) * RHO["g"] / np.pi
     out = np.full((len(point), len(WAVELENGTH_NM)), dry)
     bed = wet & ~wall
@@ -252,14 +284,23 @@ def model(
         for value in np.unique(rho[bed]):
             chosen = bed & (depth == d) & (rho == value)
             out[chosen] = radiance(view_deg, d, value) * lit[chosen, None]
-    # walls are at any depth: interpolated in a table, 5 mm a step (1e-5 of the value)
+    # walls are at any depth: A and s in a table, 5 mm a step (1e-5 of the value)
+    a, n_water, _ = pure_water().evaluate(WAVELENGTH_NM)
     levels = np.linspace(0.0, 5.0, 1001)
-    for value in np.unique(rho[wall]):
-        chosen = np.flatnonzero(wall & (rho == value))
-        table = np.array([radiance(view_deg, d, value) for d in levels])
-        for k in range(len(WAVELENGTH_NM)):
-            out[chosen, k] = np.interp(depth[chosen], levels, table[:, k])
-        out[chosen] *= (facing[chosen] * lit[chosen])[:, None]
+    light = np.array([radiance(view_deg, d, 1.0) for d in levels])
+    back = np.array([returned(d, a, n_water) for d in levels])
+    light *= 1 - back
+
+    def read(table: np.ndarray, d: np.ndarray) -> np.ndarray:
+        return np.stack([np.interp(d, levels, column) for column in table.T], axis=1)
+
+    rho_b = beside[:, None]
+    direct = read(light, depth[at]) / (1 - read(back, depth[at]) * rho_b)
+    direct *= (facing[at] * lit[at])[:, None]
+    q = read(back, place_m) / back[0]
+    floor_light = read(light, place_m) / (1 - read(back, place_m) * rho_b)
+    bounced = (1 - from_above()) * q * rho_b * share[:, None] * floor_light
+    out[at] = (direct + bounced) * rho[at, None]
     return out, depth, below, wet
 
 

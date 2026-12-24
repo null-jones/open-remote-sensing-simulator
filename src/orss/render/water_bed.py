@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import pairwise
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -44,6 +45,8 @@ _OFF_WALL_M = 1e-6
 _ON_BED_M = 1e-7
 #: cells along the longer side of the grid of clearances
 _CELLS = 128
+#: cells times edges beyond which the cells are fewer: the grid then takes about a second
+_CELL_EDGES = 20_000_000
 #: ray and edge pairs compared at a time
 _PAIRS = 1_000_000
 
@@ -146,7 +149,8 @@ class Bed:
         and where it is above 0 the whole cell is of one region."""
         low = np.minimum(self._a, self._b).min(axis=0)
         high = np.maximum(self._a, self._b).max(axis=0)
-        cell = max(float((high - low).max()) / _CELLS, 1e-3)
+        along_longer = int(np.clip(np.sqrt(_CELL_EDGES / len(self._a)), 16, _CELLS))
+        cell = max(float((high - low).max()) / along_longer, 1e-3)
         count = np.maximum(np.ceil((high - low) / cell).astype(np.int64), 1)
         x, y = (low[k] + cell * (np.arange(count[k]) + 0.5) for k in (0, 1))
         centres = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1).reshape(-1, 2)
@@ -236,7 +240,9 @@ class Bed:
                 with np.errstate(divide="ignore", invalid="ignore"):
                     t = (to[..., 0] * e[..., 1] - to[..., 1] * e[..., 0]) / denom
                     u = (to[..., 0] * h[..., 1] - to[..., 1] * h[..., 0]) / denom
-                i, j = np.nonzero((denom != 0) & (t > 0) & (t < length) & (u >= 0) & (u <= 1))
+                # a ray at a corner meets one of the two edges, whatever the rounding
+                on = (u >= -_NONE_M) & (u <= 1 + _NONE_M)
+                i, j = np.nonzero((denom != 0) & (t > 0) & (t < length) & on)
                 found.append((part[i], t[i, j], edges[j]))
         return (
             np.concatenate([f[0] for f in found]),
@@ -268,27 +274,56 @@ class Bed:
         middle = start[ray] + step[ray] * ((t + end) / 2)[:, None]
         return _Intervals(ray, t, end, edge, self._region(middle))
 
+    def vertical(self, xy_m: FloatArray) -> Hit:
+        """The bed straight below the places ``xy_m`` ``(n, 2)``: depth 0 outside the water."""
+        region = self._region(xy_m)
+        here = np.maximum(region, 0)
+        depth = np.where(region >= 0, self._depth[here], 0.0)
+        normal = np.zeros((len(xy_m), 3))
+        normal[:, 2] = 1.0
+        if self.slope is not None:
+            sloped = region == len(self._zones) - 1
+            depth[sloped] = np.maximum(self._plane(xy_m[sloped]), 0.0)
+            up = np.array([*self._gradient, 1.0])
+            normal[sloped] = up / np.linalg.norm(up)
+        return Hit(depth, self._material[here], normal, np.zeros(len(xy_m), bool))
+
     def walls(self, pieces: int = 64) -> list[tuple[FloatArray, FloatArray, FloatArray, int, int]]:
         """The upright walls for drawing them: ``(ends (2, 2), top (2,), bottom (2,),
         shallower, deeper)`` of each stretch of edge whose two sides differ in depth, depths in
         m at its two ends, the sides as the number of their zone (-1: outside the water). Each
-        edge is cut into ``pieces``; a change of side within a piece is missed."""
+        edge is looked at in ``pieces``, and neighbouring pieces with the same two sides are one
+        stretch; a change of side within a piece is missed."""
+        if not len(self._a):
+            return []
+        along = self._b - self._a
+        normal = np.stack([-along[:, 1], along[:, 0]], axis=1)
+        normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+        share = np.linspace(0.0, 1.0, pieces + 1)
+        middles = self._a[:, None] + along[:, None] * ((share[1:] + share[:-1]) / 2)[:, None]
+        rows = max(_PAIRS // len(self._a), 1)  # places at a time, so that memory is bounded
+        sides = []
+        for sign in (1.0, -1.0):
+            at = (middles + sign * _OFF_WALL_M * normal[:, None]).reshape(-1, 2)
+            parts = [self._region(at[i : i + rows]) for i in range(0, len(at), rows)]
+            sides.append(np.concatenate(parts).reshape(len(self._a), pieces))
         done: set[tuple[tuple[float, ...], ...]] = set()
         found = []
-        for a, b in zip(self._a, self._b, strict=True):
-            along = b - a
-            normal = np.array([-along[1], along[0]]) / np.linalg.norm(along)
-            cuts = a + along * np.linspace(0.0, 1.0, pieces + 1)[:, None]
-            middles = (cuts[1:] + cuts[:-1]) / 2
-            sides = [self._region(middles + s * _OFF_WALL_M * normal) for s in (1.0, -1.0)]
-            for i in np.flatnonzero(sides[0] != sides[1]):
-                ends = cuts[i : i + 2]
-                key = tuple(sorted(tuple(np.round(p, 6)) for p in ends))
+        for edge, (first, second) in enumerate(zip(*sides, strict=True)):
+            a = self._a[edge]
+            turns = np.flatnonzero((np.diff(first) != 0) | (np.diff(second) != 0)) + 1
+            for low, high in pairwise([0, *turns.tolist(), pieces]):
+                one, two = int(first[low]), int(second[low])
+                if one == two:
+                    continue
+                ends = a + along[edge] * share[[low, high]][:, None]
+                # the same stretch may be drawn by two rings
+                key = tuple(sorted(tuple(np.round(p, 6).tolist()) for p in ends))
                 if key in done:
                     continue
                 done.add(key)
                 depths = []
-                for side in (int(sides[0][i]), int(sides[1][i])):
+                for side in (one, two):
                     if side < 0:
                         deep = np.zeros(2)
                     elif side == len(self._zones) - 1:

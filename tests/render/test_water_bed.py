@@ -11,6 +11,7 @@ import math
 import platform
 import sys
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -36,13 +37,14 @@ from orss.render.geometry import box_mesh, transform_matrix
 from orss.render.renderer import Renderer
 from orss.render.water import BottomZone, Slope, Water, water_shape_sha256, with_water
 from orss.render.water_bed import bed_of
-from orss.render.water_column import REFRACTION_INDEX, WaterOptics
-from orss.render.water_document import document_optics
+from orss.render.water_column import DEPTH_NODES_M, REFRACTION_INDEX, WaterOptics
+from orss.render.water_document import compile_water, document_optics
 from orss.render.water_phase import FournierForandPhase
-from orss.render.water_trace import water_tile_bytes
+from orss.render.water_trace import WaterTrace, water_tile_bytes
 from orss.render.water_truth import SUBRAYS, water_depths
 from orss.scene.spec.water import WaterBody
 from orss.scene.surface.areas import InsideAreas
+from validation import reference_wall
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -332,18 +334,35 @@ def closed_wall(sun_deg: float, view_deg: float, depth: float, a: float, rho: fl
     return into * across * rho * path / (math.pi * N**2 * (1 - _underside_return(depth, a) * rho))
 
 
-def test_wp89a_a_wall_is_lit_from_the_side_and_dark_from_behind() -> None:
-    """WP-8.9a: the west wall of a 2 m pool, seen from the east at 30 degrees, 0.6 m down, lit
-    by the sun in the east (closed form, 0.5 %) and dark with the sun in the west."""
+def from_above(n: float = N) -> float:
+    """``w``: what an upright wall gets of a uniform sky through level water, of what a level
+    bed gets, by quadrature over the cone under the surface."""
+    t = np.linspace(0.0, math.asin(1.0 / n), 20_001)[:-1]
+    light = np.array([1.0 - _fresnel(math.sqrt(1 - (n * math.sin(x)) ** 2), n) for x in t])
+    return float(np.sum(light * np.sin(t) ** 2) / (math.pi * np.sum(light * np.sin(t) * np.cos(t))))
+
+
+def test_wp89a_a_wall_is_lit_from_the_side_and_by_the_bed_in_front() -> None:
+    """WP-8.9a: the west wall of a 2 m pool, seen from the east at 30 degrees, 0.6 m down. With
+    the sun in the east, the closed form of the wall and ``(1-w) q rho B_z`` from the bed,
+    ``q = s(d)/s(0)``; with the sun in the west only the bed's part, times the share
+    ``h / hypot(h, L)`` of it that lies beyond the wall's own shadow. 0.5 %."""
     k = tan_water(30.0)
-    x, depth = -5 + 0.6 * k, 0.6
-    scene = pool([(2.0, 0, None)], [grey(0.5)], outline=rectangle(-5, -5, 5, 5))
+    x, depth, rho = -5 + 0.6 * k, 0.6, 0.5
+    scene = pool([(2.0, 0, None)], [grey(rho)], outline=rectangle(-5, -5, 5, 5))
     kw = {"rows": 1, "cols": 1, "gsd": 0.001, "target": (x, 0.0)}
-    lit, _ = image(look(scene, 30.0, sun=(40.0, 90.0), **kw))  # type: ignore[arg-type]
-    dark, _ = image(look(scene, 30.0, sun=(40.0, 270.0), **kw))  # type: ignore[arg-type]
-    want = [closed_wall(40.0, 30.0, depth, a, 0.5) for a in ABSORPTION]
-    assert lit[0, 0] == pytest.approx(want, rel=5e-3, abs=0)
-    assert np.all(dark == 0)
+    east, _ = image(look(scene, 30.0, sun=(40.0, 90.0), **kw))  # type: ignore[arg-type]
+    west, _ = image(look(scene, 30.0, sun=(40.0, 270.0), **kw))  # type: ignore[arg-type]
+    mu0 = cos_water(40.0)
+    side = np.array([closed_wall(40.0, 30.0, depth, a, rho) for a in ABSORPTION])
+    # the floor sends the sun that went down to it, 2 m, and s and q are of that depth
+    q = np.array([_underside_return(2.0, a) / _underside_return(0.0, a) for a in ABSORPTION])
+    floor = np.array([closed_wall(40.0, 30.0, 2.0, a, rho) for a in ABSORPTION])
+    bed = floor * (1 - from_above()) * q * rho * mu0 / math.sqrt(1 - mu0**2)
+    assert east[0, 0] == pytest.approx(side + bed, rel=5e-3, abs=0)
+    height, shadow = 2.0 - depth, 2.0 * tan_water(40.0)
+    # two falling functions of depth are interpolated as one: 5 % at the red end, at 2 m
+    assert west[0, 0] == pytest.approx(bed * height / math.hypot(height, shadow), rel=0.06, abs=0)
 
 
 def test_wp89a_a_wall_may_have_a_material_of_its_own() -> None:
@@ -499,11 +518,13 @@ def test_wp89a_a_slope_in_water_with_content_agrees_with_monte_carlo(
     assert abs(k_dir[0, 0, 1] - mean) < 5 * error + 0.03 * mean
 
 
-@pytest.mark.parametrize("name", ["coastal", "green_lake"])
-def test_wp89a_a_wall_in_water_with_content_is_within_the_adrs_error(name: str) -> None:
+@pytest.mark.parametrize(("name", "size"), [("coastal", 0.05), ("green_lake", 0.17)])
+def test_wp89a_a_sunny_wall_in_water_with_content_is_within_its_measured_error(
+    name: str, size: float
+) -> None:
     """The sun's light at 550 nm off the wall of a 1.5 m pool, 0.6 m down, facing the sun,
-    against a Monte Carlo with the wall in it: the level-layer rule is approximate here, and
-    ADR-0009, section 1.4, gives up to 23 % within 1 m of a sunny wall."""
+    against a Monte Carlo with the wall in it. Measured: 3 % low in coastal water and 14 % low
+    in a green lake; the tolerances are these and a little."""
     water = preset(name)
     a, b, phase = at_nm(water, float(WL[1]))
     k = tan_water(30.0)
@@ -515,7 +536,61 @@ def test_wp89a_a_wall_in_water_with_content_is_within_the_adrs_error(name: str) 
         np.random.SeedSequence((89, 6, len(name))), view_deg=30.0, wall_m=0.6 * k,
     )  # fmt: skip
     assert error < 0.01 * mean
-    assert abs(k_dir[0, 0, 1] - mean) < 5 * error + 0.23 * mean
+    assert abs(k_dir[0, 0, 1] - mean) < 5 * error + size * mean
+
+
+#: ``(b, sun azimuth from the wall's normal, wall, bed)`` and the largest error of the sun's
+#: and of the sky's light at any of the three wavelengths that the test allows: the measured
+#: one and a tenth of it
+WALL_CASES = [
+    (0.0, 0.0, 0.4, 0.4, 0.10, 0.37),
+    (0.0, 180.0, 0.4, 0.4, 0.80, 0.37),
+    (0.3, 60.0, 0.4, 0.4, 0.14, 0.33),
+    (0.0, 0.0, 0.1, 0.6, 0.17, 0.54),
+]
+
+
+def wall_case(b: float, azimuth: float, rho_wall: float, rho_bed: float) -> np.ndarray:
+    """``(2, wavelengths)``: the renderer's sun and sky off a wall 1.5 m high, 0.6 m down, the
+    sun at 40 degrees, seen at 30 towards the wall; without the mirrored sky."""
+    absorption = np.array(WALL_ABSORPTION[b])
+    water = WaterOptics(WL, absorption, np.full(3, N), np.zeros(3))
+    if b > 0:
+        water = water.with_scatterer(b, FournierForandPhase())
+    bed = Water((BottomZone(1.5, 0),), water, rectangle(-5, -300, 600, 300), wall_material=1)
+    scene = with_water(parts_scene([], [grey(rho_bed), grey(rho_wall)], grey(0.0)), bed)
+    k_dir, k_sky = image(
+        look(scene, 30.0, sun=(40.0, (90.0 + azimuth) % 360.0), rows=1, cols=1, gsd=0.001,
+             target=(-5 + 0.6 * tan_water(30.0), 0.0))
+    )  # fmt: skip
+    mirrored = _fresnel(math.cos(math.radians(30.0)), N)
+    return np.array([k_dir[0, 0], k_sky[0, 0] - mirrored])
+
+
+WALL_ABSORPTION = {0.0: (0.02, 0.1, 0.4), 0.3: (0.07, 0.2, 0.5)}
+
+
+@pytest.mark.parametrize(
+    ("b", "azimuth", "rho_wall", "rho_bed", "sun_size", "sky_size"), WALL_CASES
+)
+def test_wp89a_the_light_on_a_wall_is_within_its_measured_error(
+    b: float, azimuth: float, rho_wall: float, rho_bed: float, sun_size: float, sky_size: float
+) -> None:
+    """WP-8.9a: sun and sky off a wall, facing the sun, turned away and between, and with a bed
+    of another reflectance, against ``validation/reference_wall.py``. A sky on a wall like a
+    level bed's would be out by several times."""
+    mean, error = reference_wall.estimate(
+        reference_wall.WallScene(WALL_ABSORPTION[b], 1.5, rho_wall, rho_bed, b_per_m=b),
+        40.0, azimuth, 0.6, 30.0,
+        seed=896 + int(azimuth) + int(100 * rho_bed) + int(10 * b),
+        walks=40_000,
+    )  # fmt: skip
+    got = wall_case(b, azimuth, rho_wall, rho_bed)
+    assert np.all(error < 0.02 * mean)
+    for channel, size in enumerate((sun_size, sky_size)):
+        assert np.all(
+            np.abs(got[channel] - mean[channel]) < 5 * error[channel] + size * mean[channel]
+        )
 
 
 @pytest.mark.parametrize("name", ["coastal", "green_lake"])
@@ -563,3 +638,80 @@ def test_wp89a_rays_far_from_every_edge_are_answered_as_the_march_answers_them(
             np.testing.assert_array_equal(
                 shaded, bed.blocked(start, hit.depth_m, hit.normal, toward)
             )
+
+
+def test_wp89a_a_wall_material_of_its_own_leaves_the_zones_theirs() -> None:
+    body = WaterBody.model_validate(
+        {
+            "outline": {"areas": [{"outer_m": [[-6, -6], [6, -6], [6, 6], [-6, 6]]}]},
+            "bottom": {
+                "depth": 10,
+                "zones": [{"depth_m": 1.0, "areas": [{"outer_m": [[-6, -6], [-2, -6], [-2, 6]]}]}],
+                "wall_material": "w",
+            },
+        }
+    )
+    # the numbers of the rest's material, the zone's and the walls'
+    water = compile_water(body, [10, 11, 12])
+    assert water.wall_material == 12
+    assert [zone.material for zone in water.bottom] == [11, 10]
+
+
+@pytest.mark.parametrize("east", [-0.9, 0.9])
+def test_wp89a_shadows_on_a_slope_are_those_of_a_fine_march(east: float) -> None:
+    """``blocked`` on a sloping bed with walls at the outline, against steps of 1/4000 of the
+    depth along each ray; rays that only graze an edge (under 2 cm) are left out."""
+    slope = Slope((0.0, 0.0), 20.0, 90.0)
+    water = Water((BottomZone(4.0, 0),), outline=rectangle(-6, -6, 6, 6), slope=slope)
+    rng = np.random.default_rng(892)
+    xy = rng.uniform(-5.999, 5.999, (4000, 2))
+    depth = water.bed.vertical(xy).depth_m
+    normal = water.bed.vertical(xy).normal
+    step = np.array([east, 0.3])  # horizontal travel for each metre risen
+    up = np.linspace(0.0, 1.0, 4001)[None, :] * depth[:, None]
+    x = xy[:, :1] + step[0] * up
+    y = xy[:, 1:] + step[1] * up
+    bed = np.where((np.abs(x) <= 6) & (np.abs(y) <= 6), 4.0 + math.tan(math.radians(20.0)) * x, 0.0)
+    under = (depth[:, None] - up - bed).max(axis=1)  # how far into the solid the ray goes
+    ends = xy + step * depth[:, None]  # a ray that leaves the outline just below the surface
+    clear = (under > 0.02) | ((under < 1e-6) & (np.abs(ends).max(axis=1) < 5.99))
+    found = water.bed.blocked(xy, depth, normal, step)
+    np.testing.assert_array_equal(found[clear], under[clear] > 0.02)
+    assert 0.1 < found.mean() < 0.9
+
+
+def test_wp89a_after_a_bounce_a_shaded_wall_gets_no_sun_from_the_side(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With nothing under water seeing the sun, no record of the sun's ``B_x`` may be written,
+    by camera paths or after a bounce; some are, when it is seen."""
+    box = [(box_mesh(), transform_matrix((0.0, 0.0, 0.4), scale=(0.8, 0.8, 0.8)), [0])]
+    scene = parts_scene(box, [grey(1.0)], grey(1.0))
+    water = Water((BottomZone(1.0, 0),), optics(ABSORPTION), rectangle(-0.9, -0.9, 0.9, 0.9))
+    walled = with_water(scene, water)
+    written: list[tuple[bool, int]] = []
+    write = WaterTrace._write
+
+    def spy(self: WaterTrace, *args: Any) -> None:
+        paths, index, symbols, channel, weight = args[2:]
+        first = self.first_symbol + self._tilt_rows()
+        across = (symbols[0] >= first) & (symbols[0] < first + len(DEPTH_NODES_M) * 15)
+        if channel == 0 and len(index) and np.any(weight[across] != 0):
+            written.append((bool(np.any(paths.length[index] > 0)), int(across.sum())))
+        write(self, *args)
+
+    def draw_once() -> None:
+        written.clear()
+        image(
+            look(walled, 35.0, 0.0, sun=(40.0, 90.0), rows=6, cols=6, gsd=0.5, max_depth=8,
+                 samples_per_pixel=64)
+        )  # fmt: skip
+
+    monkeypatch.setattr(WaterTrace, "_write", spy)
+    draw_once()
+    assert any(bounced for bounced, _ in written)
+    monkeypatch.setattr(
+        WaterTrace, "sunlit_bottom", lambda self, tracer, bottom, hit: np.zeros(len(bottom), bool)
+    )
+    draw_once()
+    assert written == []

@@ -39,9 +39,9 @@ without roughening (waves are WP-8.7).
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -68,6 +68,7 @@ from orss.render.water_column import (
     direction_weights,
     facet_factor,
     refracted_cos,
+    wall_sky_share,
 )
 from orss.render.water_solver import ALONG_NODES, water_column
 
@@ -94,8 +95,23 @@ _PATH, _BOTTOM = 0, 1
 _N_DEPTHS, _N_DIRECTIONS = len(DEPTH_NODES_M), len(RADIAL_NODES)
 #: the directions of the path light under the sun
 _N_GRID = len(ALONG_NODES) * len(RADIAL_NODES)
+#: how far to either side of a wall the depths of the bed are read, m
+_BESIDE_M = 1e-6
 #: camera hits handled at a time, so that memory does not grow with the batch
 _CHUNK = 1 << 12
+
+
+class _Gathered(NamedTuple):
+    """The histories of hits on tilted surfaces over some depths: for each, its pixel's group,
+    depth and direction node, its own spectrum, that of the bed beside (by number), and a sum
+    over the hits of their share times a number of each."""
+
+    grouped: _Paths
+    depth: IntArray
+    direction: IntArray
+    own: IntArray
+    other: IntArray
+    summed: Callable[[np.ndarray], FloatArray]
 
 
 def water_records_per_pixel(
@@ -109,9 +125,10 @@ def water_records_per_pixel(
     and paths after a bounce add records as any surface does.
 
     Water that scatters adds its path light: for each of the four depth nodes, 16 direction
-    nodes of the sun and 4 of the sky. A sloping bed writes two more histories of the bottom
-    for each node; a pixel that sees a wall does too, which is not counted here."""
-    bed = 4 if sloping else 2
+    nodes of the sun and 4 of the sky. A sloping bed writes three more histories of the bottom
+    for each node and each of the spectra; a pixel that sees a wall does too, which is not
+    counted here."""
+    bed = 2 + 3 * spectra_per_pixel if sloping else 2
     return bed * 4 * 4 * spectra_per_pixel + 2 + (4 * (16 + 4) if scatters else 0)
 
 
@@ -144,7 +161,7 @@ def water_tile_bytes(
     if scatters:
         rows += _N_GRID * _N_DEPTHS
     if walled:
-        rows += (_N_DIRECTIONS + spectra_per_pixel) * _N_DEPTHS
+        rows += (_N_DIRECTIONS + 3 * spectra_per_pixel) * _N_DEPTHS
     return pairs + rows * n_wavelengths * 8
 
 
@@ -245,8 +262,8 @@ class WaterTrace:
         """Water spectra, after the materials'."""
         grid = _N_GRID if self.scatters else 0
         per_depth = len(TERMS) * _N_DIRECTIONS + len(self.bottom_symbols) + grid
-        if self.water.bed.walled:  # the sun's B_x, and the sky's share on tilted surfaces
-            per_depth += _N_DIRECTIONS + len(self.bottom_symbols)
+        if self.water.bed.walled:  # the sun's B_x, and the bed beside tilted surfaces
+            per_depth += _N_DIRECTIONS + 3 * len(self.bottom_symbols)
         return ANGLE_NODES + per_depth * _N_DEPTHS
 
     @property
@@ -269,10 +286,13 @@ class WaterTrace:
         first = self.first_symbol + self._tilt_rows()
         return np.asarray(first + depth * _N_DIRECTIONS + direction)
 
-    def _side_bounce_symbol(self, depth: np.ndarray, spectrum: np.ndarray) -> np.ndarray:
-        """The bounce symbol of the sky's light on a tilted surface."""
+    def _beside_symbol(self, kind: int, depth: np.ndarray, spectrum: np.ndarray) -> np.ndarray:
+        """Of the bounces above a bed of ``spectrum`` beside a tilted surface: ``kind`` 0 is
+        ``1 / (1 - s rho)``, 1 is ``q rho / (1 - s rho)`` and 2, the sky's, is
+        ``(w + (1 - w) q rho) / (1 - s rho)``."""
         first = self.first_symbol + self._tilt_rows() + _N_DEPTHS * _N_DIRECTIONS
-        return np.asarray(first + depth * len(self.bottom_symbols) + spectrum)
+        number = (kind * _N_DEPTHS + depth) * len(self.bottom_symbols) + spectrum
+        return np.asarray(first + number)
 
     def _symbol(self, term: int, depth: np.ndarray, direction: np.ndarray) -> np.ndarray:
         number = (term * _N_DEPTHS + depth) * _N_DIRECTIONS + direction
@@ -316,7 +336,14 @@ class WaterTrace:
             side = first + _N_DEPTHS * _N_DIRECTIONS
             across = (transmission * column.b_x[SUN]).reshape(-1, len(wavelength_nm))
             out[first:side] = across
-            out[side:] = (bounces * (1.0 + rho[None]) / 2.0).reshape(-1, len(wavelength_nm))
+            beside = 1.0 / (1.0 - column.s[:, None, :] * rho[None])
+            # what the water takes of light on its way from the bed to a wall: s at the depth
+            # over s at no depth, at most 1 (scattering alone must not add light)
+            kept = np.minimum(column.s / column.s[0], 1.0)
+            reflected = kept[:, None, :] * rho[None] * beside
+            w = wall_sky_share()
+            sky = w * beside + (1.0 - w) * reflected
+            out[side:] = np.concatenate([beside, reflected, sky]).reshape(-1, len(wavelength_nm))
         return out
 
     # -- geometry ---------------------------------------------------------------------------
@@ -411,6 +438,47 @@ class WaterTrace:
             origin = tracer.spawn(exit_point[at], normal[at], direction)
             lit[at[tracer.scene.intersector.occluded(origin, direction)]] = False
         return lit
+
+    def _beside(
+        self, tracer: _Tracer, on_wall: FloatArray, hit: Hit
+    ) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """``(shares, sunlit, depth)`` of the bed in front of points ``on_wall``: the spectra it
+        shows ``(n, bottom spectra)``, the share ``(n,)`` of what the wall sees of it that the
+        sun reaches, and its depth ``(n,)``, m.
+
+        A point ``h`` above the floor of a long straight wall sees the share ``h / hypot(h, L)``
+        of its light on the floor from beyond ``L`` in front (the view factor of a strip). ``L``
+        is the length of the wall's own shadow, ``height * max(0, -m . step)``, ``step`` the
+        horizontal travel towards the sun for each metre risen in the water and ``height`` the
+        floor less the top of the wall. The floor's material, and whether objects or other walls
+        shade it, are read at one place, ``hypot(h, L)`` in front: of a floor of two materials
+        the one there counts. ``depth`` is that of the bed there: the sun that the floor sends
+        to the wall has gone all the way down to it, so its ``B_z`` is that of this depth.
+        """
+        bed = self.water.bed
+        xy = on_wall[:, :2] + self.origin_xy_m
+        out = hit.normal[:, :2]
+        floor = bed.vertical(xy + _BESIDE_M * out).depth_m
+        top = bed.vertical(xy - _BESIDE_M * out).depth_m
+        height = np.maximum(floor - hit.depth_m, 0.0)
+        step = self.sun[:2] / (REFRACTION_INDEX * float(refracted_cos(self.sun[2])))
+        shadow = np.maximum(floor - top, 0.0) * np.maximum(-(out @ step), 0.0)
+        reach = np.hypot(height, shadow)
+        seen = np.divide(height, reach, out=np.zeros_like(height), where=reach > 0)
+        away = np.maximum(reach, _BESIDE_M)
+        narrow = np.arange(len(xy))
+        for _ in range(8):  # nearer, where the water is too narrow for that
+            there = xy[narrow] + away[narrow, None] * out[narrow]
+            narrow = narrow[bed.vertical(there).depth_m < hit.depth_m[narrow]]
+            if not len(narrow):
+                break
+            away[narrow] /= 2.0
+        place = bed.vertical(xy + away[:, None] * out)
+        point = on_wall.copy()
+        point[:, :2] += away[:, None] * out
+        point[:, 2] += hit.depth_m - place.depth_m
+        lit = self.sunlit_bottom(tracer, point, place)
+        return self.shares(place.material, xy + away[:, None] * out), seen * lit, place.depth_m
 
     def direction_nodes(self, direction: np.ndarray) -> tuple[IntArray, FloatArray]:
         """Nodes and weights of the light seen along the rays ``direction`` (in air, down):
@@ -635,9 +703,12 @@ class WaterTrace:
         FloatArray,
         NDArray[np.bool_],
         tuple[FloatArray, FloatArray],
+        tuple[FloatArray, FloatArray, FloatArray],
     ]:
         """``(depth nodes, weights, direction nodes, weights, bottom shares, sunlit,
-        (m_z, m_x))``, ``m_x`` the part of the surface's normal towards the sun."""
+        (m_z, m_x), (beside shares, beside sunlit, beside depth))``, ``m_x`` the part of the
+        surface's normal towards the sun; the last three of :meth:`_beside`, for surfaces that
+        are not level."""
         bottom, hit = self.bottom_point(point, paths.direction)
         shares = self.shares(hit.material, bottom[:, :2] + self.origin_xy_m)
         shares[hit.depth_m > DEEPEST_NODE_M] = 0.0  # no bottom there
@@ -647,7 +718,19 @@ class WaterTrace:
         length = np.linalg.norm(self.sun[:2])
         towards = self.sun[:2] / length if length > 1e-9 else np.zeros(2)
         tilt = hit.normal[:, 2], hit.normal[:, :2] @ towards
-        return depth_node, depth_weight, direction_node, direction_weight, shares, lit, tilt
+        # a tilted bed is its own neighbour; a wall has the bed in front of it
+        beside_shares, beside_lit = shares, lit.astype(np.float64)
+        beside_m = hit.depth_m
+        walls = np.flatnonzero(hit.wall)
+        if len(walls):
+            beside_shares, beside_m = shares.copy(), hit.depth_m.copy()
+            beside_shares[walls], beside_lit[walls], beside_m[walls] = self._beside(
+                tracer,
+                bottom[walls],
+                Hit(hit.depth_m[walls], hit.material[walls], hit.normal[walls], hit.wall[walls]),
+            )
+        nodes = depth_node, depth_weight, direction_node, direction_weight
+        return *nodes, shares, lit, tilt, (beside_shares, beside_lit, beside_m)
 
     def _camera_below(
         self,
@@ -659,7 +742,7 @@ class WaterTrace:
         lit_surface: NDArray[np.bool_],
     ) -> None:
         """Every node and bottom spectrum of camera hits, summed by pixel before the records."""
-        depth_node, depth_weight, node, weight, shares, lit, (m_z, m_x) = self._below(
+        depth_node, depth_weight, node, weight, shares, lit, (m_z, m_x), beside = self._below(
             tracer, paths, point, cos_view
         )
         n_s = len(self.bottom_symbols)
@@ -692,36 +775,25 @@ class WaterTrace:
         bounce = self._bounce_symbol(depth, symbol)
         sun_b, sky_b = (self._symbol(t + _BOTTOM, depth, direction) for t in (0, 2))
         records = [(sun_b, bounce, 0, sun[:, None], everyone), (sky_b, bounce, 1, sky, everyone)]
-        if np.any(m_z[hit] != 1.0):  # walls or a slope: the rest of their light
-            across = summed(lit[hit] * m_x[hit])[:, None]
-            side = summed(1.0 - m_z[hit])[:, None] * self.sky_weight[None, :]
-            records += [
-                (
-                    self._across_symbol(depth, direction),
-                    bounce,
-                    0,
-                    across,
-                    np.flatnonzero(across[:, 0]),
-                ),
-                (
-                    sky_b,
-                    self._side_bounce_symbol(depth, symbol),
-                    1,
-                    side,
-                    np.flatnonzero(np.any(side != 0, axis=1)),
-                ),
-            ]
         for term, factor, channel, value, rows in records:
             if value.shape[1]:
-                self._write(
-                    tracer,
-                    recorder,
-                    grouped,
-                    rows,
-                    [term[rows], factor[rows]],
-                    channel,
-                    value[rows],
-                )
+                factors = [term[rows], factor[rows]]
+                self._write(tracer, recorder, grouped, rows, factors, channel, value[rows])
+        tilted = np.flatnonzero(m_z[hit] != 1.0)  # walls or a slope: the rest of their light
+        if len(tilted):
+            self._camera_tilted(
+                tracer,
+                recorder,
+                paths,
+                (facet[hit] * shares[hit, spectrum])[tilted],
+                hit[tilted],
+                spectrum[tilted],
+                (depth_node, depth_weight),
+                (node, weight),
+                lit,
+                (m_z, m_x),
+                beside,
+            )
         if not self.scatters:
             return
         # light that never met the bottom: it needs no bottom spectrum, nor a bottom
@@ -752,6 +824,93 @@ class WaterTrace:
                 facet[:, None] * self.sky_weight[None, :],
                 1,
             )
+
+    def _camera_tilted(
+        self,
+        tracer: _Tracer,
+        recorder: _Recorder,
+        paths: _Paths,
+        value: FloatArray,
+        hit: IntArray,
+        spectrum: IntArray,
+        depths: tuple[IntArray, FloatArray],
+        directions: tuple[IntArray, FloatArray],
+        lit: NDArray[np.bool_],
+        tilt: tuple[FloatArray, FloatArray],
+        beside: tuple[FloatArray, FloatArray, FloatArray],
+    ) -> None:
+        """What camera hits on a surface that is not level get besides ``m_z B_z``: the sun's
+        ``m_x B_x``, and in place of the rest of the level bed's light
+
+            sky  (1 - m_z) (w + (1 - w) q(d) rho) B_z(d) / (1 - s(d) rho)
+            sun  (1 - m_z) (1 - w) q(D) rho g B_z(D) / (1 - s(D) rho),
+
+        ``w`` of :func:`~orss.render.water_column.wall_sky_share`, ``rho`` the reflectance of
+        the bed beside, ``g`` the share of it that the sun reaches, ``d`` the surface's depth
+        and ``D`` that of the bed beside; times the surface's own reflectance. ``value``,
+        ``hit`` and ``spectrum`` are of the pairs (hit, own spectrum)."""
+        (m_z, m_x), (shares, beside_lit, beside_m) = tilt, beside
+        n_s = len(self.bottom_symbols)
+        w = wall_sky_share()
+        node, weight = directions
+        pair, other = np.nonzero(shares[hit])
+        of = hit[pair]
+        share = value[pair] * shares[of, other]
+
+        def gathered(depth_node: IntArray, depth_weight: FloatArray) -> _Gathered:
+            """The histories' pixels, nodes and spectra over these depths, and a sum."""
+            values = depth_weight[of][:, :, None] * weight[of][:, None, :]
+            values *= share[:, None, None]
+            number = (
+                (paths.pixel[of][:, None, None] * _N_DEPTHS + depth_node[of][:, :, None])
+                * _N_DIRECTIONS
+                + node[of][:, None, :]
+            ) * n_s + spectrum[pair][:, None, None]
+            joint = number * n_s + other[:, None, None]
+            found, place = np.unique(joint.ravel(), return_inverse=True)
+
+            def summed(scale: np.ndarray) -> FloatArray:
+                return np.bincount(
+                    place, weights=(values * scale[of][:, None, None]).ravel(), minlength=len(found)
+                )
+
+            rest, beside_spectrum = np.divmod(found, n_s)
+            rest, own = np.divmod(rest, n_s)
+            rest, direction = np.divmod(rest, _N_DIRECTIONS)
+            pixel, depth = np.divmod(rest, _N_DEPTHS)
+            return _Gathered(
+                _fresh(pixel),
+                depth,
+                direction,
+                self.bottom_symbols[own],
+                beside_spectrum,
+                summed,
+            )
+
+        grouped, depth, direction, own, other_spectrum, summed = gathered(*depths)
+        direct, over = (self._beside_symbol(k, depth, other_spectrum) for k in (0, 2))
+        sky_b = self._symbol(2 + _BOTTOM, depth, direction)
+        sky = summed(1.0 - m_z)[:, None] * self.sky_weight[None, :]
+        records = [
+            (grouped, [self._across_symbol(depth, direction), own, direct], 0,
+             summed(lit * m_x)[:, None]),
+            (grouped, [sky_b, own, over], 1, sky),
+        ]  # fmt: skip
+        # the sun by way of the bed beside: B_z of its depth
+        grouped, depth, direction, own, other_spectrum, summed = gathered(*depth_weights(beside_m))
+        factors = [
+            self._symbol(_BOTTOM, depth, direction),
+            own,
+            self._beside_symbol(1, depth, other_spectrum),
+        ]
+        bed = (1.0 - w) * summed(beside_lit * (1.0 - m_z))[:, None]
+        records.append((grouped, factors, 0, bed))
+        for group, factors, channel, scale in records:
+            if not scale.shape[1]:
+                continue
+            rows = np.flatnonzero(np.any(scale != 0, axis=1))
+            symbols = [factor[rows] for factor in factors]
+            self._write(tracer, recorder, group, rows, symbols, channel, scale[rows])
 
     def _camera_path(
         self,
@@ -800,7 +959,7 @@ class WaterTrace:
         bounce: int,
     ) -> None:
         """One depth node, direction node and bottom spectrum of hits after a bounce."""
-        depth_node, depth_weight, node, weight, shares, lit, (m_z, m_x) = self._below(
+        depth_node, depth_weight, node, weight, shares, lit, (m_z, m_x), beside = self._below(
             tracer, paths, point, cos_view
         )
         rows = np.arange(len(point))
@@ -819,29 +978,36 @@ class WaterTrace:
         bounce_symbol = self._bounce_symbol(depth, s)
         sun_b, sky_b = (self._symbol(t + _BOTTOM, depth, direction) for t in (0, 2))
         records = [
-            (sun_b, bounce_symbol, 0, (value * lit * m_z)[:, None]),
-            (sky_b, bounce_symbol, 1, (value * m_z)[:, None] * self.sky_weight[None, :]),
+            ([sun_b, bounce_symbol], 0, (value * lit * m_z)[:, None]),
+            ([sky_b, bounce_symbol], 1, (value * m_z)[:, None] * self.sky_weight[None, :]),
         ]
-        if np.any(m_z != 1.0):
-            side = (value * (1.0 - m_z))[:, None] * self.sky_weight[None, :]
-            records += [
-                (self._across_symbol(depth, direction), bounce_symbol, 0,
-                 (value * lit * m_x)[:, None]),
-                (sky_b, self._side_bounce_symbol(depth, s), 1, side),
-            ]  # fmt: skip
-        for term_symbol, factor, channel, scale in records:
+        if np.any(m_z != 1.0):  # as _camera_tilted, over every spectrum of the bed beside
+            beside_shares, beside_lit, beside_m = beside
+            w = wall_sky_share()
+            # the sun by way of the bed beside has B_z of that bed's depth
+            floor_node, floor_weight = depth_weights(beside_m)
+            f, floor_gain = _pick(floor_weight, numbers[:, 0])
+            floor = floor_node[rows, f]
+            floor_b = self._symbol(_BOTTOM, floor, direction)
+            own = self.bottom_symbols[s]
+            across_b = self._across_symbol(depth, direction)
+            for other in range(len(self.bottom_symbols)):
+                which = np.full(len(point), other)
+                direct, over = (self._beside_symbol(k, depth, which) for k in (0, 2))
+                scale = value * beside_shares[:, other] * (m_z != 1.0)
+                side = (scale * (1.0 - m_z))[:, None] * self.sky_weight[None, :]
+                on_bed = (1.0 - w) * scale * (1.0 - m_z) * beside_lit * floor_gain / depth_gain
+                records += [
+                    ([across_b, own, direct], 0, (scale * lit * m_x)[:, None]),
+                    ([floor_b, own, self._beside_symbol(1, floor, which)], 0, on_bed[:, None]),
+                    ([sky_b, own, over], 1, side),
+                ]
+        for factors, channel, scale in records:
             if not scale.shape[1]:
                 continue
             index = np.flatnonzero(np.any(scale != 0, axis=1))
-            self._write(
-                tracer,
-                recorder,
-                paths,
-                index,
-                [term_symbol[index], factor[index]],
-                channel,
-                scale[index],
-            )
+            symbols = [factor[index] for factor in factors]
+            self._write(tracer, recorder, paths, index, symbols, channel, scale[index])
         if not self.scatters:
             return
         # the path light: one node of the same depth node, and of the sun's grid for the sun
