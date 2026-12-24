@@ -1133,6 +1133,9 @@ Layout = Annotated[RandomLayout | RowsLayout | TableLayout, Field(discriminator=
 """How a scatter arranges its copies: ``random``, ``rows`` or ``table``."""
 
 
+GroundLayers = Annotated[tuple[Id, ...], Field(min_length=1, max_length=MAX_LAYERS)]
+
+
 class Scatter(SpecModel):
     """Many copies of a few objects, placed in a region or by a table. Its id is its key."""
 
@@ -1202,10 +1205,31 @@ class Scatter(SpecModel):
         le=MAX_SEED,
         description="Seed of this entry's placement; the same scene gives the same copies.",
     )
+    on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="Copies stand only where one of these named layers of the ground's "
+        "material shows, their whole footprint on it. The layers need hard edges. With "
+        "density_per_ha the density holds on that ground.",
+    )
+    not_on: Annotated[GroundLayers | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="No part of a copy's footprint stands where one of these named layers of "
+        "the ground's material shows. The layers need hard edges.",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         problems: list[Problem] = []
+        problems += [
+            Problem(
+                ("not_on", index),
+                IssueCode.CONFLICTING_FIELDS,
+                f"{layer!r} is also in 'on'; remove it from one of the two",
+                layer,
+            )
+            for index, layer in enumerate(self.not_on or ())
+            if layer in (self.on or ())
+        ]
         if isinstance(self.layout, TableLayout):
             problems += self._table_problems()
         elif self.region is None:
@@ -1279,6 +1303,8 @@ class Scatter(SpecModel):
                 "a copy from a table has the size of its choice; add a choice for another size",
             ),
         }
+        for name, layers in (("on", self.on), ("not_on", self.not_on)):
+            unused[name] = (layers, "a table's copies stand where its rows say")
         problems = [
             Problem(
                 (name,),

@@ -4336,6 +4336,48 @@
           "minimum": 0,
           "title": "Seed",
           "type": "integer"
+        },
+        "on": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Copies stand only where one of these named layers of the ground's material shows, their whole footprint on it. The layers need hard edges. With density_per_ha the density holds on that ground.",
+          "title": "On"
+        },
+        "not_on": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "No part of a copy's footprint stands where one of these named layers of the ground's material shows. The layers need hard edges.",
+          "title": "Not on"
         }
       },
       "required": [

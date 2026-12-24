@@ -627,6 +627,21 @@ def _field(layer: Layer, seed: int, surface: LayeredMaterial, scene: SceneSpec) 
     return Product((*masks, field)) if masks else field
 
 
+def layer_field(
+    scene: SceneSpec, surface_id: str, surface: LayeredMaterial, index: int
+) -> CoverageField:
+    """The coverage of layer ``index`` of a layered surface, as :func:`compile_scene` builds
+    it (the same seed, the masks included, higher layers not).
+
+    Raises:
+        InvalidSurfaceParameterError: a mask cannot be built (``near_objects`` of a mesh).
+    """
+    layer = surface.layers[index]
+    key = list(_layer_keys(surface.layers))[index]
+    seed = layer.seed if layer.seed is not None else layer_seed(scene.seed, surface_id, key)
+    return _field(layer, seed, surface, scene)
+
+
 def _patches(layer: PatchesLayer, seed: int, seam_m: float = 0.0) -> Patches:
     return Patches(
         seed,
