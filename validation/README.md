@@ -144,3 +144,20 @@ Limits of the individual cases:
 11. **Non-Lambertian and transmitting surfaces**, terrain, and thin-leaf canopies: not in the scene format yet.
 12. **Sky from below the horizon.** All scenes have ground. A renderer that lights scenes from below would be hidden by it.
 13. **The scene document's meaning.** Oracles and tracer share one reading of transforms and of the camera. If the specification itself is ambiguous (image orientation, back faces of planes), both sides could agree on a reading that users do not expect.
+
+# Level L5: a real Sentinel-2 image
+
+Step A of [the comparison](../docs/development/design/sentinel2-comparison.md): the desert site at Gobabeb and a lake as a dark target. What is committed is in `l5/stored/` (see its `NOTICE.md`); the data themselves are fetched by list.
+
+```bash
+mise exec -- uv run python -m validation.l5.fetch --out data/sentinel2    # about 1.2 GB
+mise exec -- uv run python -m validation.l5.prepare --data data/sentinel2 # stored arrays; the mast's values stay in data/
+mise exec -- uv run python -m validation.l5.desert                        # ORSS; needs the gas table and the measured sun
+mise exec -- uv run python -m validation.l5.compare                       # the uncertainty table and A1 to A4
+mise exec -- uv run python -m validation.l5.figure                        # the figure, written beside the local files
+mise exec -- uv run python -m validation.l5.lake --data data/sentinel2    # the dark water
+```
+
+The mast's values are not committed while the two licences of the HYPERNETS files disagree, so `compare` and `figure` need the local file that `prepare` writes (`ORSS_L5_DERIVED` names another folder). The tests of the arithmetic run without it; the real result is tested by the `external` tests. The Utrecht study window stays sealed until the synthetic image is committed.
+
+**How the air is given to ORSS.** An atmosphere document takes an aerosol type, not measured depths, so the Python interface is used: `AtmosphereState(aod_measured=...)` with every AERONET depth of the hour, the Angstrom exponent fitted to them, ORSS's desert single-scattering albedo and asymmetry (assumed, not measured), and the AERONET water vapour and ozone.
