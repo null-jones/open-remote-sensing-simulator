@@ -315,6 +315,8 @@ class _Placing:
 
 def marina(folder: Path, seed: int = 6) -> None:
     """A timber jetty with boats over a sandy bed that falls from 0.3 m to 6 m."""
+    from orss.scene.recipes.ground import open_ground
+
     place = _Placing(0.08)
     rng = np.random.default_rng(seed)
 
@@ -335,10 +337,45 @@ def marina(folder: Path, seed: int = 6) -> None:
     def rect(x0: float, y0: float, x1: float, y1: float) -> list[list[float]]:
         return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
 
-    slab("pier", rect(-1.2, -4, 1.2, 22), 0.05, 0.45, "timber", "other")
+    def deck(name: str, x0: float, y0: float, x1: float, y1: float, along_y: bool) -> None:
+        """Planks with gaps across the walking direction, on two beams."""
+        start, end = (y0, y1) if along_y else (x0, x1)
+        for n in range(int((end - start) / 0.26)):
+            a = start + 0.26 * n
+            jut = float(rng.uniform(-0.03, 0.03))
+            outline = (
+                rect(x0 + jut, a, x1 + jut, a + 0.21)
+                if along_y
+                else rect(a, y0 + jut, a + 0.21, y1 + jut)
+            )
+            wood = f"timber_{int(rng.integers(3))}"
+            slab(f"{name}_plank{n}", outline, 0.38, 0.45, wood, "other")
+        for k, side in enumerate((0.08, 0.78)):
+            beam = (
+                rect(x0 + side * (x1 - x0), y0, x0 + (side + 0.14) * (x1 - x0), y1)
+                if along_y
+                else rect(x0, y0 + side * (y1 - y0), x1, y0 + (side + 0.14) * (y1 - y0))
+            )
+            slab(f"{name}_beam{k}", beam, 0.2, 0.38, "pile", "other")
+
+    def post(name: str, x: float, y: float) -> None:
+        turns = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+        outline = [
+            [round(x + 0.14 * float(np.cos(a)), 3), round(y + 0.14 * float(np.sin(a)), 3)]
+            for a in turns
+        ]
+        slab(name, outline, -0.4, 0.95, "pile", "other")
+
+    deck("pier", -1.2, -4, 1.2, 22, along_y=True)
+    for k, y in enumerate((-3.9, 1, 8, 15, 21)):
+        post(f"post_w{k}", -1.34, y)
+        post(f"post_e{k}", 1.34, y)
     for k, y in enumerate((1, 8, 15)):
-        slab(f"finger_w{k}", rect(-9, y - 0.5, -1.2, y + 0.5), 0.05, 0.4, "timber", "other")
-        slab(f"finger_e{k}", rect(1.2, y - 0.5, 9, y + 0.5), 0.05, 0.4, "timber", "other")
+        deck(f"finger_w{k}", -9, y - 0.5, -1.2, y + 0.5, along_y=False)
+        deck(f"finger_e{k}", 1.2, y - 0.5, 9, y + 0.5, along_y=False)
+        for side, x in (("w", -9.15), ("e", 9.15)):
+            post(f"post_{side}{k}_s", x, y - 0.4)
+            post(f"post_{side}{k}_n", x, y + 0.4)
     boats = [
         ("boat_cabin_cruiser", -6.0, 4.4, 180),
         ("boat_runabout_wooden", 5.5, 4.3, 0),
@@ -367,8 +404,6 @@ def marina(folder: Path, seed: int = 6) -> None:
         scale = 2.0 if i % 3 == 2 else float(rng.uniform(0.9, 1.2))
         place.add(f"tree_{i}", trees[i % 3], x, y, float(rng.uniform(0, 360)), "tree",
                   z=0.25, scale=scale)  # fmt: skip
-    for i, (x, y) in enumerate([(-6, 25.5), (5, 26), (-13, 25), (12, 26)]):
-        place.add(f"bench_{i}", "bench_street", x, y, 180, "bench", z=0.25)
     for i in range(70):
         x, y = float(rng.uniform(-28, 28)), float(rng.uniform(23.0, 27))
         if abs(x) < 3:
@@ -404,7 +439,7 @@ def marina(folder: Path, seed: int = 6) -> None:
             )
         return out
 
-    count = 16
+    count = 63  # one step every few centimetres: no step is seen
     rings = [ring(36 - 21 * i / count, 46 - 42 * i / count) for i in range(count + 1)]
     zones = []
     for i in range(count):
@@ -412,6 +447,7 @@ def marina(folder: Path, seed: int = 6) -> None:
         area = {"outer_m": rings[i], "holes_m": [rings[i + 1]]}
         zones.append({"depth_m": depth, "material": "sand", "areas": [area]})
     zones.append({"depth_m": 0.3, "material": "sand", "areas": [{"outer_m": rings[count]}]})
+    verge = open_ground(place.use, "meadow", 0.7, season="summer", seed=seed, size_m=20.0)
     document = {
         "kind": "scene",
         "schema_version": 0,
@@ -423,10 +459,18 @@ def marina(folder: Path, seed: int = 6) -> None:
             "bottom": {"depth": 6.0, "material": "bed", "zones": zones},
         },
         "materials": {
-            "timber": {"reflectance": {"type": "class", "class": "vegetation.dry_litter"}},
+            "timber_0": {"reflectance": {"type": "class", "class": "vegetation.dry_litter"}},
+            "timber_1": {"reflectance": 0.24},
+            "timber_2": {"reflectance": 0.3},
+            "pile": {"reflectance": 0.08},
             "sand": {"reflectance": {"type": "class", "class": "sand.dry"}},
             "bed": {"reflectance": {"type": "class", "class": "soil.dry.loam"}},
-            "meadow": {"reflectance": {"type": "class", "class": "surface.pasture"}},
+            "meadow": {
+                "type": "layered",
+                "base": verge.ramp,
+                "layers": [verge.grain("leaves")],
+                "area": {"type": "rectangle", "center_m": [0.0, 40.0], "size_m": [130.0, 50.0]},
+            },
             "paving": {"reflectance": 0.18},
         },
         "objects": place.objects,
@@ -444,6 +488,8 @@ FOOTHILLS_ORIGIN = (39.9870, -105.2865)
 
 def foothills(folder: Path, elevation: Path, seed: int = 5) -> None:
     """Pine woods on the slopes of ``elevation`` (a USGS 3DEP tile), houses at their foot."""
+    from orss.scene.recipes.ground import open_ground
+
     place = _Placing(0.3)
     rng = np.random.default_rng(seed)
     houses = ["farmhouse_american", "rural_two_storey_house", "rural_bungalow",
@@ -513,6 +559,7 @@ def foothills(folder: Path, elevation: Path, seed: int = 5) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     shutil.copy(elevation, folder / "dem.tif")
     latitude, longitude = FOOTHILLS_ORIGIN
+    hill = open_ground(place.use, "meadow", 0.8, season="summer", seed=seed, size_m=300.0)
     document = {
         "kind": "scene",
         "schema_version": 0,
@@ -529,7 +576,14 @@ def foothills(folder: Path, elevation: Path, seed: int = 5) -> None:
                 "credit": "usgs-3dep",
             },
         },
-        "materials": {"meadow": {"reflectance": {"type": "class", "class": "surface.pasture"}}},
+        "materials": {
+            "meadow": {
+                "type": "layered",
+                "base": hill.ramp,
+                "layers": [],
+                "area": {"type": "rectangle", "center_m": [-80, 0], "size_m": [1200, 1200]},
+            }
+        },
         "objects": place.objects,
         "scatter": scatter,
     }

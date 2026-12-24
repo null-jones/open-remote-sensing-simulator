@@ -24,7 +24,7 @@
 <table>
   <tr>
     <td width="50%"><img src="docs/images/terminal-nir.webp" alt="The same terminal and ship in near infrared false colour, with the grass corner in red"><br><em>Near infrared false colour, simulated.</em></td>
-    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as flat colours: containers orange, ship dark blue, cranes light blue, vehicles dark red, water olive"><br><em>The class label of each pixel: containers orange, ship dark blue, cranes light blue, vehicles dark red.</em></td>
+    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey"><br><em>The class label of each pixel.</em></td>
   </tr>
 </table>
 

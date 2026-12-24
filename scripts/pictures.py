@@ -29,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +51,33 @@ SCREENSHOTS = ("first-run-car-park.webp", "studio-look.webp")
 
 
 # ------------------------------------------------------------------------------- the list
+
+#: the colour of a class in the label pictures, by name: chosen to stay apart for readers with a
+#: colour vision deficiency (after Okabe and Ito, and Tol's "muted" set)
+CLASS_COLOURS: dict[str, tuple[int, int, int]] = {
+    "water": (86, 180, 233),
+    "ship": (0, 50, 120),
+    "container": (230, 159, 0),
+    "crane": (204, 121, 167),
+    "vehicle": (240, 228, 66),
+    "truck": (240, 228, 66),
+    "ground": (190, 190, 190),
+    "concrete": (190, 190, 190),
+    "road": (115, 115, 115),
+    "asphalt": (115, 115, 115),
+    "grass": (0, 158, 115),
+    "vegetation": (0, 158, 115),
+    "tree": (0, 158, 115),
+    "shrub": (0, 158, 115),
+    "soil": (222, 205, 160),
+    "building": (110, 75, 45),
+    "kerb": (235, 235, 235),
+    "marking": (255, 255, 255),
+}
+#: every other class (lamp posts and the like)
+OTHER_CLASS = (0, 0, 0)
+#: the legend's words, where they are not the class name
+CLASS_WORDS = {"truck": "vehicle"}
 
 #: the car park in the example's 1280 x 960 frame, so that it fills most of the picture
 CAR_PARK_CROP = (170, 194, 1150, 870)
@@ -146,7 +173,7 @@ RUNS: dict[str, Run | Example | Dataset] = {
         "village",
         Frame(1024, 768, 9.5, 3.75, 260.0),
         sun=(55.0, 240.0),
-        view=(16.0, 180.0),
+        view=(35.0, 160.0),
         centre_m=(-12.0, 14.0),
         samples=16,
     ),
@@ -173,7 +200,7 @@ RUNS: dict[str, Run | Example | Dataset] = {
         centre_m=(6.0, 6.0),
         samples=48,
     ),
-    "car-park-day": Example(),
+    "car-park-day": Example(samples=8),
     "car-park-spectrometer": Example(samples=16, spectrometer=True),
     "terminal": Run("terminal", Frame(1920, 1080, 6.0, 2.5, 190.0), samples=32, **HERO_VIEW),
     "terminal-aerial": Run("terminal", Frame(960, 720, 24.0, 3.75, 1600.0), samples=32, **SLANT),
@@ -408,12 +435,51 @@ def render(name: str, work: Path) -> tuple[Path, str]:
 # ------------------------------------------------------------------------------- the picture
 
 
-def _pixels(out: Path, style: str) -> Any:
+def class_picture(ids: Any, names: dict[int, str]) -> Any:
+    """The classes of ``ids`` in the fixed colours, with a legend in a strip below."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    values, counts = np.unique(ids, return_counts=True)
+    colours = np.zeros((*ids.shape, 3), dtype=np.uint8)
+    entries: dict[str, tuple[tuple[int, int, int], int]] = {}
+    for value, count in zip(values.tolist(), counts.tolist(), strict=True):
+        name = names.get(value, "")
+        colour = CLASS_COLOURS.get(name, OTHER_CLASS)
+        colours[ids == value] = colour
+        word = CLASS_WORDS.get(name, name) if name in CLASS_COLOURS else "other"
+        entries[word] = (colour, entries.get(word, (colour, 0))[1] + count)
+    # a class of a few pixels cannot be seen, so it is not listed
+    shown = sorted(
+        (w for w, (_, n) in entries.items() if n >= ids.size // 2000),
+        key=lambda w: (w == "other", -entries[w][1]),
+    )
+    width = ids.shape[1]
+    size = max(16, width // 60)
+    font = ImageFont.load_default(size=size)
+    gap, line = size, size * 2
+    places, x, row = [], gap, 0
+    for word in shown:
+        step = int(font.getlength(word)) + size + size // 2 + gap
+        if x + step > width:
+            x, row = gap, row + 1
+        places.append((word, x, row))
+        x += step
+    strip = Image.new("RGB", (width, line * (row + 1)), (255, 255, 255))
+    draw = ImageDraw.Draw(strip)
+    for word, x, row in places:
+        top = row * line + size // 2
+        draw.rectangle((x, top, x + size, top + size), fill=entries[word][0], outline=(0, 0, 0))
+        draw.text((x + size + size // 2, top + size // 2), word, font=font, fill=(0, 0, 0),
+                  anchor="lm")  # fmt: skip
+    return np.concatenate([colours, np.asarray(strip)])
+
+
+def _pixels(out: Path, style: str, crop: tuple[int, int, int, int] | None = None) -> Any:
     import numpy as np
     from PIL import Image
 
     from orss.io import read_zarr
-    from orss.services.products import _colors
     from orss.services.run.colour import to_pixels, white_level
 
     if style == "true_colour":
@@ -421,7 +487,11 @@ def _pixels(out: Path, style: str) -> Any:
             return np.asarray(picture.convert("RGB"))
     cube = read_zarr(out / "product.zarr")
     if style == "classes":
-        return _colors(np.asarray(cube["class_mask"][:], dtype=np.int64))
+        ids = np.asarray(cube["class_mask"][:], dtype=np.int64)
+        if crop:
+            ids = ids[crop[1] : crop[3], crop[0] : crop[2]]
+        labels = json.loads((out / "summary.json").read_text("utf-8"))["labels"]["class_mask"]
+        return class_picture(ids, {int(k): v for k, v in labels.items()})
     layer = cube["toa_reflectance"]
     centres = np.asarray(layer.bands.centre_nm)
     chosen = [int(np.argmin(np.abs(centres - nm))) for nm in (840.0, 660.0, 560.0)]
@@ -777,7 +847,9 @@ def make(picture: Picture, work: Path, target: Path) -> dict[str, Any]:
     if isinstance(run, Dataset):
         return _chips(picture, run, work, target)
     out, how = render(picture.run, work)
-    save(_pixels(out, picture.style), picture, target)
+    # the label pictures are cropped before the legend goes under them
+    cut = replace(picture, crop=None) if picture.style == "classes" else picture
+    save(_pixels(out, picture.style, picture.crop), cut, target)
     models = shown_models(out, scene_file(run, work), picture.crop)
     from PIL import Image
 

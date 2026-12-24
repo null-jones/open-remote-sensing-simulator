@@ -46,7 +46,7 @@ with field or satellite measurements. <a href="images/CREDITS/">Credits</a>.</fi
 </figure>
 
 <figure markdown>
-![The same view as flat colours: containers orange, ship dark blue, cranes light blue, water olive](images/terminal-classes.webp)
+![The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey](images/terminal-classes.webp)
 <figcaption>The class label of each pixel.</figcaption>
 </figure>
 
