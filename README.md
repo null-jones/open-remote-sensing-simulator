@@ -55,11 +55,11 @@ Every picture here and in the guides is what ORSS computes, from published 3D mo
 | Make a first image | [First image](docs/guides/getting-started.md) |
 | Learn the ideas: bands, pixels, atmosphere, noise | [All documentation](docs/README.md) |
 | Imitate a satellite: Sentinel-2, Landsat 8, WorldView Legion, Wyvern Dragonette | [Sensor presets](docs/guides/sensors.md) |
-| Describe your own sensor, 400 to 2500 nm | [Scenes, sensors and runs](docs/guides/specs.md) |
-| Generate a car park, a lawn, a pool or a container terminal | [Recipes](docs/guides/recipes.md) |
+| Describe your own sensor, 400 to 2500 nm | [Your own sensor](docs/guides/own-sensor.md), [all fields](docs/guides/specs.md) |
+| Generate a car park, a lawn, a pool or a container terminal | [Make a scene](docs/guides/make-a-scene.md), [your own 3D model](docs/guides/own-model.md), [recipes](docs/guides/recipes.md) |
 | Rebuild a real place | [OpenStreetMap](docs/guides/osm.md), [terrain](docs/guides/terrain.md) |
-| Make labelled training images | [Datasets](docs/guides/datasets.md) |
-| Work in Python, over HTTP or in a script | [Products](docs/guides/products.md), [HTTP API](docs/guides/http-api.md), [command line](docs/guides/running.md) |
+| Make labelled training images | [Training images](docs/guides/training-images.md), [datasets](docs/guides/datasets.md) |
+| Work in Python, over HTTP or in a script | [Read the results](docs/guides/read-results.md), [command line](docs/guides/command-line.md), [HTTP API](docs/guides/http-api.md) |
 
 Not possible yet: line-scanning cameras, thermal infrared, LiDAR, radar, clouds, and rendering on a graphics card.
 
@@ -95,7 +95,7 @@ Each part is tested against published numbers, exact solutions or a second progr
 
 ## Use it from a language model
 
-ORSS has an [MCP server](docs/guides/mcp.md). A model can write the scene, check it, run it and look at the picture, without access to your other files.
+ORSS has an [MCP server](docs/guides/mcp.md). [How to connect one](docs/guides/language-model.md). A model can write the scene, check it, run it and look at the picture, without access to your other files.
 
 ## Opening ORSS on a Mac
 

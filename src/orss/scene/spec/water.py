@@ -1,9 +1,9 @@
 """The optional ``water`` block of a scene document (ADR-0009, section 5; WP-8.3).
 
-Only what the renderer does today is in: level clear water (pure water, which absorbs and
-scatters), over a bottom of
-level zones. Everything else that ADR-0009 names (turbidity and other particles, algae, waves, scum,
-tides, sloping or gridded depths, datums) is refused by name, never ignored.
+Only what the renderer does today is in: level water, pure or with minerals, algae,
+cyanobacteria and dissolved matter in it (WP-8.5a), the same at every depth, over a bottom of
+level zones. Everything else that ADR-0009 names (waves, scum, tides, sloping or gridded depths,
+datums, layers in depth) is refused by name, never ignored.
 
 Water is level. Depths are metres below :attr:`WaterBody.level_m`; where there is an outline
 that level is the ground, z = 0, and outside the outline there is ordinary ground.
@@ -23,6 +23,7 @@ from orss.specs.base import (
     raise_problems,
 )
 from orss.specs.codes import IssueCode
+from orss.specs.hashing import NEW_FIELD, Added
 
 __all__ = [
     "LOWEST_WAVELENGTH_NM",
@@ -31,27 +32,72 @@ __all__ = [
     "WATER_PRESETS",
     "BottomZoneSpec",
     "ConstantDepth",
+    "Cyanobacteria",
     "WaterBody",
     "WaterBottom",
+    "WaterContent",
     "WaterOutline",
+    "WaterPreset",
 ]
 
-WATER_PRESETS = ("pure_water",)
-"""The presets that work today."""
-PLANNED_PRESETS = ("clear_coast", "clear_lake", "coastal", "turbid_river", "bloom_lake")
+WaterPreset = Literal[
+    "pure_water",
+    "clear_sea",
+    "coastal",
+    "river_mouth",
+    "green_lake",
+    "cyanobacteria_bloom",
+    "bog_lake",
+]
+
+PRESET_CONTENT: dict[str, dict[str, Any]] = {
+    "pure_water": {},
+    "clear_sea": {
+        "salinity": "sea",
+        "content": {"chlorophyll_mg_m3": 0.1, "dissolved_440_per_m": 0.01},
+    },
+    "coastal": {
+        "salinity": "sea",
+        "content": {"chlorophyll_mg_m3": 1.0, "minerals_mg_l": 1.0, "dissolved_440_per_m": 0.1},
+    },
+    "river_mouth": {
+        "salinity": "fresh",
+        "content": {"minerals_mg_l": 50.0, "chlorophyll_mg_m3": 5.0, "dissolved_440_per_m": 1.0},
+    },
+    "green_lake": {
+        "salinity": "fresh",
+        "content": {"chlorophyll_mg_m3": 25.0, "minerals_mg_l": 8.0, "dissolved_440_per_m": 0.8},
+    },
+    "cyanobacteria_bloom": {
+        "salinity": "fresh",
+        "content": {
+            "cyanobacteria": {"chlorophyll_mg_m3": 100.0},
+            "minerals_mg_l": 5.0,
+            "dissolved_440_per_m": 1.0,
+        },
+    },
+    "bog_lake": {
+        "salinity": "fresh",
+        "content": {"dissolved_440_per_m": 8.0, "chlorophyll_mg_m3": 3.0, "minerals_mg_l": 1.0},
+    },
+}
+"""What each preset stands for: the fields it fills where the document leaves them out. Chosen
+by ORSS as typical of such waters, not measured on any one of them."""
+WATER_PRESETS = tuple(PRESET_CONTENT)
+"""The presets."""
 MAX_BOTTOM_ZONES = 64
 """Most bottom zones of one water body."""
 MAX_DEPTH_M = 10_000.0
 LOWEST_WAVELENGTH_NM = 350.0
 """Shortest wavelength the water's optics are known at."""
-_NOT_YET = "not there yet (water is level and clear, ADR-0009). Remove it"
+_NOT_YET = "not there yet (water is level and the same at every depth, ADR-0009). Remove it"
 _NOT_YET_FIELDS = {
     "waves": "waves and wind",
     "scum": "surface scum",
-    "content": "turbidity, sediment, algae and dissolved matter",
-    "turbidity": "turbidity",
-    "secchi_m": "turbidity",
-    "salinity": "salt water",
+    "turbidity": "a turbidity in NTU (give what makes the water cloudy in content)",
+    "secchi_m": "a Secchi depth as input (give content.minerals_mg_l; the run says the Secchi "
+    "depth)",
+    "layers": "layers in depth",
     "tide_m": "tides (give level_m)",
     "datum": "vertical datums",
     "datum_offset_m": "vertical datums",
@@ -69,6 +115,20 @@ def _not_yet(data: object, names: Mapping[str, str], where: tuple[str, ...] = ()
             if key in names
         ]
     )
+
+
+_OTHER_NAMES = {
+    "turbid_river": "write preset: river_mouth",
+    "clear_lake": "write preset: clear_sea with salinity: fresh",
+}
+_IN_CONTENT = (
+    "minerals_mg_l",
+    "chlorophyll_mg_m3",
+    "cyanobacteria",
+    "phycocyanin_mg_m3",
+    "dissolved_440_per_m",
+    "minerals_backscatter_fraction",
+)
 
 
 def _corners(areas: tuple[AreaShape, ...]) -> int:
@@ -218,16 +278,110 @@ class WaterOutline(SpecModel):
         return self
 
 
-class WaterBody(SpecModel):
-    """A level body of clear water (ADR-0009). It absorbs light and scatters it a little, as
-    pure water does: no particles, waves or walls."""
+def _amount(high: float, description: str) -> Any:
+    return Field(ge=0, le=high, description=description)
 
-    preset: Literal["pure_water"] = Field(
+
+class Cyanobacteria(SpecModel):
+    """Blue-green algae with gas vacuoles, which scatter strongly backwards."""
+
+    chlorophyll_mg_m3: Annotated[
+        FiniteFloat,
+        Added(NEW_FIELD, neutral=0.0),
+        _amount(
+            2000,
+            "Chlorophyll-a of the cyanobacteria, mg/m3, 0 to 2000 (above 500: a surface scum "
+            "forms, which is not modelled). Lake blooms have 20 to 500.",
+        ),
+    ] = 0.0
+    phycocyanin_mg_m3: Annotated[
+        Annotated[FiniteFloat, Field(ge=0, le=5000)] | None, Added(NEW_FIELD, neutral=None)
+    ] = Field(
+        default=None,
+        description="Their phycocyanin, the blue pigment, mg/m3, 0 to 5000; default: as the "
+        "measured culture has for that chlorophyll (about 1.5 times it, an estimate).",
+    )
+
+
+class WaterContent(SpecModel):
+    """What is in the water, the same at every depth. Everything adds up; all of it 0 is pure
+    water."""
+
+    minerals_mg_l: Annotated[
+        FiniteFloat,
+        Added(NEW_FIELD, neutral=0.0),
+        _amount(
+            1000,
+            "Suspended minerals (sediment), mg/L, 0 to 1000 (fits end near 100). Clear sea "
+            "under 0.5, coast 1 to 10, a river in flood above 50.",
+        ),
+    ] = 0.0
+    minerals_backscatter_fraction: Annotated[
+        FiniteFloat,
+        Added(NEW_FIELD, neutral=0.018),
+        Field(
+            ge=0.002,
+            le=0.05,
+            description="Share of the minerals' scattering that goes backwards, 0.002 to 0.05.",
+        ),
+    ] = 0.018
+    chlorophyll_mg_m3: Annotated[
+        FiniteFloat,
+        Added(NEW_FIELD, neutral=0.0),
+        _amount(
+            1000,
+            "Chlorophyll-a of algae (not cyanobacteria), mg/m3, 0 to 1000 (fits end near 25). "
+            "Open sea 0.05 to 0.5, coast 1 to 10, a green lake 10 to 100.",
+        ),
+    ] = 0.0
+    cyanobacteria: Annotated[Cyanobacteria | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None, description="Cyanobacteria; default: none."
+    )
+    dissolved_440_per_m: Annotated[
+        FiniteFloat,
+        Added(NEW_FIELD, neutral=0.0),
+        _amount(
+            100,
+            "Absorption of coloured dissolved organic matter at 440 nm, 1/m, 0 to 100. Sea "
+            "0.01 to 0.3, lake 0.3 to 3, brown bog water 5 to 20.",
+        ),
+    ] = 0.0
+
+
+def _filled(preset: Mapping[str, Any], data: Mapping[str, Any]) -> dict[str, Any]:
+    """``data`` with every field of ``preset`` that it leaves out."""
+    out = dict(data)
+    for key, value in preset.items():
+        if key not in out:
+            out[key] = value
+        elif isinstance(value, Mapping) and isinstance(out[key], Mapping):
+            out[key] = _filled(value, out[key])
+    return out
+
+
+class WaterBody(SpecModel):
+    """A level body of water (ADR-0009): pure, or with minerals, algae, cyanobacteria and
+    dissolved matter in it, the same at every depth. No waves or walls."""
+
+    preset: WaterPreset = Field(
         default="pure_water",
-        description="Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. "
-        "It absorbs light and scatters it as pure water does; turbidity and algae are not there "
-        "yet. Below 700 nm its absorption is still "
-        "illustrative, not measured.",
+        description="Which water. A preset fills salinity and content where the document "
+        "leaves them out; a value that is given stays. 'pure_water': real, pure water, which "
+        "scatters a little and has no turbidity (its absorption below 700 nm is illustrative). "
+        "'clear_sea': "
+        "open blue sea. 'coastal': a little sediment and algae. 'river_mouth': yellow-brown with "
+        "sediment. 'green_lake': rich in algae. 'cyanobacteria_bloom': a lake in bloom. "
+        "'bog_lake': brown with dissolved matter.",
+    )
+    salinity: Annotated[Literal["fresh", "sea"], Added(NEW_FIELD, neutral="fresh")] = Field(
+        default="fresh",
+        description="'sea' or 'fresh' water: salt water scatters 30 % more. Its absorption is "
+        "that of pure water.",
+    )
+    content: Annotated[WaterContent | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="What is in the water; default: nothing, or what the preset says. Its "
+        "absorption below 700 nm rests on the illustrative absorption of pure water.",
     )
     outline: WaterOutline | None = Field(
         default=None,
@@ -250,20 +404,35 @@ class WaterBody(SpecModel):
     def _later_parts(cls, data: Any) -> Any:
         if not isinstance(data, Mapping):
             return data
+        # null beside a preset is the same as not written
+        data = {k: v for k, v in data.items() if v is not None or k not in ("content", "salinity")}
+        _not_yet(data, _NOT_YET_FIELDS)
+        raise_problems(
+            [
+                Problem(
+                    (key,),
+                    IssueCode.CONFLICTING_FIELDS,
+                    f"belongs in water.content: write content: {{{key}: ...}}",
+                )
+                for key in data
+                if key in _IN_CONTENT
+            ]
+        )
         preset = data.get("preset")
-        if preset in PLANNED_PRESETS:
+        if isinstance(preset, str) and preset in _OTHER_NAMES:
             raise_problems(
                 [
                     Problem(
                         ("preset",),
-                        IssueCode.NOT_YET_SUPPORTED,
-                        f"the preset '{preset}' is water with particles or algae, which is "
-                        "not there yet (only pure water so far): use 'pure_water'",
+                        IssueCode.INVALID_VALUE,
+                        f"there is no preset {preset!r}: {_OTHER_NAMES[preset]}. The presets "
+                        f"are {', '.join(WATER_PRESETS)}",
                         preset,
                     )
                 ]
             )
-        _not_yet(data, _NOT_YET_FIELDS)
+        if isinstance(preset, str) and preset in PRESET_CONTENT:
+            data = _filled(PRESET_CONTENT[preset], data)
         return data
 
     @model_validator(mode="after")

@@ -45,7 +45,7 @@ CREDITS = IMAGES / "CREDITS.md"
 WEBP_METHOD = 6
 
 #: Charts, drawn from a run's numbers and not photographs of a scene.
-CHARTS = ("terminal-spectra.svg",)
+CHARTS = ("car-park-spectra.svg", "terminal-spectra.svg")
 #: Screenshots of the Web Studio, taken by ``scripts/studio_picture.mjs``.
 SCREENSHOTS = ("first-run-car-park.webp", "studio-look.webp")
 
@@ -97,6 +97,8 @@ class Example:
     time_utc: str = EXAMPLE_TIME
     samples: int = 32
     scene: str = "car_park"
+    #: 46 narrow bands on the same camera, small and quick
+    spectrometer: bool = False
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,7 @@ RUNS: dict[str, Run | Example | Dataset] = {
         samples=48,
     ),
     "car-park-day": Example(),
+    "car-park-spectrometer": Example(samples=16, spectrometer=True),
     "terminal": Run("terminal", Frame(1920, 1080, 6.0, 2.5, 190.0), samples=32, **HERO_VIEW),
     "terminal-aerial": Run("terminal", Frame(960, 720, 24.0, 3.75, 1600.0), samples=32, **SLANT),
     "terminal-legion": Run(
@@ -364,12 +367,19 @@ def _render_example(name: str, run: Example, work: Path) -> tuple[Path, str]:
     _car_park(folder)
     document = (folder / "car_park.run.yaml").read_text("utf-8")
     document = document.replace(EXAMPLE_TIME, run.time_utc)
+    if run.spectrometer:
+        sensor = yaml.safe_load((folder / "sensors" / "uav_multispectral.yaml").read_text("utf-8"))
+        sensor["bands"] = {"type": "regular", "start_nm": 450, "stop_nm": 900, "step_nm": 10,
+                           "fwhm_nm": 10}  # fmt: skip
+        (folder / "sensors" / "spectrometer.yaml").write_text(yaml.safe_dump(sensor), "utf-8")
+        document = document.replace("uav_multispectral.yaml", "spectrometer.yaml")
     document += f"samples_per_pixel: {run.samples}\n"
     (folder / f"{name}.run.yaml").write_text(document, "utf-8")
     out = work / "out" / name
     sensors = [f.read_text("utf-8") for f in sorted((folder / "sensors").glob("*.yaml"))]
     if not _made_from(out, document, *sensors):
-        _orss("run", f"{name}.run.yaml", "-o", str(out), "--overwrite", cwd=folder)
+        preview = ["--preview"] if run.spectrometer else []
+        _orss("run", f"{name}.run.yaml", *preview, "-o", str(out), "--overwrite", cwd=folder)
     return out, "the Studio's car park example (orss.services.car_park_example)"
 
 
@@ -541,6 +551,43 @@ def _svg(title: str, wavelength_nm: list[float], series: list[tuple[str, str, li
     return "\n".join([*lines, "</svg>", ""])
 
 
+def _car_park_chart(work: Path) -> str:
+    """Mean spectra of the car park's grass, concrete and asphalt, and of its bluest car."""
+    import numpy as np
+
+    from orss.io import read_zarr
+
+    out, _ = render("car-park-spectrometer", work)
+    cube = read_zarr(out / "product.zarr")
+    labels = json.loads((out / "summary.json").read_text("utf-8"))["labels"]
+    layer = cube["toa_reflectance"]
+    centres = [float(v) for v in layer.bands.centre_nm]
+    values = np.asarray(layer[:], dtype=np.float64)
+    classes = np.asarray(cube["class_mask"][:])
+    instances = np.asarray(cube["instance_mask"][:])
+
+    def mean(mask: Any) -> list[float]:
+        return [float(v) for v in values[mask].mean(axis=0)]
+
+    def of(name: str) -> Any:
+        return classes == next(int(k) for k, v in labels["class_mask"].items() if v == name)
+
+    red, blue = centres.index(660.0), centres.index(470.0)
+    vehicle = of("vehicle")
+    cars = [vehicle & (instances == i) for i in np.unique(instances[vehicle])]
+    bluest = max(
+        (c for c in cars if c.sum() > 100),
+        key=lambda c: values[c][:, blue].mean() / values[c][:, red].mean(),
+    )
+    series = [
+        ("grass", "#1b7f3b", mean(of("grass"))),
+        ("concrete", "#b8620a", mean(of("concrete"))),
+        ("asphalt", "#444444", mean(of("asphalt"))),
+        ("blue car", "#2456c9", mean(bluest)),
+    ]
+    return _svg("Spectra of a simulated car park", centres, series)
+
+
 def _terminal_chart(work: Path) -> str:
     """Mean spectra of the painted containers, the quay and the water, seen as WorldView Legion."""
     import numpy as np
@@ -652,7 +699,7 @@ def studio_pictures(work: Path, folder: Path) -> dict[str, dict[str, Any]]:
     }
 
 
-CHART_MAKERS = {"terminal-spectra.svg": _terminal_chart}
+CHART_MAKERS = {"car-park-spectra.svg": _car_park_chart, "terminal-spectra.svg": _terminal_chart}
 
 
 # ------------------------------------------------------------------------------- the record

@@ -1,6 +1,12 @@
 # A scene from OpenStreetMap
 
-You bring an OpenStreetMap extract of a place; you get a scene of its ground, roads, buildings, trees and car parks, and a spectral image of it.
+**At the end:** you have the roads and buildings of a real place as a scene, with the credit the map asks for.
+
+![A village seen nearly from above: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
+
+*A made-up village (not a real place) in OpenStreetMap's format, simulated: 10 cm pixels ([credits](../images/CREDITS.md)).*
+
+You bring an extract of OpenStreetMap, a file cut from the free world map. ORSS builds its ground, roads, buildings, trees and car parks.
 
 ## Do this first
 
@@ -93,11 +99,8 @@ orss run run.yaml --preview -o out
 
 Open `out/quicklook.png`. In a checkout, `orss` is `mise exec -- uv run orss`.
 
-A larger village, made up and written in the same format, looks like this:
-
-![A village seen nearly from above: brick houses with pitched roofs along two streets, a church, parked cars and trees](../images/village.webp)
-
-*A made-up village (not a real place), simulated: 10 cm pixels ([credits](../images/CREDITS.md)).*
+The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
+over a map of the same place.
 
 ## Credit OpenStreetMap
 
@@ -110,7 +113,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **From the map**
 
 - The flat ground, painted: land use, parks, paved and green areas, water, pavements, paths and roads.
-- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat.
+- Buildings. A house with no mapped roof shape gets a gable (`pitched_roofs`); other roofs are flat. Each building that reaches the ground has `seat: plinth`, so that on [terrain](terrain.md) it stands level with a plinth down the slope.
 - Hedges, mapped trees, tree rows and street lamps.
 - Parking areas, with bays limited by `capacity` and turned by `orientation`.
 
@@ -131,6 +134,9 @@ A car, stem or hedge does not stand on a building, water, a road, a path or a pa
 
 **Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then all the assumed trees at once, the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
 
+<details markdown="1">
+<summary>Reading extracts</summary>
+
 ## Reading extracts
 
 `read_osm` accepts OSM XML, Overpass JSON (`out body`, `out geom` or `out center`) and PBF. Missing nodes and relation members are kept and counted by `extract.report()`; nothing is filled in. For complete areas in Overpass, query with `out geom;` or `(._;>;); out body;`.
@@ -138,3 +144,7 @@ A car, stem or hedge does not stand on a building, water, a road, a path or a pa
 The files are treated as untrusted: there are size and count limits (file size 256 MiB, 2 million elements; see `orss.osm.limits`). Escape tag text before you show it, and never use it in file names. Cut a large area down first, for example with `osmium extract`.
 
 OSM XML has been read from one real extract. PBF has not been read from a file that other software wrote, and Overpass JSON not from a real reply.
+
+</details>
+
+**Next:** [Terrain from an elevation file](terrain.md)

@@ -85,6 +85,14 @@ class Camera:
         else:
             gsd = camera.gsd_m
             rows, columns = camera.rows(), camera.columns()
+        if (grid := acquisition.map_grid) is not None:
+            # a map grid sets pixel and image size. On a tilted view a pixel's sides on the
+            # ground differ by cos z: the geometric mean is made the grid's
+            assert acquisition.grid_pixel_m is not None  # noqa: S101 - set together
+            zenith = acquisition.view_zenith_deg
+            stretch = slant_range_m(altitude, zenith) / altitude
+            gsd = acquisition.grid_pixel_m * math.sqrt(math.cos(math.radians(zenith))) / stretch
+            rows, columns = grid.rows, grid.columns
         return cls(
             rows,
             columns,

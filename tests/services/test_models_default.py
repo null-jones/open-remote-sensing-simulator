@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.example_models import needs_models
 from tests.factory.fake_run import fake_render
 from tests.factory.test_draws import dataset
 from tests.services.dataserver import Script
@@ -216,7 +217,12 @@ def test_simple_shapes_are_the_documents_of_before(
     assert "type: mesh" not in recipe_document(recipe, {}, asset_library()).text
 
 
-@pytest.mark.parametrize("run", sorted(REPO.glob("examples/*.run.yaml")), ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    "run",
+    sorted(p for p in REPO.glob("examples/*.run.yaml") if not needs_models(p.name)),
+    ids=lambda p: p.name,
+)
 def test_the_shipped_examples_need_no_download(fresh: Path, run: Path) -> None:
-    """Point 5: the pinned examples name no published model."""
+    """Point 5: the pinned examples name no published model; the car park alone does
+    (WP-2.17e)."""
     assert missing_models_of(check_run_file(run)) == ()

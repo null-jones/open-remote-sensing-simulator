@@ -16,7 +16,7 @@ Above the **Simulate** button it says **This scene needs data.** Press **Get dat
 
 Wait until the note has gone and **Simulate** turns green.
 
-<details>
+<details markdown="1">
 <summary>The note says something else</summary>
 
 If you pressed **Get data** on the first page, the note says **Some 3D models are not here** and the button says **Get models**. Press that.
@@ -57,7 +57,7 @@ On the right, press the number beside **Caveats**. It lists what to keep in mind
 
 To stop, press the ⓘ button at the top right, then **Quit ORSS**.
 
-<details>
+<details markdown="1">
 <summary>The same from the command line, or with another sensor</summary>
 
 The Studio's project is ordinary files. [Running a simulation](running.md) has the commands, [Spec documents](specs.md) the fields of a sensor and a scene.

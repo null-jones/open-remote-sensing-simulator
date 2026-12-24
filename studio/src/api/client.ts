@@ -5,7 +5,7 @@ import type { components, paths } from './schema';
 export type Schema<K extends keyof components['schemas']> = components['schemas'][K];
 export type ErrorInfo = Schema<'ServiceErrorInfo'>;
 export type Kind = Schema<'DocumentKind'>;
-export const KINDS: readonly Kind[] = ['scene', 'sensor', 'atmosphere', 'run'];
+export const KINDS: readonly Kind[] = ['scene', 'sensor', 'atmosphere', 'run', 'dataset'];
 
 export class ApiFailure extends Error {
   constructor(

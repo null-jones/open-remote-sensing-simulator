@@ -5,6 +5,8 @@ Widths and heights can be changed by the builder's options without changing code
 
 from typing import NamedTuple
 
+from orss._site import doc_url
+
 
 class Assumed(NamedTuple):
     value: float
@@ -14,7 +16,7 @@ class Assumed(NamedTuple):
 _A = "assumed"
 _LANE = "Europe's minimum lane is 2.5 to 3.25 m, https://en.wikipedia.org/wiki/Lane"
 _LEVELS = "https://wiki.openstreetmap.org/wiki/Key:building:levels gives about 3 m a level"
-_AISLE = "docs/science/research/surface-variation.md, section 3"
+_AISLE = doc_url("science/research/surface-variation.md") + ", section 3"
 
 LANE_WIDTH_M = Assumed(3.0, _LANE)
 LEVEL_HEIGHT_M = Assumed(3.0, _LEVELS)

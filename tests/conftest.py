@@ -112,6 +112,12 @@ def _no_user_pack_cache(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_notes_of_notices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests do not note in the user's cache what has been said once."""
+    monkeypatch.setenv("ORSS_NOTICES", "off")
+
+
+@pytest.fixture(autouse=True)
 def _enough_free_disk(monkeypatch: pytest.MonkeyPatch) -> None:
     """A check warns when a run needs more disk than is free, so a developer's full disk would
     change how many warnings a test sees. Tests of that warning set the free space themselves."""

@@ -25,11 +25,16 @@ DIMENSIONLESS = {
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
     "aod_550nm",  # optical depth
+    "aod",  # optical depth
+    "angstrom_exponent",
+    "single_scattering_albedo",  # fraction 0-1
+    "asymmetry_parameter",
     "scale",  # ratio
     "max_change",  # largest relative change of a reflectance (WP-1.13h)
     "order",  # super-Gaussian exponent
     "relative_response",  # relative, peak 1 by convention
     "bit_depth",
+    "minerals_backscatter_fraction",  # share of the scattering, 0-1 (WP-8.5a)
     "shadow_splits",  # a count of ways
     "max_triangles",  # count
     "nodata",  # the sentinel as written in an elevation file, in the file's own values
@@ -103,6 +108,9 @@ DIMENSIONLESS = {
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)
     "_per_m2",
+    "_per_m",  # per metre: an absorption coefficient (WP-8.5a)
+    "_mg_l",  # concentration in mg/L (WP-8.5a)
+    "_mg_m3",  # concentration in mg/m3 (WP-8.5a)
     "_percent",
     "_deg",
     "_nm",
