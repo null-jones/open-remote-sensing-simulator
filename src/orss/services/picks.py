@@ -106,16 +106,20 @@ def choose_pixels(
     shadow: NDArray[Any] | None = None,
     purity: NDArray[Any] | None = None,
     count: int = PICK_COUNT,
+    classes: NDArray[Any] | None = None,
 ) -> list[tuple[int, int, int | None]]:
     """``(row, col, label)`` of up to ``count`` pixels that differ clearly.
 
     ``labels`` (rows, cols) holds a surface per pixel, negative for none; ``spectra`` (rows,
     cols, bands) what tells them apart; ``shadow`` (rows, cols) the shadowed share and
-    ``purity`` (rows, cols) the largest share of one material, both 0 to 1.
+    ``purity`` (rows, cols) the largest share of one material, both 0 to 1, ``classes`` (rows,
+    cols) the semantic class of each pixel where ``labels`` are finer than classes.
 
     The largest surface comes first. Each next one has the greatest distance between its mean
     spectrum and those taken, times the fourth root of its area: a large surface that differs
-    well counts for more than a small one that differs a little more. With fewer surfaces than
+    well counts for more than a small one that differs a little more. A surface of a class not
+    yet taken comes before a second one of a taken class (not the paint of two cars while there
+    is ground). With fewer surfaces than
     ``count``, the rest are the pixels whose spectrum is furthest from those taken, elsewhere
     in the image where that can be. A pixel without data (in more than a tenth of the bands that
     have data anywhere) is never one of them.
@@ -144,12 +148,20 @@ def choose_pixels(
         big = sizes >= max(9, labels.size // 1000)
         if big.any():
             kinds, sizes, means = kinds[big], sizes[big], means[big]
+        of_class = np.zeros(len(kinds), dtype=np.int64)  # the class most of its pixels have
+        if classes is not None:
+            for i, kind in enumerate(kinds):
+                seen, times = np.unique(np.asarray(classes)[labels == kind], return_counts=True)
+                of_class[i] = seen[int(np.argmax(times))]
         order = [int(np.argmax(sizes))]
         nearest = np.full(len(kinds), np.inf)
         while len(order) < min(count, len(kinds)):
             nearest = np.minimum(nearest, np.linalg.norm(means - means[order[-1]], axis=1))
             worth = nearest * sizes.astype(np.float64) ** 0.25
             worth[order] = -1.0
+            new = (worth >= 0) & ~np.isin(of_class, of_class[order])
+            if new.any():
+                worth[~new] = -1.0
             order.append(int(np.argmax(worth)))
         for i in order:
             row, col = _deepest(labels == kinds[i], lit, pure, found)
@@ -248,6 +260,9 @@ def _search(product: ZarrProduct) -> PixelPicks:
     if spectra.ndim == 2:
         spectra = spectra[:, :, None]
     names = _names(product.provenance.extra, layer) if layer else {}
+    classes = None
+    if layer in ("material_id", "abundance") and "class_mask" in product:
+        classes = _sample(product["class_mask"], step)
     picks = tuple(
         PickedPixel(
             row=row * step,
@@ -255,7 +270,7 @@ def _search(product: ZarrProduct) -> PixelPicks:
             value=value,
             name=None if value is None else names.get(str(value)),
         )
-        for row, col, value in choose_pixels(labels, spectra, shadow, purity)
+        for row, col, value in choose_pixels(labels, spectra, shadow, purity, classes=classes)
     )
     return PixelPicks(label_layer=layer, names=names, picks=picks)
 
