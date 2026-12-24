@@ -303,12 +303,12 @@ Turf by distance, green band, the same measure:
 | Photographs, lowest | 0.041 | 0.061 | 0.083 | 0.091 | 0.095 | 0.099 | 0.116 |
 | Photographs, middle | 0.052 | 0.085 | 0.131 | 0.143 | 0.153 | 0.165 | 0.163 |
 | Photographs, highest | 0.103 | 0.159 | 0.196 | 0.208 | 0.220 | 0.231 | 0.247 |
-| Lawn, condition 0.3 | 0.034 | 0.054 | 0.067 | 0.073 | 0.088 | 0.109 | 0.111 |
-| Lawn, condition 0.5 | 0.036 | 0.055 | 0.069 | 0.075 | 0.090 | 0.107 | 0.113 |
-| Lawn, condition 0.9 (unverified) | 0.036 | 0.057 | 0.072 | 0.085 | 0.095 | 0.107 | 0.123 |
-| Verge, condition 0.3 | 0.044 | 0.073 | 0.097 | 0.096 | 0.099 | 0.104 | 0.107 |
-| Verge, condition 0.5 | 0.038 | 0.062 | 0.086 | 0.086 | 0.090 | 0.099 | 0.103 |
-| Verge, condition 0.9 (unverified) | 0.029 | 0.047 | 0.073 | 0.075 | 0.081 | 0.097 | 0.105 |
+| Lawn, condition 0.3 | 0.034 | 0.054 | 0.068 | 0.072 | 0.080 | 0.093 | 0.112 |
+| Lawn, condition 0.5 | 0.035 | 0.054 | 0.068 | 0.073 | 0.081 | 0.093 | 0.109 |
+| Lawn, condition 0.9 (unverified) | 0.035 | 0.055 | 0.071 | 0.080 | 0.090 | 0.100 | 0.109 |
+| Verge, condition 0.3 | 0.036 | 0.058 | 0.083 | 0.081 | 0.082 | 0.087 | 0.093 |
+| Verge, condition 0.5 | 0.030 | 0.049 | 0.076 | 0.074 | 0.075 | 0.081 | 0.085 |
+| Verge, condition 0.9 (unverified) | 0.021 | 0.034 | 0.057 | 0.055 | 0.056 | 0.063 | 0.071 |
 
 These come from the documents' weights, so they hold no sampling noise; a render at few samples
 per pixel adds grain of its own.
@@ -321,27 +321,28 @@ infrared / red over green):
 | Photograph pitch_1 | .134 / .115 / .138 / .045 / .041 | .093 / .070 / .085 / .020 / .035 | .055 / .038 / .046 / .009 / .023 |
 | Photograph lawn_1 | .116 / .078 / .089 / .080 / .064 | .094 / .054 / .058 / .059 / .058 | .065 / .033 / .034 / .046 / .036 |
 | Photograph lawn_2 | .201 / .168 / .192 / .137 / .068 | .122 / .092 / .091 / .089 / .062 | .093 / .070 / .070 / .074 / .044 |
-| Lawn, condition 0.3 | .095 / .079 / .098 / .082 / .073 | .073 / .059 / .068 / .066 / .059 | .053 / .043 / .045 / .049 / .035 |
-| Lawn, condition 0.5 | .109 / .077 / .109 / .084 / .080 | .089 / .059 / .078 / .069 / .066 | .062 / .040 / .054 / .051 / .048 |
+| Lawn, condition 0.3 | .086 / .075 / .093 / .084 / .083 | .061 / .054 / .056 / .062 / .061 | .043 / .040 / .036 / .053 / .037 |
+| Lawn, condition 0.5 | .097 / .074 / .098 / .084 / .087 | .077 / .052 / .067 / .065 / .074 | .054 / .037 / .041 / .053 / .049 |
 
 At 8 cm, 25 cm, 1 m and 4 m every figure of the lawn at condition 0.1 to 0.8 is within a factor
-of 1.5 of that of the nearest photograph. The photographs are display images, so this is
+of 1.5 of that of the nearest photograph, but for red at 1 m at condition 0.1 and 0.3 and at 4 m
+at 0.1, which is up to 1.7 times lower. The windows are taken without the broad worn area. The photographs are display images, so this is
 indicative.
 
 | Turf, luminance | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.084 to 0.178 | 0.073 to 0.139 | 0.061 to 0.095 | 0.044 to 0.064 |
-| Recipe, condition 0.1 | 0.074 | 0.063 | 0.056 | 0.045 |
-| Recipe, condition 0.5 | 0.079 | 0.068 | 0.059 | 0.047 |
-| Recipe, condition 0.8 (unverified) | 0.097 | 0.088 | 0.076 | 0.056 |
+| Recipe, condition 0.1 | 0.072 | 0.060 | 0.047 | 0.040 |
+| Recipe, condition 0.5 | 0.073 | 0.060 | 0.050 | 0.039 |
+| Recipe, condition 0.8 (unverified) | 0.088 | 0.079 | 0.068 | 0.047 |
 
 | Turf, red over green | 8 cm | 32 cm | 96 cm | 2.9 m |
 |---|---|---|---|---|
 | Photographs, three sites | 0.041 to 0.068 | 0.040 to 0.067 | 0.035 to 0.062 | 0.027 to 0.056 |
-| Recipe, condition 0.1 | 0.084 | 0.078 | 0.056 | 0.030 |
-| Recipe, condition 0.3 | 0.073 | 0.070 | 0.059 | 0.039 |
-| Recipe, condition 0.5 | 0.080 | 0.078 | 0.066 | 0.048 |
-| Recipe, condition 0.8 (unverified) | 0.090 | 0.088 | 0.077 | 0.060 |
+| Recipe, condition 0.1 | 0.090 | 0.083 | 0.055 | 0.032 |
+| Recipe, condition 0.3 | 0.083 | 0.079 | 0.061 | 0.045 |
+| Recipe, condition 0.5 | 0.087 | 0.085 | 0.074 | 0.056 |
+| Recipe, condition 0.8 (unverified) | 0.095 | 0.092 | 0.081 | 0.064 |
 
 Turf is measured with the default spectra and without the worn lines people walk, which the
 photographed lawns do not have. No photograph shows ground as neglected as condition 0.8 or
