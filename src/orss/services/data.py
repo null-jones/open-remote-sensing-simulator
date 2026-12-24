@@ -692,6 +692,17 @@ def _unreachable(host: str | None, reason: object) -> DataDownloadError:
     return DataDownloadError(f"cannot reach {host} ({str(reason)!r}); check the network connection")
 
 
+#: set (by the tests) to refuse every download from another computer
+LOCAL_ONLY = "ORSS_DOWNLOADS_LOCAL_ONLY"
+
+
+def _hostname(url: str) -> str | None:
+    try:
+        return urlsplit(url).hostname
+    except ValueError:
+        return None
+
+
 def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
     """The response for ``url`` from byte ``start``, after allowed redirects."""
     opener = urllib.request.build_opener(_NoRedirect)
@@ -700,6 +711,8 @@ def _open(catalogue: Catalogue, url: str, start: int, timeout_s: float) -> Any:
         headers["Range"] = f"bytes={start}-"
     bad = "the server sent an address that cannot be read; a proxy or captive portal can cause this"
     for _ in range(_MAX_REDIRECTS + 1):
+        if os.environ.get(LOCAL_ONLY) and _hostname(url) not in ("127.0.0.1", "localhost", "::1"):
+            raise DataDownloadError(f"{LOCAL_ONLY} is set: only this computer is downloaded from")
         if not catalogue.allows(url):
             try:
                 parts = urlsplit(url)

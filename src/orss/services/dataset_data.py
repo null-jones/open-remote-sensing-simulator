@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from orss.errors import DataBusyError, InvalidJobRequestError
 from orss.services.data_jobs import (
+    FETCH_LOCK,
+    GET_DATA_OPERATION,
     FetchedItem,
     FetchParameters,
     fetch_job,
@@ -31,8 +33,6 @@ __all__ = [
     "get_data_job",
     "register_get_data_operation",
 ]
-
-GET_DATA_OPERATION = "dataset.get_data"
 
 Name = Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{1,40}$")]
 ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,64}$")]
@@ -110,19 +110,15 @@ def fetch_dataset_data(runner: JobRunner, root: str, name: str) -> JobStatus:
     requests = dataset_requests(spec, asset_library(None))
     if not data and not requests:
         raise InvalidJobRequestError("nothing is missing: the set can be built")
-    listed = runner.list_jobs(states=["queued", "starting", "running"], limit=1000).jobs
-    if (
-        running_fetch(runner) is not None
-        or running_model_fetch(runner) is not None
-        or any(j.operation == GET_DATA_OPERATION for j in listed)
-    ):
-        raise DataBusyError("data is being fetched already; wait for it or cancel it")
-    return runner.submit(
-        GET_DATA_OPERATION,
-        {
-            "data": data,
-            "models": sorted(requests),
-            "fine": sorted(i for i, fine in requests.items() if fine),
-        },
-        label="Get data",
-    )
+    with FETCH_LOCK:
+        if running_fetch(runner) is not None or running_model_fetch(runner) is not None:
+            raise DataBusyError("data is being fetched already; wait for it or cancel it")
+        return runner.submit(
+            GET_DATA_OPERATION,
+            {
+                "data": data,
+                "models": sorted(requests),
+                "fine": sorted(i for i, fine in requests.items() if fine),
+            },
+            label="Get data",
+        )

@@ -25,8 +25,7 @@ from tests.api.test_dataset_builds import (
 
 from orss.services import data_jobs, dataset_data
 from orss.services.data_setup import data_listing
-from orss.services.dataset_forecast import model_needs, time_estimate
-from orss.services.datasets import load_dataset
+from orss.services.dataset_forecast import model_needs
 from orss.services.jobs.models import OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY
 from orss.services.models import NeededModel
@@ -96,22 +95,27 @@ def test_wp24g3_1_a_plan_says_which_build_a_new_one_would_wait_for(
     assert plan(api, "vans")["waits_for"] is None
 
 
+def wide(count: int) -> dict[str, Any]:
+    """Images large enough for vehicles to be in most of them."""
+    return {**document(count), "sensor": {"chip_px": 128}}
+
+
 def test_wp24g3_3_twenty_images_are_marked_few_and_the_number_proposed_is_not(
     api: httpx.Client,
 ) -> None:
-    save(api, "cars", document(20))
+    save(api, "cars", wide(20))
     vehicle = forecast(api)["vehicle"]
     assert vehicle["few"] == "test"
     assert vehicle["objects"]["test"] < 100
     needed = vehicle["images_needed"]
     assert needed > 20
     assert needed % 20 == 0
-    save(api, "cars", document(needed))
+    save(api, "cars", wide(needed))
     again = forecast(api)["vehicle"]
     assert (again["few"], again["images_needed"]) == (None, None)
     assert again["objects"]["test"] >= 100
     # and no smaller multiple of 20 passes
-    save(api, "cars", document(needed - 20))
+    save(api, "cars", wide(needed - 20))
     assert forecast(api)["vehicle"]["few"] is not None
     buildings = forecast(api)
     assert set(buildings) >= {"ground", "vegetation", "vehicle"}
@@ -161,10 +165,10 @@ def test_wp24g3_4_without_spectra_needs_names_them_and_one_request_gets_them(
 def test_wp24g3_4_models_are_one_need_with_their_size() -> None:
     assert model_needs(()) is None
     car = NeededModel("a", "A car", "vehicle", False, 10, "x", "CC0-1.0", "https://x.invalid")
-    need = model_needs([car, replace(car, id="b", download_bytes=5)])
+    need = model_needs([car, replace(car, id="b", download_bytes=5, licence="CC-BY-4.0")])
     assert need is not None
     assert (need.what, need.title, need.bytes) == ("models", "2 3D models", 15)
-    assert need.licence == "CC0-1.0"
+    assert need.licence == "CC-BY-4.0, CC0-1.0"
 
 
 def test_wp24g3_4_the_job_gets_data_and_then_models(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -192,11 +196,19 @@ def test_wp24g3_4_the_job_gets_data_and_then_models(monkeypatch: pytest.MonkeyPa
     assert (result.models, result.complete) == (("b", "a"), False)
 
 
-def test_wp24g3_1_a_range_without_timings_is_the_models_and_wider() -> None:
-    spec = load_dataset(__import__("json").dumps(document(4)).encode())
-    model = {"car_park": 10.0, "lawn": 5.0}
-    untimed = time_estimate(spec, range(4), model, [("car_park", 2.0)])
-    assert not untimed.measured_here
-    timed = time_estimate(spec, range(4), model, [("car_park", 2.0), ("car_park", 2.0)])
-    assert timed.measured_here
-    assert timed.low_s > untimed.low_s
+def test_wp24g3_m1_images_of_other_data_are_not_counted_as_made(
+    api: httpx.Client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ORSS_FAKE_CHIP_S", "1")
+    save(api, "cars", document(2))
+    job = submit(api)
+    assert wait(api, job)["state"] == "succeeded"
+    assert plan(api)["made"] == 2
+    # a file of the asset library is part of what an image is made of
+    for path in sorted((tmp_path / "lib").rglob("ATTRIBUTION.md")):
+        path.write_text(path.read_text("utf-8") + "\nchanged\n", "utf-8")
+    found = plan(api)
+    assert found["made"] == 0
+    assert "the data changed, 2 images will be made again" in found["warnings"]
+    assert found["time"]["high_s"] > 0
+    assert found["estimated_time_s"] > 0

@@ -67,7 +67,6 @@ _MAX_JOURNAL_BYTES = 64 << 20
 _MAX_CHAIN = 50
 LAYERS = ("none", "objects", "classes", "materials", "shadow")
 ChipState = Literal["made", "reused", "failed"]
-_TEST_OBJECTS, _TRAIN_IMAGES = 100, 20
 _TIMED = 20  # the last images of each recipe that the time left is told from
 _DRAWN = 200  # recipes of at most this many remaining scenes are drawn
 
@@ -460,9 +459,12 @@ def chip_page(
 def class_counts(view: BuildView, ids: Iterable[str]) -> tuple[ClassCount, ...]:
     """Objects, images and area of each class of the images ``ids`` that are made."""
     from orss.factory.labels import CLASSES, INSTANCE_CLASSES
+    from orss.services.dataset_kinds import few_of, kind_of, main_class
 
     facts = [f for k in ids if (f := _facts(view.made[k]))]
     total = sum(f.pixels for f in facts) or 1
+    main = "vehicle" if view.spec is None else main_class(kind_of(view.spec))
+    has_test = view.spec is None or view.spec.splits.test > 0
     out = []
     for name in CLASSES:
         have = [f for f in facts if f.class_pixels.get(name) or f.objects.get(name)]
@@ -475,19 +477,13 @@ def class_counts(view: BuildView, ids: Iterable[str]) -> tuple[ClassCount, ...]:
                 images[f.split] = images.get(f.split, 0) + 1
             if objects is not None:
                 objects[f.split] = objects.get(f.split, 0) + f.objects.get(name, 0)
-        few: Literal["test", "train"] | None = None
-        if objects is not None:
-            few = (
-                "test"
-                if objects.get("test", 0) < _TEST_OBJECTS
-                else "train"
-                if images.get("train", 0) < _TRAIN_IMAGES
-                else None
-            )
-        elif images.get("train", 0) < _TRAIN_IMAGES:
-            few = "train"
-        elif images.get("test", 0) < _TRAIN_IMAGES:
-            few = "test"
+        few = few_of(
+            main=name == main,
+            boxes=objects is not None,
+            objects=objects or {},
+            images=images,
+            test=has_test,
+        )
         out.append(
             ClassCount(
                 id=name,

@@ -959,6 +959,18 @@
             "title": "Layers",
             "type": "array"
           },
+          "main_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The class whose objects the set is mainly for.",
+            "title": "Main Class"
+          },
           "sensors": {
             "items": {
               "$ref": "#/components/schemas/SensorChoice"

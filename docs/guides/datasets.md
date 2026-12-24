@@ -472,26 +472,36 @@ A build estimated over 24 hours, or needing more than half of the free disk, is 
 `confirm_long` is true; the refusal gives the figures. Above 2000 chips the plan's counts are
 those of the first 2000 scenes, scaled.
 
-**The plan.** `GET .../datasets/{name}/plan` also gives `made` (images of this document there
-already), `time` `{low_s, high_s, measured_here}` for the images left, `needs` (missing data and
-published models, with size, licence and whether the build refuses without them) and `waits_for`
-(a build that runs or waits ahead). Once two images have been timed in the project, the time is
-this computer's. `POST .../get-data` gets everything in `needs` as one job (`dataset.get_data`).
+**The plan.** `GET .../datasets/{name}/plan` also gives `made` (images a build would reuse: they
+were made from this document with the data there is now; if the data changed, a warning says how
+many are made again), `time` `{low_s, high_s, measured_here}` for the images left, `needs`
+(missing data and published models, with size, licence and whether the build refuses without
+them) and `waits_for` (a build that runs or waits ahead). `POST .../get-data` gets everything in
+`needs` as one job (`dataset.get_data`).
+
+**Time.** Every image a build or preview renders is noted, for the computer, in
+`chip-timings.jsonl` in the ORSS cache folder (`ORSS_TIMINGS` names another file, or `off`). The
+estimate has a fixed part and one that grows with pixels times samples; both are fitted when the
+timed images differ in their shares. `measured_here` is false, and the range wider, while only
+previews at fewer samples have been timed. The plan, the warning above 24 hours and the check at
+submission use the same figure.
 
 `GET .../datasets/{name}/objects` gives the expected objects and images per class and split. The
-scenes are drawn, not rendered, and a vehicle counts when its middle is in the image: in eight
-trials of 12 images this was within 1 of the labelled vehicles at least half inside the frame.
-Vehicles cut by the edge are left out; the finished set has the real counts. A class with boxes is
-marked `few` for `test` below 100 expected test objects (the standard error of a rate from n
-objects is at most 0.5/sqrt(n)), and any class is marked for `train` below 20 training images (a
-chosen figure). For a class with boxes `images_needed` is the smallest multiple of 20 that passes.
-It takes some seconds and is kept for the revision.
+scenes are drawn, not rendered, and a vehicle counts when its middle is in the image: in trials
+of 12 images this was within 1 of the labelled vehicles at least half inside the frame. Objects
+cut by the edge are left out; the finished set has the real counts. Each kind has one main class
+(`vehicle` for car parks, `container` for terminals, none for lawns): it is marked `few` for
+`test` below 100 expected test objects (the standard error of a rate from n objects is at most
+0.5/sqrt(n)), and `images_needed` is the smallest multiple of 20, up to 1000, that passes. Other
+classes with boxes are only counted. Classes without boxes are marked below 20 training or test
+images (a chosen figure). The finished set's report uses the same rule.
 
 **A preview.** The job `dataset.preview` `{"dataset": "<name>", "images": 4}` (1 to 8) renders
-the first images of the set at 16 samples per pixel into its own output folder. They are the same
-scenes as those of the full set, so their boxes are the same to a pixel; they are noisier. The
-`.../dataset/chips` addresses answer for the preview job as for a build, while it runs too. A new
-preview of a set removes the files of the one before; the set's `preview_job_id` names the latest.
+the first images of the set at 16 samples per pixel, or the set's own if fewer, into its own
+output folder. They are the same scenes as those of the full set, so their boxes are the same to
+a pixel; they are noisier. The `.../dataset/chips` addresses answer for the preview job as for a
+build, while it runs too. A preview that succeeds removes the files of the set's earlier ones;
+the set's `preview_job_id` names the latest one with images.
 
 **A build one can see into.** The list, the report and the pictures answer while the build runs,
 after it was cancelled or failed, and after the server was restarted. The build writes a line per

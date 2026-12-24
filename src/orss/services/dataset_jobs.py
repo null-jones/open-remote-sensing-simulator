@@ -34,12 +34,19 @@ from orss.errors import (
 from orss.services.dataset_forecast import (
     cached_forecast,
     data_needs,
-    journal_timings,
     model_needs,
-    time_estimate,
 )
 from orss.services.dataset_kinds import ClassForecast, Need, TimeEstimate
 from orss.services.dataset_sets import dataset_jobs_of, project_sets_locked
+from orss.services.dataset_timing import (
+    CHIP_FIXED_S,
+    CHIP_S_PER_PIXEL_SAMPLE,
+    Estimate,
+    Timing,
+    estimate_time,
+    note_timing,
+    read_timings,
+)
 from orss.services.dataset_view import (
     CHIP_ID,
     JOURNAL,
@@ -63,13 +70,13 @@ from orss.services.jobs.models import (
     OperationSpec,
 )
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
-from orss.services.projects import get_document, resolve_in_project
+from orss.services.jobs.runner import JobRunner
+from orss.services.projects import Workspace, get_document, resolve_in_project
 
 if TYPE_CHECKING:
     from orss.factory.spec import DatasetSpec
     from orss.services.datasets import Journal as ChipJournal
     from orss.services.datasets import Renderer
-    from orss.services.jobs import JobRunner
 
 __all__ = [
     "DATASET_BUILD_SPEC",
@@ -95,15 +102,11 @@ PREVIEW_OPERATION = "dataset.preview"
 CONFIRM_ABOVE_S = 24 * 3600
 #: ... and so does one needing more than this share of the free disk
 CONFIRM_DISK_SHARE = 0.5
-# Measured on an 8-core Mac under load: 119 s for a 256 px chip at 64 samples, 25 s for 128 px
-# at 16. Planning and loading is the fixed part, the render grows with pixels times samples.
-_CHIP_FIXED_S = 19.0
-_CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
 _OUTPUT = "dataset"
-_TIMED_OPERATIONS = (OPERATION, PREVIEW_OPERATION)
 _PREVIEW_SAMPLES = 16
-_PREVIEW_MARK = "preview.json"
 _PREVIEW_CACHE = "cache"
+#: scenes read by one request to find missing models; later scenes may name more
+_REQUEST_SCENES = 200
 _PAGE = 50
 _IDS_PER_CAUSE = 10
 _CAUSES = 5
@@ -276,11 +279,11 @@ class DatasetReport(_Model):
 def chip_seconds(spec: DatasetSpec, recipe: str) -> float:
     """The estimated seconds to make one image of ``recipe``."""
     spp = getattr(spec.samples_per_pixel, recipe)
-    return float(_CHIP_FIXED_S + _CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp)
+    return float(CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp)
 
 
 def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[str, int]]:
-    """Seconds, bytes on disk (chips in the cache and copied into the dataset), splits, recipes."""
+    """Seconds by the model alone, bytes on disk, splits, recipes."""
     from orss.services.datasets import plan_dataset
 
     plan = plan_dataset(spec)
@@ -288,6 +291,31 @@ def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dic
         count * chip_seconds(spec, recipe) for recipe, count in plan.recipes.items()
     )
     return seconds, 2 * plan.bytes, plan.splits, plan.recipes
+
+
+def _made(root: str | Path, spec: DatasetSpec) -> set[str]:
+    """The images of this document that a build started now would reuse."""
+    from orss.services.datasets import current_build_key
+    from orss.services.recipes import asset_library
+
+    key = current_build_key(spec, asset_library(None))
+    if key is None:
+        return set()
+    folder = Path(root) / "cache" / "datasets" / key
+    return {f"{i:05d}" for i in range(spec.count) if (folder / f"{i:05d}" / "chip.json").is_file()}
+
+
+def _cost(root: str | Path, spec: DatasetSpec) -> tuple[Estimate, int, set[str]]:
+    """``(time, bytes still to be written, images made)``: the figures of the plan and of the
+    check when a build is submitted. The set holds every image; the cache only gains those
+    not made yet."""
+    from orss.services.datasets import plan_dataset
+
+    made = _made(root, spec)
+    missing = [i for i in range(spec.count) if f"{i:05d}" not in made]
+    total = plan_dataset(spec).bytes
+    disk = total + total * len(missing) // spec.count
+    return estimate_time(spec, missing, read_timings()), disk, made
 
 
 def _document(root: str, name: str, revision: str | None = None) -> DatasetSpec:
@@ -320,15 +348,15 @@ def estimate_build_dataset(
         return CostEstimate(time_s=60.0, confidence="low", basis="nothing is rendered")
     try:
         item = _pinned(inputs)
-        seconds, disk, _, _ = estimate_of_spec(_document(root, item.name, item.revision_id))
+        time, disk, _ = _cost(root, _document(root, item.name, item.revision_id))
     except OrssError:
         # the job says what is wrong
         return CostEstimate(time_s=1.0, confidence="low", basis="the dataset cannot be read")
     return CostEstimate(
-        time_s=seconds,
+        time_s=time.central_s,
         disk_bytes=disk,
         confidence="low",
-        basis="chips x measured time per chip on a loaded 8-core Mac, not counting cached chips",
+        basis="the images not made yet, timed on this computer where it has been",
     )
 
 
@@ -372,19 +400,22 @@ def count_dataset_objects(root: str, name: str) -> DatasetObjects:
     return DatasetObjects(drawn=drawn, classes=classes)
 
 
-def _made(runner: JobRunner, root: str, slug: str, name: str, spec: DatasetSpec) -> set[str]:
-    """The images of this document that its last build made."""
+def _made_before_change(
+    runner: JobRunner, slug: str, name: str, spec: DatasetSpec, made: set[str]
+) -> int:
+    """How many images the last build of this document made that would now be made again,
+    because the data or the code has changed."""
     from orss.services.dataset_sets import dataset_jobs_of
     from orss.services.dataset_view import open_view
 
     jobs = dataset_jobs_of(runner, slug).get(name)
     if not jobs:
-        return set()
+        return 0
     view = open_view(runner, jobs[0].job_id)
     skip = {"count", "metadata"}
     if view.spec is None or view.spec.model_dump(exclude=skip) != spec.model_dump(exclude=skip):
-        return set()
-    return set(view.made)
+        return 0
+    return len({k for k in view.made if int(k) < spec.count} - made)
 
 
 def _waits_for(runner: JobRunner, slug: str, name: str) -> WaitsFor | None:
@@ -408,21 +439,6 @@ def _waits_for(runner: JobRunner, slug: str, name: str) -> WaitsFor | None:
     return None
 
 
-def _time(
-    runner: JobRunner | None, slug: str | None, root: str, spec: DatasetSpec, made: set[str]
-) -> TimeEstimate:
-    """How long the images not yet made will take on this computer."""
-    folders: list[Path] = []
-    if runner is not None and slug is not None:
-        jobs = runner.list_jobs(project=slug, limit=200).jobs
-        built = [j for j in jobs if j.operation in _TIMED_OPERATIONS and j.output_path]
-        built.sort(key=lambda j: j.submitted_utc)
-        folders = [Path(root) / str(j.output_path) for j in built[-20:]]
-    model = {r: chip_seconds(spec, r) for r in type(spec.samples_per_pixel).model_fields}
-    missing = (i for i in range(spec.count) if f"{i:05d}" not in made)
-    return time_estimate(spec, missing, model, journal_timings(folders))
-
-
 def plan_project_dataset(
     root: str,
     name: str,
@@ -444,16 +460,20 @@ def plan_project_dataset(
 
     spec = _document(root, name)
     library = asset_library(None)
-    planned = plan_dataset(spec, library)
-    seconds, disk, splits, recipes = estimate_of_spec(spec)
-    made = set() if runner is None or slug is None else _made(runner, root, slug, name, spec)
-    made = {k for k in made if int(k) < spec.count}
-    time = _time(runner, slug, root, spec, made)
+    planned = plan_dataset(spec, library, scenes=_REQUEST_SCENES)
+    _, _, splits, recipes = estimate_of_spec(spec)
+    time, disk, made = _cost(root, spec)
+    again = (
+        0 if runner is None or slug is None else _made_before_change(runner, slug, name, spec, made)
+    )
+    warnings = input_warnings()
+    if again:
+        warnings += (f"the data changed, {again} images will be made again",)
     data = tuple(need for need, _ in data_needs())
     needed_model = model_needs(planned.missing_models)
     needs = data + (() if needed_model is None else (needed_model,))
     free = shutil.disk_usage(root).free
-    confirm = bool(_why_confirm(seconds, disk, free))
+    confirm = bool(_why_confirm(time.central_s, disk, free))
     if disk > free:
         next_step = "free disk space or lower count: this build does not fit"
     elif confirm:
@@ -479,14 +499,18 @@ def plan_project_dataset(
         noise=planned.noise,
         missing_models=missing,
         scenes_looked_at=planned.scenes_looked_at,
-        warnings=input_warnings(),
-        estimated_time_s=round(seconds),
+        warnings=warnings,
+        estimated_time_s=round(time.central_s),
         estimated_disk_bytes=disk,
         free_disk_bytes=free,
         needs_confirm_long=confirm,
         next_step=next_step,
         made=len(made),
-        time=time,
+        time=TimeEstimate(
+            low_s=math.floor(time.low_s),
+            high_s=math.ceil(time.high_s),
+            measured_here=time.measured_here,
+        ),
         needs=needs,
         waits_for=None if runner is None or slug is None else _waits_for(runner, slug, name),
         classes=count_dataset_objects(root, name).classes if objects else (),
@@ -504,20 +528,22 @@ def _earlier(path: Path, item: JobInput) -> Journal:
     return journal
 
 
-def _journal_of(context: JobContext, item: JobInput, spec: DatasetSpec) -> ChipJournal:
-    """Writes the job's line per image, with what the set and the model's time were."""
+def _journal_of(
+    context: JobContext, item: JobInput, spec: DatasetSpec, *, preview: bool = False
+) -> ChipJournal:
+    """Writes the job's line per image, with what the set was, and notes what each image
+    made took on this computer."""
 
     def journal(value: Mapping[str, Any]) -> None:
         if "start" in value:
-            said = {
-                **value["start"],
-                "dataset": item.name,
-                "revision_id": item.revision_id,
-                "model_s": {
-                    r: chip_seconds(spec, r) for r in type(spec.samples_per_pixel).model_fields
-                },
+            value = {
+                "start": {**value["start"], "dataset": item.name, "revision_id": item.revision_id}
             }
-            value = {"start": said}
+        chip = value.get("chip", {})
+        if chip.get("state") == "made" and chip.get("seconds", 0) > 0:
+            recipe = str(chip["recipe"])
+            spp = getattr(spec.samples_per_pixel, recipe)
+            note_timing(Timing(recipe, spec.sensor.chip_px, spp, chip["seconds"], preview))
         append_line(context.output_path(JOURNAL), value)
 
     return journal
@@ -589,8 +615,11 @@ def build_project_dataset(
 
 
 def _preview_spec(spec: DatasetSpec, images: int) -> DatasetSpec:
-    """The set's first ``images`` images, at few samples."""
-    few = dict.fromkeys(type(spec.samples_per_pixel).model_fields, _PREVIEW_SAMPLES)
+    """The set's first ``images`` images, at few samples; never more than the set's own."""
+    few = {
+        name: min(getattr(spec.samples_per_pixel, name), _PREVIEW_SAMPLES)
+        for name in type(spec.samples_per_pixel).model_fields
+    }
     return spec.model_copy(
         update={
             "count": min(images, spec.count),
@@ -611,23 +640,25 @@ def estimate_preview_dataset(
     try:
         item = _pinned(inputs)
         spec = _preview_spec(_document(root, item.name, item.revision_id), parameters.images)
-        seconds, disk, _, _ = estimate_of_spec(spec)
+        seconds = estimate_time(spec, range(spec.count), read_timings()).central_s
+        disk = estimate_of_spec(spec)[1]
     except OrssError:
         return CostEstimate(time_s=1.0, confidence="low", basis="the dataset cannot be read")
     return CostEstimate(time_s=seconds, disk_bytes=disk, confidence="low", basis=basis)
 
 
 def _remove_earlier_previews(output: Path, dataset: str) -> None:
-    """Remove what earlier previews of ``dataset`` wrote. Only one preview runs at a time, so
-    none of them is writing."""
-    for folder in output.parent.iterdir():
-        if folder == output or _os.is_link_path(folder):
-            continue
-        try:
-            said = json.loads((folder / _PREVIEW_MARK).read_text("utf-8"))["dataset"]
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if said == dataset:
+    """Remove the output folders of the earlier preview jobs of ``dataset``, as the job store
+    lists them: nothing a file says is believed, and no link is followed. Only one preview runs
+    at a time, so none of them is writing."""
+    from orss.services.dataset_sets import dataset_jobs_of
+
+    project = output.parent.parent
+    runner = JobRunner.for_workspace(Workspace(project.parent))
+    for job in dataset_jobs_of(runner, project.name, PREVIEW_OPERATION).get(dataset, []):
+        folder = output.parent / job.job_id
+        ours = folder != output and job.output_path == f"outputs/{job.job_id}"
+        if ours and not _os.is_link_path(folder) and folder.is_dir():
             _os.remove_tree(folder, ignore_errors=True)
 
 
@@ -648,8 +679,6 @@ def preview_project_dataset(
     spec = _preview_spec(
         _document(str(output.parent.parent), item.name, item.revision_id), parameters.images
     )
-    append_line(context.output_path(_PREVIEW_MARK), {"dataset": item.name})
-    _remove_earlier_previews(output, item.name)
     context.progress.report(0.0, "reading the dataset and the libraries")
 
     def progress(fraction: float, stage: str) -> None:
@@ -669,8 +698,9 @@ def preview_project_dataset(
             render=render,
             progress=progress,
             check_cancelled=context.cancel.raise_if_cancelled,
-            journal=_journal_of(context, item, spec),
+            journal=_journal_of(context, item, spec, preview=True),
         )
+    _remove_earlier_previews(output, item.name)
     return PreviewResult(chips=report.chips, failed=report.failed, output=_OUTPUT)
 
 

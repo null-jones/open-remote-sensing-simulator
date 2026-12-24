@@ -69,6 +69,7 @@ __all__ = [
     "Rendered",
     "build_dataset",
     "check_dataset",
+    "current_build_key",
     "dataset_chip",
     "finish_dataset",
     "input_gaps",
@@ -224,7 +225,9 @@ _PLAN_SCENES = 500
 """Most scenes a plan writes to find missing models; a build writes all."""
 
 
-def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> DatasetPlan:
+def plan_dataset(
+    spec: DatasetSpec, library: AssetLibrary | None = None, *, scenes: int = _PLAN_SCENES
+) -> DatasetPlan:
     """The chips of ``spec`` by split and recipe, what they will weigh, and whether their
     samples are likely to meet the noise rule. Above 2000 chips the counts by split and recipe
     are those of the first 2000 scenes, scaled.
@@ -245,7 +248,7 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
     recipes = counts([d.recipe for d in draws])
     from orss.services.models import dataset_requests, needed_models
 
-    requests = dataset_requests(spec, library, scenes=_PLAN_SCENES)
+    requests = dataset_requests(spec, library, scenes=scenes)
     missing = needed_models(requests).models if requests else ()
     return DatasetPlan(
         spec.count,
@@ -255,7 +258,7 @@ def plan_dataset(spec: DatasetSpec, library: AssetLibrary | None = None) -> Data
         tuple(spec.held_out_assets),
         tuple(noise_outlook(r, getattr(spec.samples_per_pixel, r)) for r in recipes),
         missing,
-        min(spec.count, _PLAN_SCENES),
+        min(spec.count, scenes),
     )
 
 
@@ -374,6 +377,17 @@ def _build_key(
     if gas := os.environ.get("ORSS_GAS_TABLE"):
         parts.append(_file_sha256(gas))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:32]
+
+
+def current_build_key(spec: DatasetSpec, library: AssetLibrary | None) -> str | None:
+    """The folder of the cache a build of ``spec`` started now would use; None if its inputs
+    cannot be opened (the build would refuse)."""
+    from orss.services.run.plan import open_leaves, open_materials
+
+    try:
+        return _build_key(spec, library, open_materials(None), open_leaves(None))
+    except (OrssError, OSError):
+        return None
 
 
 def default_cache() -> Path:

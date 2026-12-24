@@ -159,6 +159,14 @@ def _state(job: JobStatus, complete: bool) -> SetState:
     return "ready" if complete else "failed"
 
 
+def _preview_of(runner: JobRunner, previews: list[JobStatus]) -> str | None:
+    """The preview to show: a running one, else the newest with an image, else the newest."""
+    for job in previews:
+        if job.state in ACTIVE_STATES or open_view(runner, job.job_id).made:
+            return job.job_id
+    return previews[0].job_id if previews else None
+
+
 def _summary(
     runner: JobRunner,
     root: str,
@@ -190,7 +198,7 @@ def _summary(
         count=view.count if view and view.count else spec.count,
         made=len(made),
         job_id=None if latest is None else latest.job_id,
-        preview_job_id=previews[0].job_id if previews else None,
+        preview_job_id=_preview_of(runner, previews or []),
         changed=changed,
         state=state,
         left_s=time_left_s(view) if view else None,
@@ -313,8 +321,12 @@ def delete_dataset(runner: JobRunner, root: str, slug: str, name: str) -> Delete
             raise DocumentNotFoundError(f"there is no dataset {name!r} in this project")
         mine = jobs.get(name, [])
         previews = dataset_jobs_of(runner, slug, _PREVIEW).get(name, [])
-        if any(job.state in ACTIVE_STATES for job in (*mine, *previews)):
+        if any(job.state in ACTIVE_STATES for job in mine):
             raise ProjectBusyError(f"dataset {name!r} is being built; pause it, then remove it")
+        if any(job.state in ACTIVE_STATES for job in previews):
+            raise ProjectBusyError(
+                f"dataset {name!r} is being previewed; wait or cancel it, then remove it"
+            )
         keys = {key for job in mine for key in _cache_keys(root, job)}
         for other, others in jobs.items():
             if other != name:

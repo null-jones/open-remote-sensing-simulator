@@ -7,62 +7,44 @@ at least half inside the frame; those cut by the edge are left out, as are those
 altogether only when nothing shows them. A class without boxes is counted by the images that
 have an object of it near their frame.
 
-**Time.** Each build notes how long every image took and what the model of
-:func:`~orss.services.dataset_jobs.chip_seconds` expected. The ratio of the two is this
-computer's; the range is widened by how much the ratios differ among themselves.
 """
 
 from __future__ import annotations
 
-import math
-import statistics
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from functools import lru_cache
-from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 
-from orss.errors import ModelsMissingError, OrssError
+from orss.errors import ModelsMissingError
 from orss.factory.documents import scene_documents
-from orss.factory.draws import SceneDraw, draw_scene
+from orss.factory.draws import SceneDraw, draw_scene, split_of
 from orss.factory.spec import SPLITS, DatasetSpec
 from orss.render.camera import Camera
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services.dataset_kinds import (
+    FEW_TRAIN_IMAGES,
     ClassForecast,
     Need,
-    TimeEstimate,
     dataset_kinds,
+    few_of,
     kind_of,
 )
 from orss.services.models import NeededModel
 
 __all__ = [
-    "FEW_TEST_OBJECTS",
-    "FEW_TRAIN_IMAGES",
     "cached_forecast",
     "class_forecast",
     "data_needs",
-    "journal_timings",
     "model_needs",
-    "time_estimate",
 ]
 
-FEW_TEST_OBJECTS = 100
-"""A class with boxes is marked when the test split is expected to have fewer objects."""
-FEW_TRAIN_IMAGES = 20
-"""A class is marked when fewer training images are expected to have it. Chosen, no source."""
 _STEP = 20
 _MOST_DRAWN = 400
 """Most scenes written; above, the counts are scaled."""
-_MOST_PROPOSED = 100_000
-_RECIPE_SCENES = 2000
-_UNTIMED = (0.7, 2.0)
-_TIMED = (0.67, 1.5)
-_MIN_TIMED = 2
-_LATEST_TIMED = 40
+_MOST_PROPOSED = 1000
 
 
 # ---------------------------------------------------------------------- objects
@@ -115,54 +97,57 @@ def _seen(spec: DatasetSpec, draw: SceneDraw, library: AssetLibrary | None) -> d
     return dict(+seen)
 
 
-def _few(
-    boxes: bool, objects: Mapping[str, float], images: Mapping[str, float], test: bool
-) -> Literal["test", "train"] | None:
-    if boxes and test and objects.get("test", 0) < FEW_TEST_OBJECTS:
-        return "test"
-    return "train" if images.get("train", 0) < FEW_TRAIN_IMAGES else None
-
-
 def class_forecast(
     spec: DatasetSpec, library: AssetLibrary | None
 ) -> tuple[int, tuple[ClassForecast, ...]]:
     """``(scenes drawn, forecast per class of the set's kind)``. The same document gives the
     same figures; a set of up to 400 images is counted scene by scene, a larger one from its
-    first 400."""
+    first 400. Only the kind's main class is given a number of images that would do, for which
+    only scenes of the test and train splits are drawn."""
     kind = next(k for k in dataset_kinds() if k.id == kind_of(spec))
-    drawn: list[tuple[str, dict[str, int]]] = []
+    memo: dict[int, dict[str, int]] = {}
     has_test = spec.splits.test > 0
 
-    def draw_to(n: int) -> None:
-        while len(drawn) < min(n, _MOST_DRAWN):
-            draw = draw_scene(spec, len(drawn))
-            drawn.append((draw.split, _seen(spec, draw, library)))
+    def seen(index: int) -> dict[str, int]:
+        if index not in memo:
+            memo[index] = _seen(spec, draw_scene(spec, index), library)
+        return memo[index]
 
     def totals(name: str, n: int) -> tuple[dict[str, float], dict[str, float]]:
-        draw_to(n)
-        used = drawn[: min(n, len(drawn))]
+        used = range(min(n, _MOST_DRAWN))
         scale = n / len(used)
         objects = dict.fromkeys(SPLITS, 0.0)
         images = dict.fromkeys(SPLITS, 0.0)
-        for split, seen in used:
-            objects[split] += seen.get(name, 0) * scale
-            images[split] += bool(seen.get(name)) * scale
+        for i in used:
+            split = split_of(spec, i)
+            objects[split] += seen(i).get(name, 0) * scale
+            images[split] += bool(seen(i).get(name)) * scale
         return objects, images
+
+    def enough(name: str, n: int) -> bool:
+        if n > _MOST_DRAWN:
+            objects, images = totals(name, n)
+        else:  # exactly what a set of n images counts, drawing no scene of the other splits
+            of = {s: [i for i in range(n) if split_of(spec, i) == s] for s in ("test", "train")}
+            objects = {"test": sum(seen(i).get(name, 0) for i in of["test"]) if has_test else 0}
+            images = {"train": 0}
+            for i in of["train"]:
+                images["train"] += bool(seen(i).get(name))
+                if images["train"] >= FEW_TRAIN_IMAGES:
+                    break
+        return few_of(main=True, boxes=True, objects=objects, images=images, test=has_test) is None
 
     out = []
     for item in kind.classes:
         objects, images = totals(item.id, spec.count)
-        few = _few(item.boxes, objects, images, has_test)
+        main = item.id == kind.main_class
+        few = few_of(main=main, boxes=item.boxes, objects=objects, images=images, test=has_test)
         needed = None
-        if few and item.boxes:
-            for n in range(_STEP, _MOST_PROPOSED + 1, _STEP):
-                if n <= spec.count:
-                    continue
-                if not _few(item.boxes, *totals(item.id, n), has_test):
-                    needed = n
-                    break
-                if n >= _MOST_DRAWN and not sum(totals(item.id, n)[1].values()):
-                    break  # no scene has it: more images would not help
+        if few and main and item.boxes:
+            first = (spec.count // _STEP + 1) * _STEP
+            needed = next(
+                (n for n in range(first, _MOST_PROPOSED + 1, _STEP) if enough(item.id, n)), None
+            )
         out.append(
             ClassForecast(
                 id=item.id,
@@ -173,7 +158,7 @@ def class_forecast(
                 images_needed=needed,
             )
         )
-    return min(spec.count, len(drawn)), tuple(out)
+    return min(spec.count, _MOST_DRAWN), tuple(out)
 
 
 @lru_cache(maxsize=32)
@@ -185,49 +170,6 @@ def cached_forecast(
     from orss.services.recipes import asset_library
 
     return class_forecast(load_dataset(text), asset_library(None))
-
-
-# ---------------------------------------------------------------------- time
-
-
-def time_estimate(
-    spec: DatasetSpec,
-    missing: Iterable[int],
-    model_s: Mapping[str, float],
-    timed: Sequence[tuple[str, float]],
-) -> TimeEstimate:
-    """The range of seconds to make the images ``missing``.
-
-    Args:
-        spec: the dataset.
-        missing: the numbers of the images still to be made.
-        model_s: seconds the model expects for one image, by recipe.
-        timed: ``(recipe, seconds taken / seconds the model expected)`` of images made on this
-            computer, the newest last.
-    """
-    numbers = list(missing)
-    if not numbers:
-        return TimeEstimate(low_s=0, high_s=0, measured_here=len(timed) >= _MIN_TIMED)
-    looked = numbers[:_RECIPE_SCENES]
-    recipes = Counter(draw_scene(spec, i).recipe for i in looked)
-    scale = len(numbers) / len(looked)
-    timed = list(timed)[-_LATEST_TIMED:]
-    if len(timed) < _MIN_TIMED:
-        total = math.fsum(n * model_s[r] for r, n in recipes.items()) * scale
-        return TimeEstimate(
-            low_s=round(total * _UNTIMED[0]),
-            high_s=round(total * _UNTIMED[1]),
-            measured_here=False,
-        )
-    by_recipe = {r: statistics.median(v for k, v in timed if k == r) for r, _ in timed}
-    overall = statistics.median(v for _, v in timed)
-    total = math.fsum(n * model_s[r] * by_recipe.get(r, overall) for r, n in recipes.items())
-    spread = [v / by_recipe[r] for r, v in timed]
-    return TimeEstimate(
-        low_s=math.floor(total * scale * min(_TIMED[0], *spread)),
-        high_s=math.ceil(total * scale * max(_TIMED[1], *spread)),
-        measured_here=True,
-    )
 
 
 # ---------------------------------------------------------------------- needs
@@ -270,30 +212,3 @@ def model_needs(found: Sequence[NeededModel]) -> Need | None:
         licence=licences,
         required=True,
     )
-
-
-def journal_timings(folders: Iterable[Path]) -> list[tuple[str, float]]:
-    """``(recipe, taken / expected)`` of the images the builds in ``folders`` made."""
-    from orss.services.dataset_view import JOURNAL, read_journal
-
-    out: list[tuple[str, float]] = []
-    for folder in folders:
-        try:
-            journal = read_journal(folder / JOURNAL)
-        except OrssError:
-            continue
-        model = journal.start.get("model_s")
-        if not isinstance(model, dict):
-            continue
-        for line in journal.lines.values():
-            recipe, seconds = line.get("recipe"), line.get("seconds")
-            expected = model.get(recipe) if isinstance(recipe, str) else None
-            if (
-                line.get("state") == "made"
-                and isinstance(seconds, float | int)
-                and isinstance(expected, float | int)
-                and expected > 0
-                and seconds > 0
-            ):
-                out.append((str(recipe), seconds / expected))
-    return out

@@ -5,15 +5,19 @@ scenes, sensors, controls over the ranges of variation, label layers and classes
 A kind is data: a new scene is a new entry with its document patch, not a new screen.
 """
 
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from orss.errors import UnknownDatasetKindError
-from orss.factory.spec import ChipSensor, DatasetSpec, ViewDraws
+from orss.factory.labels import INSTANCE_CLASSES
+from orss.factory.spec import DatasetSpec
 
 __all__ = [
+    "FEW_TEST_OBJECTS",
+    "FEW_TRAIN_IMAGES",
     "ClassForecast",
     "Control",
     "DatasetKind",
@@ -23,7 +27,9 @@ __all__ = [
     "TimeEstimate",
     "dataset_document",
     "dataset_kinds",
+    "few_of",
     "kind_of",
+    "main_class",
     "require_kind",
 ]
 
@@ -80,6 +86,37 @@ class Layer(_Model):
     unit: str | None = None
 
 
+FEW_TEST_OBJECTS = 100
+"""The kind's main class is marked when the test split has fewer objects: the standard error of
+a rate from n independent objects is at most 0.5/sqrt(n)."""
+FEW_TRAIN_IMAGES = 20
+"""A class is marked when fewer training images have it. Chosen, no source."""
+
+
+def few_of(
+    *,
+    main: bool,
+    boxes: bool,
+    objects: Mapping[str, float],
+    images: Mapping[str, float],
+    test: bool,
+) -> Literal["test", "train"] | None:
+    """Whether a class is too rare, for the plan and the report alike.
+
+    Only the kind's ``main`` class with boxes is judged by objects; other classes with boxes are
+    not judged; classes without boxes by images. ``test`` says the set has a test split.
+    """
+    if boxes and not main:
+        return None
+    if test and boxes and objects.get("test", 0) < FEW_TEST_OBJECTS:
+        return "test"
+    if images.get("train", 0) < FEW_TRAIN_IMAGES:
+        return "train"
+    if test and not boxes and images.get("test", 0) < FEW_TRAIN_IMAGES:
+        return "test"
+    return None
+
+
 class KindClass(_Model):
     id: str
     title: str
@@ -130,6 +167,9 @@ class DatasetKind(_Model):
     controls: tuple[Control, ...]
     layers: tuple[Layer, ...]
     classes: tuple[KindClass, ...]
+    main_class: str | None = Field(
+        default=None, description="The class whose objects the set is mainly for."
+    )
     unavailable: str | None = None
     first: FirstSet
 
@@ -287,12 +327,84 @@ _LAWNS_PATCH: dict[str, Any] = {
     "splits": {"test_assets": 0},
     "held_out_assets": [],
 }
-_KIND_PATCH: dict[str, dict[str, Any]] = {"car-parks": {}, "lawns": _LAWNS_PATCH}
+_TERMINALS_PATCH: dict[str, Any] = {
+    # the guide's document of terminals seen at 0.3 to 0.5 m
+    "splits": {"train": 14, "val": 2, "test": 2, "test_assets": 0},
+    "held_out_assets": [],
+    "lawn": {"share": 0.0},
+    "terminal": {"share": 1.0, "surroundings_m": 200},
+    "view": {"gsd_m": {"min": 0.3, "max": 0.5}, "offset_share": 0.45},
+    "sensor": {"altitude_m": 2000},
+}
+_KIND_PATCH: dict[str, dict[str, Any]] = {
+    "car-parks": {},
+    "lawns": _LAWNS_PATCH,
+    "terminals": _TERMINALS_PATCH,
+}
+_MAIN_CLASS = {"car-parks": "vehicle", "terminals": "container", "lawns": None}
+
+_TERMINAL_CONTROLS = (
+    _control(
+        "containers",
+        "Containers",
+        "scene",
+        "range",
+        "/terminal/fill",
+        0,
+        1,
+        0.05,
+        "Share of the yard's bays with containers, drawn for each terminal. Not measured.",
+        unit="fraction",
+    ),
+    _control(
+        "traffic",
+        "Traffic",
+        "scene",
+        "range",
+        "/terminal/traffic",
+        0,
+        2,
+        0.05,
+        "Trucks, cars and fork-lifts relative to usual. Not a measurement.",
+    ),
+    _control(
+        "wear",
+        "Wear",
+        "scene",
+        "range",
+        "/terminal/condition",
+        0,
+        1,
+        0.05,
+        "Wear and dirt, drawn for each terminal. Not a measurement.",
+        unit="fraction",
+        ends=("new", "worn"),
+    ),
+    *_SHARED,
+)
+_TERMINAL_CLASSES = (
+    ("container", "Container"),
+    ("truck", "Truck"),
+    ("vehicle", "Vehicle"),
+    ("ship", "Ship"),
+    ("crane", "Crane"),
+    ("building", "Building"),
+    ("ground", "Ground"),
+    ("road", "Road"),
+    ("water", "Water"),
+    ("vegetation", "Vegetation"),
+    ("soil", "Soil"),
+    ("tree", "Tree"),
+    ("pole", "Pole"),
+    ("tank", "Tank"),
+    ("other_object", "Other object"),
+)
 
 
-def _sensor() -> SensorChoice:
-    gsd = ViewDraws().gsd_m
-    camera = ChipSensor()
+def _sensor(kind: str) -> SensorChoice:
+    document = dataset_document(kind, 1)
+    gsd = document.view.gsd_m
+    camera = document.sensor
     return SensorChoice(
         id="drone-camera",
         title="Drone camera",
@@ -307,7 +419,14 @@ def _sensor() -> SensorChoice:
 
 def kind_of(spec: DatasetSpec) -> str:
     """The kind a dataset document belongs to."""
-    return "lawns" if spec.lawn.share >= 1 and spec.splits.test_assets == 0 else "car-parks"
+    if spec.lawn.share >= 1 and spec.splits.test_assets == 0:
+        return "lawns"
+    return "terminals" if spec.terminal.share >= 0.5 else "car-parks"
+
+
+def main_class(kind: str) -> str | None:
+    """The class whose objects a set of ``kind`` is mainly for."""
+    return _MAIN_CLASS[kind]
 
 
 def require_kind(kind: str) -> str:
@@ -340,7 +459,10 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
         KindClass(id=i, title=t, boxes=i in ("vehicle", "truck")) for i, t in _CAR_PARK_CLASSES
     )
     ground = tuple(KindClass(id=i, title=t, boxes=False) for i, t in _GROUND_CLASSES)
-    sensors = (_sensor(),)
+    sensors = (_sensor("car-parks"),)
+    terminal = tuple(
+        KindClass(id=i, title=t, boxes=i in INSTANCE_CLASSES) for i, t in _TERMINAL_CLASSES
+    )
     return (
         DatasetKind(
             id="car-parks",
@@ -350,6 +472,7 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             controls=_CAR_PARK_CONTROLS,
             layers=tuple(_LAYERS.values()),
             classes=classes,
+            main_class=main_class("car-parks"),
             first=_first("car-parks"),
         ),
         DatasetKind(
@@ -361,5 +484,16 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
             layers=tuple(_LAYERS[i] for i in ("classes", "materials", "shadow")),
             classes=ground,
             first=_first("lawns"),
+        ),
+        DatasetKind(
+            id="terminals",
+            title="Container terminals",
+            about="Container terminals with stacks, trucks, cranes and often a ship.",
+            sensors=(_sensor("terminals"),),
+            controls=_TERMINAL_CONTROLS,
+            layers=tuple(_LAYERS.values()),
+            classes=terminal,
+            main_class=main_class("terminals"),
+            first=_first("terminals"),
         ),
     )

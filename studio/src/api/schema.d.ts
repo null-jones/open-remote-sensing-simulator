@@ -1684,6 +1684,11 @@ export interface components {
             id: string;
             /** Layers */
             layers: components["schemas"]["Layer"][];
+            /**
+             * Main Class
+             * @description The class whose objects the set is mainly for.
+             */
+            main_class?: string | null;
             /** Sensors */
             sensors: components["schemas"]["SensorChoice"][];
             /** Title */

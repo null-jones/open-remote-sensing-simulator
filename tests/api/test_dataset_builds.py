@@ -42,6 +42,7 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("PYTHONPATH", str(ROOT))
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(library))
     monkeypatch.setenv("ORSS_FAKE_RENDERS", str(tmp_path / "renders.log"))
+    monkeypatch.setenv("ORSS_TIMINGS", str(tmp_path / "timings.jsonl"))
     for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR", "ORSS_GAS_TABLE"):
         monkeypatch.delenv(name, raising=False)
     DEFAULT_REGISTRY.register(STAND_IN, replace=True)

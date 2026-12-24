@@ -75,7 +75,7 @@ def test_wp24g1_1_every_control_has_a_path_whose_ends_give_a_valid_document(kind
 
 def test_wp24g1_1_the_kinds_say_what_a_page_draws() -> None:
     kinds = dataset_kinds()
-    assert [k.id for k in kinds] == ["car-parks", "lawns"]
+    assert [k.id for k in kinds] == ["car-parks", "lawns", "terminals"]
     for kind in kinds:
         assert (kind.first.count, kind.first.time.measured_here) == (100, False)
         assert min(kind.first.bytes, kind.first.time.low_s) > 0
