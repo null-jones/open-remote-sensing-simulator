@@ -7,8 +7,6 @@ from typing import Any
 
 from plot_figures._frame import SMALL, Canvas, Figure, Theme, rounded, text_width
 
-PRESET = "wyvern_dragonette_004"
-BAND = "b669"
 HOUR, MINUTE = 10, 30
 
 
@@ -21,13 +19,11 @@ def compute() -> dict[str, Any]:
         detector_parameters_from_spec,
         signal_electrons,
     )
-    from orss.services.specs.presets import load_preset
     from plot_figures import _light
 
     grid = SpectralGrid.regular(400.0, 1000.0, 1.0)
-    spec = load_preset("sensor", PRESET)
-    ids = [band.id for band in spec.band_table()]
-    index = ids.index(BAND)
+    spec = _light.example_camera()
+    index = 0
     bands = band_set_from_spec(spec, grid)
     weights = bands.weights[index]
 
@@ -167,8 +163,8 @@ FIGURE = Figure(
     ),
     credit=(
         "Grass spectrum: USGS Spectral Library 7, public domain. Sun: TSIS-1 "
-        "HSRS (LASP), CC BY 4.0. Camera: the Dragonette-004 preset, whose aperture and "
-        "exposure time are assumed."
+        "HSRS (LASP), CC BY 4.0. Camera: an example camera that is made up: 100 mm aperture, "
+        "5 ms exposure, 5 m pixels at 500 km, 10 bits."
     ),
     compute=compute,
     draw=draw,

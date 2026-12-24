@@ -1,4 +1,4 @@
-"""A white line one pixel wide, without blur and with that of two sensors."""
+"""A white line one pixel wide: without blur, as Sentinel-2A sees it, and softer."""
 
 from __future__ import annotations
 
@@ -8,11 +8,10 @@ from typing import Any
 
 from plot_figures._frame import SMALL, Canvas, Figure, Theme, rounded
 
-SENSORS = (
-    ("sentinel2a_msi", "b04", "Sentinel-2A"),
-    ("wyvern_dragonette_004", "b669", "Dragonette-004"),
-)
-"""Preset, its red band, and its name."""
+PRESET, BAND = "sentinel2a_msi", "b04"
+"""Its MTF at Nyquist was measured in flight (ESA Sentinel-2 L1C Data Quality Report, Table 9)."""
+SOFTER_MTF = 0.1
+"""Of the made-up camera: a round system MTF at Nyquist."""
 SHOWN = 9
 """Pixels drawn, the line in the middle."""
 
@@ -22,25 +21,34 @@ def compute() -> dict[str, Any]:
 
     from orss.instrument import apply_blur
     from orss.instrument.sensor_blur import blur_from_sensor
+    from orss.instrument.spec.models import SensorSpec
     from orss.services.specs.presets import load_preset
 
     margin = 16
     line = np.zeros((1 + 2 * margin, SHOWN + 2 * margin))
     line[:, margin + SHOWN // 2] = 1.0
     rows = [{"name": "No blur", "share": line[0, margin : margin + SHOWN]}]
-    for preset, band, name in SENSORS:
-        spec = load_preset("sensor", preset)
-        camera = spec.camera
-        gsd = camera.gsd_m
+    real = load_preset("sensor", PRESET)
+    softer = real.model_dump(mode="json", exclude_none=True)
+    softer["optics"]["blur"] = {
+        "type": "mtf_at_nyquist",
+        "across_track": SOFTER_MTF,
+        "along_track": SOFTER_MTF,
+    }
+    for name, spec in (
+        ("Sentinel-2A, as measured", real),
+        ("A softer camera (made up)", SensorSpec.model_validate(softer)),
+    ):
+        gsd = spec.camera.gsd_m
         blur = blur_from_sensor(
             spec, image_gsd_m=gsd, full_gsd_m=gsd, altitude_m=spec.platform.altitude_m
         )
-        kernel = blur.kernels[[b.id for b in spec.band_table()].index(band)]
+        kernel = blur.kernels[[b.id for b in spec.band_table()].index(BAND)]
         half = kernel.shape[0] // 2
         cut = line[margin - half : margin + half + 1, margin - half : margin + SHOWN + half]
         out = apply_blur(cut[:, :, None], kernel[None])[0, :, 0]
-        rows.append({"name": name, "gsd_m": gsd, "share": out})
-    return rounded({"rows": rows})
+        rows.append({"name": name, "share": out})
+    return rounded({"rows": rows, "softer_mtf": SOFTER_MTF})
 
 
 def _squares(shares: list[float]) -> str:
@@ -64,8 +72,7 @@ def draw(data: dict[str, Any], theme: Theme) -> Canvas:
                 muted=True)  # fmt: skip
     for i, row in enumerate(data["rows"]):
         top = 92 + i * 104
-        size = f", pixels of {row['gsd_m']:g} m" if "gsd_m" in row else ""
-        canvas.text(left, top - 10, f"{row['name']}{size}", bold=True)
+        canvas.text(left, top - 10, row["name"], bold=True)
         canvas.image(left, top, SHOWN * side, side, _squares(row["share"]))
         canvas.rect(left, top, SHOWN * side, side, theme.line, outline=True, stroke=1)
         for k, share in enumerate(row["share"]):
@@ -83,8 +90,13 @@ FIGURE = Figure(
     alt=(
         "A row of nine pixels across a white line one pixel wide, three times. Without blur only "
         "the middle pixel is white and holds all of the line's light. With the blur of "
-        "Sentinel-2A and of Dragonette-004 the middle pixel is grey and its neighbours are "
-        "lighter than the asphalt: the light of the line is spread over several pixels."
+        "Sentinel-2A and of a softer made-up camera the middle pixel is grey and its neighbours "
+        "are lighter than the asphalt: the light of the line is spread over several pixels."
+    ),
+    credit=(
+        "Sentinel-2A: MTF at Nyquist of band 4, 0.32 across the line, measured in flight (ESA "
+        "Sentinel-2 L1C Data Quality Report, issue 128.0, Table 9). The softer camera is made "
+        "up: MTF 0.1."
     ),
     compute=compute,
     draw=draw,
