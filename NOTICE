@@ -38,6 +38,24 @@ WorldView Legion and SEEING 230 Ident presets
   marked. They are built from public information and are not official products of those
   companies. Names are used only to say what a preset describes.
 
+AFGL reference atmospheres
+  src/orss/atmosphere/gas/afgl.py holds pressure, temperature, water vapour and ozone against
+  height from tables 1a to 1e of Anderson et al. (1986), AFGL-TR-86-0110 (a US Air Force
+  report approved for public release), transcribed from
+  https://github.com/rayference/afgl1986, MIT License, Copyright (c) 2021 Yvan Nollet:
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this
+    software and associated documentation files (the "Software"), to deal in the Software
+    without restriction, including without limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons
+    to whom the Software is furnished to do so, subject to the following conditions: The above
+    copyright notice and this permission notice shall be included in all copies or substantial
+    portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR
+    THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 Solar position
   src/orss/atmosphere/sun.py implements the NREL Solar Position Algorithm of Reda and
   Andreas, including its tables of periodic terms; the file cites the report.

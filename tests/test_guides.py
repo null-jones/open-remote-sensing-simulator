@@ -126,7 +126,7 @@ def run_guide(
         if marker.startswith("file: "):
             assert_classes_exist(source)
             (tmp_path / marker.removeprefix("file: ")).write_text(
-                source.replace("<the hash from step 2>", sha), encoding="utf-8"
+                source.replace("<the hash from step 2>", sha), encoding="utf-8", newline="\n"
             )
         elif marker == "models":
             assert source.strip() == MODELS_COMMAND

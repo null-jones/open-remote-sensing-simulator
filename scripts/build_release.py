@@ -82,8 +82,14 @@ class Target:
         return "windows" in self.triple
 
     @property
+    def app(self) -> bool:
+        """Whether the download is an application in a disk image (``scripts/mac_app.py``)."""
+        return "apple" in self.triple
+
+    @property
     def archive_name(self) -> str:
-        return f"ORSS-{self.name}.{'zip' if self.windows else 'tar.gz'}"
+        suffix = "dmg" if self.app else "zip" if self.windows else "tar.gz"
+        return f"ORSS-{self.name}.{suffix}"
 
     @property
     def interpreter(self) -> str:
@@ -106,8 +112,9 @@ TARGETS = {
         environment=(("MACOSX_DEPLOYMENT_TARGET", "14.0"),),
         maturin=(),
         # measured 122 and 389 MB before the data came with it (ADR-0008, 1.1 had 120 and
-        # 373), about 22 MB more with it; the archive limit is that of WP-2.14l
-        archive_limit_mb=150,
+        # 373), about 22 MB more with it. The image was 146 MB with LZFSE, which replaced LZMA
+        # (117 MB) because macOS took minutes to start an application from that one
+        archive_limit_mb=160,
         folder_limit_mb=430,
     ),
     "linux-x64": Target(
@@ -835,7 +842,8 @@ def build(
     environ: Mapping[str, str],
     data: Path | None = None,
 ) -> Path:
-    """Build ``out/orss`` and, with ``archive``, ``out/ORSS-<system>.tar.gz`` (``.zip``)."""
+    """Build ``out/orss`` and, with ``archive``, the download ``out/ORSS-<system>.tar.gz``
+    (Windows: ``.zip``; macOS: ``.dmg``, with ``out/ORSS.app`` in it)."""
     target = target_for(platform.system(), platform.machine())
     env = {k: v for k, v in environ.items() if not k.startswith("PYTHON") and k != "VIRTUAL_ENV"}
     env.update(target.environment)
@@ -875,9 +883,24 @@ def build(
         return folder
     packed = out / target.archive_name
     packed.unlink(missing_ok=True)
-    partial = packed.with_name(packed.name + ".part")
+    partial = packed.with_name("partial-" + packed.name)  # hdiutil wants the .dmg ending
     _say("writing the archive")
-    (write_zip if target.windows else write_archive)(folder, partial, mtime)
+    if target.app:
+        mac = _script("mac_app")
+        try:
+            app = mac.package(
+                folder,
+                out,
+                partial,
+                version=_script("release").code_version(),
+                deployment=dict(target.environment)["MACOSX_DEPLOYMENT_TARGET"],
+                environ=environ,
+            )
+        except mac.AppError as error:
+            raise ReleaseError(str(error)) from error
+        check_private_paths(app, ROOT, out, env)
+    else:
+        (write_zip if target.windows else write_archive)(folder, partial, mtime)
     _say(f"archive: {partial.stat().st_size / 1e6:.1f} MB")
     check_size("the archive", partial.stat().st_size, target.archive_limit_mb)
     partial.replace(packed)

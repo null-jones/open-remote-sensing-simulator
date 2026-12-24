@@ -1,5 +1,7 @@
 """A run check as short plain text, for a terminal."""
 
+from orss.atmosphere.spec.models import StandardProfileAtmosphere
+from orss.services.atmosphere import describe_air, surface_pressure_of
 from orss.services.geometry.models import PixelSize
 from orss.services.geometry.run import RunCheck
 
@@ -12,6 +14,16 @@ def _pair(point: tuple[float, float]) -> str:
 
 def _pixel(size: PixelSize | None) -> str:
     return "none" if size is None else f"{size.horizontal_m:g} x {size.vertical_m:g} m"
+
+
+def _air(check: RunCheck) -> list[str]:
+    model = check.bundle.atmosphere.model
+    if not isinstance(model, StandardProfileAtmosphere):
+        return []
+    stated = model.surface_pressure_hpa is not None or model.surface_elevation_m is not None
+    unknown = check.terrain is not None and not stated
+    pressure = None if unknown else surface_pressure_of(model, check.bundle.acquisition)
+    return [describe_air(model, pressure)]
 
 
 def render_check(check: RunCheck) -> str:
@@ -47,6 +59,7 @@ def render_check(check: RunCheck) -> str:
             f"  {name} grid: {grid.start_nm:g} to {grid.stop_nm:g} nm, step {grid.step_nm:g} nm "
             f"({grid.count} points)"
         )
+    lines += [f"  {line}" for line in _air(check)]
     sun = s.sun
     if sun is None:
         lines.append("  sun: unknown (a time without a place)")

@@ -256,6 +256,7 @@ def test_the_archive_order_is_by_path_parts_with_folders_first(tmp_path: Path) -
     assert order == ["a", "a/c", "a/c/d", "a/z.txt", "a-b", "b.txt", "link", "run"]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="made on Linux; Windows has no modes")
 def test_the_archive_does_not_depend_on_times_owners_or_modes(tmp_path: Path) -> None:
     first, second = _folder(tmp_path / "1"), _folder(tmp_path / "2")
     os.utime(second / "b.txt", (1, 1))

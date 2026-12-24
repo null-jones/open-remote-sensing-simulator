@@ -63,6 +63,7 @@ def test_the_planned_memory_is_not_below_the_measured_peak(
     peak_bytes: float,
 ) -> None:
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    monkeypatch.setattr("os.cpu_count", lambda: 8)  # as where the peaks were measured
     path = _document(
         write_run,
         rows,

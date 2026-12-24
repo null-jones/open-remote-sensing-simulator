@@ -213,3 +213,4 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | 2026-12-23 | Owner approved the water data D1 and D3 to D8 (ADR-0009, section 8). D2 is dropped because it needs a login. The 118 models of release `models-v1` and the files of `data-v1` are public; ORSS fetches models only once WP-2.14k and 2.14o are merged |
 | 2026-12-23 | The Datasets page (WP-2.4g) starts with 100 images, has its own place in the rail, and writes YOLO beside COCO; decided by the orchestrator, the owner may change it |
 | 2026-12-23 | Owner: every picture and example in the README and the documentation shows actual models, not simple primitives, and is visually interesting. WP-2.13g part 1 |
+| 2026-12-23 | Owner: compare ORSS with a real Sentinel-2 image (WP-2.16), and bring the README and documentation up to date, easier to follow and find, with plots that explain concepts (WP-2.17) |

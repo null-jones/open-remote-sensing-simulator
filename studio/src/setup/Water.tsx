@@ -46,7 +46,8 @@ export function Water(props: {
             bottom, which no zone may be deeper than.
           </p>
           <p>
-            Flat, clear water that only absorbs: no waves and nothing in it. Below 700 nm its
+            Flat, pure water that absorbs light and scatters it a little: no waves and nothing in
+            it. Below 700 nm its
             absorption is illustrative.
           </p>
           <p>Saved in the scene document.</p>

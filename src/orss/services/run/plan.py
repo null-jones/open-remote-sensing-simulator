@@ -213,6 +213,11 @@ def _input_hash(
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
+        # The gases took the US Standard atmosphere whatever the profile, until the profile
+        # took effect: the same documents now give another image.
+        model = bundle.atmosphere.model
+        if isinstance(model, StandardProfileAtmosphere) and model.profile != "us_standard_1976":
+            digest.update(b"|gas-profile:1")
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"

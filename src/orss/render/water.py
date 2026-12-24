@@ -8,8 +8,8 @@ below it and seen along the refracted ray. ``material`` numbers are those of the
 material table (the order given to ``build_scene``, or a layered surface's marker such as
 ``scene.ground_material``), so that the bottom uses the layers of ADR-0002.
 
-What this version does: flat water that only absorbs (ADR-0009, WP-8.2). No waves, scattering,
-shores or walls; a scene with terrain is refused; objects below the surface are not seen
+What this version does: flat water that absorbs and scatters (ADR-0009, WP-8.2 and 8.1b). No
+waves, shores or walls; a scene with terrain is refused; objects below the surface are not seen
 through it and only cast shadows on the bottom.
 """
 
@@ -64,8 +64,9 @@ class Water:
             reaches that depth (the upright faces of steps are not modelled). Beyond the
             outline, under the bank, the bottom goes on as at the nearest point of the outline
             (walls are not modelled).
-        optics: absorption and refractive index (:func:`~orss.render.water_column.pure_water`
-            by default).
+        optics: absorption, scattering and refractive index
+            (:func:`~orss.render.water_column.pure_water` by default: fresh water with its own
+            molecular scattering).
         outline: where the water is; None: everywhere.
         level_m: of the surface in the scene's height frame. With an outline it must be 0, the
             ground plane.
