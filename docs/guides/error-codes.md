@@ -44,6 +44,9 @@ message: codes do not change once released.
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `unsupported_file_system` | `UnsupportedFileSystemError` | A directory is on a file system that lacks a feature ORSS needs (hard links, which give race-free exclusive creation of revision records). Move the project to a local file system such as ext4, APFS or NTFS. |
+| `upload_not_found` | `UploadNotFoundError` | There is no such upload: it was finished, cancelled, refused or left too long. |
+| `upload_refused` | `UploadRefusedError` | A file sent in pieces is not taken: too large, not as large as said, or a piece that is not the size of a piece. What had arrived is removed. |
+| `upload_state` | `UploadStateError` | A piece or a finish that does not fit what has arrived, or too many uploads at once. |
 | `view_too_large` | `ViewTooLargeError` | A scene is too large to draw in the 3D view; the message says what to change. The simulation is not affected. |
 
 ## Projects

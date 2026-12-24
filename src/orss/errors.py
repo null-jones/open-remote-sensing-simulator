@@ -220,6 +220,9 @@ __all__ = [
     "UnsupportedProjectVersionError",
     "UnsupportedSkyBasisError",
     "UnusableAxisError",
+    "UploadNotFoundError",
+    "UploadRefusedError",
+    "UploadStateError",
     "ViewTooLargeError",
     "WorkingDirectoryTargetError",
     "YearOutOfRangeError",
@@ -313,6 +316,25 @@ class PlaceMapError(OrssError, ValueError):
     regular file, too large or changed since it was kept."""
 
     code = "place_map"
+
+
+class UploadRefusedError(OrssError, ValueError):
+    """A file sent in pieces is not taken: too large, not as large as said, or a piece that is
+    not the size of a piece. What had arrived is removed."""
+
+    code = "upload_refused"
+
+
+class UploadStateError(OrssError, ValueError):
+    """A piece or a finish that does not fit what has arrived, or too many uploads at once."""
+
+    code = "upload_state"
+
+
+class UploadNotFoundError(OrssError, LookupError):
+    """There is no such upload: it was finished, cancelled, refused or left too long."""
+
+    code = "upload_not_found"
 
 
 class SpectralError(OrssError, ValueError):

@@ -9,11 +9,12 @@ from tests.osm.test_pbf import data_block, delta, num, pbf, raw, tags, zig
 from orss.geo.frames import LocalFrame
 
 ORIGIN = (52.0, 5.0)
-FRAME = LocalFrame(*ORIGIN)
+FRAME_ORIGINS = ((0.0, 5.0), ORIGIN, (70.0, 5.0))
 
 
 class Map:
-    def __init__(self) -> None:
+    def __init__(self, origin: tuple[float, float] = ORIGIN) -> None:
+        self.frame = LocalFrame(*origin)
         self.nodes: dict[tuple[float, float], int] = {}
         self.node_tags: dict[int, dict[str, str]] = {}
         self.ways: list[str] = []
@@ -40,7 +41,7 @@ class Map:
     def xml(self) -> bytes:
         nodes = []
         for (x, y), number in self.nodes.items():
-            lat, lon = FRAME.from_local(x, y)
+            lat, lon = self.frame.from_local(x, y)
             inner = _tags(self.node_tags.get(number, {}))
             nodes.append(
                 f'<node id="{number}" lat="{float(lat):.7f}" lon="{float(lon):.7f}">{inner}</node>'

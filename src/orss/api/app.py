@@ -16,6 +16,7 @@ from orss.api import (
     routes_documents,
     routes_jobs,
     routes_models,
+    routes_place,
     routes_products,
     routes_scene3d,
     routes_studio,
@@ -148,6 +149,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_models, "models"),
         (routes_scene3d, "view3d"),
         (routes_studio, "studio"),
+        (routes_place, "place"),
     ):
         app.include_router(module.router, prefix=API_PREFIX, tags=[tag])
     _serve_studio(app, settings.studio_dir or default_studio_dir())

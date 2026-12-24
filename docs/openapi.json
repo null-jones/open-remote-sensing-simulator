@@ -67,6 +67,160 @@
         "title": "BandSummary",
         "type": "object"
       },
+      "BoxRequest": {
+        "additionalProperties": false,
+        "description": "A box on the plan: its middle and size, metres.",
+        "properties": {
+          "east_m": {
+            "default": 0.0,
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "East M",
+            "type": "number"
+          },
+          "height_m": {
+            "default": 300.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Height M",
+            "type": "number"
+          },
+          "north_m": {
+            "default": 0.0,
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "North M",
+            "type": "number"
+          },
+          "width_m": {
+            "default": 300.0,
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Width M",
+            "type": "number"
+          }
+        },
+        "title": "BoxRequest",
+        "type": "object"
+      },
+      "BoxSummary": {
+        "additionalProperties": false,
+        "description": "What a box of the plan holds, and the box to give ``scene.from_map``.",
+        "properties": {
+          "box": {
+            "$ref": "#/components/schemas/PlaceBox"
+          },
+          "buildings": {
+            "title": "Buildings",
+            "type": "integer"
+          },
+          "credit": {
+            "title": "Credit",
+            "type": "string"
+          },
+          "empty": {
+            "description": "Nothing that can be built is mapped in the box.",
+            "title": "Empty",
+            "type": "boolean"
+          },
+          "heights_guessed": {
+            "title": "Heights Guessed",
+            "type": "integer"
+          },
+          "road_km": {
+            "title": "Road Km",
+            "type": "number"
+          },
+          "smaller": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Width and height to try when there is too much in the box.",
+            "title": "Smaller"
+          },
+          "time": {
+            "$ref": "#/components/schemas/BoxTime"
+          },
+          "too_much": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Too Much"
+          },
+          "trees": {
+            "description": "Mapped trees.",
+            "title": "Trees",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "box",
+          "buildings",
+          "heights_guessed",
+          "road_km",
+          "trees",
+          "empty",
+          "too_much",
+          "smaller",
+          "time",
+          "credit"
+        ],
+        "title": "BoxSummary",
+        "type": "object"
+      },
+      "BoxTime": {
+        "additionalProperties": false,
+        "description": "How long building the scene of a box may take.",
+        "properties": {
+          "high_s": {
+            "title": "High S",
+            "type": "number"
+          },
+          "low_s": {
+            "title": "Low S",
+            "type": "number"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Said when it may pass a minute, with a box that would be quick.",
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "low_s",
+          "high_s",
+          "warning"
+        ],
+        "title": "BoxTime",
+        "type": "object"
+      },
       "CameraSummary": {
         "additionalProperties": false,
         "properties": {
@@ -3501,6 +3655,94 @@
         "type": "object"
       },
       "JsonValue": {},
+      "KeptMap": {
+        "additionalProperties": false,
+        "description": "A map file a project keeps.",
+        "properties": {
+          "east_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "East Deg"
+          },
+          "map_time": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time of the data, ISO 8601, if the file says.",
+            "title": "Map Time"
+          },
+          "name": {
+            "description": "File name under documents/scenes/maps.",
+            "title": "Name",
+            "type": "string"
+          },
+          "north_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "North Deg"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "south_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The data's extent; null for a file with none.",
+            "title": "South Deg"
+          },
+          "west_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "West Deg"
+          }
+        },
+        "required": [
+          "name",
+          "sha256",
+          "size_bytes",
+          "south_deg",
+          "west_deg",
+          "north_deg",
+          "east_deg",
+          "map_time"
+        ],
+        "title": "KeptMap",
+        "type": "object"
+      },
       "KindClass": {
         "additionalProperties": false,
         "properties": {
@@ -3985,6 +4227,89 @@
         "title": "LocatedProblem",
         "type": "object"
       },
+      "MapPlan": {
+        "additionalProperties": false,
+        "description": "What a window of a map holds, drawn from above. Positions are metres east and north of\nthe middle of the map's data.",
+        "properties": {
+          "data_m": {
+            "description": "West, south, east, north of the data; a box's middle stays within it.",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Data M",
+            "type": "array"
+          },
+          "max_side_m": {
+            "default": 600.0,
+            "title": "Max Side M",
+            "type": "number"
+          },
+          "min_side_m": {
+            "default": 100.0,
+            "title": "Min Side M",
+            "type": "number"
+          },
+          "outlines": {
+            "items": {
+              "$ref": "#/components/schemas/Outline"
+            },
+            "title": "Outlines",
+            "type": "array"
+          },
+          "outlines_cut": {
+            "title": "Outlines Cut",
+            "type": "boolean"
+          },
+          "start_side_m": {
+            "default": 300.0,
+            "description": "The box a map starts with, at the middle (0, 0).",
+            "title": "Start Side M",
+            "type": "number"
+          },
+          "window_m": {
+            "description": "West, south, east, north.",
+            "maxItems": 4,
+            "minItems": 4,
+            "prefixItems": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "title": "Window M",
+            "type": "array"
+          }
+        },
+        "required": [
+          "window_m",
+          "data_m",
+          "outlines",
+          "outlines_cut"
+        ],
+        "title": "MapPlan",
+        "type": "object"
+      },
       "MaterialLibraryState": {
         "description": "What the server is doing about the material library.",
         "properties": {
@@ -4420,6 +4745,39 @@
         "title": "OperationInfo",
         "type": "object"
       },
+      "Outline": {
+        "additionalProperties": false,
+        "description": "One mapped shape, for drawing over a map: ``points_m`` east and north of the box's\ncentre, metres. A tree or other thing that stands has one point.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "points_m": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Points M",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "points_m"
+        ],
+        "title": "Outline",
+        "type": "object"
+      },
       "PatchResult": {
         "additionalProperties": false,
         "description": "Outcome of applying a patch (or of its dry run).",
@@ -4719,6 +5077,120 @@
           "largest"
         ],
         "title": "PixelSummary",
+        "type": "object"
+      },
+      "PlaceBox": {
+        "additionalProperties": false,
+        "description": "The box of a place, given by its corners (``south_deg``, ``west_deg``, ``north_deg``,\n``east_deg``) or by its centre (``latitude_deg``, ``longitude_deg``) with a size\n(``width_m`` east to west and ``height_m`` north to south, 300 m each if not given).\n\nEach side is from 100 to 600 m.",
+        "properties": {
+          "east_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "East Deg"
+          },
+          "height_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "North to south, with a centre.",
+            "title": "Height M"
+          },
+          "latitude_deg": {
+            "anyOf": [
+              {
+                "maximum": 84.0,
+                "minimum": -84.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Latitude of the centre.",
+            "title": "Latitude Deg"
+          },
+          "longitude_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Longitude of the centre.",
+            "title": "Longitude Deg"
+          },
+          "north_deg": {
+            "anyOf": [
+              {
+                "maximum": 84.0,
+                "minimum": -84.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "North Deg"
+          },
+          "south_deg": {
+            "anyOf": [
+              {
+                "maximum": 84.0,
+                "minimum": -84.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "South Deg"
+          },
+          "west_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": -180.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "West Deg"
+          },
+          "width_m": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "East to west, with a centre.",
+            "title": "Width M"
+          }
+        },
+        "title": "PlaceBox",
         "type": "object"
       },
       "PresetInfo": {
@@ -7258,6 +7730,73 @@
           "materials"
         ],
         "title": "TypedShare",
+        "type": "object"
+      },
+      "UploadPiece": {
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "description": "The piece's bytes, base64.",
+            "maxLength": 5592408,
+            "title": "Data",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "UploadPiece",
+        "type": "object"
+      },
+      "UploadStart": {
+        "additionalProperties": false,
+        "properties": {
+          "size_bytes": {
+            "description": "Size of the whole file.",
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size_bytes"
+        ],
+        "title": "UploadStart",
+        "type": "object"
+      },
+      "UploadStatus": {
+        "additionalProperties": false,
+        "description": "Where an upload is.",
+        "properties": {
+          "next_piece": {
+            "description": "Number of the piece that is wanted now, from 0.",
+            "title": "Next Piece",
+            "type": "integer"
+          },
+          "piece_bytes": {
+            "title": "Piece Bytes",
+            "type": "integer"
+          },
+          "received_bytes": {
+            "title": "Received Bytes",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "upload_id": {
+            "title": "Upload Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "upload_id",
+          "size_bytes",
+          "piece_bytes",
+          "received_bytes",
+          "next_piece"
+        ],
+        "title": "UploadStatus",
         "type": "object"
       },
       "UseSimpleShapes": {
@@ -11825,6 +12364,420 @@
         "summary": "Preview Image",
         "tags": [
           "jobs"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/uploads": {
+      "post": {
+        "operationId": "startMapUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Start",
+        "tags": [
+          "place"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}": {
+      "delete": {
+        "operationId": "cancelMapUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Cancel",
+        "tags": [
+          "place"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}/finish": {
+      "post": {
+        "operationId": "finishMapUpload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptMap"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Finish",
+        "tags": [
+          "place"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}/pieces/{index}": {
+      "put": {
+        "operationId": "sendMapPiece",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadPiece"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Piece",
+        "tags": [
+          "place"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/{name}/box": {
+      "post": {
+        "operationId": "summariseMapBox",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BoxRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Box",
+        "tags": [
+          "place"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/{name}/plan": {
+      "get": {
+        "operationId": "getMapPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "east_m",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "title": "East M",
+              "type": "number"
+            }
+          },
+          {
+            "in": "query",
+            "name": "north_m",
+            "required": false,
+            "schema": {
+              "default": 0.0,
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "title": "North M",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapPlan"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Plan",
+        "tags": [
+          "place"
         ]
       }
     },

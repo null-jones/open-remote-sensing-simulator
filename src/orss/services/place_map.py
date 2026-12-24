@@ -54,8 +54,11 @@ __all__ = [
     "PlaceBox",
     "PlaceSummary",
     "extension_of",
+    "keep_data",
     "keep_map",
     "kept_maps",
+    "length_km",
+    "lines_of",
     "load_map",
     "summarise_place",
 ]
@@ -321,8 +324,20 @@ def keep_map(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> Kept
     """
     source = Path(path)
     shown = repr(source.name[:120])
-    data = _file_bytes(source, shown)
+    return keep_data(root, _file_bytes(source, shown), shown)
+
+
+def keep_data(root: str | os.PathLike[str], data: bytes, shown: str) -> KeptMap:
+    """:func:`keep_map` of bytes already in memory, named ``shown`` in a refusal. A file that
+    holds no position is refused, and nothing is written.
+
+    Raises:
+        PlaceMapError: nothing is mapped in it.
+        OsmError: it is not a map file ORSS reads.
+    """
     extract = parse_osm(data, name=shown)
+    if extract.bounds() is None:
+        raise PlaceMapError(f"{shown}: nothing is mapped in it")
     name = f"{hashlib.sha256(data).hexdigest()}.{extension_of(data)}"
     folder = maps_directory(root, create=True)
     keep_bytes(folder, name, data)
@@ -380,7 +395,7 @@ def kept_maps(root: str | os.PathLike[str]) -> tuple[str, ...]:
 # ------------------------------------------------------------------------ a box of a map
 
 
-def _lines(selection: Selection) -> Iterator[tuple[str, Sequence[Any]]]:
+def lines_of(selection: Selection) -> Iterator[tuple[str, Sequence[Any]]]:
     """``(kind, points)`` of everything that touches the box."""
     f = selection.features
     for b in f.buildings:
@@ -413,7 +428,7 @@ def check_box_load(selection: Selection) -> None:
         SceneTooLargeError: above :data:`MAX_BOX_FEATURES` or :data:`MAX_BOX_POSITIONS`.
     """
     things = positions = 0
-    for _, points in _lines(selection):
+    for _, points in lines_of(selection):
         things += 1
         positions += len(points)
     if things > MAX_BOX_FEATURES or positions > MAX_BOX_POSITIONS:
@@ -459,7 +474,7 @@ def box_work(selection: Selection) -> float:
     """What the time grows with: thousands of outline points, plus hundreds of outlines of
     buildings, ground, water and car parks, plus hundreds of mapped trees."""
     points = things = 0
-    for kind, line in _lines(selection):
+    for kind, line in lines_of(selection):
         points += len(line)
         things += kind in ("building", "parking", "ground", "water", "tree")
     return points / 1000 + things / 100
@@ -506,7 +521,7 @@ class PlaceSummary(BaseModel):
     credit: str
 
 
-def _length_km(lines: Sequence[Sequence[Any]], rect: tuple[float, float, float, float]) -> float:
+def length_km(lines: Sequence[Sequence[Any]], rect: tuple[float, float, float, float]) -> float:
     total = 0.0
     for line in lines:
         for a, b in itertools.pairwise(line):
@@ -544,7 +559,7 @@ def summarise_extract(
     outlines: list[Outline] = []
     points = 0
     cut = False
-    for kind, line in _lines(selection):
+    for kind, line in lines_of(selection):
         if points + len(line) > MAX_OUTLINE_POINTS:
             cut = True
             break
@@ -576,10 +591,10 @@ def summarise_extract(
         heights_guessed=len(guessed),
         heights_from_levels=len(levels),
         counts=counts,
-        road_km=_length_km(
+        road_km=length_km(
             [r.line for r in features.roads if r.value not in FOOT], selection.rect_m
         ),
-        path_km=_length_km([r.line for r in features.roads if r.value in FOOT], selection.rect_m),
+        path_km=length_km([r.line for r in features.roads if r.value in FOOT], selection.rect_m),
         outlines=tuple(outlines),
         outlines_cut=cut,
         notes=selection.notes,
