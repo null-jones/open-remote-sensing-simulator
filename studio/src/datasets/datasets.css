@@ -101,7 +101,6 @@ main > .datasets {
       width: 100%;
       height: 100%;
       object-fit: cover;
-      image-rendering: pixelated;
       animation: datasets-in var(--ui-move) var(--ui-ease);
     }
   }
@@ -225,7 +224,6 @@ main > .datasets {
   }
   & .datasets-about {
     justify-self: end;
-    margin-bottom: calc(-1 * var(--ui-5));
   }
   & .datasets-few {
     display: grid;
@@ -442,6 +440,12 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
     gap: var(--ui-1) var(--ui-4);
     font-variant-numeric: tabular-nums;
   }
+  & .datasets-noisy {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-1);
+    color: var(--ui-caution);
+  }
   & .datasets-cause {
     display: inline-flex;
     align-items: center;
@@ -476,7 +480,6 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
     justify-self: center;
     width: min(100%, 60vh);
     aspect-ratio: 1;
-    image-rendering: pixelated;
     border-radius: var(--ui-radius);
   }
   & dl {

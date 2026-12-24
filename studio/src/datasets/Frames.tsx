@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
+import { sunHigh } from './format';
 
 export const FRAMES = 4;
 
@@ -27,11 +28,11 @@ export const pictureUrl = (job: string, chip: string, layer: string, size: numbe
 
 type Drawn = { draw: readonly { title: string; value: string | number }[] };
 
-function captionOf(detail: Drawn | undefined, split: string) {
+export function captionOf(detail: Drawn | undefined, split: string) {
   const of = (title: string) => detail?.draw.find((d) => d.title === title)?.value;
   const [zenith, tilt, gsd] = [of('Sun zenith'), of('Off nadir'), of('Ground pixel')];
   return [
-    typeof zenith === 'number' && `Sun ${Math.round(90 - zenith)}°`,
+    typeof zenith === 'number' && `Sun ${sunHigh(zenith)}`,
     typeof tilt === 'number' && `Tilt ${Math.round(tilt)}°`,
     typeof gsd === 'number' && `${Math.round(gsd * 100)} cm`,
     SPLITS[split] ?? split,

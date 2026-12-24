@@ -67,6 +67,7 @@ While a set is built, its images appear on the page, with how long is left. The 
 - **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
 - A build that stops says why (a full disk, failed images); the icon beside it says what to do.
 - Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
+- A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it.
 - **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
 
 The time is a guess (`≈`) until a preview or a build has been timed on this computer.

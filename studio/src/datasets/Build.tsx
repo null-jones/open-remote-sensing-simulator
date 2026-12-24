@@ -5,7 +5,7 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Button, Dialog, Info, Progress, Segmented } from '../ui';
-import { duration, forPage, size, why } from './format';
+import { duration, size, sunHigh, why } from './format';
 import { pictureUrl } from './Frames';
 import { useBuildChips, useReport, type Kind } from './queries';
 
@@ -123,6 +123,8 @@ function Grid(props: {
   );
 }
 
+const times = (factor: number) => (factor < 10 ? Math.round(factor * 10) / 10 : Math.round(factor));
+
 /** A drawn value as it is read: shares in per cent, times to the minute. */
 export function drawn(value: unknown, unit?: string | null) {
   if (typeof value === 'number') {
@@ -160,12 +162,15 @@ function Image(props: { job: string; chip: Chip; layer: string; onClose: () => v
               <dt>Objects</dt>
               <dd>{objects}</dd>
             </div>
-            {detail.data?.draw?.map((d) => (
-              <div key={d.title}>
-                <dt>{d.title}</dt>
-                <dd>{drawn(d.value, d.unit)}</dd>
-              </div>
-            ))}
+            {detail.data?.draw?.map((d) => {
+              const sun = d.title === 'Sun zenith' && typeof d.value === 'number';
+              return (
+                <div key={d.title}>
+                  <dt>{sun ? 'Sun' : d.title}</dt>
+                  <dd>{sun ? sunHigh(d.value as number) : drawn(d.value, d.unit)}</dd>
+                </div>
+              );
+            })}
           </dl>
         </div>
       )}
@@ -183,6 +188,12 @@ export function Build(props: {
   waitsFor?: string;
   /** Said with a full disk: what is needed and what is free. */
   disk?: string;
+  /** A press that has not taken hold yet. */
+  pausing?: boolean;
+  starting?: boolean;
+  /** The samples of this set, to say what more of them cost. */
+  samples?: number;
+  onDocument: () => void;
   onPause: () => void;
   onResume: () => void;
   onFinish: () => void;
@@ -205,6 +216,16 @@ export function Build(props: {
   const stopped = set.state === 'paused' || set.state === 'failed';
   const finish = stopped && set.finishable > 0 && set.finishable < set.count;
   const cause = set.problem?.cause;
+  const said = {
+    draft: '',
+    queued: 'Waiting',
+    running: 'Making',
+    paused: 'Paused',
+    failed: 'The build stopped',
+    ready: 'Ready',
+  }[set.state];
+  const noisy = (chips.data ?? []).filter((c) => c.noise_over_rule);
+  const needed = Math.max(0, ...noisy.map((c) => c.samples_needed ?? 0));
 
   return (
     <div className="ui datasets-build">
@@ -231,7 +252,10 @@ export function Build(props: {
         <Grid job={job} cells={cells} layer={layer} onOpen={setOpen} />
       </div>
       <div className="datasets-strip">
-        <div className="datasets-line-of" role="status">
+        <span className="ui-sr" role="status">
+          {said}
+        </span>
+        <div className="datasets-line-of">
           {set.state === 'failed' ? (
             <span className="datasets-cause">
               <strong>
@@ -242,12 +266,13 @@ export function Build(props: {
                     : 'The build failed'}
               </strong>
               <Info title="The cause" severity="caution">
-                <p>{forPage(set.problem?.detail ?? '')}</p>
-                {cause === 'disk_full' && (
+                {cause === 'disk_full' ? (
                   <p>
                     Free some space, then resume. {props.disk} Images already made are kept and not
                     made again.
                   </p>
+                ) : (
+                  <p>{why(set.problem?.detail ?? '')}</p>
                 )}
               </Info>
             </span>
@@ -282,6 +307,23 @@ export function Build(props: {
           )}
           {failed > 0 && cause !== 'images_failed' && <span>{failed} failed</span>}
           {set.state === 'ready' && <span>{size(set.bytes)}</span>}
+          {set.state === 'ready' && noisy.length > 0 && (
+            <span className="datasets-noisy">
+              <strong>
+                {noisy.length} of {set.made} noisy
+              </strong>
+              <Info title="Noisy images" severity="caution">
+                <p>
+                  Not for release: their render noise is above the rule.
+                  {needed > 0 && props.samples
+                    ? ` About ${needed} samples per pixel would meet it (now ${props.samples}), in about ${times(needed / props.samples)} times the time.`
+                    : ' More samples per pixel lower it.'}{' '}
+                  Set samples_per_pixel in the dataset document, then make it again.
+                </p>
+                <Button onClick={props.onDocument}>Open the document</Button>
+              </Info>
+            </span>
+          )}
           {set.changed && <strong className="datasets-changed">changed</strong>}
         </div>
         {set.state !== 'ready' && (
@@ -307,14 +349,14 @@ export function Build(props: {
             </Button>
           )}
           {working && (
-            <Button disabled={props.busy} onClick={props.onPause}>
-              Pause
+            <Button disabled={props.busy || props.pausing} onClick={props.onPause}>
+              {props.pausing ? 'Pausing…' : 'Pause'}
             </Button>
           )}
           {stopped &&
             (props.data ?? (
-              <Button kind="main" disabled={props.busy} onClick={props.onResume}>
-                Resume
+              <Button kind="main" disabled={props.busy || props.starting} onClick={props.onResume}>
+                {props.starting ? 'Starting…' : 'Resume'}
               </Button>
             ))}
         </div>

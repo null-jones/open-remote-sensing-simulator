@@ -2,13 +2,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
-import { api, ApiFailure, unwrap, type Schema } from '../api/client';
+import { api, ApiFailure, Unreachable, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, projectHref } from '../components/ui';
 import { useData } from '../getdata/DataContext';
 import { dataQuery, megabytes, remaining, wanted } from '../getdata/data';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
-import { forget, storedQuery, undoLast, useSave, useStored } from '../setup/documents';
+import {
+  forget,
+  saved,
+  storedQuery,
+  track,
+  undoLast,
+  useSave,
+  useStored,
+} from '../setup/documents';
 import {
   Button,
   Caveats,
@@ -98,11 +106,32 @@ export function Datasets(props: { slug: string; name?: string; kind?: string; fr
   if (!props.name && !props.kind && !props.fresh && all.length > 0)
     return <Sets slug={slug} sets={all} />;
   const named = props.name ? all.find((s) => s.name === props.name) : undefined;
+  if (props.name && !named) {
+    // It may just have been written; a list that is being read again will know.
+    if (sets.isFetching) return <Loading what="datasets" />;
+    const broken = sets.data.problems?.find((p) => p.startsWith(`${props.name}:`));
+    return (
+      <div className="page">
+        <p role="alert">{broken ? forPage(broken) : `There is no dataset “${props.name}” here.`}</p>
+        <a href={projectHref(slug, 'datasets')}>Datasets</a>
+      </div>
+    );
+  }
   const set = props.fresh
     ? undefined
     : (named ?? (props.kind ? newest(all.filter((s) => s.kind === props.kind)) : undefined));
   const kind = kinds.data.find((k) => k.id === (set?.kind ?? props.kind)) ?? kinds.data[0]!;
-  return <Page key={kind.id} slug={slug} kinds={kinds.data} kind={kind} sets={all} set={set} />;
+  return (
+    <Page
+      key={kind.id}
+      slug={slug}
+      kinds={kinds.data}
+      kind={kind}
+      sets={all}
+      set={set}
+      listedAt={sets.dataUpdatedAt}
+    />
+  );
 }
 
 function Page(props: {
@@ -111,6 +140,8 @@ function Page(props: {
   kind: Kind;
   sets: readonly Summary[];
   set?: Summary;
+  /** When the list was last read from the server. */
+  listedAt: number;
 }) {
   const { slug, kind, sets, set } = props;
   const client = useQueryClient();
@@ -143,6 +174,11 @@ function Page(props: {
   // The figures are asked for again when the document, the images or the preview change them.
   const stamp = revision && `${revision}/${set?.made}/${data.busy ?? ''}/${preview.data?.state}`;
   const plan = usePlan(slug, name, stamp ?? '');
+  // Figures of an older document are not shown beside the new choices.
+  const [saving, setSaving] = useState(0);
+  const planOf = useRef<string>(undefined);
+  if (plan.data && !plan.isPlaceholderData) planOf.current = revision;
+  const stale = saving > 0 || (plan.isPlaceholderData && planOf.current !== revision);
 
   const build = useJob(set?.job_id);
 
@@ -172,17 +208,29 @@ function Page(props: {
   const change = (patch: Record<string, unknown>) => {
     setProblem(undefined);
     if (typeof patch['count'] === 'number') setPicked(patch['count']);
-    ensure()
-      .then(async (n) => {
-        await client.ensureQueryData(storedQuery(slug, 'dataset', n));
-        save('dataset', n, patch);
-      })
-      .catch(setProblem);
+    const work = ensure().then(async (n) => {
+      await client.ensureQueryData(storedQuery(slug, 'dataset', n));
+      save('dataset', n, patch);
+    });
+    work.catch(setProblem);
+    setSaving((n) => n + 1);
+    void work.then(() => saved(slug)).finally(() => setSaving((n) => n - 1));
+    track(
+      slug,
+      work.then(
+        () => true,
+        () => false,
+      ),
+    );
   };
 
+  /** A build asked for that the list does not have yet. */
+  const [awaited, setAwaited] = useState<string>();
   const submit = useMutation({
     mutationFn: async (job: { operation: string; more?: Record<string, unknown> }) => {
       const dataset = await ensure();
+      // What was typed or dragged is written first; a choice that is refused starts nothing.
+      if (!(await saved(slug))) throw new Error('Not started: a choice was not saved');
       const status = await unwrap(
         api.POST('/api/v1/projects/{slug}/jobs', {
           params: { path: { slug } },
@@ -198,6 +246,10 @@ function Page(props: {
     onMutate: () => setProblem(undefined),
     onSuccess: (done) => {
       if (done.operation === 'dataset.preview') setAsked({ name: done.dataset, id: done.job });
+      else {
+        setChoosing(undefined);
+        setAwaited(done.job);
+      }
       void client.invalidateQueries({ queryKey: listKey(slug) });
     },
     onError: (error) => {
@@ -236,9 +288,23 @@ function Page(props: {
           );
     },
     onMutate: () => setProblem(undefined),
-    onSuccess: () => void client.invalidateQueries({ queryKey: listKey(slug) }),
+    onSuccess: (job, what) => {
+      if (what !== 'cancel') {
+        setChoosing(undefined);
+        setAwaited(job.job_id);
+      }
+      void client.invalidateQueries({ queryKey: listKey(slug) });
+    },
     onError: setProblem,
   });
+
+  // An error is about the moment it happened in: the next state of the set, or the server
+  // answering again, ends it.
+  useEffect(() => setProblem(undefined), [set?.state, set?.job_id]);
+  useEffect(
+    () => setProblem((p: unknown) => (p instanceof Unreachable ? undefined : p)),
+    [props.listedAt],
+  );
 
   const document = stored.data?.data;
   // A count chosen before the set is written shows at once.
@@ -248,18 +314,21 @@ function Page(props: {
     (valueAt(document, control.path) ?? kind.first.values?.[control.id]) as Val;
   const disabled = !!name && !document;
 
-  const info = name ? plan.data : undefined;
-  const lacking = info?.needs.filter((n) => n.required) ?? [];
+  const info = name && !stale ? plan.data : undefined;
+  // What is missing does not change with a choice of numbers: kept while the figures are new.
+  const known = name ? plan.data : undefined;
+  const lacking = known?.needs.filter((n) => n.required) ?? [];
   // Before the set exists only the server's own list says what is missing.
   const unwritten = name ? [] : wanted(data.items, ['spectra']);
   const needBytes = lacking.length
-    ? info!.needs.reduce((a, n) => a + n.bytes, 0)
+    ? known!.needs.reduce((a, n) => a + n.bytes, 0)
     : remaining(unwritten);
   const needs = lacking.length > 0 || unwritten.length > 0;
   const time = info?.time ?? (name ? undefined : kind.first.time);
   const disk = info?.estimated_disk_bytes ?? (name ? undefined : kind.first.bytes);
   const full = !!info && info.estimated_disk_bytes > info.free_disk_bytes;
 
+  const [fraction, setFraction] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const countField = useRef<HTMLDivElement>(null);
   const make = () => {
@@ -272,6 +341,13 @@ function Page(props: {
   const stopped = state === 'paused' || state === 'failed';
   const ready = state === 'ready' && !set?.changed;
   const busy = submit.isPending || act.isPending;
+  // A press shows until the state it asked for is there.
+  if (awaited && set?.job_id === awaited) setAwaited(undefined);
+  const starting =
+    (submit.isPending && submit.variables?.operation === 'dataset.build') ||
+    (!!awaited && set?.job_id !== awaited) ||
+    (act.variables === 'resume' && act.isPending);
+  const pausing = act.variables === 'cancel' && (act.isPending || (act.isSuccess && building));
   const layers = [{ id: 'none', title: 'None' }, ...kind.layers];
 
   /** A set with a build is shown as its images; the choices are one press away. */
@@ -287,6 +363,16 @@ function Page(props: {
       detail: <p>{w}</p>,
     }));
 
+  const waits = known?.waits_for;
+  const waitsFor = waits
+    ? waits.project !== slug
+      ? `${waits.dataset} in ${waits.project}`
+      : (sets.find((s) => s.name === waits.dataset)?.title ?? waits.dataset)
+    : undefined;
+  const samples = (document?.['samples_per_pixel'] as Record<string, number> | undefined)?.[
+    kind.id === 'lawns' ? 'lawn' : kind.id === 'terminals' ? 'terminal' : 'car_park'
+  ];
+
   const getButton = needs ? (
     data.busy ? (
       <p role="status">Getting {data.busy}…</p>
@@ -296,14 +382,14 @@ function Page(props: {
           Get data · {megabytes(needBytes)}
         </Button>
         <Info title="Data">
-          {info?.needs.map((n) => (
+          {known?.needs.map((n) => (
             <p key={n.title}>
               <strong>{n.title}</strong>
               <br />
               {megabytes(n.bytes)} · {n.licence}
             </p>
           ))}
-          {!info &&
+          {!known &&
             unwritten.map((i) => (
               <p key={i.name}>
                 {i.title} · {i.licence}
@@ -324,7 +410,11 @@ function Page(props: {
           data={getButton}
           busy={busy}
           problem={problem != null && <Problem error={problem} />}
-          waitsFor={info?.waits_for?.dataset}
+          waitsFor={waitsFor}
+          pausing={pausing}
+          starting={starting}
+          samples={samples}
+          onDocument={() => navigate(projectHref(slug, 'documents', 'dataset', set!.name))}
           disk={
             info
               ? `It needs ${size(info.estimated_disk_bytes)}; ${size(info.free_disk_bytes)} is free.`
@@ -373,7 +463,7 @@ function Page(props: {
               </span>
               {set?.preview_changed && <strong className="datasets-changed">changed</strong>}
               {previewing && (
-                <span className="datasets-count" role="status">
+                <span className="datasets-count">
                   {made.length} of {Math.min(FRAMES, count)}
                 </span>
               )}
@@ -409,12 +499,11 @@ function Page(props: {
               label="Scene"
               value={kind.id}
               onChange={(id) => {
+                const fresh = `${projectHref(slug, 'datasets')}?new&kind=${encodeURIComponent(id)}`;
+                // a set that is not written yet stays a new one, whatever its scene
+                if (!set) return navigate(fresh);
                 const other = newest(sets.filter((s) => s.kind === id));
-                navigate(
-                  other
-                    ? projectHref(slug, 'datasets', other.name)
-                    : `${projectHref(slug, 'datasets')}?kind=${encodeURIComponent(id)}`,
-                );
+                navigate(other ? projectHref(slug, 'datasets', other.name) : fresh);
               }}
               cards={props.kinds.map((k) => ({
                 value: k.id,
@@ -462,7 +551,11 @@ function Page(props: {
               max={100000}
               step={1}
               disabled={disabled}
-              onChange={(n) => change({ count: Math.round(n) })}
+              problem={fraction ? 'Whole numbers only' : undefined}
+              onChange={(n) => {
+                setFraction(!Number.isInteger(n));
+                if (Number.isInteger(n)) change({ count: n });
+              }}
             />
           </div>
         </section>
@@ -471,10 +564,13 @@ function Page(props: {
           values={value}
           disabled={disabled}
           onChange={(control, v) => change(patchAt(control.path, v))}
+          hold={(work) => track(slug, work)}
         />
         <Objects
           kind={kind}
-          classes={name ? objects.data?.classes : undefined}
+          classes={
+            name && !saving && !objects.isPlaceholderData ? objects.data?.classes : undefined
+          }
           disabled={disabled}
           onUse={(n) => change({ count: n })}
         />
@@ -504,7 +600,7 @@ function Page(props: {
             </Info>
             <Caveats items={caveats} />
           </div>
-          {info?.waits_for && <p className="ui-label">after {info.waits_for.dataset}</p>}
+          {waitsFor && <p className="ui-label">after {waitsFor}</p>}
           {full && (
             <p role="alert" className="datasets-problem">
               Needs {size(info.estimated_disk_bytes)}, {size(info.free_disk_bytes)} free
@@ -512,12 +608,15 @@ function Page(props: {
           )}
           {problem != null && <Problem error={problem} />}
 
+          <span className="ui-sr" role="status">
+            {previewing ? 'Previewing' : building || stopped || ready ? state : ''}
+          </span>
           {needs ? (
             getButton
           ) : (
             <>
               {(building || stopped) && (
-                <div role="status" className="datasets-progress">
+                <div className="datasets-progress">
                   <Progress
                     label="Images made"
                     stages={[
@@ -544,14 +643,14 @@ function Page(props: {
                 </div>
               )}
               {ready && (
-                <p role="status" className="datasets-ready">
+                <p className="datasets-ready">
                   <b>Ready</b> · {set!.made} images
                 </p>
               )}
               <div className="datasets-buttons">
                 {building ? (
-                  <Button wide disabled={busy} onClick={() => act.mutate('cancel')}>
-                    Pause
+                  <Button wide disabled={busy || pausing} onClick={() => act.mutate('cancel')}>
+                    {pausing ? 'Pausing…' : 'Pause'}
                   </Button>
                 ) : (
                   <>
@@ -572,10 +671,10 @@ function Page(props: {
                       <Button
                         kind={current && !stopped ? 'main' : 'plain'}
                         wide
-                        disabled={busy || full || disabled}
+                        disabled={busy || starting || full || disabled}
                         onClick={make}
                       >
-                        Make {count} images
+                        {starting ? 'Starting…' : `Make ${count} images`}
                       </Button>
                     )}
                   </>

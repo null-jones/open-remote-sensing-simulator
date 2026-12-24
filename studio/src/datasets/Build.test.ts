@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { cellsOf, drawn } from './Build';
+import { duration, span, sunHigh } from './format';
+import { captionOf } from './Frames';
 
 const chip = (i: number, state = 'made') => ({
   id: String(i).padStart(5, '0'),
@@ -42,5 +44,18 @@ describe('drawn', () => {
     expect(drawn(36.99, 'deg')).toBe('36.99°');
     expect(drawn('2024-07-21T10:09:24Z', 'UTC')).toBe('2024-07-21 10:09 UTC');
     expect(drawn('continental')).toBe('continental');
+  });
+});
+
+describe('what is said', () => {
+  it('counts long times in days', () => {
+    expect(span(550 * 3600, 1232 * 3600)).toBe('23–51 days');
+    expect(duration(47 * 3600)).toBe('47 h');
+  });
+
+  it('says the height of the sun, not its distance from overhead', () => {
+    expect(sunHigh(61)).toBe('29° high');
+    const draw = [{ title: 'Sun zenith', value: 61 }];
+    expect(captionOf({ draw }, 'train')).toBe('Sun 29° high · Train');
   });
 });

@@ -48,6 +48,7 @@ export function duration(seconds: number): string {
   if (seconds < 90) return `${Math.max(1, Math.round(seconds))} s`;
   if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
   const hours = seconds / 3600;
+  if (hours > 48) return `${Math.round(hours / 24)} days`;
   return `${hours < 9.95 ? formatNumber(hours, 1) : Math.round(hours)} h`;
 }
 
@@ -71,3 +72,6 @@ export const forPage = (text: string) =>
 
 /** A job's error as the page says it: without the name of the exception. */
 export const why = (message: string) => forPage(message.replace(/^\w+(Error|Exception): /, ''));
+
+/** The sun's height over the horizon, said the same wherever it is said. */
+export const sunHigh = (zenithDeg: number) => `${Math.round(90 - zenithDeg)}° high`;

@@ -1,11 +1,11 @@
 /** The sets of a project: a row each, to open, copy or remove. */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, projectHref } from '../components/ui';
 import { navigate } from '../lib/router';
-import { Button, Dialog, IconButton, Toasts } from '../ui';
+import { Button, Dialog, IconButton, Toasts, toasts } from '../ui';
 import { size } from './format';
 import { pictureOf, pictureUrl } from './Frames';
 import { listKey } from './queries';
@@ -31,6 +31,17 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
   const { slug } = props;
   const client = useQueryClient();
   const [removing, setRemoving] = useState<Summary>();
+  /** Where the focus goes once the list has changed: a row, or the button for a new set. */
+  const [focus, setFocus] = useState<{ name?: string; gone?: string }>();
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focus || props.sets.some((s) => s.name === focus.gone)) return;
+    if (focus.name && !props.sets.some((s) => s.name === focus.name)) return;
+    root.current
+      ?.querySelector<HTMLElement>(focus.name ? `a[data-set="${focus.name}"]` : '[data-new]')
+      ?.focus();
+    setFocus(undefined);
+  }, [focus, props.sets]);
   const refresh = () => {
     void client.invalidateQueries({ queryKey: listKey(slug) });
     void client.invalidateQueries({ queryKey: ['documents', slug] });
@@ -43,7 +54,11 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
           body: { copy_of: name },
         }),
       ),
-    onSuccess: refresh,
+    onSuccess: (copied) => {
+      toasts.show(`Copied as ${copied.title}`);
+      setFocus({ name: copied.name });
+      refresh();
+    },
   });
   const remove = useMutation({
     mutationFn: (name: string) =>
@@ -52,11 +67,16 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
           params: { path: { slug, name } },
         }),
       ),
-    onSuccess: refresh,
+    onSuccess: (_, name) => {
+      const at = props.sets.findIndex((s) => s.name === name);
+      toasts.show(`Removed ${props.sets[at]?.title ?? name}`);
+      setFocus({ name: (props.sets[at + 1] ?? props.sets[at - 1])?.name, gone: name });
+      refresh();
+    },
   });
   const failed = copy.error ?? remove.error;
   return (
-    <div className="ui datasets-sets">
+    <div className="ui datasets-sets" ref={root}>
       {failed && <Failure error={failed} />}
       <ul aria-label="Datasets">
         {props.sets.map((set) => {
@@ -64,7 +84,7 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
           const busy = set.state === 'queued' || set.state === 'running';
           return (
             <li key={set.name} aria-label={set.title}>
-              <a href={projectHref(slug, 'datasets', set.name)}>
+              <a href={projectHref(slug, 'datasets', set.name)} data-set={set.name}>
                 <span className="datasets-cover" aria-hidden="true">
                   {pictured ? (
                     set.cover!.map((chip) => (
@@ -95,7 +115,7 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
           );
         })}
       </ul>
-      <Button kind="main" onClick={() => navigate(`${projectHref(slug, 'datasets')}?new`)}>
+      <Button kind="main" data-new onClick={() => navigate(`${projectHref(slug, 'datasets')}?new`)}>
         New
       </Button>
       {removing && (
