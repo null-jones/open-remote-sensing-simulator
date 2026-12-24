@@ -555,9 +555,17 @@ class SitePlan(SpecModel):
         "copies stand elsewhere in every chip.",
     )
     vary_air: Annotated[bool, Strict()] = Field(
-        default=False,
-        description="Draw the atmosphere (air). false: the same for every chip, the median "
-        "aerosol and the middle of the summer's water vapour.",
+        default=True,
+        description="Draw the atmosphere (air), as the other recipes do. false: the same for "
+        "every chip, the median aerosol and the middle of the summer's water vapour.",
+    )
+    buffer_m: float = Field(
+        default=5.0,
+        ge=0,
+        le=1000,
+        allow_inf_nan=False,
+        description="Least distance between the ground that chips of different splits see. 5 m "
+        "covers cars, not halls. 0: the grounds may touch.",
     )
     samples_per_pixel: StrictInt = Field(
         default=64, ge=4, le=4096, description="Render samples of a chip."

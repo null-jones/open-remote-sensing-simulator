@@ -14,10 +14,11 @@ from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
+from numpy.typing import NDArray
 
 from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
-from orss.factory.site import GAP_M, SiteFacts, seen_offsets
+from orss.factory.site import GAP_M, SiteFacts, overlaps, seen_offsets
 from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
 from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 
@@ -329,6 +330,18 @@ def _inside(rng: np.random.Generator, low: float, high: float) -> float:
     return min(max(drawn, math.ceil(low * 1000) / 1000), math.floor(high * 1000) / 1000)
 
 
+def _placed_seen(facts: SiteFacts, ground: NDArray[np.float64]) -> list[str]:
+    """The hand-placed objects whose footprint lies in what a chip sees."""
+    low, high = ground.min(axis=0), ground.max(axis=0)
+    found = []
+    for name, _, shape in facts.placed:
+        points = np.asarray(shape)
+        near = (points.max(axis=0) > low).all() and (points.min(axis=0) < high).all()
+        if near and overlaps(shape, ground.tolist()):
+            found.append(name)
+    return found
+
+
 def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
     plan = spec.site
     assert plan is not None  # noqa: S101 - a site draw
@@ -343,6 +356,7 @@ def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
         view.view_azimuth_deg,
         view.image_top_azimuth_deg,
         facts.top_m,
+        facts.margin_px,
     )
     rng = _stream(spec, index, _PLACE)
     blocks = [rect for name, rect in facts.blocks if name == split]
@@ -357,6 +371,7 @@ def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
         seeds = {name: int(entries.integers(2**53)) for name in facts.scatter_ids}
     sun = _site_sun(spec, index, facts)
     time = sun.time_utc or "2000-07-01T12:00:00Z"
+    ground = seen + centre
     return SceneDraw(
         index,
         split,
@@ -364,7 +379,8 @@ def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
         _season(time, sun.latitude_deg),
         {
             "centre_m": list(centre),
-            "seen_m": [[round(float(x), 3), round(float(y), 3)] for x, y in seen + centre],
+            "seen_m": [[round(float(x), 3), round(float(y), 3)] for x, y in ground],
+            "placed_seen": _placed_seen(facts, ground),
             "scatter_seeds": seeds,
             "drawn": [
                 name

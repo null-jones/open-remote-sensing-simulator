@@ -183,6 +183,19 @@ def _preview_is_old(root: str, name: str, spec: DatasetSpec, job: JobStatus | No
     return shown.model_dump(exclude=skip) != spec.model_dump(exclude=skip)
 
 
+def _scene_changed(root: str, job: JobStatus) -> bool:
+    """Whether a site's scene has changed since the build of ``job`` was started."""
+    for item in job.inputs:
+        if item.kind == "scene":
+            try:
+                head = get_document(root, "scene", item.name).revision
+                built = get_document(root, "scene", item.name, item.revision_id).revision
+            except OrssError:
+                return True  # deleted
+            return built.content_hash != head.content_hash
+    return False
+
+
 def _summary(
     runner: JobRunner,
     root: str,
@@ -200,7 +213,7 @@ def _summary(
     if latest is not None:
         pinned = next(i for i in latest.inputs if i.kind == "dataset")
         built = get_document(root, "dataset", name, pinned.revision_id).revision
-        changed = built.content_hash != head.content_hash
+        changed = built.content_hash != head.content_hash or _scene_changed(root, latest)
         updated = max(updated, latest.finished_utc or latest.started_utc or latest.submitted_utc)
     state: SetState = "draft"
     size = 0

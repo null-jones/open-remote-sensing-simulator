@@ -940,10 +940,18 @@
           "type": "boolean"
         },
         "vary_air": {
-          "default": false,
-          "description": "Draw the atmosphere (air). false: the same for every chip, the median aerosol and the middle of the summer's water vapour.",
+          "default": true,
+          "description": "Draw the atmosphere (air), as the other recipes do. false: the same for every chip, the median aerosol and the middle of the summer's water vapour.",
           "title": "Vary air",
           "type": "boolean"
+        },
+        "buffer_m": {
+          "default": 5.0,
+          "description": "Least distance between the ground that chips of different splits see. 5 m covers cars, not halls. 0: the grounds may touch.",
+          "maximum": 1000,
+          "minimum": 0,
+          "title": "Buffer (m)",
+          "type": "number"
         },
         "samples_per_pixel": {
           "default": 64,

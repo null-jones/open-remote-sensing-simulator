@@ -212,6 +212,11 @@ class ProjectDatasetPlan(_Model):
         description="Scenes read to find missing models; below chips, later ones may need more.",
     )
     made: int = Field(default=0, description="Images of this document that are made already.")
+    site: tuple[str, ...] = Field(
+        default=(),
+        description="For a dataset of one saved scene: blocks, placed objects and classes of "
+        "each split.",
+    )
     time: TimeEstimate | None = Field(
         default=None, description="The range of time to make the images that are left."
     )
@@ -538,7 +543,7 @@ def plan_project_dataset(
     again = (
         0 if runner is None or slug is None else _made_before_change(runner, slug, name, spec, made)
     )
-    warnings = input_warnings()
+    warnings = input_warnings() + planned.site_warnings
     if again:
         warnings += (f"the data changed, {again} images will be made again",)
     data = tuple(need for need, _ in data_needs())
@@ -567,6 +572,7 @@ def plan_project_dataset(
         chips=spec.count,
         splits=splits,
         recipes=recipes,
+        site=planned.site,
         held_out_assets=spec.held_out_assets,
         noise=planned.noise,
         missing_models=missing,
@@ -662,6 +668,7 @@ def build_project_dataset(
                 sources=earlier.start.get("sources", {}),
                 warnings=tuple(earlier.start.get("warnings", ())),
                 journal=journal,
+                scene_sha256=str(earlier.start.get("scene_sha256", "")),
             )
         else:
             report = build_dataset(

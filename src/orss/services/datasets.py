@@ -35,6 +35,7 @@ from orss.errors import (
     ModelsMissingError,
     NothingMadeError,
     OrssError,
+    SiteChangedError,
     SpecValidationError,
 )
 from orss.factory.assemble import assemble, manifest_entry, noise_summary, split_annotations
@@ -258,6 +259,9 @@ class DatasetPlan:
     """Published models its scenes name that have not been fetched."""
     scenes_looked_at: int = 0
     """For ``missing_models``; below ``count``, later scenes may name more."""
+    site: tuple[str, ...] = ()
+    """For a site dataset read with its scene: blocks, objects and classes per split."""
+    site_warnings: tuple[str, ...] = ()
 
 
 _PLAN_SCENES = 500
@@ -283,12 +287,14 @@ def plan_dataset(
         AssetLibraryError: ``held_out_assets`` does not fit the library.
         OrssError, SpecValidationError: a site that cannot be used.
     """
+    lines: tuple[str, ...] = ()
+    said: tuple[str, ...] = ()
     if spec.recipe == "site":
         library = None  # the scene's own objects
         if folder is not None:
-            from orss.services.dataset_site import open_site
+            from orss.services.dataset_site import open_site, site_summary
 
-            open_site(spec, folder, scene_text=scene_text)
+            lines, said = site_summary(open_site(spec, folder, scene_text=scene_text))
     if library is not None:
         check_held_out(spec, library)
     # a very large set is judged by its first scenes: drawing them all takes minutes
@@ -313,6 +319,8 @@ def plan_dataset(
         tuple(noise_outlook(r, spec.samples_of(r)) for r in recipes),
         missing,
         min(spec.count, scenes),
+        lines,
+        said,
     )
 
 
@@ -495,6 +503,12 @@ def _left(seconds: float) -> str:
     return f"{seconds / 60:.0f} min" if seconds < 5400 else f"{seconds / 3600:.1f} h"
 
 
+def _require_unchanged(site: SiteModel) -> None:
+    from orss.services.dataset_site import require_unchanged
+
+    require_unchanged(site)
+
+
 def _make_chip(
     spec: DatasetSpec,
     draw: SceneDraw,
@@ -532,6 +546,8 @@ def _make_chip(
             extent=documents.extent,
             other_surfaces=site is not None,
         )
+        if site is not None:
+            _require_unchanged(site)  # right before the chip is stored under the site's key
         if record:
             written = work / "hashes.json"
             written.write_text(json.dumps(file_digests(chip)), encoding="utf-8")
@@ -834,6 +850,7 @@ def _build(
                 "count": spec.count,
                 "warnings": list(warnings),
                 "sources": sources,
+                **({} if site is None else {"scene_sha256": site.scene_sha256}),
             }
         }
     )
@@ -890,8 +907,10 @@ def _build(
                     site=site,
                 )
             except Exception as exc:
-                if cancelled or _ends_the_build(exc):
+                if cancelled or _ends_the_build(exc) or isinstance(exc, SiteChangedError):
                     raise
+                if site is not None:
+                    _require_unchanged(site)  # a changed file, not a failed chip
                 failures.append(
                     {**draw_facts(spec, draw), "error": f"{type(exc).__name__}: {exc}"[:2000]}
                 )
@@ -928,6 +947,7 @@ def _build(
         warnings=warnings,
         stopped=stopped,
         key=folder.name,
+        scene_sha256="" if site is None else site.scene_sha256,
     )
     if written != target:
         tell(spec.count, f"{target} was filled meanwhile; written to {written}")
@@ -946,6 +966,7 @@ def _write_set(
     warnings: tuple[str, ...],
     stopped: str,
     key: str,
+    scene_sha256: str = "",
 ) -> tuple[dict[str, Any], Path]:
     """Write the dataset folder of ``chips`` in a staging folder and rename it to ``target``."""
     staged = f".{target.name}.orss-staging-"
@@ -973,6 +994,7 @@ def _write_set(
                     "cache_key": key,
                     "warnings": warnings,
                     "stopped": stopped,
+                    **({"site_scene_sha256": scene_sha256} if scene_sha256 else {}),
                 }
             )
             + "\n",
@@ -1017,6 +1039,7 @@ def finish_dataset(
     sources: Mapping[str, str],
     warnings: tuple[str, ...] = (),
     journal: Journal | None = None,
+    scene_sha256: str = "",
 ) -> BuildReport:
     """Write into ``out`` the set of the first chips that the cache folder ``folder`` holds
     intact, rendering nothing; its ``count`` is their number.
@@ -1066,6 +1089,7 @@ def finish_dataset(
         warnings=warnings,
         stopped="",
         key=folder.name,
+        scene_sha256=scene_sha256,
     )
     return _report(written, report, len(chips), len(chips), 0, warnings, "")
 

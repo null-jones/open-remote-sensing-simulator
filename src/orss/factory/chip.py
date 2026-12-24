@@ -54,6 +54,7 @@ from orss.io import read_zarr
 from orss.render.camera import Camera
 from orss.scene.spec.models import SceneSpec
 from orss.truth.instances import Instances, instance_statistics
+from orss.truth.names import instance_name
 
 __all__ = [
     "CHIP_FORMAT_VERSION",
@@ -149,14 +150,23 @@ def _refuse_other_documents(
     centres: list[float],
     made: Mapping[str, Any],
     input_hash: str | None,
+    partial: bool,
 ) -> None:
-    """Refuse a run that was not made from these documents."""
+    """Refuse a run that was not made from these documents. With ``partial`` the run need not
+    name every object."""
     wrong = []
     if input_hash is not None and made["input_documents_hash"] != input_hash:
         wrong.append("the input hash")
-    names = {int(k): v for k, v in extra["labels"]["instance_mask"].items() if int(k)}
+    labels = extra["labels"]
+    names = {int(k): v for k, v in labels["instance_mask"].items() if int(k)}
     named = {o.instance_id: o.group or k for k, o in scene.objects.items()}
-    if names != named and not scene.scatter:
+    # a saved scene's product names its scattered copies by ranges, and only those of a
+    # table that the image shows
+    if not scene.scatter and (
+        any(named.get(i) != n for i, n in names.items())
+        or any(instance_name(labels, i) not in (None, n) for i, n in named.items())
+        or (not partial and names.keys() != named.keys())
+    ):
         wrong.append("the object names")
     bands = [b.center_nm for b in sensor.band_table()]
     if len(bands) != len(centres) or not np.allclose(bands, centres, rtol=0, atol=1e-6):
@@ -387,7 +397,7 @@ def export_chip(
     if out.exists():
         raise exists
     layers, extra, centres, made = _load(run_dir)
-    _refuse_other_documents(scene, sensor, extra, centres, made, input_hash)
+    _refuse_other_documents(scene, sensor, extra, centres, made, input_hash, other_surfaces)
     if scene.scatter:
         from orss.services.specs.crosscheck import expand_scene
 

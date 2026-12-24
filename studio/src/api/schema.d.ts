@@ -3672,6 +3672,12 @@ export interface components {
              * @default 0
              */
             scenes_looked_at: number;
+            /**
+             * Site
+             * @description For a dataset of one saved scene: blocks, placed objects and classes of each split.
+             * @default []
+             */
+            site: string[];
             /** Splits */
             splits: {
                 [key: string]: number;

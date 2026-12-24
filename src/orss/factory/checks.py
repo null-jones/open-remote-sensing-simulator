@@ -419,6 +419,7 @@ def _read_chip(folder: Path) -> dict[str, Any]:
     return {
         "id": chip["id"],
         "seen_m": chip["parameters"].get("seen_m"),
+        "placed_seen": chip["parameters"].get("placed_seen", []),
         "image_id": chip["image_id"],
         "split": str(chip["split"]),
         "recipe": str(chip["recipe"]),
@@ -462,6 +463,15 @@ def _shared_ground(chips: Mapping[str, Mapping[str, Any]]) -> list[str]:
                     f"{key} ({chip['split']}) and {other} ({found['split']}) see the same ground"
                 )
     return fails
+
+
+def _placed_in_two_splits(chips: Mapping[str, Mapping[str, Any]]) -> dict[str, list[str]]:
+    """The hand-placed objects of a site that chips of more than one split see."""
+    seen: dict[str, set[str]] = {}
+    for chip in chips.values():
+        for name in chip["placed_seen"]:
+            seen.setdefault(str(name), set()).add(chip["split"])
+    return {name: sorted(splits) for name, splits in sorted(seen.items()) if len(splits) > 1}
 
 
 def _split_problems(spec: DatasetSpec, chips: Mapping[str, Mapping[str, Any]]) -> list[str]:
@@ -542,10 +552,12 @@ def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:
     # chips of one site may look alike (plain ground): their ground is checked instead
     pictures = _same_pictures({k: c["thumbnail"] for k, c in read.items() if c["recipe"] != "site"})
     fails += [f"{a} and {b} are the same picture" for a, b in pictures]
+    site = {"objects_in_two_splits": _placed_in_two_splits(read)} if spec.recipe == "site" else {}
     noise = {k: c["noise"] for k, c in read.items()}
     judged = {band for n in noise.values() for band in n.judged}
     unjudged = {band for n in noise.values() for band in n.unjudged} - judged
     return {
+        **site,
         "chips": len(chips),
         "fails": fails,
         "release": [f"{key}: {line}" for key, n in noise.items() for line in n.lines],

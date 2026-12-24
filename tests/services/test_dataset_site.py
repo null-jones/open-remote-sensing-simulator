@@ -86,8 +86,16 @@ def test_criterion_1_twenty_chips_stop_resume_and_pass_the_check(tmp_path: Path)
     assert "one saved scene" in card
     # criterion 5: the manifest says what was drawn for each chip
     entry = manifest(tmp_path / "out")["00003"]["drawn"]
-    assert entry["drawn"] == ["place", "view", "sun", "scatter"]
-    assert set(entry) == {"drawn", "centre_m", "view", "render_seed", "sun", "scatter_seeds"}
+    assert entry["drawn"] == ["place", "view", "sun", "scatter", "air"]
+    assert set(entry) == {
+        "drawn",
+        "centre_m",
+        "view",
+        "render_seed",
+        "sun",
+        "air",
+        "scatter_seeds",
+    }
     assert set(entry["scatter_seeds"]) == {"trees"}
 
 
@@ -332,3 +340,106 @@ def test_criterion_4_a_scene_with_a_mesh_and_a_table_is_read_again_when_they_cha
     mesh.unlink()
     with pytest.raises(datasets.OrssError):
         dataset_site.open_site(spec, folder)
+
+
+def test_criterion_3_a_mesh_changed_during_a_build_poisons_nothing(tmp_path: Path) -> None:
+    corners = "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nv 0 0 2\n"
+    faces = "f 1 3 2\nf 1 2 4\nf 2 3 4\nf 3 1 4\n"
+    scene = scene_data()
+    scene["objects"]["rock"] = {
+        "geometry": {"type": "mesh", "path": "rock.obj"},
+        "material": "roof",
+        "semantic_class": "building",
+        "instance_id": 9,
+    }
+    folder = write_scene(tmp_path / "site", scene)
+    mesh = folder / "scenes" / "rock.obj"
+    mesh.write_text(corners + faces, encoding="utf-8")
+    spec, rendered = site_spec(count=5), []
+
+    def editing(documents: Any, work: Path, **kwargs: Any) -> Any:
+        rendered.append(1)
+        if len(rendered) == 3:  # between the second chip and the third
+            mesh.write_text(corners.replace("v 0 0 2", "v 0 0 9") + faces, encoding="utf-8")
+        return fake_render(documents, work, **kwargs)
+
+    with pytest.raises(datasets.OrssError, match=r"rock\.obj changed while"):
+        build_dataset(
+            spec, tmp_path / "out", cache=tmp_path / "cache", render=editing, folder=folder
+        )
+    assert len(rendered) == 3  # it stopped there
+    assert len(list((tmp_path / "cache").glob("*/*/chip.json"))) == 2
+    mesh.write_text(corners + faces, encoding="utf-8")  # restored
+    again = build_dataset(
+        spec, tmp_path / "out", cache=tmp_path / "cache", render=fake_render, folder=folder
+    )
+    assert (again.chips, again.reused, again.failed) == (5, 2, 0)
+    build_dataset(
+        spec, tmp_path / "clean", cache=tmp_path / "other", render=fake_render, folder=folder
+    )
+    assert pixels(tmp_path / "out") == pixels(tmp_path / "clean")
+
+
+def test_criterion_5_the_plan_and_check_say_what_the_splits_hold(tmp_path: Path) -> None:
+    scene = scene_data()
+    scene["objects"]["hall"] = {
+        "geometry": {"type": "box", "size_m": [90.0, 70.0, 4.0]},
+        "transform": {"translation_m": [0.0, 0.0, 2.0]},
+        "material": "roof",
+        "semantic_class": "building",
+        "instance_id": 7,
+    }
+    scene["materials"]["my_stuff"] = {"reflectance": {"type": "constant", "value": 0.3}}
+    scene["objects"]["house"]["material"] = "my_stuff"
+    folder = write_scene(tmp_path / "site", scene)
+    spec = site_spec(count=40)
+    plan = plan_dataset(spec, folder=folder)
+    assert [line.split(":")[0] for line in plan.site] == ["train", "val", "test"]
+    assert all("block" in line and "building" in line for line in plan.site)
+    assert any("no block of" in w and "vehicle" in w for w in plan.site_warnings)
+    assert any("my_stuff" in w and "'other'" in w for w in plan.site_warnings)
+    build_dataset(spec, tmp_path / "out", cache=tmp_path / "c", render=fake_render, folder=folder)
+    report = check_dataset(tmp_path / "out")
+    assert len(report["objects_in_two_splits"]["hall"]) > 1
+    marker = read_json(tmp_path / "out" / "dataset.json")
+    text = (folder / "scenes" / "town.yaml").read_bytes()
+    assert marker["site_scene_sha256"] == hashlib.sha256(text).hexdigest()
+    shown = CliRunner().invoke(build_app(), ["dataset", "check", str(tmp_path / "out")])
+    assert "hall is seen in" in shown.output
+
+
+def test_criterion_5_a_stray_object_is_warned_of(tmp_path: Path) -> None:
+    scene = scene_data()
+    scene["objects"]["car"]["transform"]["translation_m"] = [900.0, 0.0, 0.75]
+    folder = write_scene(tmp_path, scene)
+    warnings = plan_dataset(site_spec(), folder=folder).site_warnings
+    assert any("hold no object" in w and "site.area_m" in w for w in warnings)
+
+
+def test_criterion_2_the_check_fails_a_set_whose_splits_share_ground(tmp_path: Path) -> None:
+    folder = write_scene(tmp_path / "site")
+    build_dataset(
+        site_spec(count=20),
+        tmp_path / "out",
+        cache=tmp_path / "c",
+        render=fake_render,
+        folder=folder,
+    )
+    chips = sorted((tmp_path / "out" / "chips").iterdir())
+    facts = {p.name: read_json(p / "chip.json") for p in chips}
+    train = next(f for f in facts.values() if f["split"] == "train")
+    for chip in chips:
+        if facts[chip.name]["split"] == "val":
+            found = facts[chip.name]
+            found["parameters"]["seen_m"] = train["parameters"]["seen_m"]
+            (chip / "chip.json").write_text(json.dumps(found), encoding="utf-8")
+            break
+    assert any("see the same ground" in f for f in check_dataset(tmp_path / "out")["fails"])
+
+
+def test_criterion_8_a_preview_renders_few_samples(tmp_path: Path) -> None:
+    from orss.services.dataset_jobs import _PREVIEW_SAMPLES, _preview_spec
+
+    preview = _preview_spec(site_spec(site={"samples_per_pixel": 64}), 4)
+    assert preview.site is not None
+    assert preview.site.samples_per_pixel == _PREVIEW_SAMPLES < 64

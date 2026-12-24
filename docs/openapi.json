@@ -5186,6 +5186,15 @@
             "title": "Scenes Looked At",
             "type": "integer"
           },
+          "site": {
+            "default": [],
+            "description": "For a dataset of one saved scene: blocks, placed objects and classes of each split.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Site",
+            "type": "array"
+          },
           "splits": {
             "additionalProperties": {
               "type": "integer"

@@ -91,7 +91,7 @@ if TYPE_CHECKING:  # numpy is imported when something is placed: the document ch
     from orss.scene.footprints import Rings
     from orss.scene.scatter_ground import GroundRule
 
-__all__ = ["MAX_ATTEMPTS", "Bounds", "Tables", "expand_scatter", "scatter_problems"]
+__all__ = ["MAX_ATTEMPTS", "Bounds", "Tables", "expand_scatter", "scatter_problems", "tallest_m"]
 
 type Bounds = tuple[tuple[float, float, float], tuple[float, float, float]]
 """Lowest and highest corner of a mesh in its own frame (z up), metres."""
@@ -638,6 +638,18 @@ def _grown_area(area: _Area, spacing: float) -> float:
 
 def _estimate(area: _Area, spacing: float) -> int:
     return int(_RANDOM_PACKING * _grown_area(area, spacing) / (math.pi * (spacing / 2) ** 2))
+
+
+def tallest_m(entry: Scatter, meshes: MeshBounds) -> float:
+    """The height in metres above the flat ground that no copy of ``entry`` exceeds, whatever
+    its seed: its tallest choice at the largest scale."""
+    from orss.scene.placement import footprint  # it imports this module
+
+    scale = entry.scale[1]
+    return max(
+        footprint("copy", _copy(choice, 0.0, 0.0, 0.0, scale, 1), meshes).top_m
+        for choice in entry.choices
+    )
 
 
 def _copy(

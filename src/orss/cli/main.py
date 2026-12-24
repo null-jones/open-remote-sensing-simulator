@@ -932,6 +932,10 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
             if spec.recipe != "site":
                 typer.echo("held out: " + ", ".join(found.held_out_assets))
+            for line in found.site:
+                typer.echo(line)
+            for warning in found.site_warnings:
+                typer.echo(f"warning: {warning}", err=True)
             typer.echo("as much again is needed for the cache (less with --link)")
             for line in found.noise:
                 typer.echo(line)
@@ -1071,6 +1075,11 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo("not for release: the inputs of every chip are limited")
                 if report["stopped"]:
                     typer.echo(f"the build stopped: {report['stopped']}")
+                both = list(report.get("objects_in_two_splits", {}).items())
+                for name, splits in both[:20]:
+                    typer.echo(f"{name} is seen in {' and '.join(splits)}")
+                if len(both) > 20:
+                    typer.echo(f"and {len(both) - 20} more objects (check.json)")
                 for text in report["fails"][:20]:
                     typer.echo(f"failed check: {text}", err=True)
             return bool(report["complete"]) and not report["fails"]

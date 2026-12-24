@@ -24,6 +24,7 @@ __all__ = [
     "Bounds",
     "SceneDocuments",
     "SiteScene",
+    "blur_reach_px",
     "check_held_out",
     "library_for",
     "scene_documents",
@@ -215,9 +216,9 @@ def _scene(
     return document
 
 
-def _sensor(spec: DatasetSpec, draw: SceneDraw) -> dict[str, Any]:
+def _sensor(spec: DatasetSpec, gsd_m: float) -> dict[str, Any]:
     sensor = spec.sensor
-    focal_mm = round(sensor.altitude_m * sensor.pixel_pitch_um * 1e-3 / draw.view.gsd_m, 6)
+    focal_mm = round(sensor.altitude_m * sensor.pixel_pitch_um * 1e-3 / gsd_m, 6)
     return {
         "kind": "sensor",
         "schema_version": 0,
@@ -241,6 +242,22 @@ def _sensor(spec: DatasetSpec, draw: SceneDraw) -> dict[str, Any]:
             ),
         },
     }
+
+
+def blur_reach_px(spec: DatasetSpec) -> int:
+    """Image pixels beyond a chip's sides that its camera's blur takes light from, at either
+    end of ``view.gsd_m``."""
+    from orss.instrument.sensor_blur import blur_from_sensor
+    from orss.instrument.spec.models import SensorSpec
+
+    reach = 0
+    for gsd_m in (spec.view.gsd_m.min, spec.view.gsd_m.max):
+        sensor = SensorSpec.model_validate(_sensor(spec, gsd_m))
+        blur = blur_from_sensor(
+            sensor, image_gsd_m=gsd_m, full_gsd_m=gsd_m, altitude_m=spec.sensor.altitude_m
+        )
+        reach = max(reach, blur.margin(spec.sensor.chip_px, spec.sensor.chip_px))
+    return reach
 
 
 def _atmosphere(draw: SceneDraw) -> dict[str, Any]:
@@ -295,7 +312,7 @@ def _site_documents(spec: DatasetSpec, draw: SceneDraw, site: SiteModel) -> Scen
     x, y = cast("tuple[float, float]", draw.parameters["centre_m"])
     return SceneDocuments(
         scene={},
-        sensor=_sensor(spec, draw),
+        sensor=_sensor(spec, draw.view.gsd_m),
         atmosphere=_atmosphere(draw),
         run=_run(draw, (x, y)),
         site=SiteScene(scene, expanded, site.folder),
@@ -331,7 +348,7 @@ def scene_documents(
     return SceneDocuments(
         extent=extent,
         scene=_scene(spec, draw, library, parameters),
-        sensor=_sensor(spec, draw),
+        sensor=_sensor(spec, draw.view.gsd_m),
         atmosphere=_atmosphere(draw),
         run=_run(draw, centre),
     )

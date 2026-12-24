@@ -121,7 +121,7 @@ _SURFACE_OF = {
     "concrete": ("concrete", "concrete_new", "footway_concrete", "slab_darker", "slab_dirtier",
                  "coping", "joint", "far_paving"),
     "paint": ("line_paint", "white_paint", "yellow_paint"),
-    "grass": ("grass_lush", "grass_thin", "grass_dry", "grass_leaf", "grass_herb", "thatch",
+    "grass": ("lawn", "grass_lush", "grass_thin", "grass_dry", "grass_leaf", "grass_herb", "thatch",
               "turf_pale", "turf_dark", "far_lush_field", "far_pasture_field",
               "far_stubble_field", "straw"),
     "soil": ("soil", "dirt", "far_ploughed_field", "far_gravel", "rut"),
