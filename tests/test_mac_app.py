@@ -24,6 +24,9 @@ from typing import Any
 
 import pytest
 
+if sys.platform == "win32":
+    pytest.skip("the Mac app is made and started on macOS only", allow_module_level=True)
+
 import orss
 from orss.api import studio as studio_api
 from orss.errors import StudioError
@@ -273,7 +276,6 @@ class _Stat:
         self.f_flag = flag
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="statvfs")
 @pytest.mark.parametrize(
     ("path", "flag", "moved"),
     [
