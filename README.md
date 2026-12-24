@@ -57,7 +57,7 @@ mise run studio-build
 mise exec -- uv run orss studio
 ```
 
-The last command opens ORSS in your browser. Choose **Car park example**, press the button that fetches what the scene needs, then **Simulate**. [Step by step](docs/guides/getting-started.md).
+The last command opens ORSS in your browser. Choose **Car park example**, press **Get data** (143 MB, once), then **Simulate**. [Step by step](docs/guides/getting-started.md).
 
 If something is missing, `mise run doctor` says what; `mise run check` runs the tests.
 <!-- getting-started:end -->
