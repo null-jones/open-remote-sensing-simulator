@@ -8,3 +8,4 @@
 - `grass.json`: USGS Spectral Library Version 7, record "Lawn Grass GDS91_green" (public domain; Kokaly et al. 2017, doi:10.3133/ds1035), through OpenSpecLib v0.3.0.
 - `dark_water_predicted.json`: ORSS's prediction for the dark water.
 - `desert_results.json`: ORSS's simulated and the satellite's measured reflectances round the mast and the verdicts. The simulated values were computed from the mast's (ORSS could be inverted to approximate them); the owner should weigh this with the licence.
+- `dark_water_results.json`: contains modified Copernicus Sentinel data 2025 (statistics of the lake's window only, made after the prediction's commit that it names). The water outline is © OpenStreetMap contributors (ODbL) and is not committed.
