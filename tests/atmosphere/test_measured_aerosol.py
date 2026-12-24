@@ -1,6 +1,7 @@
 """WP-1.4n: aerosol optics measured at several wavelengths, against independent evaluations."""
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from PythonicDISORT.pydisort import pydisort
 
 from orss.atmosphere.aerosol import angstrom_fit, measured_optical_depth
 from orss.atmosphere.analytic import RAYLEIGH_SECOND_MOMENT, rayleigh_optical_depth
+from orss.atmosphere.cache import TableCache
 from orss.atmosphere.discrete_ordinates import DiscreteOrdinatesBackend, _Solver
 from orss.atmosphere.model import AtmosphereState, SunViewGeometry
 from orss.atmosphere.solar_irradiance import solar_irradiance_from_arrays
@@ -182,3 +184,15 @@ def test_wp14n_measurements_are_part_of_the_state_s_identity() -> None:
     assert changed.canonical_bytes() != state().canonical_bytes()
     plain = state(aod_measured=None)
     assert len(plain.canonical_bytes()) == 5 * 8  # as before there were measurements
+
+
+def test_wp14n_measured_tables_come_back_from_the_cache(tmp_path: Path) -> None:
+    cache = TableCache(tmp_path)
+    backend = DiscreteOrdinatesBackend(FLAT)
+    grid = SpectralGrid(np.array([500.0, 900.0]))
+    made = cache.get_or_compute(backend, state(), view(), grid)
+    again = cache.get(backend, state(), view(), grid)
+    assert again == made
+    assert again is not None
+    assert again.state.aod_measured == MEASURED
+    assert cache.get(backend, state(aod_measured=None), view(), grid) is None

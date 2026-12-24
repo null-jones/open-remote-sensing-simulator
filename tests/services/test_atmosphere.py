@@ -5,6 +5,7 @@ from typing import Any, Literal
 
 import pytest
 
+from orss.atmosphere.gas import profile_pressure_hpa
 from orss.atmosphere.solar_irradiance import (
     SolarSpectrum,
     solar_irradiance_from_arrays,
@@ -105,7 +106,7 @@ def all_documents() -> list[AtmosphereSpec]:
         for path in sorted(EXAMPLES.glob("*.yaml"))
     ]
     assert len(presets) >= 6
-    assert len(files) == 3
+    assert len(files) == 4
     return [*presets, *files]  # type: ignore[list-item]
 
 
@@ -307,7 +308,9 @@ def test_elevation_sets_the_pressure() -> None:
     assert setup.state.surface_pressure_hpa == pressure_from_elevation_hpa(1500)
     assert "atmosphere:/model/surface_elevation_m" not in paths(setup)
     other = resolve(spec(profile="tropical", surface_elevation_m=1500))
-    assert paths(other)["atmosphere:/model/surface_elevation_m"] is IssueCode.APPROXIMATED
+    # WP-1.4n: the pressure is the profile's own, so there is nothing approximate to report
+    assert "atmosphere:/model/surface_elevation_m" not in paths(other)
+    assert other.state.surface_pressure_hpa == profile_pressure_hpa("tropical", 1500)
 
 
 def test_default_surface_is_the_scene_origin_then_sea_level() -> None:
