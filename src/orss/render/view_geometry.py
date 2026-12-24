@@ -185,18 +185,23 @@ def pixel_geometry(
     height_m: ArrayLike,
     sun_zenith_deg: float,
     sun_azimuth_deg: float,
+    *,
+    columns: slice = slice(None),
 ) -> PixelGeometry:
-    """The geometry of the pixels of some rows of the image.
+    """The geometry of the pixels of some rows (and columns) of the image.
 
     Args:
         camera: the camera that rendered; with terrain, ``camera.on_terrain(terrain)``.
         rows: which rows (a strip), ``slice(start, stop)``.
+        columns: which columns; all of them by default.
         height_m: height above the plane z = 0 of what each pixel sees, metres, ``(rows,
             columns)`` of the strip or one number.
         sun_zenith_deg, sun_azimuth_deg: the sun at the scene's origin, degrees.
     """
     v, u = np.meshgrid(
-        np.arange(camera.rows)[rows] + 0.5, np.arange(camera.cols) + 0.5, indexing="ij"
+        np.arange(camera.rows)[rows] + 0.5,
+        np.arange(camera.cols)[columns] + 0.5,
+        indexing="ij",
     )
     seen = _meet(camera, u, v, height_m)
     view_zenith, view_azimuth = _zenith_azimuth(seen, seen.to_camera)

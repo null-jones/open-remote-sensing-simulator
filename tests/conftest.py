@@ -27,6 +27,9 @@ os.environ["ORSS_SOLAR_SPECTRUM"] = "synthetic"
 os.environ.setdefault("ORSS_MATERIAL_PACK", "")
 os.environ.setdefault("ORSS_OPENSPECLIB_DIR", "")
 os.environ.setdefault("ORSS_GAS_TABLE", "")
+# Published models are on for users; the scenes of most tests are of simple shapes. Also here
+# for fixtures wider than one test, which run before the per-test one below.
+os.environ["ORSS_PUBLISHED_MODELS"] = "off"
 
 
 @pytest.fixture(scope="session")
@@ -58,6 +61,9 @@ def clean_subprocess_env() -> dict[str, str]:
 def _no_asset_library(monkeypatch: pytest.MonkeyPatch) -> None:
     """A developer's asset library must not change what the recipes write in tests."""
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", "")
+    # On for users (tests/services/test_models*.py): the scenes of the other tests are of simple
+    # shapes, which need no download.
+    monkeypatch.setenv("ORSS_PUBLISHED_MODELS", "off")
 
 
 @pytest.fixture(autouse=True)

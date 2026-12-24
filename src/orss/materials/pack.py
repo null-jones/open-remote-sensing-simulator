@@ -118,6 +118,7 @@ class MaterialPack:
     """
 
     __slots__ = (
+        "_absent",
         "_classes",
         "_columns",
         "_core_json",
@@ -134,6 +135,7 @@ class MaterialPack:
     grid: SpectralGrid
     values: NDArray[np.float32]
     records: Sequence[SpectrumRecord]
+    _absent: tuple[str, ...]
     _columns: pa.Table
     _core_json: str
     _sections: dict[str, bytes]
@@ -279,6 +281,7 @@ class MaterialPack:
         object.__setattr__(self, "grid", grid)
         object.__setattr__(self, "values", array)
         object.__setattr__(self, "records", records)
+        object.__setattr__(self, "_absent", ())
         object.__setattr__(self, "_columns", columns)
         object.__setattr__(self, "_core_json", canonical_json(core).decode("utf-8"))
         object.__setattr__(self, "_sections", sections)
@@ -342,6 +345,12 @@ class MaterialPack:
             data.update(derived)
         data["class_dataset_shares"] = class_dataset_shares(self.records)
         return data
+
+    @property
+    def absent_files(self) -> tuple[str, ...]:
+        """For a pack read from a folder of data files (:func:`~orss.materials.load_pack_folder`):
+        the names of the files that were not there. Empty otherwise."""
+        return self._absent
 
     @property
     def format_version(self) -> str:

@@ -17,6 +17,12 @@ resolution-markers = [
 ]
 
 [[package]]
+name = "actionlint-py"
+version = "1.7.12.25"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/75/36ee89db39bb3620d1e46fe1f6ec77d6000d30ff45345699e51b4c850e83/actionlint_py-1.7.12.25.tar.gz", hash = "sha256:83f83be4cd317c79b15cbb7022787513a6994f00bfb2dd8da02fa4e62b4f640d", size = 12438, upload-time = "2026-09-22T16:24:42.477Z" }
+
+[[package]]
 name = "annotated-doc"
 version = "0.0.7"
 source = { registry = "https://pypi.org/simple" }
@@ -1694,6 +1700,9 @@ dev = [
 docs = [
     { name = "zensical" },
 ]
+workflows = [
+    { name = "actionlint-py" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1738,6 +1747,7 @@ dev = [
     { name = "types-pyyaml", specifier = ">=6.0.12.20261220" },
 ]
 docs = [{ name = "zensical", specifier = "==0.1.7" }]
+workflows = [{ name = "actionlint-py", specifier = "==1.7.12.25" }]
 
 [[package]]
 name = "orss-core"

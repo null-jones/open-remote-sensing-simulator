@@ -121,8 +121,11 @@ is refused when the `DetectorParameters` are built).
 
 The PRNU relative std is limited to 0.1 so that a Gaussian gain is never negative (a 10σ event,
 7.6e-24). The detector values `prnu_relative_std`, `drnu_relative_std` and
-`offset_nonuniformity_electrons` (sensor document and `DetectorParameters`) describe the maps the
-caller builds; they are what the analytic SNR uses.
+`offset_nonuniformity_electrons` (sensor document and `DetectorParameters`) describe the maps of the
+sensor; the analytic SNR uses them. A call of `detect` or `simulate_dn` applies only the maps it is
+given. A run gives it those of `detector_pattern`: drawn from `pattern_seed`, never from the run's
+seed, one row of the detector for a camera given by GSD and swath (a pushbroom) and one value per
+pixel for a framing camera. A band with its own, coarser pixels has its pattern on those pixels.
 
 ### 3a. Random streams: bit-identical at any tile size (WP-1.6b, WP-1.6c)
 

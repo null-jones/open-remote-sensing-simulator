@@ -13,14 +13,17 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from orss.errors import OrssError, RunRequestError
+from orss.errors import OrssError, RunRequestError, SpecValidationError
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import CostEstimate, JobInput, OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY, OperationRegistry
+
+if TYPE_CHECKING:
+    from orss.scene.spec.models import SceneSpec
 
 __all__ = [
     "RENDER_RUN_SPEC",
@@ -150,6 +153,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         # before the pack, which can take a minute to load
         require_product(bundle, preview=parameters.preview)
         scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
+        _require_models(bundle.scene, scene_dir)
         estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
         check_resources(estimate, output)
         library_share = min(_LIBRARY_S / (_LIBRARY_S + estimate.time_s), _LIBRARY_SHARE_MAX)
@@ -168,6 +172,7 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         base = Path(run_path).parent
         documents = load_run_bundle(Path(run_path))
         scene_dir = base / documents.run.scene.path.rpartition("/")[0]
+        _require_models(documents.scene, scene_dir)
         estimate = estimate_run(documents, preview=parameters.preview, scene_dir=scene_dir)
         check_resources(estimate, output)
         bundle, pack = load_run(run_path)
@@ -210,6 +215,13 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
             KeyCaveat(code=c.code, severity=c.severity, text=c.text) for c in made.caveats
         ),
     )
+
+
+def _require_models(scene: SceneSpec, scene_dir: Path) -> None:
+    from orss.services.models import missing_model_issues
+
+    if missing := missing_model_issues(scene, scene_dir):
+        raise SpecValidationError(list(missing))
 
 
 def estimate_render_run(

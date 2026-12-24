@@ -955,10 +955,21 @@ def grids_for_bands(draw: st.DrawFn) -> SpectralGrid:
 
 
 @st.composite
-def responses(draw: st.DrawFn, grid: SpectralGrid) -> tuple[SpectralResponse, float]:
+def responses(
+    draw: st.DrawFn, grid: SpectralGrid, well: bool = False
+) -> tuple[SpectralResponse, float]:
     """Gaussian, super-Gaussian or tabulated responses with FWHM/step from 0.1 to 10,
-    centred anywhere on the grid (some partly off it). Also returns FWHM/step."""
+    centred anywhere on the grid (some partly off it). Also returns FWHM/step.
+
+    ``well`` keeps to analytic responses with FWHM/step >= 2 that lie wholly on the grid."""
     step = float(np.median(np.diff(grid.wavelength_nm)))
+    if well:
+        ratio = draw(st.floats(2.0, 10.0))
+        fwhm = step * ratio
+        centre = draw(st.floats(grid.start_nm + 2.6 * fwhm, grid.stop_nm - 2.6 * fwhm))
+        if draw(st.booleans()):
+            return GaussianResponse(centre, fwhm), ratio
+        return SuperGaussianResponse(centre, fwhm, draw(st.floats(2.0, 12.0))), ratio
     ratio = draw(st.one_of(st.floats(0.1, 1.0), st.floats(1.0, 2.0), st.floats(2.0, 10.0)))
     fwhm = step * ratio
     # Half of the cases keep the whole ±6 sigma support (2.6 FWHM) on the grid when it fits.
@@ -1002,11 +1013,10 @@ def test_band_properties_over_widened_space() -> None:
     widened = settings(max_examples=250, deadline=None, database=None, derandomize=True)
     stats = {"well": 0, "well_accepted": 0, "coarse": 0, "accepted": 0}
 
-    @widened
-    @given(data=st.data())
-    def run(data: st.DataObject) -> None:
-        uniform = data.draw(st.booleans())
-        step = data.draw(st.sampled_from([0.5, 1.0, 2.0, 5.0, 10.0, 20.0]))
+    def check(data: st.DataObject, aim_well: bool) -> None:
+        uniform = aim_well or data.draw(st.booleans())
+        steps = [0.5, 1.0, 2.0, 5.0] if aim_well else [0.5, 1.0, 2.0, 5.0, 10.0, 20.0]
+        step = data.draw(st.sampled_from(steps))
         if uniform:
             grid = SpectralGrid.regular(400.0, 1000.0, step)
         else:
@@ -1014,9 +1024,10 @@ def test_band_properties_over_widened_space() -> None:
             jitter = np.random.default_rng(seed).uniform(0.5, 1.5, int(600 / step) + 2) * step
             wl = 400.0 + np.concatenate(([0.0], np.cumsum(jitter)))
             grid = SpectralGrid(wl[wl <= 1000.0])
-        response, ratio = data.draw(responses(grid))
+        response, ratio = data.draw(responses(grid, well=aim_well))
         quadrature = data.draw(st.sampled_from(["nodal", "projected"]))
-        min_coverage = data.draw(st.sampled_from([DEFAULT_MIN_COVERAGE, 0.3]))
+        coverages = [DEFAULT_MIN_COVERAGE] if aim_well else [DEFAULT_MIN_COVERAGE, 0.3]
+        min_coverage = data.draw(st.sampled_from(coverages))
         well = (
             uniform
             and ratio >= 2.0
@@ -1063,12 +1074,26 @@ def test_band_properties_over_widened_space() -> None:
             bound = c_coef * float(np.max(np.diff(wl))) ** 2 / 4 + 1e-9
         assert abs(band - truth) <= bound
 
+    @widened
+    @given(data=st.data())
+    def run(data: st.DataObject) -> None:
+        check(data, aim_well=False)
+
+    # Hypothesis also draws constants it finds in the modules loaded so far, so even derandomised
+    # examples differ with the tests that ran before in the same process (7 to 22 well-sampled
+    # cases among 250 were seen). Hence a second run that draws nothing but well-sampled cases.
+    @settings(widened, max_examples=40)
+    @given(data=st.data())
+    def run_well(data: st.DataObject) -> None:
+        check(data, aim_well=True)
+
     run()
-    # Measured over these 250 examples: 103 accepted, 85 under-sampled nodal cases (all
-    # refused), 15 well-sampled cases (all accepted). The floors keep the checks non-vacuous.
+    run_well()
+    # Measured over the 250 mixed examples: 103 to 123 accepted, 81 to 85 under-sampled nodal
+    # cases (all refused). The floors keep the checks non-vacuous.
     assert stats["accepted"] >= 50
     assert stats["coarse"] >= 30
-    assert stats["well"] >= 8
+    assert stats["well"] >= 30
     assert stats["well_accepted"] >= 0.8 * stats["well"]
 
 

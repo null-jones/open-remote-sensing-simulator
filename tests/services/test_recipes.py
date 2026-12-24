@@ -17,7 +17,9 @@ def test_recipe_document_and_parameters() -> None:
     assert not built.issues
     assert check_text(built.text, kind="scene").spec is not None
     assert "crack_m_per_m2" in recipe_parameters("car_park")
-    with pytest.raises(InvalidRecipeParameterError, match="car_park, container_terminal, lawn"):
+    with pytest.raises(
+        InvalidRecipeParameterError, match="car_park, container_terminal, lawn, pool"
+    ):
         recipe_document("pond")
 
 
@@ -110,3 +112,13 @@ def test_review_s3_named_spectra_are_one_note_without_a_pack_and_no_warning(
     assert result.exit_code == 0, result.output
     assert "warning" not in result.output
     assert result.output.count("note: some materials") == 1
+
+
+def test_the_command_line_writes_a_pool(tmp_path: Path) -> None:
+    """WP-8.3a: ``orss scene new pool``."""
+    out = tmp_path / "pool.yaml"
+    done = CliRunner().invoke(
+        build_app(), ["scene", "new", "pool", "--deep-m", "6", "--out", str(out)]
+    )
+    assert done.exit_code == 0, done.output
+    assert out.read_text(encoding="utf-8") == recipe_document("pool", {"deep_m": 6.0}).text

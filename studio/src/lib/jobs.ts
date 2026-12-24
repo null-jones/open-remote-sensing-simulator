@@ -9,12 +9,15 @@ type Job = Schema<'JobStatus'>;
 export const jobsQuery = (slug: string) => ({
   queryKey: ['jobs', slug],
   meta: FOLLOW,
-  queryFn: () =>
-    unwrap(
+  // A download of 3D models is not work of the project: the bar above the page shows it.
+  queryFn: async () => {
+    const listed = await unwrap(
       api.GET('/api/v1/projects/{slug}/jobs', {
         params: { path: { slug }, query: { limit: 100 } },
       }),
-    ),
+    );
+    return { ...listed, jobs: listed.jobs.filter((j) => j.operation !== 'models.fetch') };
+  },
 });
 
 export const useJobs = (slug: string) => useQuery(jobsQuery(slug));

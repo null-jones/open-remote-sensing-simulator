@@ -4,7 +4,8 @@ A mesh is credited from the files that lie beside it: ``asset.yaml`` (the manife
 Remote Sensing Assets, whose ``provenance`` gives title, author, licence and source) and
 ``ATTRIBUTION.md``. The scene recipes copy both with the mesh. A mesh with neither is taken to
 be the user's own and gets no entry. Spectra are credited from the run's provenance, which
-holds licence and citation for each.
+holds licence and citation for each, and the measured sun and the gas table from
+:mod:`orss.services.data_files`.
 
 The result goes into the product's provenance and, as ``ATTRIBUTION.md``, beside the picture:
 CC BY asks for the credit to travel with the image.
@@ -20,6 +21,7 @@ import yaml
 from orss.io import SpectrumSource, group_sources
 from orss.scene.recipes.assets import load_manifest
 from orss.scene.spec.models import Mesh, SceneProvenance, SceneSpec, slot_maps
+from orss.services.data_files import ECOSTRESS_CREDIT, DataFile
 from orss.services.specs.files import FileProblem, read_relative_file
 
 __all__ = [
@@ -136,9 +138,11 @@ def attribution_text(
     constants: Sequence[tuple[str, str]] = (),
     data: SceneProvenance | None = None,
     elevation: tuple[str, str] | None = None,
+    data_files: Sequence[DataFile] = (),
+    water: str | None = None,
 ) -> str:
     """The Markdown that goes beside a run's picture; empty if there is nobody to credit."""
-    if not (assets or spectra or notices or constants or data or elevation):
+    if not (assets or spectra or notices or constants or data or elevation or data_files or water):
         return ""
     lines = [
         "# Attribution",
@@ -150,6 +154,9 @@ def attribution_text(
         lines += ["", "## Elevation", ""]
         lines += [_clean(line, 4000) for line in text.splitlines()]
         lines += [f"File SHA-256: {sha256}"]
+    if data_files:
+        lines += ["", "## Data files", ""]
+        lines += [f"- {_clean(file.line(), 6000)}" for file in data_files]
     if data is not None:
         line = (
             f"- {_clean(data.source, 200)}: {_clean(data.attribution, 500)}. Licence: "
@@ -188,11 +195,15 @@ def attribution_text(
             "",
         ]
         lines += [f"- {what}: {citation}." for what, citation in constants]
+    if water is not None:
+        lines += ["", "## Water", "", _clean(water, 1000)]
     if notices:
         lines += ["", "## Notices of the spectral libraries"]
         for notice in notices:
             if not isinstance(notice, Mapping):
                 continue
             lines += ["", _clean(notice.get("notice"), 4000)]
+            if notice.get("licence") == "LicenseRef-ECOSTRESS-Terms":
+                lines += [f"Credit: {ECOSTRESS_CREDIT}."]
             lines += [f"- {_clean(c, 4000)}" for c in notice.get("citations") or ()]
     return "\n".join(lines) + "\n"

@@ -133,12 +133,14 @@ export function failureText(error: Job['error'], inputs: Job['inputs'] = []): Fa
   // A document that could not be used: its first problem, and where it is (`scene:/materials`).
   const issue = error.field_errors?.find((f) => f.code);
   if (issue) {
+    if (issue.code === 'missing_models')
+      return { what: 'Some 3D models are not here.', todo: 'Then try again from Set up.' };
     const what = sentenceOf(issue.message);
     const kind = issue.path.split(':')[0];
     const pin = MISSING.has(issue.code!) ? inputs.find((i) => i.kind === kind) : undefined;
     if (pin) return { what, todo: `Mend it in the ${pin.kind} file.`, mend: pin };
     // Something the server itself lacks: its own message says what, and no page mends it.
-    if (issue.code === 'missing_dependency') return { what, todo: 'Then try again from Set up.' };
+    if (issue.code === 'missing_spectra') return { what, todo: 'Then try again from Set up.' };
     return { what, todo: 'Change it in Set up and try again.' };
   }
   // The exception's class name is for the log, not for the screen.

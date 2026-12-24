@@ -1,0 +1,63 @@
+.data-line:is(.ui, #ui) {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-2) var(--ui-3);
+  padding: var(--ui-2) var(--ui-3);
+  border-bottom: 1px solid var(--line);
+  & .data-bar {
+    flex: 1 1 180px;
+    max-width: 360px;
+  }
+}
+:is(.ui, #ui) .data-get {
+  font-variant-numeric: tabular-nums;
+}
+.data-list {
+  display: grid;
+  gap: var(--ui-1);
+  padding: 0;
+  list-style: none;
+}
+.data-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-3);
+}
+/* Heard, not seen, and fixed so that it never makes the page scroll. */
+.data-said {
+  position: fixed;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* One button for one thing: where the notice that the way is blocked has it, the 3D view's own
+   goes. */
+:root:has(.materials-notice, .models-notice) .view3d-get {
+  display: none;
+}
+/* About: the version, the data and the licences, each a group. */
+.about {
+  display: grid;
+  gap: var(--ui-4);
+}
+.about-data {
+  display: grid;
+  gap: var(--ui-2);
+}
+.about-data summary {
+  cursor: pointer;
+}
+.about-data details > ul {
+  margin-top: var(--ui-2);
+}
+/* Nothing left to get: no empty box, though it had the focus. */
+.about-data > div:empty {
+  display: none;
+}

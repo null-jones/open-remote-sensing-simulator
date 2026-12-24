@@ -11,7 +11,9 @@
     committed inventory or the Studio's notices are out of date. Needs the locked environment,
     so it describes the platform it runs on: run it on each platform a download is built for.
 
-Every licence text is read from the installed package; none is written here. It fails for a
+Every licence text is read from the installed package; none is written here, save those that a
+package does not ship and ORSS adds (:data:`SUPPLIED_APACHE`, :data:`SUPPLIED_TEXTS`). It fails for
+a
 package without a licence text, for a licence that is not allowed (the GPL family included)
 and for a bundled copyleft library, save SciPy's ``libquadmath``, which must be named. It fails too
 for a bundled library that no text names, unless it is one of the :data:`KNOWN_GAPS`.
@@ -59,7 +61,20 @@ ALLOWED = frozenset(
     }
 )
 #: For packages whose metadata names no licence expression, read from their licence text.
-IDENTIFIED = {"embreex": "BSD-2-Clause", "scipy": "BSD-3-Clause"}
+#: pywin32's is that of the parts a download keeps: adodbapi (LGPL-2.1) is taken out of it
+#: (``scripts/build_release.py``).
+IDENTIFIED = {
+    "colorama": "BSD-3-Clause",
+    "embreex": "BSD-2-Clause",
+    "pywin32": "PSF-2.0",
+    "scipy": "BSD-3-Clause",
+}
+#: The libraries that a package is made of itself, by the start of their names: their licence
+#: is the package's. Every other ``.dll`` of a package is a library it brought along.
+OWN_LIBRARIES = {
+    "pyarrow": ("arrow", "parquet"),
+    "pywin32": ("perfmondata", "pythoncom", "pywintypes"),
+}
 _CLASSIFIERS = {
     "MIT License": "MIT",
     "ISC License (ISCL)": "ISC",
@@ -76,6 +91,18 @@ _PARTS_OF = {"brotli": "brotli", "webp": "webp", "sharpyuv": "webp", "hdf": "hdf
 #: nor PyPI holds (embreex has no sdist there): (package, library stem) to the project's name.
 #: ORSS adds the Apache text, which is its own ``LICENSE``.
 SUPPLIED_APACHE = {("embreex", "embree"): "Embree", ("embreex", "tbb"): "oneTBB"}
+#: Other texts that a wheel does not ship, committed as their project publishes them:
+#: (package, library stem) to the project's name, the file and where it is from. libaec is
+#: also the SZIP library (``libsz``). From the tag of the version that h5py 3.16 holds.
+_LIBAEC = (
+    "libaec",
+    "third_party/licences/libaec-LICENSE.txt",
+    "https://gitlab.dkrz.de/dkrz-sw/libaec/-/raw/v1.1.4/LICENSE.txt",
+)
+SUPPLIED_TEXTS = {("h5py", "aec"): _LIBAEC, ("h5py", "sz"): _LIBAEC}
+#: Microsoft's C++ runtime, which Windows wheels bring. Microsoft lets it be passed on under
+#: the terms of Visual Studio; whether ORSS takes those on is not decided.
+_MSVC = "Microsoft's C++ runtime, no text of its terms: needs the owner's decision"
 #: Bundled libraries that may, for now, be distributed without a text that names them or without
 #: the text of their licence. Each is an open point before a download is offered (ADR-0008, 4).
 KNOWN_GAPS = {
@@ -83,6 +110,10 @@ KNOWN_GAPS = {
     ("google-crc32c", "crc32c"): "no licence text for libcrc32c",
     # LGPL-2.1-or-later. SciPy names it but ships no LGPL text: waits for the owner's decision.
     ("scipy", "quadmath"): "the LGPL's text and source are not included (owner's decision)",
+    ("embreex", "msvcp"): _MSVC,
+    ("numpy", "msvcp"): _MSVC,
+    ("pyarrow", "msvcp"): _MSVC,
+    ("pyarrow", "msvcp140_atomic_wait"): _MSVC,
 }
 
 
@@ -304,6 +335,34 @@ def supplied_texts(name: str, libraries: Iterable[str]) -> list[tuple[str, str]]
     return found
 
 
+def other_supplied_texts(name: str, libraries: Iterable[str]) -> list[tuple[str, str]]:
+    """The texts ORSS adds for the libraries of ``name`` in :data:`SUPPLIED_TEXTS`."""
+    wanted: dict[tuple[str, str, str], list[str]] = {}
+    for library in sorted(libraries):
+        if entry := SUPPLIED_TEXTS.get((name.lower(), library_stem(library))):
+            wanted.setdefault(entry, []).append(library)
+    found = []
+    for (project, file, url), shipped in wanted.items():
+        note = (
+            f"The package ships {project} ({', '.join(shipped)}) and no licence text for it. "
+            f"ORSS adds the text that {project} publishes at {url}."
+        )
+        found.append((f"added by ORSS: {project}", f"{note}\n\n{_read(ROOT / file)}"))
+    return found
+
+
+def _is_library(package: str, file: metadata.PackagePath) -> bool:
+    """Whether ``file`` of ``package`` is a library it brought along: a native file in the
+    folders that wheel repair tools make, or, on Windows, any ``.dll`` of the package that is
+    not its own (:data:`OWN_LIBRARIES`)."""
+    if not _NATIVE.search(file.name):
+        return False
+    if any(part.endswith((".libs", ".dylibs")) for part in file.parts):
+        return True
+    own = OWN_LIBRARIES.get(package.lower(), ())
+    return file.name.lower().endswith(".dll") and not file.name.lower().startswith(own or ("\0",))
+
+
 def installed_package(name: str, path: list[str] | None = None) -> Package:
     """The installed distribution ``name`` with the licence files it shipped, from the
     environment that runs this, or from the ``site-packages`` folders in ``path``."""
@@ -325,14 +384,18 @@ def installed_package(name: str, path: list[str] | None = None) -> Package:
             path = Path(str(file.locate()))
             if path.is_file():
                 texts.append((file.as_posix(), _read(path)))
-        elif _NATIVE.search(file.name) and any(p.endswith((".libs", ".dylibs")) for p in parts):
+        elif _is_library(name, file) and Path(str(file.locate())).exists():
             libraries.append(file.name)
     return Package(
         "python",
         found.metadata["Name"],
         found.version,
         _licence_of(name, found.metadata),
-        (*sorted(texts), *supplied_texts(name, libraries)),
+        (
+            *sorted(texts),
+            *supplied_texts(name, libraries),
+            *other_supplied_texts(name, libraries),
+        ),
         tuple(sorted(libraries)),
     )
 
@@ -341,6 +404,8 @@ def interpreter_package(stdlib: Path | None = None, version: str = "") -> Packag
     """Python itself, which the folder of a download holds."""
     stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
     licence = stdlib / "LICENSE.txt"
+    if not licence.is_file():  # Windows: at the top of the interpreter, not in ``Lib``
+        licence = stdlib.parent / "LICENSE.txt"
     texts = (("LICENSE.txt", _read(licence)),) if licence.is_file() else ()
     version = version or platform.python_version()
     return Package("interpreter", "CPython", version, "PSF-2.0", texts)
@@ -375,11 +440,37 @@ def _refuse(found: list[str]) -> None:
         raise NoticesError("\n".join(found))
 
 
+#: The notices of the data files that come with ORSS, as the data release ships them.
+DATA_NOTICES = Path("src/orss/services/notices")
+
+
+def data_appendix(root: Path) -> str:
+    """The terms of the data that comes with ORSS: every notice, as it is.
+
+    Raises:
+        NoticesError: there is none.
+    """
+    found = sorted((root / DATA_NOTICES).glob("*.NOTICE.txt"))
+    if not found:
+        raise NoticesError(f"no data notices in {root / DATA_NOTICES}")
+    head = (
+        "Data that comes with ORSS\n\n"
+        "ORSS comes with material spectra, a measured solar spectrum and a gas absorption table.\n"
+        "Each has its own terms, given below; ORSS's own licence does not cover them."
+    )
+    return "\n\n".join([head, *(f"--- {path.name} ---\n\n{_read(path).strip()}" for path in found)])
+
+
+def _studio_notices(root: Path, packages: Sequence[Package]) -> str:
+    title = "Third-party software and data in the ORSS Web Studio"
+    return render(title, packages, data_appendix(root))
+
+
 def write_studio(root: Path) -> None:
     studio = root / "studio"
     packages = studio_packages(studio)
     _refuse(problems(packages))
-    text = render("Third-party software in the ORSS Web Studio", packages)
+    text = _studio_notices(root, packages)
     (studio / "dist" / STUDIO_NOTICES).write_text(text, encoding="utf-8")
 
 
@@ -396,7 +487,8 @@ def write_all(root: Path, *, check: bool) -> None:
     for gap in known_gaps(python):
         print(f"known licence gap (ADR-0008, 4): {gap}")  # noqa: T201
     listed = inventory(packages)
-    text = render("Third-party software in ORSS", packages, crates_appendix(root))
+    appendix = "\n\n".join((crates_appendix(root), data_appendix(root)))
+    text = render("Third-party software and data in ORSS", packages, appendix)
     if not check:
         (root / INVENTORY).write_text(listed, encoding="utf-8")
         out = root / "build" / "notices"
@@ -407,7 +499,7 @@ def write_all(root: Path, *, check: bool) -> None:
     if not (root / INVENTORY).is_file() or _read(root / INVENTORY) != listed:
         stale.append(f"{INVENTORY} is out of date: run `mise run notices` and commit it")
     shipped = root / "studio" / "dist" / STUDIO_NOTICES
-    expected = render("Third-party software in the ORSS Web Studio", studio)
+    expected = _studio_notices(root, studio)
     if not shipped.is_file() or _read(shipped) != expected:
         stale.append("studio/dist's notices are out of date: build the Studio again")
     _refuse(stale)

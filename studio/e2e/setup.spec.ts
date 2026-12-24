@@ -440,6 +440,26 @@ test('choosing a scene by keyboard copies it in and shows it', async ({ page, re
   await expect(page.locator('.setup-why')).toHaveCount(0);
 });
 
+test('WP-8.3a: the pool over sand is offered with its picture and copied in', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'su-pool');
+  await page.goto('/p/su-pool');
+  await page.getByRole('button', { name: 'Other scenes' }).click();
+  const pool = card(page, 'pool');
+  await expect(pool).toContainText('Pool over sand');
+  await expect(pool.locator('img')).toHaveJSProperty('complete', true);
+  await pool.click();
+  await expect(pool).toHaveAttribute('aria-pressed', 'true');
+  await expect(toast(page)).toContainText('Saved');
+  const run = await document(request, 'su-pool', 'run', RUN);
+  expect(run.data.scene).toMatchObject({ path: 'scenes/pool.yaml' });
+  await expect(page.locator('canvas[data-detail="full"]')).toBeAttached();
+  await expect(page.locator('.setup-why')).toHaveCount(0);
+  await still(page, '84-pool-scene');
+});
+
 test('the view refits to its new width until the camera has been moved', async ({
   page,
   request,
@@ -797,8 +817,8 @@ test('without an asset library Set up says the cars are simple shapes', async ({
   await page.getByRole('button', { name: 'Car park' }).click();
   const note = page.getByRole('note', { name: 'Vehicle models' });
   await expect(note).toContainText('Cars here are simple shapes.', { timeout: 60_000 });
-  await note.getByRole('button', { name: 'About Vehicle models' }).click();
-  await expect(note).toContainText('ORSS_ASSET_LIBRARY');
+  // Nothing to set: they come by need later.
+  await expect(note).toHaveText('Cars here are simple shapes.');
   await still(page, '82-simple-shapes');
 });
 

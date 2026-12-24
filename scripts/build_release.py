@@ -1,14 +1,20 @@
 """Builds the release folder of ORSS and its archive (WP-2.14c, ADR-0008).
 
-``python scripts/build_release.py [--out DIR] [--cache DIR] [--no-archive]``
+``python scripts/build_release.py [--out DIR] [--cache DIR] [--data DIR] [--no-archive]``
 
 The folder holds its own Python (python-build-standalone, an exact version whose checksum is
 below), the packages of ``uv.lock`` without development packages, the ``orss`` and
 ``orss-core`` wheels built from this checkout, the third-party notices and two launchers,
-``orss`` and ``orss-studio`` (which is ``orss studio``).
+``orss`` and ``orss-studio`` (which is ``orss studio``; ``.cmd`` files on Windows).
+It also holds the data that ORSS needs for a run (spectra, the measured sun, the gas table)
+and their notices, under ``orss/data/``: taken from ``--data`` (a folder of the files of the
+data release) or downloaded from that release, and compared with the sizes and SHA-256 sums of
+``data_catalogue.yaml``.
+Beside the archive (``.tar.gz``, on Windows ``.zip``) it writes ``<archive>.sha256``.
 It is built for the system the script runs on. It needs uv, git, the pinned Rust toolchain
 (docs/development/rust.md) and a built Studio; the mise task ``release-folder`` sees to the
-last. Only the standard library, and ``scripts/notices.py`` beside it.
+last. Only the standard library, PyYAML (to read the catalogue) and ``scripts/notices.py``
+beside it.
 """
 
 from __future__ import annotations
@@ -28,11 +34,16 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
-from collections.abc import Iterable, Mapping, Sequence
+import zipfile
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path, PurePosixPath
 from types import ModuleType
+from typing import Any
+
+from orss import _os
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,6 +78,14 @@ class Target:
     folder_limit_mb: int
 
     @property
+    def windows(self) -> bool:
+        return "windows" in self.triple
+
+    @property
+    def archive_name(self) -> str:
+        return f"ORSS-{self.name}.{'zip' if self.windows else 'tar.gz'}"
+
+    @property
     def interpreter(self) -> str:
         return (
             f"cpython-{PYTHON_VERSION}+{PYTHON_RELEASE}-{self.triple}-install_only_stripped.tar.gz"
@@ -86,8 +105,9 @@ TARGETS = {
         # macOS 14: SciPy's small wheel needs it (ADR-0008, 2.1)
         environment=(("MACOSX_DEPLOYMENT_TARGET", "14.0"),),
         maturin=(),
-        # measured 122 and 389 MB (ADR-0008, 1.1 had 120 and 373); about a tenth over
-        archive_limit_mb=135,
+        # measured 122 and 389 MB before the data came with it (ADR-0008, 1.1 had 120 and
+        # 373), about 22 MB more with it; the archive limit is that of WP-2.14l
+        archive_limit_mb=150,
         folder_limit_mb=430,
     ),
     "linux-x64": Target(
@@ -98,14 +118,26 @@ TARGETS = {
         environment=(),
         # fails on a build machine whose glibc is newer: build in a manylinux_2_28 container
         maturin=("--compatibility", "manylinux_2_28"),
-        # ADR-0008, 1.1 guesses a download of 180 MB; no Linux folder has been measured
-        archive_limit_mb=180,
+        # no Linux folder measured: estimated from the wheels, 195 and 567 MB
+        archive_limit_mb=230,
+        folder_limit_mb=650,
+    ),
+    "windows-x64": Target(
+        name="windows-x64",
+        triple="x86_64-pc-windows-msvc",
+        sha256="51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da",
+        wheel_platform="x86_64-pc-windows-msvc",
+        environment=(),
+        maturin=(),
+        # no Windows folder has been measured: estimated from the wheels, 178 and 485 MB
+        archive_limit_mb=200,
         folder_limit_mb=600,
     ),
 }
 _SYSTEMS = {
     ("Darwin", "arm64"): "macos-arm64",
     ("Linux", "x86_64"): "linux-x64",
+    ("Windows", "AMD64"): "windows-x64",
 }
 
 
@@ -121,10 +153,7 @@ def target_for(system: str, machine: str) -> Target:
     name = _SYSTEMS.get((system, machine))
     if name is None:
         known = ", ".join(TARGETS)
-        raise ReleaseError(
-            f"no release folder is built for {system} {machine}; only for {known}. "
-            "Windows waits for its port (WP-2.14e)."
-        )
+        raise ReleaseError(f"no release folder is built for {system} {machine}; only for {known}.")
     return TARGETS[name]
 
 
@@ -139,30 +168,67 @@ def verify_checksum(path: Path, expected: str) -> None:
 
 _STDLIB = f"python/lib/python{PYTHON_SERIES}"
 _SITE = f"{_STDLIB}/site-packages"
+#: The same two on Windows, where the interpreter is ``python/python.exe``.
+_WINDOWS_STDLIB = "python/Lib"
+_WINDOWS_SITE = f"{_WINDOWS_STDLIB}/site-packages"
+
+
+def _is_windows(folder: Path) -> bool:
+    return (folder / "python" / "python.exe").is_file()
+
+
+def stdlib_folder(folder: Path) -> Path:
+    """The standard library of the folder's own Python."""
+    return folder / (_WINDOWS_STDLIB if _is_windows(folder) else _STDLIB)
+
+
+def site_folder(folder: Path) -> Path:
+    """Where the folder's packages are installed."""
+    return stdlib_folder(folder) / "site-packages"
+
+
+def interpreter_path(folder: Path) -> Path:
+    name = "python.exe" if _is_windows(folder) else f"bin/python{PYTHON_SERIES}"
+    return folder / "python" / name
+
+
 #: What is taken out of the interpreter and the installed packages, as patterns of whole paths
 #: relative to the folder. Whole files only: no binary is changed. Tk, pip, the standard
 #: library's own tests and the C headers, then the parts of pyarrow that ORSS does not use:
 #: Flight and S3, each a library that only its own binding links. Substrait stays: pyarrow's
 #: core (``libarrow_python``) links ``libarrow_substrait``, so nothing imports without it.
+_EITHER_STDLIB = f"(?:{_STDLIB}|{_WINDOWS_STDLIB})"
+_EITHER_SITE = f"(?:{_SITE}|{_WINDOWS_SITE})"
 _UNWANTED = tuple(
     re.compile(pattern)
     for pattern in (
-        rf"{_STDLIB}/(test|tkinter|idlelib|turtledemo|ensurepip|__phello__)",
-        rf"{_STDLIB}/turtle\.py",
+        rf"{_EITHER_STDLIB}/(test|tkinter|idlelib|turtledemo|ensurepip|__phello__)",
+        rf"{_EITHER_STDLIB}/turtle\.py",
         rf"{_STDLIB}/config-{PYTHON_SERIES}[^/]*",
         rf"{_STDLIB}/lib-dynload/_tkinter\.[^/]+",
         r"python/lib/(lib)?(tcl|tk|itcl|tdbc|thread|sqlite3\.)[0-9.]*[^/]*",
         r"python/lib/(pkgconfig|libpython[^/]*\.a)",
         r"python/(include|share)",
-        rf"{_SITE}/pip(-[^/]+\.dist-info)?",
-        rf"{_SITE}/pyarrow/(include|tests|src|includes)",
-        rf"{_SITE}/pyarrow/[^/]+\.(pyx|pxd|pxi)",
-        rf"{_SITE}/pyarrow/(lib)?arrow_(python_)?flight[^/]*",
-        rf"{_SITE}/pyarrow/(lib)?arrow_s3\.[^/]+",
-        rf"{_SITE}/pyarrow/_(flight|s3fs)\.[^/]+",
-        rf"{_SITE}/pyarrow/flight\.py",
+        r"python/(libs|tcl|Scripts)",
+        r"python/DLLs/(_tkinter\.|tcl|tk)[^/]*",
+        rf"{_EITHER_SITE}/pip(-[^/]+\.dist-info)?",
+        rf"{_EITHER_SITE}/pyarrow/(include|tests|src|includes)",
+        rf"{_EITHER_SITE}/pyarrow/[^/]+\.(pyx|pxd|pxi)",
+        rf"{_EITHER_SITE}/pyarrow/(lib)?arrow_(python_)?flight[^/]*",
+        rf"{_EITHER_SITE}/pyarrow/(lib)?arrow_s3\.[^/]+",
+        rf"{_EITHER_SITE}/pyarrow/_(flight|s3fs)\.[^/]+",
+        rf"{_EITHER_SITE}/pyarrow/flight\.py",
+        # pywin32 brings more than ORSS's dependencies import (win32api, win32con, win32job,
+        # pywintypes). adodbapi is LGPL-2.1; the others are an editor, a web server plug-in,
+        # shell extensions and a service host.
+        rf"{_WINDOWS_SITE}/(adodbapi|pythonwin|isapi|win32comext)",
+        rf"{_WINDOWS_SITE}/win32/pythonservice\.exe",
+        rf"{_WINDOWS_SITE}/PyWin32\.chm",
+        rf"{_WINDOWS_SITE}/pywin32-[^/]+\.dist-info/licenses/(adodbapi|pythonwin|isapi)",
     )
 )
+#: Must not be in a download, whatever the patterns above do.
+_FORBIDDEN = "adodbapi"
 #: In ``python/bin`` only the interpreter stays: the scripts there name paths of the build.
 # Lies in an output folder that this script made, and may empty.
 _MARK = ".orss-release-build"
@@ -181,6 +247,17 @@ def unwanted(path: str) -> bool:
     if "__pycache__" in parts:
         return True  # all byte-code is compiled anew
     return any(pattern.fullmatch(path) for pattern in _UNWANTED)
+
+
+def check_forbidden(folder: Path) -> None:
+    """Fail a build that still holds :data:`_FORBIDDEN` (an LGPL package inside pywin32)."""
+    found = [
+        path.relative_to(folder).as_posix()
+        for path in archive_order(folder)
+        if _FORBIDDEN in path.name.lower()
+    ]
+    if found:
+        raise ReleaseError(f"{_FORBIDDEN} (LGPL-2.1) is in the folder: {found[:5]}")
 
 
 def trim(folder: Path) -> list[str]:
@@ -239,6 +316,178 @@ exec "$here/python/bin/python{PYTHON_SERIES}" -I -B -c \\
 """
 
 
+def windows_launcher_text(words: Sequence[str] = (), *, pause: bool = False) -> str:
+    """The same for Windows, as a ``.cmd`` file at the top of the folder.
+
+    Delayed expansion is off, so that ``!`` in a path stays. ``%~dp0`` (the folder of the
+    script, with its last separator) is read in a subroutine: in the script's own lines it is
+    wrong when the script was found by a quoted name. The words are of :data:`LAUNCHERS`; the
+    arguments given are passed on as ``cmd`` got them. With ``pause``, the window of a double
+    click stays open after a failure; with no console input ``pause`` returns at once.
+    """
+    given = "".join(f" {word}" for word in words)
+    unset = (
+        "PYTHONPATH PYTHONHOME PYTHONPLATLIBDIR PYTHONUSERBASE PYTHONEXECUTABLE "
+        "PYTHONSTARTUP PYTHONPYCACHEPREFIX PYTHONWARNINGS PYTHONBREAKPOINT"
+    )
+    lines = [
+        "@echo off",
+        "rem Starts the ORSS of this folder, wherever the folder is.",
+        "setlocal DisableDelayedExpansion",
+        "call :here",
+        *(f'set "{name}="' for name in unset.split()),
+        "set PYTHONNOUSERSITE=1",
+        "set PYTHONDONTWRITEBYTECODE=1",
+        '"%ORSS_HERE%python\\python.exe" -I -B -c '
+        "\"import sys; sys.argv[0] = 'orss'; from orss.cli.main import main; main()\""
+        f"{given} %*",
+        'set "ORSS_STATUS=%ERRORLEVEL%"',
+        *(['if not "%ORSS_STATUS%"=="0" pause'] if pause else []),
+        "exit /b %ORSS_STATUS%",
+        ":here",
+        'set "ORSS_HERE=%~dp0"',
+        "goto :eof",
+    ]
+    return "".join(f"{line}\n" for line in lines)
+
+
+#: The launcher a user double-clicks: its window stays open when it fails.
+_DOUBLE_CLICKED = "orss-studio"
+
+
+def write_launchers(folder: Path, target: Target) -> None:
+    for name, words in LAUNCHERS.items():
+        if target.windows:
+            launcher = folder / f"{name}.cmd"
+            text = windows_launcher_text(words, pause=name == _DOUBLE_CLICKED)
+            launcher.write_text(text, encoding="ascii", newline="\r\n")
+        else:
+            launcher = folder / name
+            launcher.write_text(launcher_text(words), encoding="utf-8")
+            launcher.chmod(0o755)
+
+
+# ------------------------------------------------------------------ the data
+
+CATALOGUE = ROOT / "src" / "orss" / "services" / "data_catalogue.yaml"
+#: The folder of the catalogue whose data sets come with the application.
+DATA_VERSION = "data-v1"
+
+
+@dataclass(frozen=True)
+class DataFile:
+    """A file of the data release, as the catalogue pins it."""
+
+    folder: str
+    name: str
+    urls: tuple[str, ...]
+    bytes: int
+    sha256: str
+
+
+def included_files(catalogue: Mapping[str, Any]) -> list[DataFile]:
+    """The files of the catalogue that come with the application, those in ``data-v1/``.
+
+    Raises:
+        ReleaseError: there is none, or a data file is listed without its notice.
+    """
+    sets = [(entry["folder"], entry["files"]) for entry in catalogue["datasets"]]
+    for entry in catalogue.get("built", []):
+        if ready := [entry[key] for key in ("ready", "ready_notice") if entry.get(key)]:
+            sets.append((entry.get("ready_folder") or entry["folder"], ready))
+    found = [
+        DataFile(
+            folder,
+            file["file"],
+            (file["url"], *file.get("fallback", ())),
+            file["bytes"],
+            file["sha256"],
+        )
+        for folder, listed_files in sets
+        if folder.startswith(f"{DATA_VERSION}/")
+        for file in listed_files
+    ]
+    if not found:
+        raise ReleaseError(f"the catalogue lists no data in {DATA_VERSION}/")
+    listed = {(file.folder, file.name) for file in found}
+    for file in found:
+        if file.name.endswith(".NOTICE.txt"):
+            continue
+        stem = file.name.rpartition(".")[0]
+        # the sun's file has the publisher's name; its notice is "solar.NOTICE.txt"
+        notice = "solar" if file.name.endswith(".nc") else stem
+        if (file.folder, f"{notice}.NOTICE.txt") not in listed:
+            raise ReleaseError(f"{file.name}: the catalogue lists no {notice}.NOTICE.txt for it")
+    return found
+
+
+def _difference(path: Path, file: DataFile) -> str | None:
+    """Why ``path`` is not the pinned ``file``, or ``None``."""
+    if not path.is_file():
+        return "is missing"
+    if path.stat().st_size != file.bytes:
+        return f"has {path.stat().st_size} bytes, the catalogue says {file.bytes}"
+    with path.open("rb") as handle:
+        found = hashlib.file_digest(handle, "sha256").hexdigest()
+    return None if found == file.sha256 else f"has SHA-256 {found}, expected {file.sha256}"
+
+
+def fetch_data_file(file: DataFile, cache: Path) -> Path:
+    """``file`` from the cache, else downloaded from its addresses and compared."""
+    path = cache / DATA_VERSION / file.name
+    if _difference(path, file) is None:
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".part")
+    failed = []
+    for url in file.urls:
+        _say(f"downloading {url}")
+        try:
+            with urllib.request.urlopen(url, timeout=120) as answer:  # noqa: S310 - https
+                partial.write_bytes(answer.read())
+        except OSError as error:
+            failed.append(f"{url}: {error}")
+            continue
+        problem = _difference(partial, file)
+        if problem is None:
+            _os.replace(partial, path)
+            return path
+        _os.remove_file(partial)
+        failed.append(f"{url}: {problem}")
+    raise ReleaseError(f"{file.name} cannot be had:\n" + "\n".join(failed))
+
+
+def gather_data(source: Path | None, cache: Path) -> dict[DataFile, Path]:
+    """Where each included file is, compared with the catalogue: in ``source`` (every one that
+    is missing or differs is named), else downloaded.
+
+    Raises:
+        ReleaseError: a file is missing or differs.
+    """
+    import yaml
+
+    files = included_files(yaml.safe_load(CATALOGUE.read_text(encoding="utf-8")))
+    if source is None:
+        return {file: fetch_data_file(file, cache) for file in files}
+    problems = [
+        f"{source / file.name} {problem}"
+        for file in files
+        if (problem := _difference(source / file.name, file))
+    ]
+    if problems:
+        raise ReleaseError("the data is not that of the catalogue:\n" + "\n".join(problems))
+    return {file: source / file.name for file in files}
+
+
+def add_data(folder: Path, data: Mapping[DataFile, Path]) -> None:
+    """Copy the data to ``orss/data/`` of the installed package."""
+    for file, path in data.items():
+        target = site_folder(folder) / "orss" / "data" / file.folder / file.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
+    _say(f"data: {sum(file.bytes for file in data) / 1e6:.1f} MB in {len(data)} files")
+
+
 # ------------------------------------------------------------------ the archive
 
 
@@ -275,6 +524,29 @@ def write_archive(folder: Path, archive: Path, mtime: int) -> None:
             tar.add(path, arcname=name, recursive=False, filter=normal)
 
 
+def write_zip(folder: Path, archive: Path, mtime: int) -> None:
+    """``folder`` as ``orss/`` in a ``zip`` with one fixed time (UTC, zip has no zone)."""
+    moment = datetime.fromtimestamp(max(mtime, 315532800), UTC)  # zip starts in 1980
+    stamp = moment.timetuple()[:6]
+    with zipfile.ZipFile(archive, "w") as packed:
+        for path in archive_order(folder):
+            if path.is_dir():
+                continue
+            name = f"{FOLDER}/{path.relative_to(folder).as_posix()}"
+            info = zipfile.ZipInfo(name, date_time=stamp)
+            info.external_attr = 0o644 << 16
+            packed.writestr(info, path.read_bytes(), zipfile.ZIP_DEFLATED, compresslevel=6)
+
+
+def write_checksum(archive: Path) -> Path:
+    """``<archive>.sha256`` beside it, in the form ``sha256sum -c`` reads."""
+    with archive.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    sums = archive.with_name(archive.name + ".sha256")
+    sums.write_text(f"{digest}  {archive.name}\n", encoding="utf-8", newline="\n")
+    return sums
+
+
 def check_size(what: str, size: int, limit_mb: int) -> None:
     """Fail a build whose ``what`` has more than ``limit_mb`` million bytes."""
     if size > limit_mb * 1_000_000:
@@ -296,7 +568,7 @@ def tree_size(path: Path) -> int:
 
 def package_sizes(folder: Path) -> list[tuple[str, int]]:
     """Bytes by installed package, largest first; the rest of the folder as ``Python``."""
-    site = folder / _SITE
+    site = site_folder(folder)
     sizes: dict[str, int] = {}
     for found in metadata.distributions(path=[str(site)]):
         tops = {file.parts[0] for file in found.files or [] if file.parts[0] != ".."}
@@ -308,25 +580,71 @@ def package_sizes(folder: Path) -> list[tuple[str, int]]:
     return sorted(sizes.items(), key=lambda item: (-item[1], item[0]))
 
 
-def find_build_paths(folder: Path, paths: Iterable[Path]) -> list[str]:
-    """Files that contain one of ``paths``: a download must not tell where it was built."""
-    needles = [os.fsencode(path) for path in paths]
+def find_build_paths(
+    folder: Path, paths: Iterable[Path], only: Callable[[str], bool] | None = None
+) -> list[str]:
+    """Files that contain one of ``paths``: a download must not tell where it was built.
+    With ``only``, the files whose path below the folder it accepts."""
+    needles = sorted({os.fsencode(text) for path in paths for text in (str(path), path.as_posix())})
     found = []
     for path in archive_order(folder):
-        if path.is_file() and not path.is_symlink():
+        relative = path.relative_to(folder).as_posix()
+        if only is not None and not only(relative):
+            continue
+        if needles and path.is_file() and not path.is_symlink():
             content = path.read_bytes()
             if any(needle in content for needle in needles):
-                found.append(path.relative_to(folder).as_posix())
+                found.append(relative)
     return found
 
 
-def private_paths(root: Path, out: Path, environ: Mapping[str, str]) -> list[Path]:
-    """The paths of the build machine that must not be in the folder."""
-    paths = [root, out]
-    home = Path(environ.get("HOME") or "/")
-    if len(home.parts) > 2:  # "/root" and "/" also occur in other people's binaries
-        paths.append(home)
-    return paths
+def is_ours(relative: str) -> bool:
+    """Whether a file of the folder was written by this build or by our two packages."""
+    parts = relative.split("/")
+    for site in (_SITE, _WINDOWS_SITE):
+        if relative.startswith(f"{site}/"):
+            return parts[len(site.split("/"))].startswith("orss")
+    return len(parts) == 1
+
+
+def private_paths(
+    root: Path, out: Path, environ: Mapping[str, str]
+) -> tuple[list[Path], list[Path]]:
+    """The paths of the build machine that must not be in the folder: in any file, and in the
+    files of :func:`is_ours`.
+
+    On GitHub's machines the home folder is one that others build in too (``/Users/runner``,
+    ``C:\\Users\\runneradmin``), and wheels from PyPI name it: there it is looked for only in
+    our own files.
+    """
+    everywhere = [root, out]
+    home = Path(environ.get("HOME") or environ.get("USERPROFILE") or "/")
+    homes = [home] if len(home.parts) > 2 else []  # "/root" also occurs in others' binaries
+    if environ.get("GITHUB_ACTIONS") == "true":
+        return everywhere, homes
+    return everywhere + homes, []
+
+
+def check_private_paths(folder: Path, root: Path, out: Path, environ: Mapping[str, str]) -> None:
+    everywhere, ours = private_paths(root, out, environ)
+    found = {*find_build_paths(folder, everywhere), *find_build_paths(folder, ours, is_ours)}
+    if found:
+        names = "\n".join(sorted(found)[:20])
+        raise ReleaseError("these files name a path of this computer:\n" + names)
+
+
+#: The file of the folder that says which commit it was built from.
+COMMIT_FILE = "COMMIT.txt"
+
+
+def record_commit(folder: Path, env: Mapping[str, str]) -> None:
+    """``COMMIT.txt``: the commit of the checkout, and whether the checkout had changes."""
+    commit = _run(["git", "rev-parse", "HEAD"], env).strip()
+    changed = _run(["git", "status", "--porcelain"], env).strip()
+    if changed:
+        _say(f"the checkout has uncommitted changes:\n{changed}")
+        commit += " with uncommitted changes"
+    (folder / COMMIT_FILE).write_text(commit + "\n", encoding="utf-8", newline="\n")
 
 
 # ------------------------------------------------------------------ building
@@ -344,7 +662,13 @@ def _run(command: Sequence[str | Path], env: Mapping[str, str], cwd: Path = ROOT
     if program is None:
         raise ReleaseError(f"{words[0]} is not on PATH")
     done = subprocess.run(  # noqa: S603 - our own commands
-        [program, *words[1:]], cwd=cwd, env=dict(env), capture_output=True, text=True, check=False
+        [program, *words[1:]],
+        cwd=cwd,
+        env=dict(env),
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
     )
     if done.returncode:
         raise ReleaseError(f"{' '.join(words[:3])} failed:\n{done.stdout}{done.stderr}".rstrip())
@@ -392,7 +716,7 @@ def build_wheels(target: Target, wheels: Path, env: Mapping[str, str]) -> list[P
     _run(["uv", "build", "--wheel", "--out-dir", wheels, ROOT], env)
     _say("building the orss-core wheel")
     # Panic messages hold source paths: rewrite those of this machine.
-    cargo_home = toolchain.get("CARGO_HOME") or str(Path(toolchain["HOME"]) / ".cargo")
+    cargo_home = toolchain.get("CARGO_HOME") or str(Path.home() / ".cargo")
     remapped = {cargo_home: "cargo", str(ROOT): "orss"}
     flags = [f"--remap-path-prefix={old}={new}" for old, new in remapped.items()]
     toolchain = {**toolchain, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
@@ -410,7 +734,7 @@ def install(folder: Path, target: Target, wheels: Sequence[Path], env: Mapping[s
     export += [f"--extra={extra}" for extra in EXTRAS]
     requirements = folder.parent / "requirements.txt"
     requirements.write_text(_run(export, env), encoding="utf-8")
-    python = folder / "python" / "bin" / f"python{PYTHON_SERIES}"
+    python = interpreter_path(folder)
     pip: list[str | Path] = ["uv", "pip", "install", "--python", python, "--link-mode", "copy"]
     pip += ["--python-platform", target.wheel_platform, "--only-binary", ":all:", "--no-deps"]
     _say("installing the locked packages")
@@ -422,7 +746,7 @@ def install(folder: Path, target: Target, wheels: Sequence[Path], env: Mapping[s
 
 def scrub_sboms(folder: Path, root: Path) -> None:
     """maturin writes where the crates lay into the SBOM of ``orss-core``: name no checkout."""
-    for path in (folder / _SITE).glob("*.dist-info/sboms/*.json"):
+    for path in site_folder(folder).glob("*.dist-info/sboms/*.json"):
         text = path.read_text(encoding="utf-8")
         path.write_text(text.replace(root.as_uri(), "file:///orss"), encoding="utf-8")
 
@@ -430,7 +754,7 @@ def scrub_sboms(folder: Path, root: Path) -> None:
 def rewrite_records(folder: Path) -> None:
     """``RECORD`` of each package, without the files that were left out (their hashes tell
     where and when the package was installed), and right about the SBOMs changed above."""
-    site = folder / _SITE
+    site = site_folder(folder)
     for record in sorted(site.glob("*.dist-info/RECORD")):
         with record.open(encoding="utf-8", newline="") as handle:
             rows = [row for row in csv.reader(handle) if row and (site / row[0]).exists()]
@@ -446,7 +770,7 @@ def rewrite_records(folder: Path) -> None:
 def write_notices(folder: Path) -> None:
     """``THIRD-PARTY-NOTICES.txt`` of what is in the folder; fails on a licence problem."""
     notices = _script("notices")
-    site = [str(folder / _SITE)]
+    site = [str(site_folder(folder))]
     names = sorted(
         {found.metadata["Name"] for found in metadata.distributions(path=site)},
         key=str.lower,
@@ -457,15 +781,14 @@ def write_notices(folder: Path) -> None:
             for name in names
             if name not in ("orss", "orss-core")
         ]
-        interpreter = notices.interpreter_package(folder / _STDLIB, PYTHON_VERSION)
+        interpreter = notices.interpreter_package(stdlib_folder(folder), PYTHON_VERSION)
         packages = [interpreter, *python, *notices.studio_packages(ROOT / "studio")]
         if found := notices.problems(packages):
             raise ReleaseError("\n".join(found))
         for gap in notices.known_gaps(python):
             _say(f"known licence gap (ADR-0008, 4): {gap}")
-        text = notices.render(
-            "Third-party software in ORSS", packages, notices.crates_appendix(ROOT)
-        )
+        appendix = "\n\n".join((notices.crates_appendix(ROOT), notices.data_appendix(ROOT)))
+        text = notices.render("Third-party software and data in ORSS", packages, appendix)
     except notices.NoticesError as error:
         raise ReleaseError(str(error)) from None
     (folder / "THIRD-PARTY-NOTICES.txt").write_text(text, encoding="utf-8")
@@ -476,11 +799,13 @@ def write_notices(folder: Path) -> None:
 def compile_bytecode(folder: Path) -> None:
     """Byte-code for everything, so that a read-only folder starts fast. It is never checked
     against its source (the archive changes times), and names no path of the build."""
-    python = folder / "python" / "bin" / f"python{PYTHON_SERIES}"
+    python = interpreter_path(folder)
     command: list[str | Path] = [python, "-s", "-P", "-B", "-m", "compileall", "-q", "-f"]
-    command += ["--invalidation-mode", "unchecked-hash", "-s", folder, folder / _STDLIB]
+    command += ["--invalidation-mode", "unchecked-hash", "-s", folder, stdlib_folder(folder)]
     _say("compiling byte-code")
-    _run(command, {"PYTHONHASHSEED": "0", "PATH": os.defpath}, cwd=folder)
+    env = {"PYTHONHASHSEED": "0", "PATH": os.defpath}
+    env.update({k: v for k, v in os.environ.items() if k.upper() == "SYSTEMROOT"})  # Windows
+    _run(command, env, cwd=folder)
 
 
 def claim_output(out: Path) -> None:
@@ -502,8 +827,15 @@ def claim_output(out: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) -> Path:
-    """Build ``out/orss`` and, with ``archive``, ``out/ORSS-<system>.tar.gz``."""
+def build(
+    out: Path,
+    cache: Path,
+    *,
+    archive: bool,
+    environ: Mapping[str, str],
+    data: Path | None = None,
+) -> Path:
+    """Build ``out/orss`` and, with ``archive``, ``out/ORSS-<system>.tar.gz`` (``.zip``)."""
     target = target_for(platform.system(), platform.machine())
     env = {k: v for k, v in environ.items() if not k.startswith("PYTHON") and k != "VIRTUAL_ENV"}
     env.update(target.environment)
@@ -513,6 +845,7 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
     mtime = int(env.get("SOURCE_DATE_EPOCH") or _run(["git", "log", "-1", "--format=%ct"], env))
     env["SOURCE_DATE_EPOCH"] = str(mtime)
 
+    files = gather_data(None if data is None else data.resolve(), cache.resolve())
     interpreter = fetch_interpreter(target, cache.resolve())
     wheels = build_wheels(target, out / "wheels", env)
     folder.mkdir()
@@ -520,18 +853,18 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
         tar.extractall(folder, filter="tar")
     install(folder, target, wheels, env)
     scrub_sboms(folder, ROOT)
-    write_notices(folder)
+    add_data(folder, files)
+    # before the notices: they describe what is in the download
     removed = trim(folder)
     _say(f"left out {len(removed)} files and folders")
+    check_forbidden(folder)
+    write_notices(folder)
+    record_commit(folder, env)
     rewrite_records(folder)
     compile_bytecode(folder)
-    for name, words in LAUNCHERS.items():
-        launcher = folder / name
-        launcher.write_text(launcher_text(words), encoding="utf-8")
-        launcher.chmod(0o755)
+    write_launchers(folder, target)
     shutil.rmtree(out / "wheels")
-    if found := find_build_paths(folder, private_paths(ROOT, out, env)):
-        raise ReleaseError("these files name a path of this computer:\n" + "\n".join(found[:20]))
+    check_private_paths(folder, ROOT, out, env)
 
     for name, size in package_sizes(folder):
         _say(f"{size / 1e6:8.1f} MB  {name}")
@@ -540,14 +873,15 @@ def build(out: Path, cache: Path, *, archive: bool, environ: Mapping[str, str]) 
     check_size("the folder", unpacked, target.folder_limit_mb)
     if not archive:
         return folder
-    packed = out / f"ORSS-{target.name}.tar.gz"
+    packed = out / target.archive_name
     packed.unlink(missing_ok=True)
     partial = packed.with_name(packed.name + ".part")
     _say("writing the archive")
-    write_archive(folder, partial, mtime)
+    (write_zip if target.windows else write_archive)(folder, partial, mtime)
     _say(f"archive: {partial.stat().st_size / 1e6:.1f} MB")
     check_size("the archive", partial.stat().st_size, target.archive_limit_mb)
     partial.replace(packed)
+    write_checksum(packed)
     _say(f"wrote {packed}")
     return packed
 
@@ -556,10 +890,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "release")
     parser.add_argument("--cache", type=Path, default=ROOT / "build" / "release-cache")
+    parser.add_argument("--data", type=Path, help="a folder with the files of the data release")
     parser.add_argument("--no-archive", action="store_true")
     options = parser.parse_args(argv)
     try:
-        build(options.out, options.cache, archive=not options.no_archive, environ=os.environ)
+        build(
+            options.out,
+            options.cache,
+            archive=not options.no_archive,
+            environ=os.environ,
+            data=options.data,
+        )
     except ReleaseError as error:
         print(f"release:\n{error}", file=sys.stderr)  # noqa: T201
         return 1

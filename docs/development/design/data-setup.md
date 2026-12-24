@@ -28,7 +28,8 @@ One release `data-v1` in the simulator's repository, not marked "latest", so the
 - **Release folder:** the build fetches these files by the checksums in `data_catalogue.yaml` into `orss/data/`.
 - **pip:** the wheel carries only the catalogue. The Studio's first-start button gets the same files into the user's data folder. The table would fit under PyPI's 100 MB (F5), but then it could not be taken out alone.
 - **Models:** release `models-v1`, two archives per model: `<id>.base.zip` (manifest, attribution, L0, maps) and `<id>.l1.zip` (finer level): 206 files, under GitHub's 1000 per release (F5). **The asset repository can stay private for this.**
-- **Who wins:** a setting, then the user's data folder, then the packaged files. A table one built oneself is therefore used.
+- **Who wins:** a setting, then a file the user put in the data folder (`solar/`, `hitran/`, `packs/`), then what ORSS fetched of this data release (`data-v1/`), then the packaged files. A table one built oneself is therefore used. A gas table that cannot be used is passed over for the next, and the start says so.
+- **Updating:** the application's own files are used before older fetched ones, because each ORSS looks only in the data folder of the release it was built with (`data-v1/` now). Files fetched by an earlier ORSS stay on the disk unused; they were never chosen by the user. A file the user did choose (a variable, or one put into `solar/`, `hitran/` or `packs/`) still wins over a newer packaged one.
 - **Versions:** a data release never changes; a correction is `data-v2`. Each ORSS version names exact files and sums, so an old version keeps working. Sums come from the code, never from the network.
 - **Taking something out:** one file, one catalogue entry, one notice. ORSS then runs without it and says so.
 
@@ -40,9 +41,11 @@ Today a run's provenance holds the checksums of the sun and the gas table, but `
 
 Measured on the local library, 122 models: zipped, L0 with maps, median 1.5 MB, nine in ten under 6.4 MB, largest 29 MB; everything 587 MB, without 172 MB of previews.
 
-1. The application carries an index (all manifests and attributions, 0.3 MB zipped), so a recipe can choose models before they are there.
+1. The application carries an index (all manifests and attributions, about 0.4 MB zipped), so a recipe can choose models before they are there.
 2. Simulate lists the models the scene lacks and their total size. One button gets them, smallest first; L1 only when the pixel is 0.15 m or finer.
 3. "Simple shapes" stays as the choice without a download.
+
+**Built (WP-2.14k):** 118 third-party models, 203 archives, 591 MB (asset library at `e19cc41`); the index is 0.36 MB. The four calibration targets of our own are in the asset repository only; no recipe uses them. L1 is also fetched for plants at any pixel size, because the recipes draw them with it.
 
 All 27 models that a car park can draw from come to 81 MB (L0) or 109 MB (L1); one scene needs some of them. Six plants make up 44 of the 81 MB, so lighter trees are the next saving.
 
@@ -79,5 +82,5 @@ Tests name them as "WP-2.14l AC1" and so on. The Studio's side is WP-2.14m.
 |---|---|---|
 | 1 | Include the 53 ECOSTRESS spectra? The site says all rights reserved, asks for a citation and a credit line, and says nothing on passing data on (F3). OpenSpecLib already publishes them | Yes, with both citations and the credit line, and send the letter. Without them four classes have no spectrum: bark and three dry soils |
 | 2 | Publish the models as release files of the simulator, leaving the asset repository private? | Yes. Make a second copy of the geometry first, whatever the answer |
-| 3 | Are the six military models in it? Their licences allow it | Leave them out of `models-v1`: they are a matter of policy, and the car park does not use them |
+| 3 | Are the six military models in it? | Decided by the owner on 2026-12-23: all models may be published, so they are part of `models-v1` |
 | 4 | Send the letters to HITRAN and ECOSTRESS? | Yes, both. A written answer is the only thing that replaces our reading |

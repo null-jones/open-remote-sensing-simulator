@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { api, unwrap } from '../api/client';
 import { Failure } from '../components/ui';
+import { DataList } from '../getdata/DataList';
 import { infoQuery } from '../lib/info';
 import { Button, Dialog, IconButton, icons } from '../ui';
 
@@ -70,14 +71,17 @@ function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => v
         )
       }
     >
-      <p>{info && `Version ${info.orss_version}`}</p>
-      {/* written by the build (scripts/notices.py); not a page of the app */}
-      <p>
-        <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noreferrer">
-          Licences
-        </a>
-      </p>
-      {failed}
+      <div className="about">
+        <p>{info && `Version ${info.orss_version}`}</p>
+        <DataList />
+        {/* written by the build (scripts/notices.py); not a page of the app */}
+        <p>
+          <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noreferrer">
+            Licences
+          </a>
+        </p>
+        {failed}
+      </div>
     </Dialog>
   );
 }

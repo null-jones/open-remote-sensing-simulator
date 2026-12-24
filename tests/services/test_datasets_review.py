@@ -18,8 +18,11 @@ import numpy as np
 import pytest
 import tifffile
 from tests.factory.fake_run import fake_render
+from tests.services.run.test_gas_hook import transparent_table
 from tests.services.test_datasets import HELD, cli, refuses, small
+from tests.services.test_solar import spectrum
 
+from orss.atmosphere.gas import save_gas_table
 from orss.cli import main as cli_main
 from orss.errors import OrssError, SpecValidationError
 from orss.factory import checks
@@ -609,17 +612,17 @@ def test_wp27_p4_the_card_cites_the_gas_lines_and_the_sun(
 ) -> None:
     table = tmp_path / "gas.npz"
     terms = "Derived from HITRAN lines (Gordon et al., doi:10.1016/j.jqsrt.2021.107949)."
-    np.savez(table, metadata=json.dumps({"source_terms": terms + " HITRAN's terms: unknown."}))
+    save_gas_table(replace(transparent_table(1e-27), source_terms=terms), table)
     monkeypatch.setenv("ORSS_GAS_TABLE", str(table))
     said = datasets._sources(None, None)
-    assert said["Gas absorption table"].endswith(terms.rstrip("."))  # the card adds one
+    assert terms.rstrip(".") in said["Gas absorption table"]  # its own words, not our notice
+    assert "not from an ORSS data release" in said["Gas absorption table"]
+    assert "109807" not in said["Gas absorption table"]
     assert said["Leaf pack"] == "none"
-    from orss.services import solar
-
-    opened = solar.open_solar()
-    named = replace(opened.spectrum, label="TSIS-1 HSRS; file sha256 0")
-    monkeypatch.setattr(solar, "open_solar", lambda: solar.OpenedSun(named))
-    assert "10.1029/2020GL091709" in datasets._sources(None, None)["Sun spectrum"]
+    monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(spectrum(tmp_path / "TSIS.nc", 1.5)))
+    sun = datasets._sources(None, None)["Sun spectrum"]
+    assert "SHA-256 of the file " in sun
+    assert "not a file of an ORSS data release" in sun
 
 
 # S1: the key

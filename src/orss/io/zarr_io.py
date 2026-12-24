@@ -38,6 +38,7 @@ import threading
 import weakref
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -72,6 +73,7 @@ from orss.errors import (
     UnsupportedProductError,
 )
 from orss.io._fs import (
+    _os_errors,
     atomic_directory,
     check_path_arg,
     read_untrusted,
@@ -113,7 +115,9 @@ __all__ = [
     "ZSTD_LEVEL",
     "ZarrLayer",
     "ZarrProduct",
+    "ZarrWriter",
     "default_chunk_shape",
+    "open_zarr_writer",
     "read_zarr",
     "store_problems",
     "write_zarr",
@@ -397,18 +401,16 @@ def store_problems(
 
 
 def _check_writable(
-    product: ProductSource, keep_dtype: bool, chunk_side: int | None
+    layers: Sequence[LayerSource], keep_dtype: bool, chunk_side: int | None
 ) -> dict[str, tuple[np.dtype[Any], tuple[int, ...]]]:
     """Everything a reader would refuse, found before anything is written: layer metadata (the
     same function the reader uses) and sizes (:func:`store_problems`). Returns each layer's
     stored dtype and chunk shape."""
     dtypes: dict[str, np.dtype[Any]] = {}
-    for layer in product.layers:
+    for layer in layers:
         check_layer_source(layer)
         dtypes[layer.name] = _stored_dtype(layer, keep_dtype)
-    declared = [
-        (layer.name, tuple(layer.shape), dtypes[layer.name].itemsize) for layer in product.layers
-    ]
+    declared = [(layer.name, tuple(layer.shape), dtypes[layer.name].itemsize) for layer in layers]
     for problem in store_problems(declared, chunk_side=chunk_side):
         raise InvalidProductError(problem.message)
     return {
@@ -498,16 +500,8 @@ def write_zarr(
     provenance = require_provenance(product)
     if chunk_side is not None and (type(chunk_side) is not int or chunk_side < 1):
         raise InvalidProductError(f"chunk_side must be a positive int, got {chunk_side!r}")
-    plan = _check_writable(product, keep_dtype, chunk_side)
-    group_attrs: dict[str, Any] = {
-        "georeference": None if product.georeference is None else thaw_json(product.georeference),
-        "orss_product": {
-            "format": ZARR_FORMAT_NAME,
-            "format_version": ZARR_FORMAT_VERSION,
-            "layers": list(product.names),
-        },
-        "provenance": provenance.to_dict(),
-    }
+    plan = _check_writable(product.layers, keep_dtype, chunk_side)
+    group_attrs = _group_attributes(product, provenance)
     target = resolve_target(directory, name)  # before the commit: nothing can fail after it
     _refuse_source_overwrite(product, target)
     declare = partial(_declare_store, attributes=group_attrs, layers=product.layers, plan=plan)
@@ -520,6 +514,222 @@ def write_zarr(
             dtype, chunks = plan[layer.name]
             _copy_layer(layer, array, chunks, dtype)
     return target
+
+
+@dataclass
+class _OpenChunk:
+    values: NDArray[Any]
+    covered: NDArray[np.bool_]
+    missing: int
+
+
+class ZarrWriter:
+    """A store being written a block at a time, from :func:`open_zarr_writer`.
+
+    Blocks may come in any order and need not follow the chunks. A chunk is held until every
+    pixel of it has arrived and is then written once, so the files are the ones
+    :func:`write_zarr` writes and the memory held is that of the chunks not yet complete.
+    Not safe to use from more than one thread.
+    """
+
+    def __init__(
+        self,
+        tmp: Path,
+        layers: Sequence[Layer],
+        plan: Mapping[str, tuple[np.dtype[Any], tuple[int, ...]]],
+    ) -> None:
+        self._tmp = tmp
+        self._layers = {layer.name: layer for layer in layers}
+        self._plan = plan
+        _, arrays = _declare_store(LocalStore(tmp), attributes={}, layers=layers, plan=plan)
+        self._arrays = dict(zip(self._layers, arrays, strict=True))
+        self._open: dict[str, dict[tuple[int, int], _OpenChunk]] = {n: {} for n in self._layers}
+        self._done: dict[str, set[tuple[int, int]]] = {n: set() for n in self._layers}
+        self.finished = False
+
+    def chunks(self, name: str) -> tuple[int, ...]:
+        """The chunk shape of layer ``name``. Reads that follow it decode each chunk once."""
+        return self._plan[name][1]
+
+    def write(self, name: str, rows: slice, cols: slice, block: NDArray[Any]) -> None:
+        """Give the pixels ``rows`` x ``cols`` (with every band) of layer ``name``.
+
+        Raises:
+            InvalidProductError: an unknown layer, a block of another shape or dtype than the
+                layer declares, outside the image or over pixels already given.
+            ProductWriteError: the operating system refused the write (a full disk, say).
+        """
+        if name not in self._layers or self.finished:
+            raise InvalidProductError(f"layer {name!r} is not one this writer is writing")
+        layer = self._layers[name]
+        dtype, chunks = self._plan[name]
+        shape = tuple(layer.shape)
+        r0, r1 = rows.start, rows.stop
+        c0, c1 = cols.start, cols.stop
+        if not (0 <= r0 < r1 <= shape[0] and 0 <= c0 < c1 <= shape[1]):
+            raise InvalidProductError(
+                f"layer {name!r}: rows {r0}:{r1}, columns {c0}:{c1} are not inside {shape[:2]}"
+            )
+        expected = (r1 - r0, c1 - c0, *shape[2:])
+        same_type = block.dtype.newbyteorder("=") == layer.dtype.newbyteorder("=")
+        if block.shape != expected or not same_type:
+            raise InvalidProductError(
+                f"layer {name!r}: a block of shape {block.shape} and dtype {block.dtype} was "
+                f"given where {expected} of {layer.dtype} belongs"
+            )
+        values = _convert_block(block, dtype, name)
+        side_r, side_c = chunks[0], chunks[1]
+        for i in range(r0 // side_r, -(-r1 // side_r)):
+            for j in range(c0 // side_c, -(-c1 // side_c)):
+                top, left = i * side_r, j * side_c
+                bottom, right = min(top + side_r, shape[0]), min(left + side_c, shape[1])
+                part_r = slice(max(r0, top), min(r1, bottom))
+                part_c = slice(max(c0, left), min(c1, right))
+                piece = values[
+                    part_r.start - r0 : part_r.stop - r0, part_c.start - c0 : part_c.stop - c0
+                ]
+                if (i, j) in self._done[name]:
+                    raise InvalidProductError(f"layer {name!r}: pixels given twice")
+                chunk = self._open[name].get((i, j))
+                whole = piece.shape[:2] == (bottom - top, right - left)
+                if chunk is None and whole:
+                    self._store(name, part_r, part_c, piece)
+                    self._done[name].add((i, j))
+                    continue
+                if chunk is None:
+                    chunk = _OpenChunk(
+                        np.empty((bottom - top, right - left, *shape[2:]), dtype),
+                        np.zeros((bottom - top, right - left), np.bool_),
+                        (bottom - top) * (right - left),
+                    )
+                    self._open[name][(i, j)] = chunk
+                inside = (
+                    slice(part_r.start - top, part_r.stop - top),
+                    slice(part_c.start - left, part_c.stop - left),
+                )
+                if chunk.covered[inside].any():
+                    raise InvalidProductError(f"layer {name!r}: pixels given twice")
+                chunk.covered[inside] = True
+                chunk.values[inside] = piece
+                chunk.missing -= piece.shape[0] * piece.shape[1]
+                if chunk.missing == 0:
+                    self._store(name, slice(top, bottom), slice(left, right), chunk.values)
+                    del self._open[name][(i, j)]
+                    self._done[name].add((i, j))
+
+    def _store(self, name: str, rows: slice, cols: slice, values: NDArray[Any]) -> None:
+        with _os_errors(f"writing layer {name!r} of the product failed"):
+            self._arrays[name][rows, cols] = values
+
+    def _incomplete(self, name: str) -> bool:
+        shape = tuple(self._layers[name].shape)
+        chunks = self._plan[name][1]
+        grid = -(-shape[0] // chunks[0]) * -(-shape[1] // chunks[1])
+        return len(self._done[name]) != grid
+
+    def read_block(
+        self,
+        name: str,
+        rows: slice,
+        cols: slice = slice(None),
+        bands: slice | list[int] = slice(None),
+    ) -> NDArray[Any]:
+        """Read back a layer that is complete, in its stored dtype.
+
+        Raises:
+            InvalidProductError: pixels of the layer are still missing.
+        """
+        if self._incomplete(name):
+            raise InvalidProductError(f"layer {name!r} is not complete yet")
+        array = self._arrays[name]
+        if len(array.shape) == 2:
+            return np.asarray(array[rows, cols])
+        if isinstance(bands, list):
+            return np.asarray(array.oindex[rows, cols, np.asarray(bands)])
+        return np.asarray(array[rows, cols, bands])
+
+    def finish(self, provenance: Provenance, georeference: Mapping[str, Any] | None = None) -> None:
+        """Write the product's provenance, which may depend on what was computed, and mark it
+        complete. The store appears at its target when :func:`open_zarr_writer` closes.
+
+        Raises:
+            InvalidProductError: pixels are missing, or metadata a reader would refuse.
+        """
+        for name in self._layers:
+            if self._incomplete(name):
+                raise InvalidProductError(f"layer {name!r}: not every pixel was given")
+        layers = tuple(self._layers.values())
+        product = Product(layers, provenance, georeference)
+        attributes = _group_attributes(product, provenance)
+        declare = partial(_declare_store, attributes=attributes, layers=layers, plan=self._plan)
+        _check_metadata_sizes(declare(MemoryStore()))
+        group = zarr.open_group(
+            store=MemoryStore(), mode="w-", zarr_format=3, attributes=attributes
+        )
+        document = group.metadata.to_buffer_dict(default_buffer_prototype())["zarr.json"]
+        with _os_errors("writing the product's metadata failed"):
+            (self._tmp / "zarr.json").write_bytes(document.to_bytes())
+        self.finished = True
+
+
+@contextmanager
+def open_zarr_writer(
+    directory: str | os.PathLike[str],
+    name: str,
+    layers: Sequence[Layer],
+    *,
+    overwrite: bool = False,
+    chunk_side: int | None = None,
+) -> Iterator[ZarrWriter]:
+    """Write a product at ``directory / name`` as its blocks are made, atomically.
+
+    Args:
+        layers: the layers to come: names, shapes, dtypes and metadata. Their data is never
+            read, so a zero-stride array serves. Floats are stored as float32, as by
+            :func:`write_zarr`.
+        directory, name, overwrite, chunk_side: as for :func:`write_zarr`.
+
+    Call :meth:`ZarrWriter.finish` before the block ends; if it is not called, or an exception
+    leaves the block, nothing is left at the target.
+
+    Raises:
+        The errors of :func:`write_zarr`, at the start for what a reader would refuse.
+    """
+    directory = check_path_arg(directory, "directory")
+    if chunk_side is not None and (type(chunk_side) is not int or chunk_side < 1):
+        raise InvalidProductError(f"chunk_side must be a positive int, got {chunk_side!r}")
+    plan = _check_writable(layers, False, chunk_side)
+    target = resolve_target(directory, name)
+    theirs: list[BaseException] = []
+    try:
+        with atomic_directory(
+            target.parent, name, overwrite=overwrite, replaceable=_replaceable_store
+        ) as tmp:
+            writer = ZarrWriter(tmp, layers, plan)
+            try:
+                yield writer
+            except BaseException as exc:
+                theirs.append(exc)
+                raise
+            if not writer.finished:
+                raise InvalidProductError("the product was not finished; nothing was written")
+    except BaseException as exc:
+        # what the caller raised (a cancelled run, say) is not a fault in writing
+        if theirs and theirs[0] is not exc:
+            raise theirs[0] from None
+        raise
+
+
+def _group_attributes(product: ProductSource, provenance: Provenance) -> dict[str, Any]:
+    return {
+        "georeference": None if product.georeference is None else thaw_json(product.georeference),
+        "orss_product": {
+            "format": ZARR_FORMAT_NAME,
+            "format_version": ZARR_FORMAT_VERSION,
+            "layers": list(product.names),
+        },
+        "provenance": provenance.to_dict(),
+    }
 
 
 def _declare_store(

@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, useEffect, useState } from 'react';
 
-import { useRunReport } from '../checks/report';
+import { onlyModels, useRunReport } from '../checks/report';
 import { Failure, Link, projectHref } from '../components/ui';
 import { useDraftList } from '../editor/drafts';
 import { documentsQuery } from '../lib/documents';
@@ -21,6 +21,8 @@ import { useQuality, useTimes } from './quality';
 import { Simulate } from './Simulate';
 import { Start } from './Start';
 import { sunOf } from './sun';
+import { summary as depths, type Water as Body } from './waterBody';
+import { Water } from './Water';
 import './setup.css';
 
 // three.js comes with this chunk, so it is loaded only when Set up is opened.
@@ -33,6 +35,12 @@ type RunData = {
   acquisition?: Parameters<typeof sunOf>[0]['acquisition'] & {
     sensor_altitude_m?: number | null;
   };
+};
+
+type SceneData = {
+  water?: Body;
+  materials: Record<string, unknown>;
+  ground: { material: string };
 };
 
 /** Whether the focus is where Ctrl+Z means the text. */
@@ -130,8 +138,9 @@ function Controls(props: {
   const sunNow = (ofRun?: object, ofScene?: object) =>
     ofRun && ofScene ? sunOf(ofRun, ofScene as Parameters<typeof sunOf>[1]) : undefined;
   const sun = sunNow(data, scene.data?.data);
+  const wet = scene.data?.data as SceneData | undefined;
   // Unsaved text in the editor would be left behind by a change here.
-  const unsaved = [`run/${run}`, sun?.in === 'scene' ? `scene/${sceneName}` : '']
+  const unsaved = [`run/${run}`, sun?.in === 'scene' || wet?.water ? `scene/${sceneName}` : '']
     .filter((d) => drafts.includes(d))
     .map((d) => d.split('/') as [string, string]);
   const disabled = unsaved.length > 0;
@@ -190,6 +199,20 @@ function Controls(props: {
             />
           </Fold>
         )}
+        {wet?.water && (
+          <Fold title="Water" summary={depths(wet.water)}>
+            <Water
+              water={wet.water}
+              materials={Object.keys(wet.materials)}
+              ground={wet.ground.material}
+              disabled={disabled}
+              onChange={(make) => {
+                const now = latest('scene', sceneName!) as SceneData | undefined;
+                if (now?.water) save('scene', sceneName!, make(now.water));
+              }}
+            />
+          </Fold>
+        )}
         <Fold title="Bands" summary={report.data?.summary.bands.count}>
           <Bands slug={slug} run={run} stamp={stamp} />
         </Fold>
@@ -198,7 +221,8 @@ function Controls(props: {
           slug={slug}
           run={run}
           report={report.data}
-          broken={!!report.error}
+          scene={sceneName}
+          broken={!!report.error && !onlyModels(report.error)}
           times={times.data}
           quality={quality}
           onQuality={setQuality}

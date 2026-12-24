@@ -19,12 +19,14 @@ import hashlib
 import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from orss.errors import RenderError
 from orss.render.materials import LAMBERT
+from orss.render.water_bank import Bank
 from orss.render.water_column import WaterOptics, pure_water
 from orss.scene.surface.areas import InsideAreas
 
@@ -59,7 +61,9 @@ class Water:
     Attributes:
         bottom: the zones. The last one has no areas and is the deepest; the others are steps in
             it. A view ray takes the shallowest step whose area holds the point at which it
-            reaches that depth (the upright faces of steps are not modelled).
+            reaches that depth (the upright faces of steps are not modelled). Beyond the
+            outline, under the bank, the bottom goes on as at the nearest point of the outline
+            (walls are not modelled).
         optics: absorption, scattering and refractive index
             (:func:`~orss.render.water_column.pure_water` by default: fresh water with its own
             molecular scattering).
@@ -72,6 +76,11 @@ class Water:
     optics: WaterOptics = field(default_factory=pure_water)
     outline: InsideAreas | None = None
     level_m: float = 0.0
+
+    @cached_property
+    def bank(self) -> Bank | None:
+        """What finds the bottom under the bank; None without an outline."""
+        return None if self.outline is None else Bank(self.outline)
 
     def __post_init__(self) -> None:
         if not self.bottom or self.bottom[-1].areas is not None:

@@ -114,7 +114,14 @@ def test_a_known_gap_passes_and_is_listed_only_for_its_own_package() -> None:
 
 def test_the_gaps_are_exactly_these() -> None:
     """A new gap is a decision: it is added here and to the ADR, not slipped in."""
-    assert set(notices.KNOWN_GAPS) == {("google-crc32c", "crc32c"), ("scipy", "quadmath")}
+    assert set(notices.KNOWN_GAPS) == {
+        ("google-crc32c", "crc32c"),
+        ("scipy", "quadmath"),
+        ("embreex", "msvcp"),
+        ("numpy", "msvcp"),
+        ("pyarrow", "msvcp"),
+        ("pyarrow", "msvcp140_atomic_wait"),
+    }
 
 
 @pytest.mark.parametrize(
@@ -218,6 +225,8 @@ def _studio(root: Path, *, licence: str = "MIT", text: bool = True) -> Path:
     (studio / "dist" / notices.MODULES).write_text('["node_modules/made-up"]')
     (studio / "src" / "ui" / "fonts").mkdir(parents=True)
     (studio / "src" / "ui" / "fonts" / "OFL.txt").write_text("font licence")
+    (root / notices.DATA_NOTICES).mkdir(parents=True)
+    (root / notices.DATA_NOTICES / "made.NOTICE.txt").write_text("made-up data terms")
     return studio
 
 
@@ -225,7 +234,12 @@ def test_the_studios_notices_hold_what_the_bundle_holds(tmp_path: Path) -> None:
     studio = _studio(tmp_path)
     assert notices.main(["studio"], tmp_path) == 0
     written = (studio / "dist" / notices.STUDIO_NOTICES).read_text()
-    for part in ("made-up 2.0  [MIT]", "Copyright (c) Nobody", "font licence"):
+    for part in (
+        "made-up 2.0  [MIT]",
+        "Copyright (c) Nobody",
+        "font licence",
+        "made-up data terms",
+    ):
         assert part in written
 
 
@@ -313,3 +327,94 @@ def test_the_studios_build_writes_the_notices() -> None:
     assert "notices()" in config
     tasks = tomllib.loads((_ROOT / "mise.toml").read_text(encoding="utf-8"))["tasks"]
     assert tasks["notices-check"]["run"].endswith("scripts/notices.py --check")
+
+
+# --------------------------------------------------------------------------- WP-2.14f review
+
+
+@pytest.mark.parametrize(
+    "libraries",
+    [
+        ("libaec-a27cf049.so.0.1.4", "libsz-c6be10dd.so.2.0.1"),
+        ("libaec.0.dylib", "libsz.2.dylib"),
+    ],
+)
+def test_orss_adds_the_libaec_text_to_h5py(libraries: tuple[str, ...]) -> None:
+    """Review B2: the Linux wheel of h5py brings libaec and libsz without a text."""
+    ((file, text),) = notices.other_supplied_texts("h5py", libraries)
+    assert file == "added by ORSS: libaec"
+    assert "Mathis Rosenhauer" in text
+    assert "Redistributions in binary form must reproduce" in text
+    package = _package("h5py", libraries=libraries, texts=((file, text),))
+    assert notices.problems([package]) == []
+    assert notices.other_supplied_texts("made-up", libraries) == []
+
+
+def _installed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    files: list[str],
+    classifier: str = "License :: OSI Approved :: MIT License",
+) -> Any:
+    for file in (*files, f"{name}-1.0.dist-info/LICENSE"):
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text("Copyright (c) Nobody")
+
+    class Distribution:
+        version = "1.0"
+        metadata = _Meta({"Name": name, "Classifier": [classifier]})
+
+    listed = [*files, f"{name}-1.0.dist-info/LICENSE"]
+    Distribution.files = [_File(tmp_path, n) for n in listed]  # type: ignore[attr-defined]
+    monkeypatch.setattr(notices.metadata, "distribution", lambda _: Distribution)
+    return notices.installed_package(name)
+
+
+@pytest.mark.parametrize(
+    ("name", "classifier", "licence"),
+    [
+        ("colorama", "License :: OSI Approved :: BSD License", "BSD-3-Clause"),
+        (
+            "pywin32",
+            "License :: OSI Approved :: Python Software Foundation License",
+            "PSF-2.0",
+        ),
+    ],
+)
+def test_the_licences_of_the_windows_packages_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, classifier: str, licence: str
+) -> None:
+    """Review B2: their metadata names no licence expression."""
+    found = _installed(tmp_path, monkeypatch, name, [], classifier)
+    assert found.licence == licence
+    assert notices.problems([found]) == []
+
+
+def test_windows_libraries_outside_the_repair_folders_are_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review H1: a ``.dll`` of a Windows wheel may lie anywhere; a package's own do not count."""
+    files = ["pyarrow/arrow.dll", "pyarrow/parquet.dll", "pyarrow/msvcp140.dll", "pyarrow/x.pyd"]
+    found = _installed(tmp_path, monkeypatch, "pyarrow", files)
+    assert found.libraries == ("msvcp140.dll",)
+    other = _installed(tmp_path / "b", monkeypatch, "made-up", ["made_up/extra-dll/foo.dll"])
+    assert other.libraries == ("foo.dll",)
+    (problem,) = notices.problems([other])
+    assert "bundles foo.dll and no licence text names it" in problem
+
+
+def test_a_library_that_was_taken_out_does_not_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = _installed(tmp_path, monkeypatch, "made-up", ["made_up/foo.dll"])
+    (tmp_path / "made_up/foo.dll").unlink()
+    assert notices.installed_package("made-up").libraries == ()
+    assert found.libraries == ("foo.dll",)
+
+
+def test_microsofts_runtime_is_an_open_gap_for_the_owner() -> None:
+    package = _package("numpy", libraries=("msvcp140-a4c2229b.dll",))
+    assert notices.problems([package]) == []
+    (gap,) = notices.known_gaps([package])
+    assert "needs the owner's decision" in gap

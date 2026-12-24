@@ -21,10 +21,10 @@ in the main checkout), the data folder, then what came with ORSS. Each says what
 
 | Kind | Looked for | Choose yourself |
 |---|---|---|
-| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs; a git worktree without one looks in the main checkout | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
+| Spectra | the highest `data/openspeclib/vX.Y.Z` holding every file the starter pack needs (a git worktree without one looks in the main checkout), else the `data-v1` files fetched or brought | `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` |
 | Models | `../open-remote-sensing-assets/assets` beside the checkout (that repository is not public yet; without it, recipes use simple shapes) | `ORSS_ASSET_LIBRARY` |
-| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
-| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout | `ORSS_GAS_TABLE` |
+| Measured sun | `data/solar/hybrid_reference_spectrum_p1nm_resolution_c2022-11-30_with_unc.nc`, with the `solar` extra; also in a worktree's main checkout; else the one fetched or brought | `ORSS_SOLAR_SPECTRUM` (empty or `synthetic`: none) |
+| Gas table | `data/hitran/gas_table.npz`; also in a worktree's main checkout; else the one fetched or brought | `ORSS_GAS_TABLE` |
 
 The sun, the gas table and the models are opened beside the start. Pages answer at once, but a
 job, or the car park example, waits until that is done, so that the same click gives the same
@@ -50,10 +50,9 @@ A wheel built with `uv build` after `mise run studio-build` holds the Web Studio
 documents and the presets, and depends on Embree (where Embree has wheels: not Windows or Linux
 on ARM, which need the `render` extra, Mitsuba). ORSS is not on PyPI, so install the wheel from
 its file. Building a wheel without the Studio fails; `ORSS_WHEEL_WITHOUT_STUDIO=1` allows one,
-never for a release. No material pack comes with it: the flat site and scenes with typed spectra
-work, the car park does not until there are spectra.
-
-Spectra fetched with [`orss data get`](data.md) lie in the data folder.
+never for a release. No data comes in the wheel: the flat site and scenes with typed spectra
+work, and [`orss data get`](data.md) fetches the spectra, the sun and the gas table into the data
+folder. The download of ORSS (the release folder) brings them.
 
 `orss studio` [opens the Studio](studio.md#open-it-with-one-command), starting ORSS if it is not
 running. `orss serve` needs no `--workspace`: it uses `ORSS_WORKSPACE`, else `~/ORSS`. It looks for data
@@ -63,6 +62,7 @@ in its data folder, with the same variables winning:
 |---|---|
 | `openspeclib/vX.Y.Z/` | an OpenSpecLib release |
 | `packs/reflectance.parquet`, `packs/leaves.parquet` | saved material packs |
+| `data-v1/` | what `orss data get` fetched of this data release |
 | `solar/`, `hitran/gas_table.npz` | the measured sun and the gas table, named as in `data/` above |
 | `assets/` | a model library |
 
@@ -105,7 +105,7 @@ read what it saved.
 |---|---|
 | `--output`, `-o` | Output directory; default `outputs/<run name>` (`-preview` added for a preview) |
 | `--preview` | At most 320 pixels a side over the same ground, 8 samples per pixel, a 10 nm transfer step. The atmosphere is computed as for a full run |
-| `--pack` | Material pack file; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
+| `--pack` | Material pack file, or a folder of the data files of `data-v1`; default `$ORSS_MATERIAL_PACK`, else the starter pack built from `$ORSS_OPENSPECLIB_DIR` |
 | `--leaf-pack` | Leaf transmittance pack; default `$ORSS_LEAF_PACK`, else built from `$ORSS_OPENSPECLIB_DIR` |
 | `--overwrite` | Replace an earlier run in the output directory. Only the files that run listed in `summary.json` are removed; if the directory holds anything else (`.DS_Store` aside), the run is refused and names it |
 | `--quiet`, `-q` | No progress lines |
@@ -129,7 +129,7 @@ These environment variables apply to it:
 |---|---|
 | `ORSS_GAS_TABLE` | Gas absorption table. Without one the run works, has no gas absorption, and warns which of its bands suffer. Its checksum is in the provenance and the input hash. [Get the data](data.md) says how to have it |
 | `ORSS_ATMOSPHERE_WORKERS` | Processes used to solve the gas table's points, 1 to 8; default the processors, at most 4. It does not change the result |
-| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Empty or unset: the synthetic (black body) sun. The commands and the server set it to the file they find ([above](#data-orss-finds-by-itself)); nothing is read from the current directory, and Python code reads only what the variable names. NetCDF needs the `solar` extra (`uv sync --extra solar`). `orss data get solar` fetches it from LASP (doi:10.25980/ta3f-7h90). The spectrum's hash is in the input hash, and its file hash in the provenance |
+| `ORSS_SOLAR_SPECTRUM` | The sun: the TSIS-1 HSRS NetCDF file, a two-column text file (nm, W m-2 nm-1 at 1 AU, vacuum wavelengths), or `synthetic`. Without it, the measured sun is looked for in a checkout's `data/solar`, the data folder and what came with ORSS ([Get the data](data.md)); with none, the synthetic (black body) sun is used, with a note. NetCDF needs the `solar` extra (`uv sync --extra solar`; a download has it). The spectrum's hash is in the input hash, and its file hash in the provenance. A run that used a measured sun or a gas table credits both (see `ATTRIBUTION.md`) |
 | `ORSS_TABLE_CACHE` | Atmosphere tables are kept and reused, so only the first run of a sun, view, atmosphere and band set computes them. A directory, or `off`; default the user's cache folder (`~/Library/Caches/orss` on macOS, `%LOCALAPPDATA%\ORSS\cache` on Windows, else `$XDG_CACHE_HOME` or `~/.cache/orss`) |
 | `ORSS_TABLE_CACHE_MB` | Size limit of that cache, default 500; the tables unused longest are removed first |
 | `ORSS_SCENE_CACHE` | A scene text is validated once per process and remembered in memory. `off` switches that off |
@@ -162,6 +162,28 @@ machine, loaded with other work, the demo took under 5 minutes and the preview 1
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 
+A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
+writes `radiance`, tiles are assembled as they come and go straight into the product, with no
+scratch files. A run that states its `surroundings` gives the same values (to
+1 part in a million) and digital numbers. One that does not is lit by a first, smaller pass
+over the frame (at full size for a scene with glass or metal): its radiance differs slightly from
+the whole-image way (in most cases measured by parts in 10 000; by a few parts in 1000 with 1 sample a
+pixel). This is not noise: pixels move together, by amounts that differ from pixel to
+pixel and band to band. `summary.json` states the most it can be off
+(`surroundings_first_pass`) as a share of a band's mean and of a dark pixel (the 1st percentile
+of the band), and warns above 1 part in 1000 of the dark pixel. For dark water this means that
+its radiance may be off by that share of its own value, which is more than the share of the
+picture's average. Its digital numbers are not the same numbers as the whole-image way's: any
+change of radiance, however small, draws the noise anew, with the same statistics. `summary.json`
+of every run written this way has `"streamed": true`.
+
+Such a run needs the disk the product takes and memory that grows by 8 bytes a pixel. Measured (3 bands, 8 samples, macOS peak memory footprint): 1.85 GB for
+2048 x 1024 pixels and 2.0 GB for 2048 x 4096. With 5 bands from 450 to 2200 nm (363 transfer
+nodes), 4 samples and no stated surroundings, 2048 x 1024 pixels peaked at 2.6 GB, and at
+2.5 GB with a sensor blur.
+
+Every other run keeps the whole image in scratch files until it is assembled.
+
 A run whose product could not be written or read back is refused too, by `orss check` as well as
 by the run, so nothing is rendered that cannot be kept: a frame of more than 2^28 pixels
 (16384 x 16384), or a layer above a limit that readers apply ([products.md](products.md),
@@ -184,9 +206,9 @@ looked into), and leaf transmittances are left to the run.
 
 | File | Contents |
 |---|---|
-| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
+| `product.zarr` | Layers with wavelengths and units ([products.md](products.md)): `radiance` and, as asked for in `outputs`, `dn` and `saturated`, `toa_reflectance`, `surface_reflectance`, `instance_mask`, `class_mask`, `material_id`, `abundance`, `shadow_fraction`, `height`, for a scene with [water](water.md) `water_depth` and `water_depth_below`, and the per-pixel geometry `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` (spherical Earth; [physics/atmosphere.md](../science/physics/atmosphere.md)); and, unless `noise_estimate: false`, the sampling noise (below). Provenance holds the seed, versions, renderer settings, the acquisition used, the atmosphere's approximations, the spectra used with licences and attributions, and the surroundings |
 | `quicklook.png` | The bands nearest 640, 550 and 460 nm (never a coastal band under 450 nm while there is another blue) as apparent reflectance, one stretch for all three from 0 to the 99th percentile (at least 0.4), gamma 2.2. No atmospheric correction. It is called "false colour" in `summary.json` when the sensor has no band near one of the three |
-| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
+| `ATTRIBUTION.md` | Who made the 3D models and the library spectra, and, under "Data files", the measured sun and the gas table the run used (name, data version, SHA-256, citation, licence, changes; also in provenance as `extra.data_files`), with licences, sources and the changes made. Keep it with the picture: CC BY asks for that. Absent if there is nobody to credit. A model is credited from the `asset.yaml` and `ATTRIBUTION.md` beside its mesh; the product's provenance lists the same under `extra.assets`, and each spectrum's licence and citation under `spectra` |
 | `summary.json` | Written last. `key_warnings` (the few limits that matter most), `materials` (where each spectrum comes from), `labels` (id to name for each mask; material names in abundance order), `warnings`, seed and sizes |
 
 **Label masks.** `instance_mask` is the object that the most camera samples of a pixel hit first
@@ -343,6 +365,11 @@ pass would add a good part to it. `orss run` on the command line makes none. The
 without the sensor's blur (`without_blur` in the live state), so the finished one is less sharp.
 They also use the atmosphere of the view at the frame's centre, so where the finished product gives
 each pixel its own view (a wide frame), the edges of the live picture differ from it.
+
+How many pictures are published, and how far the coarse one is refined beside the tiles, go by
+the clock, so two runs of the same files publish different pictures while they work. The last
+one, with every tile finished, has the same pixels; only the version number its PNG carries
+differs. The product and `quicklook.png` do not depend on the clock at all.
 
 ## From Python
 

@@ -21,9 +21,23 @@ export const NO_DATA = {
   ORSS_OPENSPECLIB_DIR: '',
   ORSS_LEAF_PACK: '',
   ORSS_ASSET_LIBRARY: '',
+  ORSS_PUBLISHED_MODELS: 'off',
   ORSS_SOLAR_SPECTRUM: 'synthetic',
   ORSS_GAS_TABLE: '',
 };
+
+/** A home directory's variables on macOS, Windows and Linux, so that a server finds no data,
+ * settings or caches of this computer (orss/_folders.py). */
+export const homeEnv = (home: string) => ({
+  HOME: home,
+  USERPROFILE: home,
+  APPDATA: path.join(home, 'AppData', 'Roaming'),
+  LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
+  XDG_DATA_HOME: path.join(home, '.local', 'share'),
+  XDG_CACHE_HOME: path.join(home, '.cache'),
+  XDG_STATE_HOME: path.join(home, '.local', 'state'),
+  XDG_CONFIG_HOME: path.join(home, '.config'),
+});
 
 export const freePort = () =>
   new Promise<number>((resolve) => {
@@ -34,8 +48,10 @@ export const freePort = () =>
   });
 
 export class Server {
-  private child: ChildProcess | undefined;
+  protected child: ChildProcess | undefined;
   readonly workspace = mkdtempSync(path.join(tmpdir(), 'orss-e2e-'));
+  /** Its own, and empty: what a server has is what the test names. */
+  readonly home = mkdtempSync(path.join(tmpdir(), 'orss-e2e-home-'));
 
   constructor(
     readonly port: number,
@@ -47,18 +63,26 @@ export class Server {
     return `http://127.0.0.1:${this.port}`;
   }
 
+  protected args() {
+    return [
+      'serve',
+      ...['--workspace', this.workspace, '--port', String(this.port)],
+      ...(this.testOperations ? ['--test-operations'] : []),
+      // Another build than studio/dist, so that one can look while others run against that.
+      ...(process.env['ORSS_E2E_STUDIO'] ? ['--studio', process.env['ORSS_E2E_STUDIO']] : []),
+    ];
+  }
+
+  protected launch(): ChildProcess {
+    return spawn(path.join(ROOT, '.venv/bin/orss'), this.args(), {
+      cwd: ROOT,
+      stdio: 'ignore',
+      env: { ...process.env, ...homeEnv(this.home), ...NO_DATA, ...this.env },
+    });
+  }
+
   async start() {
-    this.child = spawn(
-      path.join(ROOT, '.venv/bin/orss'),
-      [
-        'serve',
-        ...['--workspace', this.workspace, '--port', String(this.port)],
-        ...(this.testOperations ? ['--test-operations'] : []),
-        // Another build than studio/dist, so that one can look while others run against that.
-        ...(process.env['ORSS_E2E_STUDIO'] ? ['--studio', process.env['ORSS_E2E_STUDIO']] : []),
-      ],
-      { cwd: ROOT, stdio: 'ignore', env: { ...process.env, ...NO_DATA, ...this.env } },
-    );
+    this.child = this.launch();
     for (let i = 0; i < 600; i += 1) {
       const up = await fetch(`${this.url}/api/v1/info`).then(
         (r) => r.ok,
@@ -83,6 +107,7 @@ export class Server {
 
   dispose() {
     rmSync(this.workspace, { recursive: true, force: true });
+    rmSync(this.home, { recursive: true, force: true });
   }
 
   /** Delete a project from under the running server, as another program might. */

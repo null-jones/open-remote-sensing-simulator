@@ -27,7 +27,7 @@ mise run studio-build
 
 ## 2. Get the spectra
 
-The quickest way is `mise exec -- uv run orss data get openspeclib` ([data on request](data.md)), which fetches, checks and places them; then go to step 3 and leave out the `export` in step 4.
+The quickest way is `mise exec -- uv run orss data get` ([data on request](data.md)), which fetches, checks and places the spectra, the measured sun and the gas table (22 MB); then go to step 3 and leave out the `export` in step 4.
 
 By hand instead: the car park takes its materials from [OpenSpecLib release v0.3.0](https://github.com/null-jones/openspeclib/releases/tag/v0.3.0). Download these files from that page into `data/openspeclib/v0.3.0/` inside the checkout (git ignores it):
 
@@ -59,7 +59,7 @@ mise exec -- uv run orss serve --workspace ~/orss-workspace
 The terminal prints `Web Studio: http://127.0.0.1:8000/`. Ctrl+C stops the server. If port 8000 is taken, add `--port 8010`.
 
 1. Open <http://127.0.0.1:8000/>. You should see **No projects yet**.
-2. Press **Car park example**. A 3D view of a car park appears, after a wait while it is prepared. This view is a quick drawing, not a simulation.
+2. Press **Car park example**. A 3D view of a car park appears, after a wait while it is prepared. This view is a quick drawing, not a simulation. It says **Some 3D models are not here**: press **Get models** (about 121 MB, once), or, if the site cannot be reached, **Use simple shapes** beside **Try again**.
 3. Press **Simulate**, top right. A progress bar shows the stages. This took about one minute.
 4. Press **Open image**. You see the simulated car park from above:
 

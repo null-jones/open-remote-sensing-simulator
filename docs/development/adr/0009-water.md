@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed, 2026-12-23, revised the same day after a scientific review. Design only: no code yet |
+| Status | Proposed, 2026-12-23, revised the same day after a scientific review. Partly built: flat clear water that only absorbs, over level zones, in the tracer (WP-8.2) and in scene documents (WP-8.3a, [what it does](../../guides/water.md)); the rest is design |
 | Affects | tracer, path histories, materials, scene documents, terrain, run service, truth layers, Studio, Rust core |
 | Read against | `c4c0a31f` |
 | Marks | **Measured**: a throwaway experiment for this record or its review. **Illustrative**: a plausible value without a source we have read. **Summary**: seen only in an abstract, a search summary or by the reviewer |
@@ -217,7 +217,7 @@ Averages are over the samples of a pixel that hit water; NaN where none does. Ra
 
 ## 8. Data, for the owner's approval
 
-**The owner has been asked about D1 to D8 and has not answered; until then nothing is downloaded.** No dataset has been saved. D1 was read online to check a few values; of the others only the descriptions were read. Licences are those shown by the DOI registry or the repository on 2026-12-23.
+**The owner approved D1 and D3 to D8 on 2026-12-23, for download and, where marked, for shipping with credit; they are in the ignored folder `data/water` with a `SOURCES.md`.** D2 is dropped: it needs a login. D4 turned out to be 406 MB, so only the seven tables of Stramski and Reynolds (1 MB) were taken. D3 does hold a cyanobacterium: *Synechococcus* CS-94, with the phycocyanin peak at 624 nm, so phycocyanin need not stay illustrative. Licences are those shown by the DOI registry or the repository on 2026-12-23.
 
 | | Table | Licence | Size | Address | Ship with ORSS? |
 |---|---|---|---|---|---|

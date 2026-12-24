@@ -20,6 +20,7 @@ from orss.services.geometry.run import (
     RunCheck,
     check_project_run,
     materials_needed_problem,
+    missing_models_of,
     run_qualities,
     with_disk_warning,
 )
@@ -211,7 +212,9 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
         problems=tuple(_locate(p, lines) for p in check.geometry.problems),
         partly_in_view=_sources(check.geometry.counts.partly_in_view_names, lines),
         notes=check.geometry.notes,
-        warnings=tuple(IssueInfo.from_issue(i) for i in check.warnings),
+        warnings=tuple(
+            IssueInfo.from_issue(i) for i in (*missing_models_of(check), *check.warnings)
+        ),
         text=render_check(check),
         materials_problem=materials_needed_problem(check),
         simple_shapes=_simple_shapes(check),

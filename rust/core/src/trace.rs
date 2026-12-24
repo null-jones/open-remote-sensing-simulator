@@ -1,5 +1,6 @@
-//! The loop of `orss.render.tracer.trace_block` for plain scenes: opaque Lambertian surfaces,
-//! leaves and mixtures on the flat ground and instanced meshes. The same numbers are drawn for
+//! The loop of `orss.render.tracer.trace_block` for opaque Lambertian surfaces, leaves,
+//! mixtures, texture maps and layered surfaces (whose fractions and picks the caller works out)
+//! on the flat ground and instanced meshes. The same numbers are drawn for
 //! the same (pixel, sample, bounce, purpose), in the same order of operations.
 //!
 //! It does not trace rays itself. A [`Tile`] is a machine that stops at each batch of rays:
@@ -13,9 +14,11 @@ use crate::bsdf::{self, Material, NO_SYMBOL};
 use crate::camera::Camera;
 use crate::geometry::{self, Geometry, Ground, Hits, Surface};
 use crate::histories::{Histories, Merged, vec_bytes};
+use crate::layers::{self, Answer, Layers, Request};
 use crate::net::{self, Net, Sobol};
 use crate::sky::{Importance, Sky};
 use crate::stream::{self, purpose};
+use crate::texture::Texture;
 use crate::truth::{Names, Summary, Truth};
 use crate::vec::{self, F3};
 
@@ -27,6 +30,8 @@ pub struct Scene {
     pub geometry: Geometry,
     pub ground: Ground,
     pub materials: Vec<Material>,
+    pub textures: Vec<Texture>,
+    pub layers: Layers,
     pub names: Names,
     /// One random number per spectrum: a history's key is their sum.
     pub keys: Vec<u64>,
@@ -39,6 +44,7 @@ impl Scene {
     pub fn check(&self) -> Result<(), Error> {
         let rows = self.materials.len();
         self.geometry.check(rows, self.names.n_classes)?;
+        self.layers.check(rows, self.names.n_classes)?;
         let symbols = self.keys.len();
         if symbols > usize::from(u16::MAX) || self.names.n_symbols != symbols.max(1) {
             return Err(Error::Limit("spectra"));
@@ -46,6 +52,14 @@ impl Scene {
         let fits = |s: u32| s == NO_SYMBOL || (s as usize) < symbols;
         for m in &self.materials {
             if m.first as usize >= symbols || !fits(m.second) {
+                return Err(Error::Index("materials"));
+            }
+            let maps = [m.scale, m.tint, m.weight];
+            if maps
+                .iter()
+                .flatten()
+                .any(|&t| t as usize >= self.textures.len())
+            {
                 return Err(Error::Index("materials"));
             }
             if !(0.0..=1.0).contains(&m.mix) || ((m.leaf || m.mix > 0.0) && m.second == NO_SYMBOL) {
@@ -110,6 +124,8 @@ pub enum Wanted {
     Hits,
     /// Whether each of the rays meets anything.
     Occlusion,
+    /// The fractions, and the materials picked, at the hits of [`Tile::request`].
+    Layers,
     /// Nothing: the tile is traced.
     Done,
 }
@@ -118,6 +134,7 @@ pub enum Wanted {
 enum Stage {
     Hits,
     Probe,
+    Layers,
     Sun,
     Sky,
     Done,
@@ -139,7 +156,12 @@ struct Path {
     net_pixel: u32,
     point: u32,
     replicate: u32,
+    /// The split of this path's camera hit, or [`NONE`].
+    split: u32,
 }
+
+/// No index.
+const NONE: u32 = u32::MAX;
 
 /// The surface vertex of a path. The hit point and whether the sun lights it are kept for
 /// every vertex (ADR-0007).
@@ -158,6 +180,14 @@ struct Vertex {
     /// Towards the sky's sampled direction, and its density.
     towards: F3,
     density: f32,
+    /// The second spectrum's weight and the factor on a mixture's first spectrum, here.
+    mix: f32,
+    tint: f32,
+    /// The vertex this one is a way of (itself where the hit is not split).
+    source: u32,
+    /// On a layered surface: its entry and the hit's place in the request, else [`NONE`].
+    entry: u32,
+    hit: u32,
 }
 
 /// Path state plus its symbols: `symbols[i * stride..][..length]`.
@@ -165,6 +195,23 @@ struct Paths {
     state: Vec<Path>,
     symbols: Vec<u16>,
     stride: usize,
+}
+
+/// The split camera hits of a batch: per split the spectra that stand for the picked one.
+#[derive(Default)]
+struct Splits {
+    /// (first, length) in `parts`.
+    spans: Vec<(u32, u32)>,
+    parts: Vec<(u16, f32)>,
+}
+
+impl Splits {
+    #[inline]
+    fn of(&self, number: u32) -> Option<&[(u16, f32)]> {
+        self.spans
+            .get(number as usize)
+            .map(|&(first, length)| &self.parts[first as usize..(first + length) as usize])
+    }
 }
 
 /// Records of one store: histories, and per history the product of the noise spectra.
@@ -183,8 +230,11 @@ struct Recorder {
 }
 
 impl Recorder {
-    /// One record of the path's symbols and `symbol`, unless all of `weight` is 0.
+    /// One record of the path's symbols and `symbol`, unless all of `weight` is 0. A record of
+    /// one spectrum from a split camera hit (`split`) is written for each spectrum there, with
+    /// its share as a factor (`orss.render.split`).
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &mut self,
         path: &Path,
@@ -192,6 +242,8 @@ impl Recorder {
         symbol: Option<(u32, u64)>,
         channel: usize,
         weight: &[f32],
+        split: &Splits,
+        keys: &[u64],
     ) {
         if weight.iter().all(|&w| w == 0.0) {
             return;
@@ -203,8 +255,31 @@ impl Recorder {
             self.scratch.push(symbol as u16);
             key = key.wrapping_add(number);
         }
-        let (row, new) = self.histories.row(key, &self.scratch);
+        if self.scratch.len() == 1
+            && let Some(parts) = split.of(path.split)
+        {
+            let mut part = [0.0f32; 16];
+            let part = &mut part[..weight.len()];
+            for &(spectrum, share) in parts {
+                if share == 0.0 {
+                    continue;
+                }
+                for (p, w) in part.iter_mut().zip(weight) {
+                    *p = w * share;
+                }
+                self.scratch[0] = spectrum;
+                self.add(path, keys[usize::from(spectrum)], channel, part);
+            }
+        } else {
+            self.add(path, key, channel, weight);
+        }
+    }
+
+    /// The record of the spectra in `scratch`.
+    #[inline]
+    fn add(&mut self, path: &Path, key: u64, channel: usize, weight: &[f32]) {
         let k = self.n_wavelengths;
+        let (row, new) = self.histories.row(key, &self.scratch);
         if new && k > 0 {
             let start = self.products.len();
             self.products.resize(start + k, 1.0);
@@ -246,6 +321,16 @@ pub struct Traced {
 /// What a caller holds for each ray asked about: the ray, the hit and their copies, bytes.
 const CALLER_BYTES_PER_RAY: usize = 150;
 
+/// How far the area fractions of a hit may be from adding up to 1: far above the rounding of
+/// the sum of any number of materials, far below a share that could be seen.
+const FRACTION_SUM_TOLERANCE: f64 = 1e-6;
+
+/// The picks the caller answers at a time (`orss.render.rust_loop.PICKS_AT_A_TIME`), and what it
+/// holds meanwhile per pick and material of the widest surface: the fractions copied out for the
+/// pick, their running sum and the comparison with it, bytes.
+const PICKS_AT_A_TIME: usize = 1 << 16;
+const CALLER_BYTES_PER_PICK_AND_MATERIAL: usize = 24;
+
 /// One block of pixels being traced.
 pub struct Tile {
     scene: Arc<Scene>,
@@ -258,7 +343,13 @@ pub struct Tile {
     pixel_net: Net,
     direction_net: Net,
     sky_net: Net,
+    /// Where a surface picks its material.
+    pick_net: Option<Net>,
     sobol: Sobol,
+    splits: Splits,
+    request: Request,
+    /// (request hits, `Layers::width`) of the current vertices.
+    fractions: Vec<f64>,
     recorder: Recorder,
     truth: Truth,
     vertices: u64,
@@ -360,7 +451,7 @@ impl Tile {
         };
         // the nets, the noise sums and the paths of one batch, before anything is allocated
         let paths = pixels * settings.samples_per_batch.min(spp) * settings.shadow_splits;
-        let needed = (numbered.len() * size * 6)
+        let needed = (numbered.len() * size * 8)
             .saturating_add(sums.saturating_mul(8))
             .saturating_add(paths.saturating_mul(size_of::<Vertex>() + size_of::<Path>()));
         if needed > settings.budget_bytes {
@@ -369,8 +460,15 @@ impl Tile {
         let pixel_net = Net::new(block.key, &numbered, per_net, 0)?;
         let mut direction_net = Net::new(block.key, &numbered, per_net, 1)?;
         let mut sky_net = Net::new(block.key, &numbered, per_net, 2)?;
+        let mut pick_net = match scene.layers.picks() {
+            true => Some(Net::new(block.key, &numbered, per_net, 3)?),
+            false => None,
+        };
         if nets == 1 && spp >= NOISE_GROUPS && spp.is_power_of_two() {
-            let mut others = [(1, &mut direction_net), (2, &mut sky_net)];
+            let mut others = vec![(1, &mut direction_net), (2, &mut sky_net)];
+            if let Some(net) = &mut pick_net {
+                others.push((3, net));
+            }
             net::link_blocks(block.key, &numbered, &pixel_net, &mut others, NOISE_GROUPS)?;
         }
         let recorder = Recorder {
@@ -401,6 +499,10 @@ impl Tile {
             pixel_net,
             direction_net,
             sky_net,
+            pick_net,
+            splits: Splits::default(),
+            request: Request::default(),
+            fractions: Vec::new(),
             recorder,
             truth,
             vertices: 0,
@@ -423,6 +525,7 @@ impl Tile {
     pub fn wanted(&self) -> Wanted {
         match self.stage {
             Stage::Hits => Wanted::Hits,
+            Stage::Layers => Wanted::Layers,
             Stage::Probe | Stage::Sun | Stage::Sky => Wanted::Occlusion,
             Stage::Done => Wanted::Done,
         }
@@ -433,7 +536,13 @@ impl Tile {
         &self.rays
     }
 
+    /// What is asked about the hits on layered surfaces ([`Wanted::Layers`]).
+    pub fn request(&self) -> &Request {
+        &self.request
+    }
+
     fn next_batch(&mut self) {
+        self.splits = Splits::default();
         let spp = self.settings.samples_per_pixel;
         self.rays.clear();
         if self.next_sample >= spp {
@@ -485,6 +594,7 @@ impl Tile {
                     net_pixel: net_pixel as u32,
                     point: point as u32,
                     replicate: 0,
+                    split: NONE,
                 });
             }
         }
@@ -538,8 +648,17 @@ impl Tile {
                         *v *= share;
                     }
                 }
-                self.recorder
-                    .record(path, paths.symbols_of(i), None, 1, &values);
+                for (n, part) in values.chunks(16).enumerate() {
+                    self.recorder.record(
+                        path,
+                        paths.symbols_of(i),
+                        None,
+                        1 + n * 16,
+                        part,
+                        &self.splits,
+                        &scene.keys,
+                    );
+                }
             }
         }
         let originals = seen
@@ -574,13 +693,21 @@ impl Tile {
                 times: 1.0,
                 towards: [0.0; 3],
                 density: 0.0,
+                mix: 0.0,
+                tint: 1.0,
+                source: self.at_vertex.len() as u32,
+                entry: scene
+                    .layers
+                    .entry(surface.material)
+                    .map_or(NONE, |e| e as u32),
+                hit: NONE,
             });
         }
         self.vertex_symbols = symbols;
         if bounce == 0 && self.settings.shadow_splits > 1 {
             self.ask_sun(Stage::Probe);
         } else {
-            self.ask_sun(Stage::Sun);
+            self.ask_layers();
         }
         self.within_budget()
     }
@@ -620,7 +747,7 @@ impl Tile {
                 self.sky_records(blocked);
                 self.scatter();
             }
-            Stage::Hits | Stage::Done => return Err(Error::Number("blocked")),
+            Stage::Hits | Stage::Layers | Stage::Done => return Err(Error::Number("blocked")),
         }
         self.within_budget()
     }
@@ -641,12 +768,37 @@ impl Tile {
             + self.pixel_net.bytes()
             + self.direction_net.bytes()
             + self.sky_net.bytes()
+            + self.pick_net.as_ref().map_or(0, Net::bytes)
             + paths(&self.paths)
             + paths(&self.vertex_symbols)
             + vec_bytes(&self.at_vertex)
             + vec_bytes(&self.rays)
             + vec_bytes(&self.ray_of)
             + self.rays.len() * CALLER_BYTES_PER_RAY
+            + self.fraction_bytes()
+            + vec_bytes(&self.splits.spans)
+            + vec_bytes(&self.splits.parts)
+            + 2 * (vec_bytes(&self.request.points_m)
+                + vec_bytes(&self.request.material)
+                + vec_bytes(&self.request.source)
+                + vec_bytes(&self.request.pick))
+    }
+
+    /// The area fractions and what goes with them: the core's copy and the caller's array it was
+    /// copied from, and while a request waits for its answer what the caller makes of it (the
+    /// weights of each surface and the one array they go into, the rows picked and the core's
+    /// copy of those, and the fractions of one piece of the picks).
+    fn fraction_bytes(&self) -> usize {
+        let held = 2 * vec_bytes(&self.fractions);
+        if self.stage != Stage::Layers {
+            return held;
+        }
+        let width = self.scene.layers.width();
+        let picks = self.request.pick.len();
+        let answered = self.request.points_m.len() * width * size_of::<f64>();
+        let picked = picks * size_of::<i64>();
+        let piece = picks.min(PICKS_AT_A_TIME) * width * CALLER_BYTES_PER_PICK_AND_MATERIAL;
+        held + 2 * (answered + picked) + piece
     }
 
     /// What [`Tile::finish`] and the copy of its result add: the merged table twice (the
@@ -683,6 +835,7 @@ impl Tile {
             let (path, surface) = (vertex.path, vertex.surface);
             let (geometric, shading) = (vertex.geometric, vertex.shading);
             let (cast, was_blocked) = (vertex.cast, vertex.blocked);
+            let (source, entry) = (vertex.source, vertex.entry);
             for which in 1..ways {
                 let mut again = path;
                 again.weight /= ways as f32;
@@ -699,6 +852,11 @@ impl Tile {
                     times: ways as f32,
                     towards: [0.0; 3],
                     density: 0.0,
+                    mix: 0.0,
+                    tint: 1.0,
+                    source,
+                    entry,
+                    hit: NONE,
                 });
                 let start = i * self.vertex_symbols.stride;
                 self.vertex_symbols
@@ -709,7 +867,119 @@ impl Tile {
             vertex.times = ways as f32;
             vertex.path.weight /= ways as f32;
         }
+        self.ask_layers();
+    }
+
+    /// Asks about the vertices on layered surfaces, if any, before the sun.
+    fn ask_layers(&mut self) {
+        let request = &mut self.request;
+        request.points_m.clear();
+        request.material.clear();
+        request.source.clear();
+        request.pick.clear();
+        let bounce = self.bounce;
+        for i in 0..self.at_vertex.len() {
+            let vertex = &self.at_vertex[i];
+            if vertex.entry == NONE {
+                continue;
+            }
+            // the ways of a split hit lie where the hit does, which comes before them
+            let hit = if vertex.source as usize == i {
+                request.points_m.push(vertex.surface.point_m);
+                request.material.push(i64::from(vertex.surface.material));
+                request.points_m.len() as u32 - 1
+            } else {
+                self.at_vertex[vertex.source as usize].hit
+            };
+            if let Some(net) = &self.pick_net {
+                let path = &vertex.path;
+                let u = if bounce == 0 {
+                    net.nested_point(
+                        path.net_pixel as usize,
+                        path.point as usize,
+                        path.replicate as usize,
+                        &self.sobol,
+                    )[0]
+                } else {
+                    stream::uniform(path.stream, bounce as u64, purpose::PICK)
+                };
+                request.source.push(i64::from(hit));
+                request.pick.push(f64::from(u));
+            }
+            self.at_vertex[i].hit = hit;
+        }
+        if self.request.points_m.is_empty() {
+            self.ask_sun(Stage::Sun);
+        } else {
+            self.rays.clear();
+            self.stage = Stage::Layers;
+        }
+    }
+
+    /// The answer to [`Wanted::Layers`]: each pick takes its material, and at the camera hit
+    /// the split over the diffuse ones is made.
+    pub fn layers(&mut self, answer: Answer) -> Result<(), Error> {
+        if self.stage != Stage::Layers {
+            return Err(Error::Number("layers"));
+        }
+        let scene = Arc::clone(&self.scene);
+        let width = scene.layers.width();
+        if answer.fractions.len() != self.request.points_m.len() * width {
+            return Err(Error::Length("fractions"));
+        }
+        if answer.picked.len() != self.request.pick.len() {
+            return Err(Error::Length("picked"));
+        }
+        if !answer.fractions.iter().all(|f| f.is_finite() && *f >= 0.0) {
+            return Err(Error::Number("fractions"));
+        }
+        if width > 0
+            && !answer
+                .fractions
+                .chunks_exact(width)
+                .all(|hit| (hit.iter().sum::<f64>() - 1.0).abs() <= FRACTION_SUM_TOLERANCE)
+        {
+            return Err(Error::Sum("fractions"));
+        }
+        let mut picked = answer.picked.iter();
+        for vertex in &mut self.at_vertex {
+            if vertex.entry == NONE {
+                continue;
+            }
+            let entry = &scene.layers.entries[vertex.entry as usize];
+            if self.pick_net.is_some() {
+                let &row = picked.next().ok_or(Error::Length("picked"))?;
+                let marker = i64::from(vertex.surface.material);
+                let known = if entry.mixed {
+                    row == marker
+                } else {
+                    entry.rows.iter().any(|&r| i64::from(r) == row)
+                };
+                if !known {
+                    return Err(Error::Index("picked"));
+                }
+                vertex.surface.material = row as u32;
+                if self.bounce == 0 {
+                    let fractions = &answer.fractions[vertex.hit as usize * width..];
+                    let first = self.splits.parts.len();
+                    layers::split_shares(
+                        &scene.materials,
+                        entry,
+                        &fractions[..entry.rows.len()],
+                        vertex.surface.material,
+                        &mut self.splits.parts,
+                    );
+                    let length = self.splits.parts.len() - first;
+                    if length > 0 {
+                        vertex.path.split = self.splits.spans.len() as u32;
+                        self.splits.spans.push((first as u32, length as u32));
+                    }
+                }
+            }
+        }
+        self.fractions = answer.fractions;
         self.ask_sun(Stage::Sun);
+        self.within_budget()
     }
 
     /// The records of the sun at the vertices, the truth of camera hits, then the sky's rays.
@@ -717,18 +987,41 @@ impl Tile {
         let below_ground = self.sun32[2] > 0.0;
         let scene = Arc::clone(&self.scene);
         for vertex in &mut self.at_vertex {
-            vertex.lit = vertex.cast && !vertex.blocked;
+            let leaf = scene.materials[vertex.surface.material as usize].leaf;
+            vertex.lit = vertex.cast
+                && !vertex.blocked
+                && bsdf::faces(leaf, vertex.geometric, vertex.shading, self.sun32);
         }
         for (&i, (&hit, ray)) in self.ray_of.iter().zip(blocked.iter().zip(&self.rays)) {
             self.at_vertex[i as usize].lit = !(hit != 0 || (below_ground && ray.0[2] < 0.0));
         }
+        // the maps of each vertex's material, now that it is known
+        for vertex in &mut self.at_vertex {
+            let material = &scene.materials[vertex.surface.material as usize];
+            let look = |map: Option<u32>| {
+                map.map(|t| scene.textures[t as usize].sample(vertex.surface.uv))
+            };
+            vertex.mix = look(material.weight).unwrap_or(material.mix);
+            vertex.tint = look(material.tint).unwrap_or(1.0);
+            if let Some(scale) = look(material.scale) {
+                vertex.path.weight *= scale;
+            }
+        }
         if self.bounce == 0 {
             for vertex in self.at_vertex.iter().filter(|v| v.path.replicate == 0) {
+                let layered = (vertex.entry != NONE).then(|| {
+                    let entry = &scene.layers.entries[vertex.entry as usize];
+                    let at = vertex.hit as usize * scene.layers.width();
+                    (entry, &self.fractions[at..at + entry.rows.len()])
+                });
                 self.truth.first_hit(
                     vertex.path.pixel as usize / self.groups,
                     &vertex.surface,
                     vertex.lit,
                     &scene.materials[vertex.surface.material as usize],
+                    layered,
+                    &scene.materials,
+                    (vertex.mix, vertex.tint),
                     vertex.path.weight * vertex.times,
                     &scene.names,
                     &scene.geometry,
@@ -802,8 +1095,8 @@ impl Tile {
         };
         let base = vertex.path.weight * cosine.abs() * (1.0 / std::f64::consts::PI) as f32;
         let terms = [
-            (first, base * (1.0 - material.mix)),
-            (material.mixed(), base * material.mix),
+            (first, base * (1.0 - vertex.mix) * vertex.tint),
+            (material.mixed_at(vertex.mix), base * vertex.mix),
         ];
         let symbols = self.vertex_symbols.symbols_of(i);
         // one channel for the sun, one per basis for the sky
@@ -820,6 +1113,8 @@ impl Tile {
                     Some((symbol, self.scene.keys[symbol as usize])),
                     channel + start * 16,
                     weight,
+                    &self.splits,
+                    &self.scene.keys,
                 );
             }
         }
@@ -839,10 +1134,13 @@ impl Tile {
             let mut path = vertex.path;
             let material = &scene.materials[vertex.surface.material as usize];
             let mut symbol = material.first;
-            if material.mix > 0.0
-                && stream::uniform(path.stream, bounce, purpose::MIXTURE) < material.mix
-            {
-                symbol = material.mixed();
+            let second = vertex.mix > 0.0
+                && stream::uniform(path.stream, bounce, purpose::MIXTURE) < vertex.mix;
+            if second {
+                symbol = material.mixed_at(vertex.mix);
+            } else {
+                // a path that goes on from the first spectrum carries its factor
+                path.weight *= vertex.tint;
             }
             let mut u = [0, 1, 2].map(|d| stream::uniform(path.stream, bounce, purpose::BSDF + d));
             if bounce == 0 {

@@ -1,0 +1,131 @@
+"""A scene document's ``water`` as the renderer's :class:`~orss.render.water.Water` (WP-8.3)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+import numpy as np
+
+from orss.errors import RenderError
+from orss.render.geometry import TriangleMesh
+from orss.render.water import BottomZone, Water
+from orss.render.water_column import pure_water
+from orss.scene.spec.models import ExtrudedPolygon, SceneObject, SceneSpec
+from orss.scene.spec.water import WaterBody
+from orss.scene.spec.water_checks import areas_overlap
+from orss.scene.surface.areas import InsideAreas
+from orss.specs.issues import json_pointer
+
+__all__ = [
+    "OPTICS_NOTE",
+    "bottom_materials",
+    "check_above_water",
+    "compile_water",
+    "over_water",
+]
+
+OPTICS_NOTE = (
+    "Water: absorption only, pure fresh water. Its absorption below 700 nm is illustrative, "
+    "not measured; from 700 nm and its refractive index it is Segelstein's (1981). No "
+    "scattering, turbidity, waves or walls."
+)
+
+
+def bottom_materials(scene: SceneSpec) -> tuple[str, ...]:
+    """The materials of the bottom, the rest first, then each zone's; none without water."""
+    water = scene.water
+    if water is None:
+        return ()
+    rest = water.bottom.material or scene.ground.material
+    return (rest, *(z.material or rest for z in water.bottom.zones))
+
+
+def compile_water(water: WaterBody, materials: Sequence[int]) -> Water:
+    """``water`` of a document; ``materials`` are the table numbers of
+    :func:`bottom_materials` (the rest first)."""
+
+    def inside(areas: Sequence[object]) -> InsideAreas:
+        return InsideAreas([(a.outer_m, a.holes_m) for a in areas])  # type: ignore[attr-defined]
+
+    rest, *steps = materials
+    zones = [
+        BottomZone(zone.depth_m, material, inside(zone.areas))
+        for zone, material in zip(water.bottom.zones, steps, strict=True)
+    ]
+    zones.append(BottomZone(water.bottom.depth.depth_m, rest))
+    return Water(
+        tuple(zones),
+        pure_water(),
+        None if water.outline is None else inside(water.outline.areas),
+        water.level_m,
+    )
+
+
+def over_water(rings: Sequence[np.ndarray], outline: InsideAreas | None) -> bool:
+    """Whether an object's footprint has water under it: ``rings`` its outline and then its
+    holes, ``(n, 2)`` metres east and north, seen from above; ``outline`` the water's, None:
+    everywhere. Touching the water's edge is not being over it."""
+    if outline is None:
+        return True
+    outer = rings[0]
+    if len(outer) >= 3 and np.ptp(outer, axis=0).min() > 1e-9:
+        if areas_overlap(InsideAreas([(outer, rings[1:])]), outline):  # type: ignore[list-item]
+            return True
+        if len(rings) > 1:
+            return False
+    # a footprint without width, or thinner than the grid: its middle
+    return bool(outline.evaluate(outer.mean(axis=0)[None])[0] > 0)
+
+
+def _hull(points: np.ndarray) -> np.ndarray:
+    """The convex hull of ``(n, 2)`` points, or the points if they are on one line."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    try:
+        found: np.ndarray = points[ConvexHull(points).vertices]
+    except QhullError:
+        return points
+    return found
+
+
+def check_above_water(
+    water: WaterBody,
+    objects: Mapping[str, SceneObject],
+    meshes: Sequence[TriangleMesh],
+    placed: Sequence[tuple[int, np.ndarray]],
+) -> None:
+    """Refuse an object that lies wholly under the water, which no picture would show (it is
+    seen only as a shadow on the bottom). ``placed`` is ``(mesh, 3 x 4 matrix)`` of each of
+    ``objects``; heights are those of the box around its mesh, and what has water under it is
+    judged by the outline of an extruded polygon, else by that box seen from above.
+
+    Raises:
+        RenderError: with the object's path.
+    """
+    outline = None
+    if water.outline is not None:
+        outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+    boxes: dict[int, np.ndarray] = {}
+    corners = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)])
+    for (name, item), (mesh, matrix) in zip(objects.items(), placed, strict=True):
+        if mesh not in boxes:
+            vertices = meshes[mesh].vertices
+            boxes[mesh] = np.where(corners, vertices.max(axis=0), vertices.min(axis=0))
+        at = boxes[mesh] @ matrix[:, :3].T + matrix[:, 3]
+        if at[:, 2].max() > water.level_m + 1e-6:
+            continue
+        if isinstance(item.geometry, ExtrudedPolygon):
+            rings = [
+                np.asarray(ring, np.float64) @ matrix[:2, :2].T + matrix[:2, 3]
+                for ring in (item.geometry.outer_m, *item.geometry.holes_m)
+            ]
+        else:
+            rings = [_hull(at[:, :2])]
+        if not over_water(rings, outline):
+            continue  # under the ground beside the water
+        raise RenderError(
+            f"object {name!r} lies wholly under the water, where nothing is seen but its shadow "
+            f"on the bottom (the water level is {water.level_m:g} m): raise it above the water, "
+            "move it outside the water's outline, or remove it",
+            pointer=json_pointer(["objects", name, "transform", "translation_m"]),
+        )
