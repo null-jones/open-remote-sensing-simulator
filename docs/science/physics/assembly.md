@@ -114,7 +114,7 @@ is the analytic preview for sensors above 100 km, with the treatment below:
 | `aod_550nm`, `surface_pressure_hpa` | used |
 | `surface_elevation_m`, scene origin height | converted with the US Standard 1976 troposphere; `approximated` warning for other profiles and for the origin height |
 | `aerosol_type` | representative optics (below); `approximated` |
-| `profile` | gases and temperature unused; `not_honoured` |
+| `profile` | gases and temperature unused without a gas table (and always in this preview), `not_honoured`; with a table it sets the gases' temperatures, pressures, heights and default columns |
 | `water_vapour_cm`, `ozone_du` | `not_honoured` |
 | sensor below 100 km | refused (multiple scattering accepts it) |
 | synthetic solar spectrum | `approximated` |

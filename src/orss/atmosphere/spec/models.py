@@ -79,8 +79,11 @@ class StandardProfileAtmosphere(SpecModel):
         description="Selects a standard-profile plane-parallel atmosphere."
     )
     profile: ProfileName = Field(
-        description="Standard profile (Anderson et al. 1986) for temperature, pressure and gas "
-        "concentrations. Carbon dioxide and other well-mixed gases take the profile's values in v0."
+        description="Standard atmosphere (Anderson et al. 1986). With a gas table it sets the "
+        "temperature and pressure of the gases against height, how water vapour and ozone are "
+        "spread over height, and their columns when none are given; without one it changes "
+        "nothing. Carbon dioxide and other well-mixed gases are the same for every profile, "
+        "and surface pressure and molecular scattering follow the US Standard 1976 atmosphere."
     )
     aerosol_type: AerosolType = Field(
         default="continental",
@@ -107,14 +110,17 @@ class StandardProfileAtmosphere(SpecModel):
         ge=0,
         le=10,
         description="Total column water vapour above the surface, as precipitable water in cm "
-        "(equal to g cm^-2). Defaults to the profile's column above the surface.",
+        "(equal to g cm^-2). Defaults to the profile's column above the surface (at sea level "
+        "4.11 tropical, 2.92 and 0.85 mid-latitude summer and winter, 2.08 and 0.42 subarctic "
+        "summer and winter; 1.42 us_standard_1976 at any height).",
     )
     ozone_du: FiniteFloat | None = Field(
         default=None,
         ge=0,
         le=1000,
         description="Total column ozone above the surface in Dobson units. Defaults to the "
-        "profile's column.",
+        "profile's column (at sea level 277 tropical, 332 and 377 mid-latitude summer and "
+        "winter, 345 and 376 subarctic summer and winter; 344 us_standard_1976 at any height).",
     )
     surface_pressure_hpa: FiniteFloat | None = Field(
         default=None,
@@ -127,8 +133,9 @@ class StandardProfileAtmosphere(SpecModel):
         ge=-500,
         le=9000,
         description="Ground height above mean sea level in metres; the pressure follows from the "
-        "profile. Give this or surface_pressure_hpa, not both. If neither is given it defaults to "
-        "the scene origin's height when a scene is present, else to sea level.",
+        "US Standard 1976 atmosphere, whatever the profile. Give this or surface_pressure_hpa, "
+        "not both. If neither is given it defaults to the scene origin's height when a scene is "
+        "present, else to sea level.",
     )
 
     @model_validator(mode="after")
