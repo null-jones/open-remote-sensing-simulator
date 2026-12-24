@@ -271,11 +271,16 @@ def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
             multiple of the camera's at this altitude.
     """
     full = Camera.of(bundle.sensor, bundle.acquisition)
+    image_gsd_m, full_gsd_m = camera.nadir_gsd_m, full.nadir_gsd_m
+    if (grid := bundle.acquisition.map_grid) is not None:
+        # the sensor's native sizes are multiples of the grid's pixel on the map, which differs
+        # from the pixel in the scene's frame by the projections' scale (under 0.1 %)
+        image_gsd_m, full_gsd_m = grid.pixel_size_m * image_gsd_m / full_gsd_m, grid.pixel_size_m
     try:
         return blur_from_sensor(
             bundle.sensor,
-            image_gsd_m=camera.nadir_gsd_m,
-            full_gsd_m=full.nadir_gsd_m,
+            image_gsd_m=image_gsd_m,
+            full_gsd_m=full_gsd_m,
             altitude_m=camera.altitude_m,
         )
     except InvalidInstrumentParameterError as exc:

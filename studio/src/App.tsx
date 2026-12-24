@@ -22,6 +22,7 @@ import './ui';
 import './frame/frame.css';
 
 // The editor is by far the largest part, so each section is loaded when first opened.
+const Datasets = lazy(() => import('./datasets/Datasets').then((m) => ({ default: m.Datasets })));
 const Documents = lazy(() => import('./pages/Documents').then((m) => ({ default: m.Documents })));
 const Images = lazy(() => import('./pages/Images').then((m) => ({ default: m.Images })));
 const Runs = lazy(() => import('./pages/Runs').then((m) => ({ default: m.Runs })));
@@ -233,6 +234,9 @@ export function App() {
                     <Loading what="the project" />
                   )}
                 </div>
+              )}
+              {route.page === 'datasets' && !gone && projectId && (
+                <Datasets key={route.slug} slug={route.slug} name={route.name} kind={route.kind} />
               )}
               {route.page === 'runs' && !gone && (
                 <Runs key={route.slug} slug={route.slug} job={route.job} />

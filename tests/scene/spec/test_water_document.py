@@ -59,8 +59,7 @@ def test_a_depth_of_zero_or_less_is_refused_at_its_path(depth: float) -> None:
     [
         ({"waves": {"wind_m_s": 3}}, "/water/waves"),
         ({"turbidity": 1}, "/water/turbidity"),
-        ({"content": {"chlorophyll_mg_m3": 3}}, "/water/content"),
-        ({"preset": "bloom_lake"}, "/water/preset"),
+        ({"secchi_m": 2}, "/water/secchi_m"),
         ({"bottom": {"depth": {"type": "grid", "path": "x.tif"}}}, "/water/bottom/depth/type"),
     ],
 )
@@ -204,7 +203,7 @@ def test_review_h2_a_zone_deeper_than_the_rest_is_refused() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["waves", "scum", "content", "turbidity", "secchi_m", "salinity", "tide_m", "datum",
+    ["waves", "scum", "turbidity", "secchi_m", "layers", "tide_m", "datum",
      "datum_offset_m", "optics"],
 )  # fmt: skip
 def test_review_h2_every_part_that_is_not_built_is_refused_by_name(name: str) -> None:

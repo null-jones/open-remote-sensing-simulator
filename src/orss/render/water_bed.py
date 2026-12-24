@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
 import numpy as np
@@ -41,6 +42,8 @@ _OFF_WALL_M = 1e-6
 #: how much deeper than the bed a point may be and still be in the water, m: a point of the bed
 #: itself, as float64 rounds it
 _ON_BED_M = 1e-7
+#: cells along the longer side of the grid of clearances
+_CELLS = 128
 #: ray and edge pairs compared at a time
 _PAIRS = 1_000_000
 
@@ -136,6 +139,43 @@ class Bed:
         """Whether the bed has walls or is tilted: whether a normal can be other than up."""
         return len(self._a) > 0
 
+    @cached_property
+    def _grid(self) -> tuple[FloatArray, float, FloatArray, IntArray]:
+        """``(origin, cell, clearance, region)`` of a grid over the edges: from anywhere in a
+        cell no edge is nearer than its clearance, m (negative: an edge may cross the cell),
+        and where it is above 0 the whole cell is of one region."""
+        low = np.minimum(self._a, self._b).min(axis=0)
+        high = np.maximum(self._a, self._b).max(axis=0)
+        cell = max(float((high - low).max()) / _CELLS, 1e-3)
+        count = np.maximum(np.ceil((high - low) / cell).astype(np.int64), 1)
+        x, y = (low[k] + cell * (np.arange(count[k]) + 0.5) for k in (0, 1))
+        centres = np.stack(np.meshgrid(x, y, indexing="ij"), axis=-1).reshape(-1, 2)
+        along = self._b - self._a
+        squared = np.sum(along**2, axis=1)
+        nearest = np.empty(len(centres))
+        rows = max(_PAIRS // len(self._a), 1)
+        for first in range(0, len(centres), rows):
+            to = centres[first : first + rows, None, :] - self._a[None]
+            t = np.clip(np.sum(to * along, axis=2) / squared, 0.0, 1.0)
+            apart = np.linalg.norm(to - t[..., None] * along, axis=2)
+            nearest[first : first + rows] = apart.min(axis=1)
+        clearance = nearest - cell * np.sqrt(0.5) - _OFF_WALL_M
+        shape = (int(count[0]), int(count[1]))
+        return low, cell, clearance.reshape(shape), self._region(centres).reshape(shape)
+
+    def _clear(self, xy_m: FloatArray) -> tuple[FloatArray, IntArray]:
+        """``(clearance, region)`` at ``xy_m``: no edge is nearer than the clearance, m, and
+        within it the region is the one given (-1: beside the water, or not known)."""
+        if not len(self._a):
+            return np.full(len(xy_m), np.inf), np.full(len(xy_m), len(self._zones) - 1)
+        low, cell, clearance, region = self._grid
+        at = np.floor((xy_m - low) / cell).astype(np.int64)
+        inside = np.all((at >= 0) & (at < clearance.shape), axis=1)
+        out, found = np.full(len(xy_m), -1.0), np.full(len(xy_m), -1, np.int64)
+        i, j = at[inside, 0], at[inside, 1]
+        out[inside], found[inside] = clearance[i, j], region[i, j]
+        return out, found
+
     def _plane(self, xy_m: FloatArray) -> FloatArray:
         """The depth of the rest of the bed at ``xy_m``, m."""
         if self.slope is None:
@@ -172,7 +212,7 @@ class Bed:
         # rays near each other share the edges that any of them can reach
         cell = max(reach, float(np.ptp(start, axis=0).max()) / 32, 1e-3)
         keys = np.floor(start / cell).astype(np.int64)
-        _, group = np.unique(keys, axis=0, return_inverse=True)
+        _, group = np.unique(keys[:, 0] * 2**32 + keys[:, 1], return_inverse=True)
         group = group.ravel()
         order = np.argsort(group, kind="stable")
         ends = np.cumsum(np.bincount(group))
@@ -269,6 +309,27 @@ class Bed:
         n = len(start_xy_m)
         if not n:
             return Hit(np.empty(0), np.empty(0, np.int64), np.empty((0, 3)), np.empty(0, bool))
+        # a ray farther from every edge than it travels before its own level bed meets that bed
+        clearance, region = self._clear(start_xy_m)
+        level_bed = region >= 0
+        if self.slope is not None:
+            level_bed &= region != len(self._zones) - 1
+        depth = self._depth[np.maximum(region, 0)]
+        far = level_bed & (np.hypot(step_xy[:, 0], step_xy[:, 1]) * depth < clearance)
+        material = self._material[np.maximum(region, 0)]
+        normal = np.zeros((n, 3))
+        normal[:, 2] = 1.0
+        wall = np.zeros(n, bool)
+        near = np.flatnonzero(~far)
+        if len(near):
+            found = self._march(start_xy_m[near], step_xy[near])
+            depth[near], material[near] = found.depth_m, found.material
+            normal[near], wall[near] = found.normal, found.wall
+        return Hit(depth, material, normal, wall)
+
+    def _march(self, start_xy_m: FloatArray, step_xy: FloatArray) -> Hit:
+        """:meth:`cast`, stretch by stretch between the edges."""
+        n = len(start_xy_m)
         # deeper than any part of the bed, every ray has met it or left the water
         length = self.deepest_m * (1.0 + 1e-6) + 1e-3
         at = self._intervals(start_xy_m, step_xy, np.full(n, length))
@@ -329,7 +390,15 @@ class Bed:
         east and north per metre risen (towards the sun in the water)."""
         n = len(start_xy_m)
         start = start_xy_m + _OFF_WALL_M * normal[:, :2] * (normal[:, 2:] == 0.0)
-        steps = np.broadcast_to(step_xy, (n, 2))
+        # a ray that rises to the surface before it is near any edge is free
+        clearance, known = self._clear(start)
+        free = (known >= 0) & (np.hypot(*step_xy) * np.maximum(depth_m, 0.0) < clearance)
+        if self.slope is not None:
+            free &= known != len(self._zones) - 1
+        out = np.zeros(n, bool)
+        near = np.flatnonzero(~free)
+        start, depth_m = start[near], depth_m[near]
+        steps = np.broadcast_to(step_xy, (len(near), 2))
         at = self._intervals(start, steps, np.maximum(depth_m, 0.0))
         region, s, e = at.region, at.start, at.end
         floor = np.where(region >= 0, self._depth[np.maximum(region, 0)], 0.0)
@@ -343,8 +412,7 @@ class Bed:
                 depth_m[ray] - s[sloped] - here - grows * s[sloped],
                 depth_m[ray] - e[sloped] - here - grows * e[sloped],
             )
-        out = np.zeros(n, bool)
-        out[at.ray[(over > _ON_BED_M) & (e - s > _NONE_M)]] = True
+        out[near[at.ray[(over > _ON_BED_M) & (e - s > _NONE_M)]]] = True
         return out
 
 

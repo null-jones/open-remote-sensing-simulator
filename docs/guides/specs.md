@@ -65,7 +65,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   bands: 10, centres 450 to 900 nm, FWHM 20 to 20 nm
   spectral grid: 420 to 930 nm, step 1 nm (511 points)
   transfer grid: 420 to 930 nm, step 5 nm (103 points)
-  air: profile midlatitude_summer sets the gas temperatures, pressures, gas heights and default columns of a run with a gas table, and nothing without one; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
+  air: profile midlatitude_summer sets the surface pressure where none is given, and with a gas table the gas temperatures, pressures, gas heights and default columns; water vapour 2.92 cm (of the profile), ozone 332 DU (of the profile)
   sun: zenith 35, azimuth 150; shadows fall towards azimuth 330, 0.7 m per metre of height
   outputs: radiance
   size: 64 samples per pixel, 1.97e+07 camera rays (no cost estimate yet)
@@ -265,6 +265,67 @@ model:
 
 Presets: `midlatitude_summer_clear`, `midlatitude_summer_hazy`, `midlatitude_winter_clear`, `tropical_maritime`, `us_standard_clear` and `none`. `model: {type: none}` means no atmosphere at all.
 
+### Air that was measured
+
+A sun photometer of the AERONET network reports the aerosol optical depth at several wavelengths, and from its inversions the single-scattering albedo and asymmetry. Give those numbers instead of a preset. [`examples/atmospheres/measured_aerosol.yaml`](../../examples/atmospheres/measured_aerosol.yaml) (its numbers are invented):
+
+```yaml
+kind: atmosphere
+schema_version: 0
+metadata:
+  name: Measured aerosol (invented numbers)
+model:
+  type: standard_profile
+  profile: midlatitude_summer
+  aod_measured:                        # instead of aod_550nm
+    - {wavelength_nm: 440, aod: 0.21}
+    - {wavelength_nm: 500, aod: 0.18}
+    - {wavelength_nm: 675, aod: 0.12}
+    - {wavelength_nm: 870, aod: 0.085}
+    - {wavelength_nm: 1020, aod: 0.071}
+  single_scattering_albedo: 0.93       # one value for all wavelengths
+  asymmetry_parameter: 0.68            # likewise
+  water_vapour_cm: 1.8                 # AERONET "Precipitable_Water(cm)"
+  ozone_du: 310                        # AERONET "Ozone(Dobson)"
+```
+
+With one measurement, add the Ångström exponent AERONET gives with it:
+
+```yaml
+  aod_measured:
+    - {wavelength_nm: 500, aod: 0.18}
+  angstrom_exponent: 1.3
+```
+
+- **Between measurements** the logarithm of the optical depth is linear in the logarithm of the wavelength, so each measurement is reproduced.
+- **Outside them** the depth continues from the nearest end with one Ångström exponent, fitted to all the measurements. AERONET ends at 1020 nm (1640 nm at some sites), and bands go beyond 2200 nm: there the depth is an extrapolation.
+- **Albedo and asymmetry** are one number for every wavelength, or a list of values as AERONET's inversions give them (below).
+- **All three of exponent (or two measurements), albedo and asymmetry** are needed: no preset fills in what was not measured. Naming an `aerosol_type` whose numbers differ is refused, and so is `aod_550nm` beside `aod_measured`.
+
+**Per wavelength.** Dust absorbs blue light far more than infrared, so one albedo is a real error over a desert. Give both, or either, as a list (these numbers are invented):
+
+```yaml
+  single_scattering_albedo:
+    - {wavelength_nm: 440, value: 0.89}
+    - {wavelength_nm: 675, value: 0.95}
+    - {wavelength_nm: 870, value: 0.96}
+    - {wavelength_nm: 1020, value: 0.965}
+  asymmetry_parameter:
+    - {wavelength_nm: 440, value: 0.74}
+    - {wavelength_nm: 675, value: 0.70}
+    - {wavelength_nm: 870, value: 0.69}
+    - {wavelength_nm: 1020, value: 0.69}
+```
+
+Between the listed wavelengths a value is linear in wavelength; outside them it stays that of the nearest one, and the run names the bands where that happens. How much it matters: with these numbers and an optical depth of about 0.4, a run that takes the values at 550 nm for every wavelength instead is off, seen from space, by these amounts (sun 40° from overhead, looking down, no gases):
+
+| Wavelength, nm | 440 | 490 | 560 | 665 | 865 | 1610 | 2200 |
+|---|---|---|---|---|---|---|---|
+| Ground of reflectance 0.1 | +3.2 % | +2.0 % | -0.3 % | -4.0 % | -5.6 % | -4.9 % | -4.3 % |
+| Ground of reflectance 0.4 | +3.2 % | +1.7 % | -0.3 % | -2.9 % | -3.7 % | -3.3 % | -2.9 % |
+
+The light of the air alone, which matters over dark ground, is off by up to 21 %. Past 1020 nm the held values are a choice, not a measurement.
+
 ## Run
 
 [`examples/vehicles_uav.run.yaml`](../../examples/vehicles_uav.run.yaml):
@@ -435,7 +496,7 @@ ground:
 
 `top_m` of a building counts from the lowest ground it meets, or from the floor on a `plinth`. `drape` takes an upright box or extruded polygon, not in a `group` or `level_with`; the `car_park` recipe sets it on kerbs and islands, and `tilt` on cars. Flat paint (tarmac, markings, tracks) belongs in [layered surfaces](#layered-surfaces), not in objects.
 
-`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself, and neither may be in a `group`.
+`level_with: <object>` puts an object (an extruded polygon, or a box on a plinth) on the level of an extruded polygon, for the parts of one building. The object named may not have `level_with` itself. The `group` of either one stands on the same level too.
 
 #### Levelled ground
 
@@ -463,7 +524,7 @@ In a run:
 - The atmosphere is computed for the mean ground height in view. An explicit `surface_elevation_m` must be within 200 m of it. The summary names bands that are off by more than 1 % elsewhere ([rendering](../science/physics/rendering.md)).
 - The `height` output is above the ground under each point, with a `ground_elevation` layer.
 - Ground towards the sun is read as far as it can shade the image, at most 5 km.
-- `summary.json` has `terrain` and `georeference`. The image is not orthorectified.
+- `summary.json` has `terrain` and `georeference`. The image is not orthorectified; over gentle relief it has a map transform, else corners only ([QGIS](products.md#open-the-image-in-qgis)).
 - The 3D view refuses terrain (`terrain_unsupported`).
 
 Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
@@ -806,15 +867,20 @@ Band centres are the Sentinel-2 response barycentres and the Landsat FWHM midpoi
 
 | Field of `model` (`standard_profile`) | Meaning |
 |---|---|
-| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). With a gas table: the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. Without one it changes nothing |
+| `profile` | `tropical`, `midlatitude_summer`, `midlatitude_winter`, `subarctic_summer`, `subarctic_winter`, `us_standard_1976` (Anderson et al. 1986, AFGL-TR-86-0110). The surface pressure where none is given. With a gas table also the temperature and pressure of the gases against height, the heights of water vapour and ozone, and their columns when not given. See the note on profiles below |
 | `aerosol_type` | `continental` (default), `maritime`, `urban`, `desert` |
 | `aod_550nm` | 0 to 5, default 0.1 |
+| `aod_measured` | 1 to 32 of `{wavelength_nm, aod}`, wavelengths increasing, 250 to 2600 nm; instead of `aod_550nm` ([measured air](#air-that-was-measured)) |
+| `angstrom_exponent` | -0.5 to 3; with one measurement or with `aod_550nm` |
+| `single_scattering_albedo`, `asymmetry_parameter` | 0 to 1 and -0.95 to 0.95, one number or a list of `{wavelength_nm, value}` (two or more, increasing); with `angstrom_exponent` or several measurements of the depth |
 | `aerosol_scale_height_m` | 100 to 20 000; default 2000 m assumed |
-| `water_vapour_cm` | 0 to 10, above the surface; default the profile's: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`, at any height) |
+| `water_vapour_cm` | 0 to 10, above the surface; default the profile's, less over high ground: at sea level 4.11 (`tropical`), 2.92 and 0.85 (mid-latitude summer, winter), 2.08 and 0.42 (subarctic summer, winter), 1.42 (`us_standard_1976`) |
 | `ozone_du` | 0 to 1000; default the profile's: 277, 332, 377, 345, 376 and 344 in the same order |
 | `surface_elevation_m` | -500 to 9000, above mean sea level; or `surface_pressure_hpa` (300 to 1100), not both |
 
-With neither, the surface is at the scene origin's height, else sea level. Carbon dioxide and other well-mixed gases are the same for every profile, and the surface pressure of a ground height and the scattering by molecules follow the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
+**Which profile, and the water.** Each profile is a typical air of one latitude and season: `tropical` 15° N, the year's mean; `midlatitude_summer` and `midlatitude_winter` 45° N in July and January; `subarctic_summer` and `subarctic_winter` 60° N in July and January; `us_standard_1976` a mid-latitude year's mean. The water vapour column changes a picture far more than the choice of profile, and on any one day it can be half or twice the profile's: if you know it (a weather station, a radiosonde, a sun photometer), give `water_vapour_cm`.
+
+With neither, the surface is at the scene origin's height, else sea level, and its pressure is the profile's at that height. Carbon dioxide and other well-mixed gases have the same mole fraction in every profile, and the way scattering by molecules is spread over height (which matters to a sensor inside the atmosphere) follows the US Standard 1976 atmosphere ([gas absorption](../science/physics/gas-absorption.md#profiles)). Aerosol types are broad classes; the backend states the optical properties it used ([assembly](../science/physics/assembly.md)). The presets' aerosol loads are chosen, not measured.
 
 ### Run fields
 
@@ -859,6 +925,8 @@ acquisition:
   sensor_altitude_m: 180
   scene_centre_offset_m: [20, -5]      # [east, north]
 ```
+
+`map_grid` puts the image on a given UTM grid instead (see [products](products.md#put-the-image-on-a-map-grid)).
 
 `earth_sun_distance_au` may be given with solar angles. Errors: a time with angles or a distance; one angle without the other; a time with no place anywhere; a distance when the scene's sun is a time; `place.height_m` more than 200 m from the atmosphere's `surface_elevation_m`. When the run's sun differs from the scene's, `orss run` warns with both.
 
@@ -909,6 +977,7 @@ Choosing a backend can add `not_honoured`, `approximated` and `unsupported_by_ba
 | `horizon_in_view`, `sun_below_horizon` | Unbounded footprint; dark image |
 | `frame_past_terrain`, `camera_target_off_terrain`, `camera_below_terrain` | Terrain: the camera sees past the file, looks outside it, or is not above the ground |
 | `buried_by_slope`, `steep_terrain` | Terrain: ground rises over an object, or is steeper than 30 degrees |
+| `floats_over_terrain`, `sinks_into_terrain` | Terrain: an object's side is more than 0.5 m above the ground, or in it. Tilted, draped and plinthed objects are not judged |
 
 Occlusion is not considered, and a mesh counts as its bounding box.
 

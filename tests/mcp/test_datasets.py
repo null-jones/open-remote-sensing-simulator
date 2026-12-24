@@ -13,6 +13,7 @@ from tests.scene.recipes.fake_library import make_library
 
 from mcp import Client
 from orss.mcp.server import build_server
+from orss.services import dataset_jobs
 from orss.services.dataset_jobs import DATASET_BUILD_SPEC
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.projects import Workspace
@@ -27,6 +28,9 @@ def stand_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORSS_ASSET_LIBRARY", str(library))
     for name in ("ORSS_MATERIAL_PACK", "ORSS_OPENSPECLIB_DIR", "ORSS_GAS_TABLE"):
         monkeypatch.delenv(name, raising=False)
+    # The plan of a computer with the data; what a plan without them says is tested in
+    # tests/api/test_dataset_plan.py. Never what happens to lie in this checkout's data folder.
+    monkeypatch.setattr(dataset_jobs, "data_needs", lambda: ())
 
 
 def session(tmp_path: Path, work: Callable[[Client], Any]) -> None:

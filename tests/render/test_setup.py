@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from tests.example_models import needs_models
 
 from orss.errors import RenderError
 from orss.render.camera import Camera
@@ -31,7 +32,11 @@ class Grey:
         return Curve(spectrum_id, None, np.array([0.3]))
 
 
-@pytest.mark.parametrize("path", sorted(EXAMPLES.glob("*.run.yaml")), ids=lambda p: p.name)
+@pytest.mark.parametrize(
+    "path",
+    sorted(p for p in EXAMPLES.glob("*.run.yaml") if not needs_models(p.name)),
+    ids=lambda p: p.name,
+)
 def test_every_example_scene_renders(path):
     bundle = load_run_bundle(path)
     scene = compile_scene(

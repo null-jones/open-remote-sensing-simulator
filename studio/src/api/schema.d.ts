@@ -1130,6 +1130,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/terrain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Terrain
+         * @description A scene on real terrain, from an elevation file in the project's folder.
+         */
+        post: operations["importTerrain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/view3d": {
         parameters: {
             query?: never;
@@ -1853,6 +1873,12 @@ export interface components {
             made: number;
             /** Name */
             name: string;
+            /**
+             * Preview Changed
+             * @description The preview shows older choices: the document has changed since, in more than its number of images and its description.
+             * @default false
+             */
+            preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
             /**
@@ -2260,6 +2286,13 @@ export interface components {
             /** Count */
             count: number;
             time: components["schemas"]["TimeEstimate"];
+            /**
+             * Values
+             * @description Where each control of the kind stands, by its id.
+             */
+            values?: {
+                [key: string]: number | components["schemas"]["NumberRange"];
+            };
         };
         /**
          * Footprint
@@ -3759,6 +3792,122 @@ export interface components {
              */
             slug?: string | null;
         };
+        /**
+         * ProjectTerrain
+         * @description A scene of a project put on terrain.
+         */
+        ProjectTerrain: {
+            /**
+             * Issues
+             * @default []
+             */
+            issues: components["schemas"]["IssueInfo"][];
+            /**
+             * Note
+             * @description How to take the text that comes out of files.
+             */
+            note: string;
+            report: components["schemas"]["TerrainReport"];
+            /**
+             * Revision
+             * @description The scene's revision; null if nothing was saved.
+             */
+            revision: number | null;
+            /**
+             * Summary
+             * @description The report in words, as the command line says it.
+             */
+            summary: string[];
+            /**
+             * Valid
+             * @description The scene passes validation with the terrain.
+             */
+            valid: boolean;
+        };
+        /**
+         * ProjectTerrainRequest
+         * @description :class:`TerrainImport` into a project: the elevation file and the scene.
+         */
+        ProjectTerrainRequest: {
+            /**
+             * Add To Existing
+             * @description Add the terrain to the scene of this name.
+             * @default false
+             */
+            add_to_existing: boolean;
+            /**
+             * Box
+             * @description Instead of centre and size_m: [south, west, north, east] in degrees.
+             */
+            box?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /**
+             * Centre
+             * @description [latitude, longitude] in degrees (north and east positive) of the middle of the ground; give size_m with it. A new scene has its origin here.
+             */
+            centre?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Credit
+             * @description Who made the elevation data: 'copernicus-glo-30' or 'usgs-3dep' for their notices, or the words to show.
+             */
+            credit?: string | null;
+            /**
+             * Fill Holes M
+             * @description Fill holes of missing posts up to this width, metres.
+             */
+            fill_holes_m?: number | null;
+            /**
+             * Ground Class
+             * @description Material class of a new scene's ground, such as surface.lawn (needs spectra); without it the ground is a flat 0.2 reflectance.
+             */
+            ground_class?: string | null;
+            /**
+             * Margin M
+             * @description Ground kept in the terrain file beyond the area, metres, for what a camera sees past it and the shadows cast into it.
+             * @default 500
+             */
+            margin_m: number;
+            /**
+             * Name
+             * @description The scene to make, or to add terrain to.
+             */
+            name: string;
+            /**
+             * Nodata
+             * @description Value of missing posts, for a file that does not declare one.
+             */
+            nodata?: number | null;
+            /**
+             * Size M
+             * @description [east to west, south to north] of the ground in metres, with centre.
+             */
+            size_m?: [
+                number,
+                number
+            ] | null;
+            /**
+             * Source
+             * @description The elevation GeoTIFF, as a path inside the project folder such as 'elevation/dem.tif'. Copy the file there first; a path elsewhere on the server is refused.
+             */
+            source: string;
+            /**
+             * Unit
+             * @description Unit of the heights, for a file that does not say.
+             */
+            unit?: "m" | null;
+            /**
+             * Vertical Datum
+             * @description What the heights are measured from, for a file that does not say: 'NAVD88' for USGS 3DEP, 'EGM2008' for Copernicus GLO-30.
+             */
+            vertical_datum?: string | null;
+        };
         /** Proof */
         Proof: {
             /**
@@ -3986,6 +4135,8 @@ export interface components {
              */
             simple_shapes: boolean;
             summary: components["schemas"]["RunSummary"];
+            /** Terrain */
+            terrain?: string | null;
             /** Text */
             text: string;
             /**
@@ -4297,6 +4448,72 @@ export interface components {
             /** Solar Zenith Deg */
             solar_zenith_deg: number;
         };
+        /**
+         * TerrainReport
+         * @description What was written and what the ground is like.
+         *
+         *     ``extent_m`` is ``[x_min, y_min, x_max, y_max]`` in scene metres; ``lowest_m`` and
+         *     ``highest_m`` are heights in ``vertical_datum``; ``steepest_slope_deg`` is from
+         *     horizontal, of the triangles of the ground inside the extent; ``post_spacing_m`` is
+         *     ``(east-west, north-south)`` of the file's own posts.
+         */
+        TerrainReport: {
+            /** Added To */
+            added_to: boolean;
+            /** Credit */
+            credit: string | null;
+            /** Elevation Bytes */
+            elevation_bytes: number;
+            /** Elevation File */
+            elevation_file: string;
+            /** Extent M */
+            extent_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Filled Posts */
+            filled_posts: number;
+            /** Highest M */
+            highest_m: number;
+            /** Latitude Deg */
+            latitude_deg: number;
+            /** Longitude Deg */
+            longitude_deg: number;
+            /** Lowest M */
+            lowest_m: number;
+            /**
+             * Mostly Steep
+             * @default false
+             */
+            mostly_steep: boolean;
+            /** Post Spacing M */
+            post_spacing_m: [
+                number,
+                number
+            ];
+            /** Scene */
+            scene: string;
+            /** Source Name */
+            source_name: string;
+            /** Steepest Slope Deg */
+            steepest_slope_deg: number;
+            /**
+             * Suggested Altitude M
+             * @description Sensor altitude at which the example camera sees the area.
+             * @default 0
+             */
+            suggested_altitude_m: number;
+            /**
+             * Thinned Step
+             * @description The ground keeps every Nth post.
+             * @default 1
+             */
+            thinned_step: number;
+            /** Vertical Datum */
+            vertical_datum: string;
+        };
         /** TimeEstimate */
         TimeEstimate: {
             /** High S */
@@ -4570,6 +4787,11 @@ export interface components {
         };
         /** ViewWater */
         ViewWater: {
+            /**
+             * Kd 490 Per M
+             * @description Diffuse attenuation coefficient of the light going down, at 490 nm, 1/m.
+             */
+            kd_490_per_m: number;
             /** Level M */
             level_m: number;
             /**
@@ -4577,6 +4799,16 @@ export interface components {
              * @description False: the water covers everything.
              */
             outline: boolean;
+            /**
+             * Preset
+             * @description Which water the scene document names.
+             */
+            preset: string;
+            /**
+             * Secchi M
+             * @description Secchi depth, m (Lee et al., 2015; constants illustrative); 50 stands for 50 m or more.
+             */
+            secchi_m: number;
             /**
              * Zones
              * @description The bottom everywhere no zone says otherwise first, then each zone.
@@ -7590,6 +7822,50 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    importTerrain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectTerrainRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTerrain"];
+                };
             };
             /** @description The request was refused. */
             "4XX": {

@@ -98,6 +98,12 @@ _HIDDEN_SKY_SHARE = 0.02
 _SKY_POINTS, _SKY_POSTS, _SKY_DIRECTIONS = 25, 200_000, 32
 
 
+_WIDER = (
+    "Adding the terrain again with a larger margin (--margin-m, or margin_m) reads farther, "
+    "where the elevation file goes that far."
+)
+
+
 @dataclass(frozen=True)
 class Shading:
     """What can shade the image from outside it.
@@ -201,7 +207,7 @@ class RunGround:
                 f"Shadows from outside the image may be missing: elevation was read only "
                 f"{shading.searched_m:.0f} m towards the sun (the file or its posts end there, "
                 f"or no more can be read at once). Ground farther off standing more than "
-                f"{max(rise, 0.0):.0f} m above the lowest ground in view would shade it."
+                f"{max(rise, 0.0):.0f} m above the lowest ground in view would shade it. {_WIDER}"
             )
         if not self.sun_elevation_deg < shading.missing_below_deg:
             return None
@@ -210,7 +216,7 @@ class RunGround:
             f"{shading.searched_m:.0f} m towards the sun, and ground farther off standing "
             f"{shading.relief_m:.0f} m above the lowest ground in view would shade it at sun "
             f"elevations below {shading.missing_below_deg:.1f} degrees (the sun is at "
-            f"{self.sun_elevation_deg:.1f})."
+            f"{self.sun_elevation_deg:.1f}). {_WIDER}"
         )
 
     def record(self) -> dict[str, Any]:

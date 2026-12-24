@@ -90,6 +90,12 @@ exact for a level bed, keeps the white furnace exact at any tilt, and at 20 degr
 coastal water: within 3 % and the noise (standard error below 1 %). Level layers are more than
 15 % off the same bed tilted 20° away from the sun at 30°.
 
+**Walls against Monte Carlo** (the sun's light at 550 nm, 0.6 m down a 1.5 m wall facing the
+sun at 40°, seen at 30°, reflectance 0.4; the walk has the wall in it): the renderer is **22 %
+low in coastal water and 17 % low in a green lake** (standard error below 1 %), inside the
+ADR's up to 23 % within 1 m of a sunny wall. A slope of 20° with the same waters, 1.5 m deep,
+agrees within 3 % and the noise.
+
 **Left out:** walls do not hide the sky from the bed, nor the bed from walls; light mirrored or
 scattered sideways off walls; the sunlight that the bed reflects onto a wall turned from the sun
 (such a wall has the sky's light only). Water shallower than the slope's corners allow is not
@@ -219,6 +225,42 @@ All within twice the published spread (at least 1 %), with a few per cent more w
 
 Fournier and Forand's function (backscattering 0.0183), the particle that ORSS ships, stands in above for Petzold's average particle, so `Eou` and `Lu` at `τ` = 1, which follow the backward part, differ by −3 and +8 %. With Petzold's own table (Table 2 of Mobley et al., read on the publisher's page, typed into the test only) the solver is within twice the published spread for problems 2 and 6: problem 6 within 1.3 %, problem 2 within 1.2 % on `Ed` and within 6.2 % on `Eou` and `Lu` except `Lu` at albedo 0.2, `τ` 5 and 10 (+27 and +14 %, published spread 36 and 25 %). The published values of that test are those of the paper's Table 5 (the AOMC page prints 3.29e-3 for problem 2, albedo 0.9, `τ` 5, `Lu`, where the paper has 3.26e-3).
 
+## What is in the water (WP-8.5a)
+
+`orss.render.water_constituents` adds to pure water: `a = a_w + Σ a_i`, and one scatterer with its own phase function for each particle. With nothing in it the optics are the very object of pure water. `λ` in nm.
+
+| Constituent | Absorption, m⁻¹ | Scattering, m⁻¹ | `bb/b` |
+|---|---|---|---|
+| Minerals, `M` mg/L | `0.041 M exp(−0.0123 (λ − 443))` | `0.5 M (555/λ)^0.5` | 0.018 (settable 0.002–0.05) |
+| Algae, chlorophyll `C` mg/m³ | `C a*(λ)`, measured | `0.416 C^0.766 (λ/550)^ν`, `ν = 0.5 (log₁₀C − 0.3)` for 0.02 < `C` < 2 | `0.01 (0.78 − 0.42 log₁₀C)`, 0.0019 to 0.05 |
+| Cyanobacteria, `C`, phycocyanin `P` | `C k a*_cy(λ) + (P − rC) 0.007 exp(−ln2 ((λ − 625)/25)²)` | `C 0.0055/0.03` | 0.03 |
+| Dissolved, `a440` | `a440 exp(−0.0176 (λ − 440))` | – | – |
+
+**Phase functions.** Fournier and Forand with the size slope held at 3.5835 and the particles' index chosen to give `bb/b`.
+
+**Pigment table.** `render/water_data/phytoplankton_absorption.csv`, built by `scripts/water_tables.py` from table mmc1 of Clementson and Wojtasiewicz (Data in Brief 25, 104020, 2019, CC BY 4.0): each culture's absorption over its chlorophyll-a, 400–800 nm every 2 nm. Algae: mean of the means of six classes (Chlorophyceae, Prymnesiophyceae, Bacillariophyceae, Prasinophyceae, Dinophyceae, Eustigmataceae); the standard deviation between the cultures is 0.0126 m²/mg at 440 nm (mean 0.031) and 0.0069 at 676 nm (mean 0.0184). Left out: the red alga and one culture with negative absorption. Cyanobacteria: the one culture, *Synechococcus* CS-94 (peaks at 676 and 624 nm). Below 400 nm the 400 nm value holds; beyond 800 nm the pigments are 0.
+
+**Two values for cyanobacteria.**
+
+- `k` = 0.53 (0.42 to 0.66 between genera). The culture's cells are about 1 µm, without gas vacuoles, and absorb 0.033 m²/mg at 676 nm, nearly as pigment in solution does; bloom-forming colonies and filaments shade their own pigment. `k` is the mean `a*(675)` of bloom-forming cyanobacteria, 0.0176 m²/mg, over the culture's: *Microcystis* 0.022, *Aphanizomenon* 0.021, *Anabaena* 0.019, *Nostoc* 0.016, *Nodularia* 0.014 (table 2 of Wojtasiewicz and Stoń-Egiert, J. Appl. Phycol. 28, 2299, 2016, CC BY 4.0), and the values its table 9 cites: *Aphanizomenon* 0.017, *Anabaena* 0.016, *Nodularia* 0.014 (Subramaniam et al. 1999, read from their figures) and *Trichodesmium* 0.0192. A first version of `k` (0.55) was chosen after comparing with GLORIA; it was replaced by these measurements, so the comparison with GLORIA is again an independent test.
+- `r` = 1.50 mg phycocyanin per mg chlorophyll-a, the default: what `k a*_cy` at 625 nm has beyond the algae's shape, divided by 0.007 (Yacobi et al. 2015). The culture's pigment was not measured.
+
+**Measured against GLORIA** (`tests/render/test_water_gloria.py`, external; figures in [the guide](../../guides/water.md#how-it-compares-with-measured-water)). Measured spectra within a factor 1.5 of the chlorophyll (and 3 of the suspended matter), or of the suspended matter.
+
+**Not as in ADR-0009.** Algae absorption is measured cultures with a constant `a*`, not Bricaud's `A C^E`: that table is not open. So `a*` does not fall as `C` rises. The field is `minerals_mg_l`, not `minerals_g_m3` (the same number). The preset names are others. `secchi_m` as an input is not built. The molecules' phase function stays that of Morel (0.835).
+
+### Clarity
+
+`orss.render.water_clarity`: `Kd(λ) = ln(Ed(0)/Ed(z))/z` with `z` the depth of 1/e, from the solver, endlessly deep, sun alone, 8 directions. Secchi depth `Z = ln(|0.14 − Rrs|/0.013)/(2.5 min Kd)` (Lee et al. 2015) with `min Kd` over 440–670 nm every 10 nm; a depth of 50 m or more is said as "over 50 m".
+
+| Check | Result |
+|---|---|
+| `Kd(490)` of sea water with 0.1, 0.5, 1 mg/m³ against Morel and Maritorena (2001), `0.0166 + 0.07242 C^0.68955` (dissolved matter `a(440)` = 0.2 of the algae's) | 0.031, 0.046, 0.062 against 0.031, 0.062, 0.089 |
+| The same without the water's own `Kd` (0.026 here, 0.0166 in Morel's): the constituents' part against `0.07242 C^0.68955` | 0.36, 0.44, 0.50 of it: **too low by half or more** (tolerance 0.3 to 0.7) |
+| `Z · K`, `K` of broad light from the surface to `Z`, against Poole and Atkins (1929), 1.7 | 1.2 to 2.2 over clear sea to muddy water (tolerance 1.1 to 2.3) |
+
+Pure water's `Kd(490)` is 0.026 m⁻¹ where Morel's is 0.0166: the illustrative absorption below 700 nm. So the totals at 0.1 mg/m³ agree only because two errors cancel: too much absorption by the water, too little by what is in it. **The deficit**: Morel's relation is of the open sea, where algae come with other particles (detritus, bacteria) and with more dissolved matter than the 0.2 taken here, and these absorb at 490 nm too. ORSS adds only what the document names; for a natural sea, give `dissolved_440_per_m` and `minerals_mg_l` beside the chlorophyll.
+
 ## Constants
 
 **Read**: on the page named. **Abstract**: in the abstract or a search summary. **Reviewer**: read by the scientific reviewer, not by the author. **Illustrative**: plausible, no source read. WP-8.5 replaces what it can and keeps the mark on the rest.
@@ -228,21 +270,21 @@ Fournier and Forand's function (backscattering 0.0183), the particle that ORSS s
 | Scattering, sea water | `0.00193 (550/λ)^4.32` m⁻¹ | Morel (1974). Reviewer: 0.00288 m⁻¹ at 500 nm for a salinity of 35–39, which gives 0.00191 at 550 nm |
 | Scattering, fresh water | the same divided by 1.30: 0.00148 m⁻¹ at 550 nm | Abstract: sea water scatters 30 % more. **The 0.00193 already holds the salt** |
 | Phase function of molecules | `1 + 0.925 cos²θ` | from a depolarisation `δ` of 0.039, `(1−δ)/(1+δ)`; Zhang et al., Opt. Express 17, 5698 (2009). Abstract. Morel's `δ` of 0.09 gives 0.835 |
-| Minerals, scattering | 0.5 m² g⁻¹ at 555 nm, coastal; 1.0 open ocean | Babin et al., Limnol. Oceanogr. 48, 843 (2003). Reviewer. Slope with wavelength illustrative |
+| Minerals, scattering | 0.5 m² g⁻¹ at 555 nm, coastal; 1.0 open ocean | Babin et al., Limnol. Oceanogr. 48, 843 (2003). Reviewer. Exponent 0.5 of the fall with wavelength illustrative |
 | Minerals, absorption | `A exp(−0.0123 (λ − 443))`; slope ± 0.0013 nm⁻¹ | Babin et al., J. Geophys. Res. 108 (2003), doi:10.1029/2001JC000882. Abstract |
 | | `A` = 0.041 m² g⁻¹ | Illustrative. Reviewer: 0.033–0.067 cited elsewhere; mineral dust 0.03–1.0, rising with iron (Babin and Stramski 2004) |
 | Minerals, backscattering fraction | 0.018 | near Petzold's average. Read (Web Book) |
-| Algae, absorption | `A(λ) C^E(λ)`, `C` in mg m⁻³ | Bricaud et al. (1998); the 1995 paper uses `a* = A C^−B`. Read (Web Book), which holds the table for 300–1000 nm; not copied |
+| Algae, absorption | measured `a*(λ)`, above | Clementson and Wojtasiewicz (2019), CC BY 4.0. Bricaud et al. (1995): 0.18 to 0.01 m²/mg at the blue peak (abstract) |
 | Algae, scattering | `0.416 C^0.766 (λ/550)^ν`; `ν = 0.5 (log₁₀ C − 0.3)` for 0.02 < `C` < 2, 0 above | Morel et al. (2002). Read (Web Book) |
 | Algae, backscattering fraction | `0.01 (0.78 − 0.42 log₁₀ C)`, not below 0.0019 | Ulloa et al. (1994); the lower bound is the large-particle value of Morel et al. (2002). Read (Web Book); using it as a bound is our choice |
 | Cyanobacteria with vacuoles, backscattering | 0.0039–0.0072 m² per mg chlorophyll-a at 510 nm; default the middle, 0.0055 | Matthews and Bernard, Biogeosciences 10, 8139 (2013). Read (abstract page). Flat with wavelength and a backscattering fraction of 0.03: illustrative |
-| Phycocyanin, absorption | 0.007 m² mg⁻¹ at 625 nm above 10 mg m⁻³ | Yacobi et al., Limnol. Oceanogr. Methods 13, 157 (2015). Abstract. Bell shape, 25 nm half width: illustrative |
+| Phycocyanin, absorption | 0.007 m² mg⁻¹ at 625 nm above 10 mg m⁻³ | Yacobi et al., Limnol. Oceanogr. Methods 13, 157 (2015). Abstract. Bell shape, 25 nm half width: illustrative (it changes only the phycocyanin beyond the culture's) |
 | Dissolved matter, slope | 0.0176 ± 0.0020 nm⁻¹ | Babin et al. (2003). Abstract |
 | Slopes of the sea, `U` at 12.5 m | along the wind `0.00316 U` ± 0.004; across `0.003 + 0.00192 U` ± 0.002 | Cox and Munk (1954). Read (Web Book) |
 | Whitecap cover | `2.95e-6 U₁₀^3.52` | Monahan and O'Muircheartaigh (1980). Reviewer, on a NASA page that has since moved |
 | Whitecap reflectance | 0.22; NASA multiplies by a further 0.4 | Koepke (1984). Reviewer, same page |
 | Secchi depth | `ln(│0.14 − Rrs│/0.013) / (2.5 min Kd)` | Lee et al., Remote Sens. Environ. 169, 139 (2015). The dependence on the smallest `Kd`: abstract. The constants: illustrative until read |
 
-`Kd(490)`, m⁻¹, is not taken from a formula: it is `ln(Ed(0)/Ed(z))/z` from the column, with `z` where `Ed` has fallen to `1/e`.
+`Kd(490)`, m⁻¹, is not taken from a formula: see [Clarity](#clarity).
 
 **Check of the algae law against blooms.** At 60 mg m⁻³ of chlorophyll the first draft's law gives a backscattering of `0.018 · 0.3 · 60^0.62 · 550/510` = 0.074 m⁻¹. Matthews and Bernard's range gives 0.23 to 0.43 m⁻¹.

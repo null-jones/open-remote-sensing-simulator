@@ -364,7 +364,8 @@ def test_s6_a_building_high_on_the_slope_is_not_called_buried() -> None:
         "transform": {"translation_m": [40, 0, 1.5]},
     }  # the ground under it is 12 m up and rises 1.6 m across it
     report = check_geometry(scene({"hut": hut}), terrain=terrain_of(plane))
-    assert [p.code for p in report.problems] == []
+    # not buried, but cut into the slope by the 1.6 m it rises (WP-2.9c)
+    assert [p.code for p in report.problems] == ["sinks_into_terrain"]
 
 
 def test_s6_ground_past_thirty_degrees_round_the_objects_is_named() -> None:

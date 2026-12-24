@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from orss.geo import TerrainSurface
 from orss.scene.footprints import Rings
 from orss.scene.spec.models import SceneSpec
 from orss.scene.spec.surfaces import (
@@ -32,8 +33,9 @@ from orss.scene.spec.water import WaterBody
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
 from orss.services.geometry.models import GeometryReport
+from orss.services.geometry.relief import Relief, read_relief
 
-__all__ = ["GroundShapes", "draw_plan", "ground_shapes", "water_sentence"]
+__all__ = ["GroundShapes", "draw_plan", "ground_shapes", "plan_relief", "water_sentence"]
 
 FloatArray = NDArray[np.float64]
 
@@ -438,6 +440,31 @@ def _shade_outline(
     draw.bitmap((0, 0), mask, fill=fill)
 
 
+def _extent(items: Instances, camera: Camera) -> tuple["_Map", NDArray[np.bool_]]:
+    """The map of a plan, round what the image covers and the objects near it, and which
+    objects it shows."""
+    footprint = camera.footprint()
+    image_points = np.array(footprint if footprint is not None else [camera.target_m])
+    low, high = image_points.min(axis=0), image_points.max(axis=0)
+    reach = 3 * max(float((high - low).max()), 1.0)
+    shown = np.ones(len(items), dtype=bool)
+    if footprint is not None:
+        middle = (low + high) / 2
+        shown = np.all(np.abs(items.center[:, :2] - middle) <= reach, axis=1)
+    if shown.any():
+        low = np.minimum(low, items.low[shown, :2].min(axis=0))
+        high = np.maximum(high, items.high[shown, :2].max(axis=0))
+    if footprint is None and not shown.any():
+        low, high = low - 50, high + 50
+    return _Map(low, high), shown
+
+
+def plan_relief(items: Instances, camera: Camera, terrain: TerrainSurface) -> Relief | None:
+    """The terrain under the map that :func:`draw_plan` draws."""
+    to = _extent(items, camera)[0]
+    return read_relief(terrain, (float(to.centre[0]), float(to.centre[1])), to.span)
+
+
 def water_sentence(water: WaterBody) -> str:
     """The water of a scene in one sentence, for the notes of a check and of the 3D view."""
     where = "everywhere" if water.outline is None else "inside its outline"
@@ -490,13 +517,17 @@ def draw_plan(
     ground_layers: Sequence[GroundShapes] = (),
     note: str | None = None,
     water: WaterBody | None = None,
+    terrain: TerrainSurface | None = None,
 ) -> bytes:
     """A PNG (1140 x 800) of the footprint, the ground and the areas of its labelled layers
     (:func:`ground_shapes`), the objects by class (a group as one),
     the heights of tall and stacked ones, the water with its depths, the sun and shadows, the
     camera, a scale bar and north. Objects with a problem are outlined red and numbered; the
-    numbers are listed beside the map. ``note`` is written under the map."""
-    image = _compose(items, camera, sun, report, ground_class, ground_layers, water)[0]
+    numbers are listed beside the map. With ``terrain`` the ground is shaded and drawn with
+    contour lines and their heights. ``note`` is written under the map."""
+    image = _compose(
+        items, camera, sun, report, ground_class, ground_layers, water=water, terrain=terrain
+    )[0]
     if note:
         draw = ImageDraw.Draw(image)
         draw.text(
@@ -518,21 +549,10 @@ def _compose(
     ground_class: str,
     ground_layers: Sequence[GroundShapes] = (),
     water: WaterBody | None = None,
+    terrain: TerrainSurface | None = None,
 ) -> tuple[Image.Image, PlanLayout]:
     footprint = camera.footprint()
-    image_points = np.array(footprint if footprint is not None else [camera.target_m])
-    low, high = image_points.min(axis=0), image_points.max(axis=0)
-    reach = 3 * max(float((high - low).max()), 1.0)
-    shown = np.ones(len(items), dtype=bool)
-    if footprint is not None:
-        middle = (low + high) / 2
-        shown = np.all(np.abs(items.center[:, :2] - middle) <= reach, axis=1)
-    if shown.any():
-        low = np.minimum(low, items.low[shown, :2].min(axis=0))
-        high = np.maximum(high, items.high[shown, :2].max(axis=0))
-    if footprint is None and not shown.any():
-        low, high = low - 50, high + 50
-    to = _Map(low, high)
+    to, shown = _extent(items, camera)
 
     ground = _ground_colour(ground_class)
     outside = ground if footprint is None else tuple((c + 215) // 2 for c in ground)
@@ -548,6 +568,11 @@ def _compose(
     for shapes in drawn:
         assert shapes.masks is not None  # noqa: S101 - chosen above
         canvas.paste(laid[shapes.semantic_class], (0, 0), _fill(shapes.masks, to))
+    relief = None if terrain is None else plan_relief(items, camera, terrain)
+    contour_labels: list[tuple[float, float, str]] = []
+    if relief is not None:
+        relief.shaded(canvas, _MAP)
+        contour_labels = relief.contours(canvas, _MAP)
     if water is not None:
         canvas.paste(_WATER_AREA, (0, 0), _water_fill(water, to))
         edges = [] if water.outline is None else list(water.outline.areas)
@@ -727,6 +752,23 @@ def _compose(
         heights[thing] = at
         words_of[thing] = words
 
+    # heights of contour lines, where nothing else is
+    written: list[Box] = []
+    for x, y, words in contour_labels:
+        w = draw.textlength(words, font=small)
+        at = (x - w / 2, y - 7.0, x + w / 2, y + 8.0)
+        taken = [*furniture, *markers.values(), *heights.values(), *boxes.values(), *written]
+        if _free(at, taken):
+            written.append(at)
+            draw.text(
+                (at[0], at[1]),
+                words,
+                fill=(96, 56, 20),
+                font=small,
+                stroke_width=3,
+                stroke_fill=(255, 255, 255),
+            )
+
     for thing, at in heights.items():
         _leader(draw, at, boxes[thing], _INK)
     for thing, at in markers.items():
@@ -771,6 +813,12 @@ def _compose(
     lines += [(f"  {name}: not drawn", None, _INK) for name in missing[:4]]
     if len(missing) > 4:
         lines.append((f"  and {len(missing) - 4} more not drawn", None, _INK))
+    if relief is not None:
+        datum = terrain.vertical_datum if terrain is not None else None
+        lines.append((f"ground {relief.lowest_m:.0f} to {relief.highest_m:.0f} m", None, _INK))
+        lines.append((f"above {datum or 'unknown datum'}", None, _INK))
+        if relief.interval_m is not None:
+            lines.append((f"contours every {relief.interval_m:g} m", None, _INK))
     lines.append((f"Objects: {len(set(items.things))}", None, _INK))
     for c in classes[:12]:
         count = sum(1 for value in class_of.values() if value == c)

@@ -7,6 +7,9 @@ only when a change of meaning is intended (an example edited, a recipe that writ
 scene), with::
 
     python tests/specs/test_pinned_hashes.py
+
+WP-1.4n changed the input hashes of the runs and recipes with a midlatitude_summer atmosphere:
+their surface pressure is now that profile's 1013 hPa, not 1013.25, which changes the image.
 """
 
 import json
@@ -68,7 +71,16 @@ def _document(name: str) -> dict[str, object]:
     if isinstance(spec, SceneSpec):
         found["layers"] = _patterns(spec)
     if isinstance(spec, RunSpec):
-        bundle = load_run_bundle(EXAMPLES / name)
+        if name == "car_park.run.yaml":  # its 3D models are not in a checkout: not looked for
+            assert spec.sensor.path is not None
+            bundle = SimpleNamespace(
+                run=spec,
+                scene=load_file(EXAMPLES / spec.scene.path),
+                sensor=load_file(EXAMPLES / spec.sensor.path),
+                atmosphere=load_preset("atmosphere", spec.atmosphere.preset or ""),
+            )
+        else:
+            bundle = load_run_bundle(EXAMPLES / name)
         found["input"] = _input(bundle, spec.samples_per_pixel)
     return found
 

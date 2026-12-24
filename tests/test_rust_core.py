@@ -423,3 +423,38 @@ def test_the_quantile_tables_measured_by_both_cores_agree(
     """The measurement behind every uniform noise (WP-1.16c1, step 0), not read from a cache."""
     amplitudes = tuple(float(a) for a in noise._amplitudes(ratios, None))
     _assert_same(*both(lambda: noise._measure_quantiles(ratios, amplitudes)))
+
+
+def test_without_the_core_a_workspace_is_told_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    """WP-2.17e, point 4: a second process of the same workspace says nothing; another
+    workspace is told."""
+    monkeypatch.delenv("ORSS_NOTICES")
+    monkeypatch.setattr(rust_core, "cache_dir", lambda: tmp_path / "cache")
+    monkeypatch.setitem(sys.modules, "orss_core", None)
+    told = []
+    for workspace in ("a", "a", "b"):
+        monkeypatch.setenv("ORSS_WORKSPACE", str(tmp_path / workspace))
+        _forget()  # as a new process
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="orss"):
+            assert rust_core.module() is None
+        told.append([r.getMessage() for r in caplog.records])
+    assert [len(t) for t in told] == [1, 0, 1]
+    assert "1.5 times as long" in told[0][0]
+    assert "`mise run rust-install`, then `mise run setup`" in told[0][0]
+
+
+def test_doctor_says_what_is_without_the_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    """WP-2.17e, point 4: ``orss doctor`` says it every time, with the cost and the command."""
+    from orss.services.find_data import rust_component
+
+    monkeypatch.setitem(sys.modules, "orss_core", None)
+    for _ in range(2):
+        found = rust_component()
+        assert (found.name, found.available, found.required) == ("Rust core", False, False)
+        assert "a whole run about 1.2 times" in found.detail
+        assert "`mise run setup`" in found.detail
+        assert not found.detail.endswith("\u2026")
+        assert found.detail.startswith("orss-core is not installed: ")

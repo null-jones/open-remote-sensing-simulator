@@ -10,6 +10,7 @@ import hashlib
 import math
 import platform
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -36,9 +37,12 @@ from orss.render.renderer import Renderer
 from orss.render.water import BottomZone, Slope, Water, water_shape_sha256, with_water
 from orss.render.water_bed import bed_of
 from orss.render.water_column import REFRACTION_INDEX, WaterOptics
+from orss.render.water_document import document_optics
 from orss.render.water_phase import FournierForandPhase
 from orss.render.water_trace import water_tile_bytes
 from orss.render.water_truth import SUBRAYS, water_depths
+from orss.scene.spec.water import WaterBody
+from orss.scene.surface.areas import InsideAreas
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -454,3 +458,108 @@ def test_wp89a_the_estimate_counts_walls_and_slopes() -> None:
     base = water_tile_bytes(100, 1, 1, 10)
     assert water_tile_bytes(100, 1, 1, 10, walled=True) > base
     assert water_tile_bytes(100, 1, 1, 10, walled=True, sloping=True) > 1.5 * base
+
+
+# -- walls and slopes with something in the water (WP-8.5a) ----------------------------------------
+
+
+def preset(name: str) -> WaterOptics:
+    body = WaterBody.model_validate({"preset": name, "bottom": {"depth": 1.0}})
+    return document_optics(body)
+
+
+def at_nm(water: WaterOptics, wavelength_nm: float) -> tuple[float, float, object]:
+    """``(a, b, phase function of the angle)`` of ``water``: what the Monte Carlo takes."""
+    grid = water.wavelength_nm
+    a = float(np.interp(wavelength_nm, grid, water.absorption_per_m))
+    parts = [(float(np.interp(wavelength_nm, grid, s.b_per_m)), s.phase) for s in water.scatterers]
+    b = sum(part for part, _ in parts)
+    return a, b, lambda psi: sum(part * phase.at_angle(psi) for part, phase in parts) / b
+
+
+@pytest.mark.parametrize(("name", "slope"), [("coastal", -20.0), ("green_lake", 20.0)])
+def test_wp89a_a_slope_in_water_with_content_agrees_with_monte_carlo(
+    name: str, slope: float
+) -> None:
+    """The sun's light at 550 nm seen straight down over a bed 1.5 m deep, tilted 20 degrees,
+    sun at 30: |z| < 5 beside 3 %."""
+    water = preset(name)
+    a, b, phase = at_nm(water, float(WL[1]))
+    outline = rectangle(-3, -3, 3, 3)  # its corners stay under water
+    scene = pool([(1.5, 0, None)], [grey(0.4)], outline=outline, optics=water)
+    assert scene.water is not None
+    toward = 180.0 if slope > 0 else 0.0
+    sloped = Water(scene.water.bottom, water, outline, slope=Slope((0.0, 0.0), 20.0, toward))
+    k_dir, _ = image(look(with_water(scene, sloped), rows=1, cols=1, gsd=0.01, sun=(30.0, 180.0)))
+    mean, error = radiance(
+        a, b, phase, 30.0, N, 1.5, math.tan(math.radians(slope)), 0.4, 60_000, 16,
+        np.random.SeedSequence((89, 5, int(slope) + 90)),
+    )  # fmt: skip
+    assert error < 0.01 * mean
+    assert abs(k_dir[0, 0, 1] - mean) < 5 * error + 0.03 * mean
+
+
+@pytest.mark.parametrize("name", ["coastal", "green_lake"])
+def test_wp89a_a_wall_in_water_with_content_is_within_the_adrs_error(name: str) -> None:
+    """The sun's light at 550 nm off the wall of a 1.5 m pool, 0.6 m down, facing the sun,
+    against a Monte Carlo with the wall in it: the level-layer rule is approximate here, and
+    ADR-0009, section 1.4, gives up to 23 % within 1 m of a sunny wall."""
+    water = preset(name)
+    a, b, phase = at_nm(water, float(WL[1]))
+    k = tan_water(30.0)
+    scene = pool([(1.5, 0, None)], [grey(0.4)], outline=rectangle(-5, -5, 5, 5), optics=water)
+    seen = look(scene, 30.0, sun=(40.0, 90.0), rows=1, cols=1, gsd=0.001, target=(-5 + 0.6 * k, 0))
+    k_dir, _ = image(seen)
+    mean, error = radiance(
+        a, b, phase, 40.0, N, 1.5, 0.0, 0.4, 60_000, 16,
+        np.random.SeedSequence((89, 6, len(name))), view_deg=30.0, wall_m=0.6 * k,
+    )  # fmt: skip
+    assert error < 0.01 * mean
+    assert abs(k_dir[0, 0, 1] - mean) < 5 * error + 0.23 * mean
+
+
+@pytest.mark.parametrize("name", ["coastal", "green_lake"])
+def test_wp89a_furnace_with_content_walls_a_step_and_a_slope(name: str) -> None:
+    """As the furnace above, with the scatterers of a preset and no absorption."""
+    water = preset(name)
+    lossless = replace(water, absorption_per_m=np.zeros_like(water.absorption_per_m))
+    lossless = replace(lossless, k=np.zeros_like(water.k), n=np.full_like(water.n, N))
+    outline = rectangle(-2, -2, 2, 2)
+    zone = rectangle(-2, -2, -0.5, 2)
+    scene = pool([(1.0, 0, zone), (2.0, 0, None)], [grey(1.0)], outline=outline, optics=lossless)
+    assert scene.water is not None
+    sloped = Water(scene.water.bottom, lossless, outline, slope=Slope((0.0, 0.0), 15.0, 90.0))
+    gsd = 3.9 * math.cos(math.radians(30.0)) / 12
+    renderer = look(with_water(scene, sloped), 30.0, rows=12, cols=12, gsd=gsd, max_depth=40)
+    _, k_sky = image(renderer)
+    np.testing.assert_allclose(k_sky, 1.0, atol=5e-3)
+
+
+@pytest.mark.parametrize("slope", [None, Slope((0.0, 0.0), 12.0, 70.0)])
+def test_wp89a_rays_far_from_every_edge_are_answered_as_the_march_answers_them(
+    slope: Slope | None,
+) -> None:
+    """The shortcut of rays that cannot reach an edge gives the very hits and shadows that
+    testing every edge gives."""
+    zones = [
+        BottomZone(1.0, 0, rectangle(-6, -6, -2, 6)),
+        BottomZone(3.0, 1, InsideAreas([(((-2, -6), (3, 0), (-2, 4)), ())])),
+        BottomZone(10.0, 2),
+    ]
+    outline = rectangle(-6, -6, 6, 6)
+    bed = bed_of(Water(tuple(zones), outline=outline, slope=slope))
+    rng = np.random.default_rng(89)
+    start = rng.uniform(-5.999, 5.999, (20_000, 2))
+    for scale in (0.0, 0.05, 0.5, 1.5):
+        step = np.tile([-scale, 0.3 * scale], (len(start), 1))
+        hit = bed.cast(start, step)
+        for got, want in zip(hit, bed._march(start, step), strict=True):
+            np.testing.assert_array_equal(got, want)
+        toward = -step[0]
+        shaded = bed.blocked(start, hit.depth_m, hit.normal, toward)
+        with pytest.MonkeyPatch.context() as patch:
+            nowhere = np.full(len(start), -1)
+            patch.setattr(bed, "_clear", lambda xy, out=nowhere: (out.astype(float), out))
+            np.testing.assert_array_equal(
+                shaded, bed.blocked(start, hit.depth_m, hit.normal, toward)
+            )

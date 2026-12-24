@@ -28,7 +28,7 @@ from pydantic import ValidationError
 from orss.errors import OrssError, ViewTooLargeError
 from orss.render.scene import sphere_level
 from orss.render.water import WATER_LABEL
-from orss.render.water_document import bottom_materials, compile_water
+from orss.render.water_document import bottom_materials, compile_water, document_optics
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface, compile_scene
 from orss.scene.scatter import Bounds
 from orss.scene.spec.models import (
@@ -58,6 +58,7 @@ from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import Instances, instances_of
 from orss.services.geometry.models import GeometryReport
 from orss.services.geometry.plan import water_sentence
+from orss.services.run.water import clarity_sentence, document_clarity
 from orss.services.scene3d.colour import (
     linear_to_srgb,
     reflectance_to_linear_rgb,
@@ -948,7 +949,8 @@ def view_of(
 
     # The ground first: it gets the largest share of the texture budget.
     ground_info = _ground(writer, scene, items, camera, texture_px)
-    water_info = _water(writer, scene, ground_info.extent_m)
+    sun_zenith = None if sun is None else sun.zenith_deg
+    water_info = _water(writer, scene, ground_info.extent_m, sun_zenith)
 
     _bake_objects(writer, scene, index_of, items, kinds)
     kinds |= _fit_bytes(writer, scene, index_of, items, kinds, shared["box"])[0]
@@ -1053,9 +1055,10 @@ def view_of(
         )
 
     if scene.water is not None:
+        clear = clarity_sentence(scene.water, None if sun is None else sun.zenith_deg)
         said.append(
             f"{water_sentence(scene.water)}; its colour is an estimate of the bottom seen "
-            "through it"
+            f"through it. {clear}"
         )
 
     content_low = low if len(items) else np.array([-5.0, -5.0, 0.0])
@@ -1812,13 +1815,16 @@ def _water_colours(
     rects: Sequence[tuple[float, float, float, float]],
 ) -> list[_Colour]:  # fmt: skip
     """The colour of the water over each zone's bottom."""
+    assert scene.water is not None  # noqa: S101 - callers check
+    optics = document_optics(scene.water)
     colours = []
     for name, depth, rect in zip(names, depths, rects, strict=True):
         bottom, why = _bottom_colour(writer, scene, name, rect)
         if bottom is None:
             colours.append(_Colour(None, why))
             continue
-        rgb = reflectance_to_linear_rgb(WATER_NM, seen_through_water(bottom, depth))
+        seen = seen_through_water(bottom, depth, optics=optics)
+        rgb = reflectance_to_linear_rgb(WATER_NM, seen)
         assert rgb is not None  # noqa: S101 - WATER_NM covers the visible
         colours.append(_Colour((float(rgb[0]), float(rgb[1]), float(rgb[2])), why, bool(why)))
     return colours
@@ -1849,7 +1855,10 @@ def _water_node(
 
 
 def _water(
-    writer: _Writer, scene: SceneSpec, view: tuple[float, float, float, float]
+    writer: _Writer,
+    scene: SceneSpec,
+    view: tuple[float, float, float, float],
+    sun_zenith_deg: float | None,
 ) -> ViewWater | None:
     """The water: its surface at its level inside the outline, faint, over a bottom per zone,
     with its walls, whose colour is what is seen of it through the water
@@ -1926,7 +1935,11 @@ def _water(
                 vertices[:, 2] = level - np.maximum(deeper, 0.0)
             _water_node(writer, f"water-bottom-{number}", vertices, faces, materials[number], depth)
     _water_walls(writer, water, materials)
+    clarity = document_clarity(water, sun_zenith_deg)
     return ViewWater(
+        preset=water.preset,
+        kd_490_per_m=clarity.kd_490_per_m,
+        secchi_m=clarity.secchi_m,
         level_m=level,
         outline=water.outline is not None,
         zones=tuple(

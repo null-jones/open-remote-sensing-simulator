@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 from numpy.typing import NDArray
 
 from orss import _os
+from orss._site import doc_url
 from orss.core import SpectralGrid
 from orss.errors import (
     InvalidGridError,
@@ -293,7 +294,8 @@ def _check_schema(pf: pq.ParquetFile, layout: Layout, declared: str) -> None:
         raise MaterialPackFormatError(
             f"the columns are not those of a pack of format {declared}: unknown {unknown}, "
             f"missing {missing}; a file has exactly the columns of the minor version it "
-            f"declares (docs/science/physics/materials.md 6.3), in order: {list(layout.file_names)}"
+            f"declares, in order: {list(layout.file_names)} (section 6.3 of "
+            f"{doc_url('science/physics/materials.md')})"
         )
     for field in schema:
         expected = layout.file_schema.field(field.name).type

@@ -699,3 +699,44 @@ def test_an_empty_or_unset_sun_variable_means_none(
         assert open_solar().spectrum.is_synthetic
     monkeypatch.setenv("ORSS_SOLAR_SPECTRUM", str(named))
     assert not open_solar().spectrum.is_synthetic
+
+
+def test_with_a_material_pack_nothing_says_there_are_no_spectra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.17e, point 3: a fresh installation after ``orss data get``: ``orss serve`` and
+    ``orss doctor`` say what a run uses."""
+    packs = tmp_path / "data" / "data-v1" / "packs"
+    packs.mkdir(parents=True)
+    for name in ("spectra.parquet", "leaves.parquet"):
+        (packs / name).write_bytes(b"PAR1")
+    monkeypatch.setattr(finding, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(finding, "included_dir", lambda: tmp_path / "nothing-included")
+    package = tmp_path / "site-packages" / "orss" / "__init__.py"
+    environ: dict[str, str] = {}
+    finding.use_spectra(environ, package)
+    assert environ["ORSS_MATERIAL_PACK"] == str(packs)  # what a run uses
+    said: list[str] = []
+    assert use_found_data(said.append, {}, package) is None
+    assert any(line.startswith(f"Data: material pack {packs}") for line in said)
+    assert not any("no spectra" in line for line in said)
+    assert any("spectra: a run takes them from the material pack" in line for line in said)
+    listed = {c.name: c for c in components(find_data({}, package))}
+    assert listed["Material spectra"].available
+    assert "material pack" in listed["Material spectra"].detail
+
+
+def test_what_is_missing_is_to_be_had_with_orss_data_get(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-2.17e, point 3: no line and no row asks for a variable to be set."""
+    monkeypatch.setattr(finding, "included_dir", lambda: tmp_path / "nothing-included")
+    package = tmp_path / "site-packages" / "orss" / "__init__.py"
+    found = find_data({}, package)
+    assert found is not None
+    said = "\n".join(found.lines())
+    details = [c.detail for c in components(found)]
+    for command in ("`orss data get`", "`orss data get solar`", "`orss data get gas-table`"):
+        assert command in said
+        assert any(command in d for d in details)
+    assert not any("set ORSS_" in d or "serve" in d for d in details)

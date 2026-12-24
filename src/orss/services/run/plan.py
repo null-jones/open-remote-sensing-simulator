@@ -211,13 +211,17 @@ def _input_hash(
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
     digest.update(json.dumps(dict(files), sort_keys=True).encode())
     digest.update(f"{list(pack_sha256)}|{preview}|{samples_per_pixel}".encode())
+    model = bundle.atmosphere.model
     if gas_sha256 is not None:
         digest.update(f"|gas:{gas_sha256}".encode())
-        # The gases took the US Standard atmosphere whatever the profile, until the profile
-        # took effect: the same documents now give another image.
-        model = bundle.atmosphere.model
-        if isinstance(model, StandardProfileAtmosphere) and model.profile != "us_standard_1976":
-            digest.update(b"|gas-profile:1")
+    if isinstance(model, StandardProfileAtmosphere):
+        # The marks of what changed the image of unchanged documents: the gases took ORSS's own
+        # US Standard shapes whatever the profile, and so did the surface pressure, until the
+        # profile took effect and us_standard_1976 took the shapes of the AFGL table.
+        if model.profile != "us_standard_1976" and model.surface_pressure_hpa is None:
+            digest.update(b"|surface-pressure:profile")
+        if gas_sha256 is not None:
+            digest.update(b"|gas-profile:2")
     if not solar.is_synthetic:
         digest.update(f"|sun:{solar.digest()}".encode())
     return f"sha256:{digest.hexdigest()}"
@@ -566,6 +570,36 @@ _BEYOND_SHARE = 0.01
 _BEYOND_NAMED = 8
 
 
+def _held_aerosol_optics(atmosphere: AtmosphereSetup, sensor: SensorSpec) -> list[Issue]:
+    """Which bands lie outside the wavelengths an aerosol optic was given at, so that its
+    nearest value is used there."""
+    found = []
+    for field, spectrum in (
+        ("single_scattering_albedo", atmosphere.state.ssa_spectrum),
+        ("asymmetry_parameter", atmosphere.state.asymmetry_spectrum),
+    ):
+        if spectrum is None:
+            continue
+        low, high = spectrum[0][0], spectrum[-1][0]
+        outside = [
+            f"{band.center_nm:g}"
+            for band in sensor.band_table()
+            if not low <= band.center_nm <= high
+        ]
+        if outside:
+            found.append(
+                Issue(
+                    "atmosphere",
+                    f"/model/{field}",
+                    IssueCode.APPROXIMATED,
+                    f"given from {low:g} to {high:g} nm: the bands at {', '.join(outside)} nm "
+                    "lie outside and take the nearest value",
+                    severity=Severity.WARNING,
+                )
+            )
+    return found
+
+
 def _beyond_gas_table(
     atmosphere: AtmosphereSetup, grid: SpectralGrid, band_set: BandSet, sensor: SensorSpec
 ) -> list[Issue]:
@@ -765,6 +799,7 @@ def plan_run(
         warnings.extend(ground.warnings[said:])
     warnings.extend(atmosphere.warnings)
     warnings.extend(_beyond_gas_table(atmosphere, grid, band_set, sensor))
+    warnings.extend(_held_aerosol_optics(atmosphere, sensor))
 
     resolver = _run_spectra(bundle, transfer_nm, pack, leaves)
     surroundings, compiled = _compile(
@@ -831,7 +866,13 @@ def plan_run(
         tuple(f"{p.code}: {p.message}" for p in geometry.problems),
         preview,
         _input_hash(
-            bundle, compiled.files, shas, preview, samples, atmosphere.gas_table_sha256, solar_1au
+            bundle,
+            compiled.files,
+            shas,
+            preview,
+            samples,
+            atmosphere.gas_table_sha256,
+            solar_1au,
         ),
         estimate,
         solar_1au,

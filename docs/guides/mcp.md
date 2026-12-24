@@ -1,5 +1,7 @@
 # The MCP server
 
+This page lists the server's options and tools. To have a model make a picture, start with [Let a language model do it](language-model.md).
+
 `orss mcp` lets a language model build, check and correct simulations through the
 [Model Context Protocol](https://modelcontextprotocol.io). It is a thin adapter over
 `orss.services` (`src/orss/mcp/`). `start_run` simulates a saved run ([running.md](running.md)).
@@ -51,7 +53,8 @@ Add to `claude_desktop_config.json` (Settings, Developer, Edit Config), then res
 
 `orss mcp` finds measured spectra, which scenes such as the car park need, as `orss serve` does:
 what `ORSS_OPENSPECLIB_DIR` or `ORSS_MATERIAL_PACK` names, else a checkout's `data/`, else what
-[`orss data get`](data.md) fetched, else what came with ORSS. It looks for no other data by itself. A variable
+[`orss data get`](data.md) fetched, else what came with ORSS. It finds the measured sun and the gas table the same way, and writes
+what it took to its log. A variable
 goes in the server's environment; in Claude Desktop that is an `env` block beside `command` and
 `args`.
 
@@ -63,7 +66,7 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `open_project` | List projects, or one project's documents with revision numbers and hand-edited files |
 | `create_project` | Make an empty project |
 | `fetch_models` | Which published 3D models a scene lacks and their size (`dry_run`), or a job that downloads them. Offered where `models.fetch` is registered (`orss mcp` registers it) |
-| `new_scene` | A car park or lawn scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
+| `new_scene` | A car park, lawn, pool or container terminal scene from a few numbers ([recipes.md](recipes.md)), returned or saved |
 | `get_schema` | A minimal and a commented full example of a document kind, or its JSON Schema |
 | `describe_preset` | The shipped sensors and atmospheres |
 | `sun_path` | The sun through a day at a place: hourly angles, sunrise, sunset |

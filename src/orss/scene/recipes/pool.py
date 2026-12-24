@@ -9,6 +9,7 @@ from a study.
 """
 
 from collections.abc import Mapping
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,6 +32,17 @@ _CLASSES = {
 }
 
 
+_WATERS = {
+    "pure_water": "The water is pure: it absorbs light and scatters it a little, with no particles",
+    "clear_sea": "The water is that of a clear sea",
+    "coastal": "The water is coastal, with a little sediment and algae",
+    "river_mouth": "The water is yellow-brown with sediment, as at a river mouth",
+    "green_lake": "The water is that of a lake rich in algae",
+    "cyanobacteria_bloom": "The water has a bloom of cyanobacteria",
+    "bog_lake": "The water is brown with dissolved matter, as in a bog lake",
+}
+
+
 class PoolParams(BaseModel):
     """Parameters of :func:`pool`."""
 
@@ -42,6 +54,15 @@ class PoolParams(BaseModel):
         "and 3 m."
     )  # fmt: skip
     deck_m: float = Field(default=2.0, ge=1, le=20, description="Width of the deck round it, m.")
+    water: Literal[
+        "pure_water",
+        "clear_sea",
+        "coastal",
+        "river_mouth",
+        "green_lake",
+        "cyanobacteria_bloom",
+        "bog_lake",
+    ] = Field(default="pure_water", description="What is in the water (a preset of water.preset).")
 
 
 def _square(half: float) -> list[list[float]]:
@@ -137,16 +158,16 @@ def pool(library: object = None, **parameters: object) -> Document:
         "schema_version": 0,
         "metadata": metadata(
             "Pool over sand",
-            f"Clear water over sand, 1 m, 3 m and {p.deep_m:g} m deep from west to east, in a "
-            "12 m square with a deck round it. The water is pure: it absorbs light and "
-            "scatters it a little, with no particles or waves.",
+            f"{'Clear water' if p.water == 'pure_water' else 'Water'} over sand, 1 m, 3 m and "
+            f"{p.deep_m:g} m deep from west to east, in a 12 m square with a deck round it. "
+            f"{_WATERS[p.water]}{' or waves' if p.water == 'pure_water' else ', with no waves'}.",
             objects,
             None,
         ),
         "sun": {"type": "angles", "solar_zenith_deg": 35.0, "solar_azimuth_deg": 160.0},
         "ground": {"material": "lawn", "semantic_class": "ground"},
         "water": {
-            "preset": "pure_water",
+            "preset": p.water,
             "outline": {"areas": [{"outer_m": _square(HALF_M)}]},
             "bottom": {
                 "depth": {"type": "constant", "depth_m": mm(p.deep_m)},

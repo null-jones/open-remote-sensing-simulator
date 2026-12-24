@@ -8,33 +8,36 @@
  "atmospheres/high_altitude_site.yaml": {
   "content": "e8e86e5ab2c6014dc0cc1ae0ede2773f8936e8bcaf926a9452f2172514d7579a"
  },
+ "atmospheres/measured_aerosol.yaml": {
+  "content": "73b3d1f03f51829a6e45a34bba42cddebba491ae8c8983eec15039024f2eae28"
+ },
  "car_park.run.yaml": {
   "content": "c7b183c1379978df420cdeae2a6dab71551582a423527ccecde1ba1d1b0d79b0",
-  "input": "sha256:400a977b3305b2e32c4061172fbdb90828fee841f85d92b9bb47e5e70065114c"
+  "input": "sha256:55b93023555735b8cd73e6f0fa1675906c7df1902499480e4aeb1e52e9b4b444"
  },
  "car_park_demo.run.yaml": {
   "content": "bbef5d46bc06c34fdf94050cd627445aa92cb817f3a5e45a90299be7a7173fa5",
-  "input": "sha256:a9f873962a2b47708f9927a1671f5991f32ebce57b5ef0be03d9918f0b3417e8"
+  "input": "sha256:0e8d046164c1c394f7f4c6b88e9fc11179ba5f766802d9ddc84519835eb7d6f1"
  },
  "field_spectrometer.run.yaml": {
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
-  "input": "sha256:fb1a79ffed51d31d29d1f02278e11386249b25e22519e3a04e2159d168774f48"
+  "input": "sha256:c210abced70c1d8053bddef92af06bb46d189a8352080d83ae97c2bb022611a4"
  },
  "flat_site_sentinel2.run.yaml": {
   "content": "473efe182a1d8c1fae7e2facb7e7abc2439ab53ed3418133cac45a78ac1f3de0",
-  "input": "sha256:113f343f21626c29f0091a11a4c8166897b2ebe624b7e0e4640c8e1f36cf8262"
+  "input": "sha256:0347ec5d5c81ae478708d7690f3d954e864d84e2e3057b7ac29578a0d3b957af"
  },
  "orchard.run.yaml": {
   "content": "76485c79f2a97ab5d012487d2a29486eb84980e40f0ae8e8d10313b3641de14d",
-  "input": "sha256:3ec8c47bdde35c63f892d17b2fc412691b5757872a841296f719294e34615fd9"
+  "input": "sha256:2336cd2a10c66f6592b7e2b754201b58b4bfc7536b2f285f8141550a49679e29"
  },
  "pool.run.yaml": {
   "content": "6d40ef1406f75f3d34c17b42867b14efce568de77592890e4a460026326116d5",
-  "input": "sha256:6f32fe219c1235ac981b09462221642bdbc89f6821675b9dcec18f3a0f8d39f3"
+  "input": "sha256:13aecf1f91fd2b159833a9c629386ca0018bbf501664c35c0ebdbe9225f1010f"
  },
  "recipe:car_park-default": {
   "content": "706962c40127a9888112e598d78c92941ca9d8191dcccfd33141fbbdbc93428c",
-  "input": "sha256:6f12cc69737f21c56c340f8275f6295978618047683f187ba0e0c018d2d52576",
+  "input": "sha256:c26c9f042881cab41dcb57f4e50cbea84b12c89510955444268629e194452705",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -202,7 +205,7 @@
  },
  "recipe:car_park-other": {
   "content": "4944f195f2852f727f7385c1c7db622fd8986b1862b849016389e74107aba670",
-  "input": "sha256:af32f1b11edcb63dddd374ce3149ab090b2935844959e385c72da750c07d9f0d",
+  "input": "sha256:2abb0a235015551818bbea304276499ef7c8e426d46e17f9a4c15bad1e3a069c",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -370,7 +373,7 @@
  },
  "recipe:lawn-default": {
   "content": "db960990d93bafb827a6381d7a11b86265841a8df6532fa087f080979845b76a",
-  "input": "sha256:3c3708b692035233b9d855fb84606be24f490b19df2fb2b88aa10f35c36f058b",
+  "input": "sha256:b1adb55c5fb40dd2f32bd0ecab1fbf882df1621211adc5b6301dbc76baf8e11e",
   "layers": {
    "lawn": [
     "name:leaves",
@@ -390,7 +393,7 @@
  },
  "recipe:lawn-other": {
   "content": "6ef95952417f471471c1d81f9263e51d91b949df0025e401a06eb70c83f9fea9",
-  "input": "sha256:df5747a66f1967dab3926d697096d47d15b86d6d2ea548b7a74d339494474a5f",
+  "input": "sha256:cd6a5c205b7518bb52240acec97c8544b5e0fdb11cf3d7d18017d22cc9246c8b",
   "layers": {
    "lawn": [
     "name:leaves",
@@ -409,7 +412,7 @@
   }
  },
  "scenes/car_park.yaml": {
-  "content": "74b58889df55cb1fd3eb9075161540e1ab526a2450a5dac9a3b8828145be0062",
+  "content": "ed729853cd9064506a089eaf8d0f83e1320085a29273f8e7641ef5e017d2a823",
   "layers": {}
  },
  "scenes/car_park_demo.yaml": {
@@ -511,7 +514,7 @@
   "layers": {}
  },
  "scenes/geolocated_field.yaml": {
-  "content": "d7ad309ccf8214cc9c447cde432ecc21073e86031c5c9d995b2dbd79307b8cb7",
+  "content": "4d648f5dc9cb3c7e622a864fb4639b1b0b7ab5869fbebfb78154df2fa08b55cd",
   "layers": {}
  },
  "scenes/lawn_worn.yaml": {
@@ -559,6 +562,6 @@
  },
  "vehicles_uav.run.yaml": {
   "content": "0a6dcc6eefaeb36b6f27742b2ab6b4052dbfcc7ae1ec907f738c1b51355bd4d3",
-  "input": "sha256:2789354067304ec16614f46f52738e4c9bfcbee4c1227413c9b66b2457df2f86"
+  "input": "sha256:90fa68dc88bed2829868dc39eec1f59d5c4d6f9233fd22c8e65f1608fed52a44"
  }
 }
