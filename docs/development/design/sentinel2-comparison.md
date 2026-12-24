@@ -211,8 +211,8 @@ may be shown with "© OpenStreetMap contributors".
 | Roofs or heights dominate B2 and B4 | building heights and roof colours from open data (in the Netherlands 3D BAG and aerial photographs) |
 | Grass and trees fail B3 | denser crowns; reflectance that depends on direction |
 
-One gap is certain already: an atmosphere document takes an aerosol type, not a measured exponent
-or absorption (step A must call the Python interface). Writing an image on a map grid, the other gap
+An atmosphere document takes measured optical depths (`aod_measured`) with the albedo and
+asymmetry; step A calls the Python interface to the same fields. Writing an image on a map grid, the other gap
 this design found, is `acquisition.map_grid` since WP-2.10d, which also turns and scales the camera:
 it replaces the `image_top_azimuth_deg` and `gsd_m` settings of step B above.
 

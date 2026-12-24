@@ -160,4 +160,12 @@ mise exec -- uv run python -m validation.l5.lake --data data/sentinel2    # the 
 
 The mast's values are not committed while the two licences of the HYPERNETS files disagree, so `compare` and `figure` need the local file that `prepare` writes (`ORSS_L5_DERIVED` names another folder). The tests of the arithmetic run without it; the real result is tested by the `external` tests. The Utrecht study window stays sealed until the synthetic image is committed.
 
-**How the air is given to ORSS.** An atmosphere document takes an aerosol type, not measured depths, so the Python interface is used: `AtmosphereState(aod_measured=...)` with every AERONET depth of the hour, the Angstrom exponent fitted to them, ORSS's desert single-scattering albedo and asymmetry (assumed, not measured), and the AERONET water vapour and ozone.
+**How the air is given to ORSS.** An atmosphere document takes measured depths (`aod_measured`, [specs](../docs/guides/specs.md#air-that-was-measured)). The script uses the Python interface to the same fields: every AERONET depth of the hour, the Ångström exponent fitted to them, the AERONET water vapour and ozone, and ORSS's desert single-scattering albedo and asymmetry, which are assumed, not measured.
+
+**The result, and only this strong.** At one bright, flat desert site on one day, ORSS's top-of-atmosphere reflectance was 0 to 4 % above Sentinel-2B's in ten bands, within the stated uncertainty. Water-vapour, cirrus and 2.2 um bands were not judged. Twice the uncertainty per band cannot see an error that all bands share. `stored/desert_results.json` holds only the verdicts, and the mean and range in whole percent.
+
+**The mast's azimuth was corrected after the result had been seen.** The HYPERNETS files were made with hypernets_processor v1.0, whose viewing azimuth is the direction the instrument looks, 180 degrees from the satellite convention ([version notes](https://hypernets-processor.readthedocs.io/en/latest/content/developers/version_note.html)); the files' own attribute says otherwise. The mast's data agree with the notes: at 60 degrees the gravel is brightest where that reading puts the view on the sun's side. The first reading is still computed, as `stated`.
+
+**The budget was changed after review.** The term from mast to pixel is now the measured scatter between near-nadir views, 3.1 %, not 1.5 %. The limit A1 keeps the 1.5 % fixed before. Polarisation is in the budget and is also a bias: ORSS is expected to be low in the blue.
+
+**The dark water** range is a floor (a black lake that reflects nothing at its surface), not a prediction of a real lake.
