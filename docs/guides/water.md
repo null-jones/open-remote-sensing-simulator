@@ -85,7 +85,8 @@ that the rest is illustrative, in its notes and its `ATTRIBUTION.md`.
 The 3D view draws the water at its level inside the outline, over its bottom, one colour per part
 of the bottom: the colour of that bottom seen through that much water. It is an estimate for
 looking at (no sky, shadow on the bottom or ripple), not the simulation. Clicking it says how deep
-it is there. Set up has a **Water** group for the depths and the bottom's material. In Look, the
+it is there. No walls are
+drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material. In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
 
 ## Truth

@@ -117,6 +117,8 @@ def test_no_wall_is_drawn_and_the_bottom_goes_on_under_the_bank() -> None:
     # the western strip is 1 m deep from x = -6 to -2: so is the bank beside it
     assert depths_at(-4.0, 0.3) == depths_at(-8.0, 0.3) == depths_at(-4.0, 8.0) == {1.0, 10.0}
     assert depths_at(3.0, 0.3) == depths_at(8.0, 0.3) == depths_at(3.0, -8.0) == {10.0}
+    # and the deepest reaches far enough that a flat look does not pass it by
+    assert depths_at(50.0, 0.3) == depths_at(0.0, 50.0) == {10.0}
 
 
 def test_surface_and_bottom_blend_to_the_colour_told() -> None:

@@ -1874,11 +1874,14 @@ def _water(
         margin = 1.2 * deepest
         w, s, e, n = rects[0]
         extent = (w - margin, s - margin, e + margin, n + margin)
+    # the deepest bottom is one rectangle, under the ground wherever there is no water: wide
+    # enough for a look 79 degrees from straight down
+    far = 5.0 * deepest
     everywhere_m = (
-        min(view[0], extent[0]),
-        min(view[1], extent[1]),
-        max(view[2], extent[2]),
-        max(view[3], extent[3]),
+        min(view[0], rects[0][0] - far),
+        min(view[1], rects[0][1] - far),
+        max(view[2], rects[0][2] + far),
+        max(view[3], rects[0][3] + far),
     )
     for number, (plates, depth) in enumerate(
         zip(_bottom_plates(water, extent, everywhere_m), depths, strict=True)
