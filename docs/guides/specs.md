@@ -528,7 +528,7 @@ In a run:
 - The `height` output is above the ground under each point, with a `ground_elevation` layer.
 - Ground towards the sun is read as far as it can shade the image, at most 5 km.
 - `summary.json` has `terrain` and `georeference`. The image is not orthorectified; over gentle relief it has a map transform, else corners only ([QGIS](products.md#open-the-image-in-qgis)).
-- The 3D view refuses terrain (`terrain_unsupported`).
+- The 3D view draws the relief from at most 500,000 ground triangles and states the largest height error of any reduction.
 
 Limits: the origin is in the file and within 85 degrees of the equator; the scene is within 50 km of it in x and y; the file is beside the scene document or below it, not through a symbolic link.
 
