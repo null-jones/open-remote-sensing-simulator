@@ -772,8 +772,12 @@ def check_geometry(
         if terrain is not None or not on_terrain:
             camera = replace(Camera.of(sensor, acquisition), terrain=terrain)
     if camera is not None and terrain is not None:
-        assert isinstance(scene.ground, TerrainGround)  # noqa: S101 - there is terrain
-        camera = _camera_over(camera, terrain, scene.ground.elevation.path, found, notes)
+        # a caller may give terrain of its own to a scene whose ground names no file
+        ground = scene.ground
+        elevation = "the terrain given"
+        if isinstance(ground, TerrainGround):
+            elevation = ground.elevation.path
+        camera = _camera_over(camera, terrain, elevation, found, notes)
     sun = None
     if acquisition is not None:
         sun = sun_angles(acquisition)

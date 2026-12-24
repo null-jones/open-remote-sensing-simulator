@@ -66,6 +66,7 @@ from orss.render.view_geometry import (
 from orss.render.water_document import OPTICS_NOTE
 from orss.scene.layered import class_spectra
 from orss.scene.spec.models import SceneSpec
+from orss.scene.terrain import resolution_statement
 from orss.services.data_files import DataFile, gas_record, sun_record
 from orss.services.run.accuracy import (
     NOISE_MIN_SAMPLES,
@@ -734,15 +735,20 @@ def _describe(
         brief = (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in layer_names}
     caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
-    # shadows that may be missing are said where the user looks first
+    # which elevation the ground is, then shadows that may be missing, where the user looks first
+    elevation = getattr(plan.bundle.scene.ground, "elevation", None)
+    if plan.ground is not None and elevation is not None:
+        said = resolution_statement(plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m)
+        caveats = (*caveats, Caveat("terrain_elevation", said))
+        brief = (*brief, said)
     if plan.ground is not None:
-        for code, said in (
+        for code, note in (
             ("terrain_shadows", plan.ground.shadow_note),
             ("terrain_heights", plan.ground.height_note),
         ):
-            if said is not None:
-                caveats = (*caveats, Caveat(code, said, "caution"))
-                brief = (*brief, said)
+            if note is not None:
+                caveats = (*caveats, Caveat(code, note, "caution"))
+                brief = (*brief, note)
     if surroundings_note is not None:
         brief = (*brief, surroundings_note)
     notes = tuple(c.text for c in caveats)
