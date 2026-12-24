@@ -196,6 +196,12 @@ ListedBand.fwhm_nm
 ListedBand.id
 ListedBand.name
 ListedBand.shape
+MapGrid.columns
+MapGrid.crs
+MapGrid.pixel_size_m
+MapGrid.rows
+MapGrid.upper_left_easting_m
+MapGrid.upper_left_northing_m
 MarkingsLayer.brightness
 MarkingsLayer.class_id
 MarkingsLayer.factor

@@ -195,6 +195,19 @@
           "default": null,
           "description": "Point [east, north] of the scene frame that the image is centred on; default [0, 0].",
           "title": "Scene centre offset (m)"
+        },
+        "map_grid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MapGrid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Put the image on this map grid; the camera is moved, turned and scaled to it, the pixels are never resampled.",
+          "title": "Map grid"
         }
       },
       "title": "Acquisition",
@@ -371,6 +384,63 @@
         "spectrum_ids"
       ],
       "title": "LibrarySpectrum",
+      "type": "object"
+    },
+    "MapGrid": {
+      "additionalProperties": false,
+      "description": "A north-up grid of a map, to put the image on exactly (WGS 84 UTM).\n\nThe image has ``columns`` x ``rows`` pixels of ``pixel_size_m``; the outer corner of its\nupper-left pixel is at the given easting and northing. It replaces the camera's pixel size\nand image size, and needs ``origin`` in the scene.",
+      "properties": {
+        "crs": {
+          "description": "WGS 84 UTM coordinate system: EPSG:32601-32660 (north) or 32701-32760 (south), such as EPSG:32631.",
+          "pattern": "^EPSG:32[67](0[1-9]|[1-5][0-9]|60)$",
+          "title": "Crs",
+          "type": "string"
+        },
+        "upper_left_easting_m": {
+          "description": "Easting of the outer corner of the upper-left pixel, m.",
+          "maximum": 2000000.0,
+          "minimum": -1000000.0,
+          "title": "Upper left easting (m)",
+          "type": "number"
+        },
+        "upper_left_northing_m": {
+          "description": "Northing of the outer corner of the upper-left pixel, m.",
+          "maximum": 21000000.0,
+          "minimum": -10000000.0,
+          "title": "Upper left northing (m)",
+          "type": "number"
+        },
+        "pixel_size_m": {
+          "description": "Side of a square pixel on the map, m.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000.0,
+          "title": "Pixel size (m)",
+          "type": "number"
+        },
+        "columns": {
+          "description": "Image width, pixels.",
+          "maximum": 65536,
+          "minimum": 1,
+          "title": "Columns",
+          "type": "integer"
+        },
+        "rows": {
+          "description": "Image height, pixels.",
+          "maximum": 65536,
+          "minimum": 1,
+          "title": "Rows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "crs",
+        "upper_left_easting_m",
+        "upper_left_northing_m",
+        "pixel_size_m",
+        "columns",
+        "rows"
+      ],
+      "title": "MapGrid",
       "type": "object"
     },
     "Metadata": {
