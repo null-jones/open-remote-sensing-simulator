@@ -816,6 +816,7 @@ class JobStore:
         self.clean_staging()
         limit = self.max_concurrent()
         running = 0
+        alone: set[str] = set()  # operations of which one job runs at once, and does
         for name in self.entry_names("running"):
             entry = parse_entry(name)
             if entry is None:
@@ -823,6 +824,7 @@ class JobStore:
             state = self._reconcile_entry(entry, now)
             if state is not None and state.state in ("starting", "running"):
                 running += 1
+                self._note_alone(entry.job_id, alone)
         started: list[str] = []
         # a job queued before this server started waits for its look at the data, and the
         # next call starts it
@@ -837,12 +839,32 @@ class JobStore:
                 continue
             if state.state in ("starting", "running"):
                 running += 1
-            elif state.state == "queued" and running < limit and self._spawn(entry.job_id, now):
-                started.append(entry.job_id)
-                running += 1
+                self._note_alone(entry.job_id, alone)
+            elif state.state == "queued" and running < limit:
+                if self._waits_for_its_kind(entry.job_id, alone):
+                    continue
+                if self._spawn(entry.job_id, now):
+                    started.append(entry.job_id)
+                    running += 1
+                    self._note_alone(entry.job_id, alone)
             if running >= limit:
                 break
         return started
+
+    def _note_alone(self, job_id: str, alone: set[str]) -> None:
+        try:
+            operation = self.read_record(job_id).operation
+        except (UnknownJobError, CorruptJobStateError):
+            return
+        if operation.one_at_a_time:
+            alone.add(operation.name)
+
+    def _waits_for_its_kind(self, job_id: str, alone: set[str]) -> bool:
+        try:
+            operation = self.read_record(job_id).operation
+        except (UnknownJobError, CorruptJobStateError):
+            return False
+        return operation.one_at_a_time and operation.name in alone
 
     def _reconcile_entry(self, entry: IndexEntry, now: Callable[[], datetime]) -> StateFile | None:
         try:

@@ -566,10 +566,9 @@ def build_app(
         )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
-        from orss.services.dataset_jobs import register_dataset_operation
         from orss.services.material_library import warm_material_library
+        from orss.services.operations import register_user_operations
         from orss.services.renderer_state import start_renderer_check
-        from orss.services.run.job import register_run_operation
 
         token = None
         if host not in LOOPBACK_HOSTS:
@@ -589,8 +588,7 @@ def build_app(
             test_operations=test_operations,
             token=token,
         )
-        register_run_operation()
-        register_dataset_operation()
+        register_user_operations()
         # Only here: what a source checkout has beside it, unless the environment says.
         use_found_data(lambda line: typer.echo(line, err=True))
         try:
@@ -850,15 +848,16 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
         """Say what a build would make, without rendering."""
 
         def work() -> bool:
-            from orss.services.dataset_jobs import build_time_s, describe_build_time
+            from orss.services.dataset_jobs import describe_build_time, forecast_build
             from orss.services.datasets import input_gaps, load_dataset, plan_dataset
             from orss.services.recipes import asset_library
 
             _take_data(say_spectra=False)  # as build does, so that both say the same
             spec = load_dataset(document.read_bytes())
-            found = plan_dataset(spec, asset_library(assets))
+            library = asset_library(assets)
+            found = plan_dataset(spec, library)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
-            typer.echo(describe_build_time(*build_time_s(spec)))
+            typer.echo(describe_build_time(*forecast_build(spec, library), spec.count))
             typer.echo("splits: " + ", ".join(f"{k} {v}" for k, v in found.splits.items()))
             typer.echo("recipes: " + ", ".join(f"{k} {v}" for k, v in found.recipes.items()))
             typer.echo("held out: " + ", ".join(found.held_out_assets))

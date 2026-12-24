@@ -27,14 +27,12 @@ from orss import __version__
 from orss.errors import InvalidCursorError, OrssError
 from orss.mcp import content, results
 from orss.mcp.tools import DEFAULT_AUTHOR, TOOLS, Context, ToolSpec
-from orss.services.dataset_jobs import register_dataset_operation
 from orss.services.drafts import DraftStore
 from orss.services.find_data import refresh_data
 from orss.services.jobs import JobRunner
-from orss.services.model_jobs import register_models_operation
+from orss.services.operations import register_user_operations
 from orss.services.preload import load_all
 from orss.services.projects import Workspace
-from orss.services.run.job import register_run_operation
 
 __all__ = [
     "MAX_REQUEST_BYTES",
@@ -180,9 +178,7 @@ def build_server(workspace: Workspace, runner: JobRunner | None = None) -> Serve
 
 def run_stdio(workspace: Workspace) -> None:
     """Serve one client over standard input and output until it closes. Logs go to stderr."""
-    register_run_operation()
-    register_dataset_operation()
-    register_models_operation()
+    register_user_operations()
     server = build_server(workspace)
 
     async def serve() -> None:
@@ -284,9 +280,7 @@ def run_http(
     """Serve streamable HTTP until interrupted."""
     import uvicorn
 
-    register_run_operation()
-    register_dataset_operation()
-    register_models_operation()
+    register_user_operations()
     app = http_app(workspace, host=host, port=port, allowed_hosts=allowed_hosts)
     uvicorn.run(app, host=host.strip("[]"), port=port, log_level="info")
 

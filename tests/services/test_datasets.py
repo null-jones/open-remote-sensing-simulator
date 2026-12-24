@@ -899,3 +899,18 @@ def test_wp27_noise_alone_keeps_a_built_set_from_release(
             json.loads(printed[printed.index("{") :])["for_release"],
         }
     assert said == {"quiet": {True}, "noisy": {False}}
+
+
+def test_the_plan_says_what_is_measured_and_what_is_made() -> None:
+    """WP-2.17e: a range; a guess is called one; images in the cache are left out."""
+    from orss.services.dataset_jobs import describe_build_time
+    from orss.services.dataset_timing import Estimate
+
+    guess = describe_build_time(Estimate(600.0, 900.0, 7200.0, False), 0, 4)
+    assert guess == "10 min to 2.0 h to make them (a guess: not measured on this computer)"
+    rest = describe_build_time(Estimate(60.0, 90.0, 120.0, True), 3, 4)
+    assert rest == (
+        "1 min to 2 min to make the rest "
+        "(from images this computer has made; 3 already made and left out)"
+    )
+    assert describe_build_time(Estimate(0.0, 0.0, 0.0, True), 4, 4).startswith("nothing left")

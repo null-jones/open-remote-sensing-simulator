@@ -47,8 +47,7 @@ export function Water(props: {
           </p>
           <p>
             Flat, pure water that absorbs light and scatters it a little: no waves and nothing in
-            it. Below 700 nm its
-            absorption is illustrative.
+            it. Below 700 nm its absorption is illustrative.
           </p>
           <p>Saved in the scene document.</p>
         </Info>

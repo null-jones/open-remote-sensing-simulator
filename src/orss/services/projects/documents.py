@@ -19,6 +19,7 @@ import difflib
 import json
 import os
 import re
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -31,6 +32,7 @@ from orss.errors import (
     InvalidPatchError,
     InvalidProjectError,
     OrssError,
+    ProjectIOError,
     RevisionConflictError,
     SpecError,
     SpecValidationError,
@@ -116,6 +118,7 @@ from orss.specs.codes import IssueCode, Severity
 from orss.specs.issues import MAX_ISSUES, Issue, json_pointer, sort_issues
 
 __all__ = [
+    "delete_document",
     "diff_documents",
     "document_history",
     "get_document",
@@ -676,6 +679,31 @@ def list_documents(
         has_more=more,
         problems=tuple(problems),
     )
+
+
+@public
+def delete_document(root: str | os.PathLike[str], kind: str, name: str) -> None:
+    """Remove the document ``name`` of ``kind`` with its whole history. The stored texts that
+    other revisions may share stay. Nothing else of the project is touched.
+
+    Raises:
+        DocumentNotFoundError: there is no such document.
+        ProjectNotFoundError, InvalidProjectError, ProjectIOError.
+    """
+    layout = open_layout(root)
+    doc_kind = _kind(kind)
+    check_document_name(name)
+    require_head(layout, doc_kind, name)
+    directory = layout.revisions_dir(doc_kind, name)
+    # out of sight in one step (a hidden name is not listed), then removed
+    trash = directory.with_name(f".deleting-{name}-{secrets.token_hex(4)}")
+    try:
+        _os.rename(directory, trash)
+        view = layout.documents_dir(doc_kind) / f"{name}.yaml"
+        view.unlink(missing_ok=True)
+    except OSError as exc:
+        raise ProjectIOError(f"cannot delete {doc_kind} {name!r}: {exc.strerror or exc}") from exc
+    _os.remove_tree(trash, ignore_errors=True)
 
 
 @public
