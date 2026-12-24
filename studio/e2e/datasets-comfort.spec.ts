@@ -18,7 +18,7 @@ import {
   test,
   watch,
 } from './datasets';
-import { expect, type Server } from './server';
+import { expect, shot, type Server } from './server';
 
 test.use({ actionTimeout: 120_000 });
 test.describe.configure({ timeout: LONG });
@@ -75,7 +75,7 @@ test('1 the images fill the stage, few or many, from 1024 to 2560 px', async ({ 
           ),
       )
       .toBe(true);
-    await page.screenshot({ path: `${process.env['ORSS_SHOTS']}/wp24g7-few-${width}.png` });
+    await shot(page, `wp24g7-few-${width}`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await setsOf(page, real, 'many', ['cars'], 100);
@@ -88,7 +88,7 @@ test('1 the images fill the stage, few or many, from 1024 to 2560 px', async ({ 
     await page.setViewportSize({ width, height: width === 2560 ? 1300 : 800 });
     await expect.poll(async () => (await sides(page)).scrolls).toBe(false);
     expect((await sides(page)).side).toBeGreaterThanOrEqual(48);
-    await page.screenshot({ path: `${process.env['ORSS_SHOTS']}/wp24g7-many-${width}.png` });
+    await shot(page, `wp24g7-many-${width}`);
   }
   await button(page, 'Pause').click();
   expect(problems).toEqual([]);
