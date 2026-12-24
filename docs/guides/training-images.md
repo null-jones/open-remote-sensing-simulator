@@ -98,6 +98,8 @@ With [the MCP server connected](language-model.md), type:
 
 The model saves the dataset, plans it, fetches the models, starts the build and shows a chip. For a build of more than 24 hours it must ask you first.
 
-<!-- The Datasets page of the Studio gets its own section here. -->
+## Or use the Studio
+
+Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. If data is missing, one **Get data** button fetches it. Times marked **≈** are a guess until you have made images on this computer.
 
 **Next:** [Let a language model do it](language-model.md)

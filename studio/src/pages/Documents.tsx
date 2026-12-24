@@ -73,7 +73,12 @@ export function Documents(props: {
                 <button
                   type="button"
                   className="ghost small"
-                  onClick={() => setCreating(group)}
+                  onClick={() =>
+                    // A set is made from a kind of scene, not written from nothing.
+                    group === 'dataset'
+                      ? navigate(projectHref(slug, 'datasets'))
+                      : setCreating(group)
+                  }
                   aria-label={`New ${group}`}
                 >
                   + New

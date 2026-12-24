@@ -1296,6 +1296,12 @@
             "title": "Name",
             "type": "string"
           },
+          "preview_changed": {
+            "default": false,
+            "description": "The preview shows older choices: the document has changed since, in more than its number of images and its description.",
+            "title": "Preview Changed",
+            "type": "boolean"
+          },
           "preview_job_id": {
             "anyOf": [
               {
@@ -2158,6 +2164,21 @@
           },
           "time": {
             "$ref": "#/components/schemas/TimeEstimate"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "$ref": "#/components/schemas/NumberRange"
+                }
+              ]
+            },
+            "description": "Where each control of the kind stands, by its id.",
+            "title": "Values",
+            "type": "object"
           }
         },
         "required": [

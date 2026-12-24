@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { Examples } from '../frame/Examples';
+import { NewDataset } from '../frame/NewDataset';
 import { NewProject } from '../frame/NewProject';
 import { useProjects } from '../frame/useProjects';
 import { StartData } from '../getdata/GetData';
@@ -42,6 +43,7 @@ export function Projects() {
       <div className="start-actions">
         {projects.data && <Examples taken={taken} main={empty} />}
         <Button onClick={() => setCreating(true)}>New project</Button>
+        <NewDataset taken={taken} />
       </div>
       {projects.isPending && <Loading what="projects" />}
       {projects.error && !projects.data && (

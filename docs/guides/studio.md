@@ -16,7 +16,7 @@ This starts ORSS on your own computer and opens your browser. To stop it, press 
 
 ## The stages
 
-The bar on the left (at the bottom on a phone) has **Set up**, **Simulate**, **Look** and **Documents**. A project keeps the files and pictures of one piece of work. The project's name, top left, opens a menu with your other projects and the examples.
+The bar on the left (at the bottom on a phone) has **Set up**, **Simulate**, **Look**, **Datasets** and **Documents**. A project keeps the files and pictures of one piece of work. The project's name, top left, opens a menu with your other projects and the examples.
 
 A tick or a percentage beside a stage says how far you are. **failed** means the last run failed. **changed** means you changed something after the newest picture was made.
 
@@ -57,6 +57,10 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **CSV** | save the chosen spectra as a table |
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
+
+## Datasets
+
+**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
 
 ## 4. Documents
 
