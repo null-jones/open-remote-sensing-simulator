@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 import pytest
@@ -13,11 +13,11 @@ import yaml
 from tests.geo.terrain_dems import GRADE, LATITUDE, LONGITUDE, MIDDLE_M, ramp, write_ramp
 from typer.testing import CliRunner, Result
 
-from orss.cli.main import app
-from orss.errors import GeoError
+from orss.cli.main import _terrain_flag, app
+from orss.errors import GeoError, InvalidArgumentError
 from orss.geo import read_elevation
 from orss.services.geometry.run import check_run_file
-from orss.services.terrain_import import request_from, write_terrain_scene
+from orss.services.terrain_import import field_names, request_from, write_terrain_scene
 
 REPO = Path(__file__).resolve().parents[2]
 PLACE = ["--centre", f"{LATITUDE},{LONGITUDE}", "--size-m", "400x300"]
@@ -268,19 +268,20 @@ def test_c1_refusals_name_the_field_and_the_cure(
         assert words in text
 
 
-@pytest.mark.parametrize("names", ["fields", "flags"])
+@pytest.mark.parametrize("flags", [False, True])
 def test_c1_a_refusal_names_each_thing_once_as_its_interface_does(
-    tmp_path: Path, names: Literal["fields", "flags"]
+    tmp_path: Path, flags: bool
 ) -> None:
     source = write_ramp(tmp_path)
-    request = request_from({"centre": [45.0, -30.0], "size_m": [400, 400]}, names)
-    with pytest.raises(GeoError) as refused:
-        write_terrain_scene(source, request, out=tmp_path / "s.yaml", names=names)
+    say = _terrain_flag if flags else field_names
+    request = request_from({"centre": [45.0, -30.0], "size_m": [400, 400]}, say)
+    with pytest.raises((GeoError, InvalidArgumentError)) as refused:
+        write_terrain_scene(source, request, out=tmp_path / "s.yaml", say=say)
     text = str(refused.value)
-    given = "--unit m" if names == "flags" else "unit: m"
-    assert text.startswith("--unit is needed" if names == "flags" else "unit is needed")
+    given = "--unit m" if flags else "unit: m"
+    assert text.startswith("--unit is needed" if flags else "unit is needed")
     assert text.count(given) == 1
-    assert ("--" in text) == (names == "flags")
+    assert ("--" in text) == flags
 
 
 def test_c1_gaps_are_refused_and_filled_when_asked(tmp_path: Path) -> None:
@@ -289,7 +290,7 @@ def test_c1_gaps_are_refused_and_filled_when_asked(tmp_path: Path) -> None:
     source = write_ramp(tmp_path, values=values, nodata="-32000")
     text = refusal(tmp_path, source, *PLACE, *UNITS)
     assert "--fill-holes-m is not set" in text
-    assert "give --fill-holes-m the widest hole" in text
+    assert "give it the widest hole" in text
     assert "fill_holes_m" not in text
     out = tmp_path / "scene.yaml"
     result = command(str(source), *PLACE, *UNITS, "-o", str(out), "--fill-holes-m", "60")

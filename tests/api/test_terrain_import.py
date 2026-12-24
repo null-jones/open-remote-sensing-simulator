@@ -1,5 +1,7 @@
 """WP-2.9c c-2: terrain over HTTP, from files of the project's folder only."""
 
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -7,6 +9,8 @@ import httpx
 import pytest
 from apihelpers import Server
 from tests.geo.terrain_dems import LATITUDE, LONGITUDE, write_ramp
+
+from orss.services import terrain_import
 
 BODY: dict[str, Any] = {
     "name": "hill",
@@ -54,34 +58,79 @@ def test_c2_http_cuts_the_terrain_and_saves_the_scene(
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "code"),
     [
-        "/etc/hosts",
-        "../dem.tif",
-        "elevation/../../dem.tif",
-        "elevation\\dem.tif",
-        "elevation",
-        "elevation/none.tif",
-        "elevation/link.tif",
-        "linked/dem.tif",
-        "elevation/hard.tif",
+        ("/etc/hosts", "unsafe_path"),
+        ("../dem.tif", "unsafe_path"),
+        ("elevation/../../dem.tif", "unsafe_path"),
+        ("elevation\\dem.tif", "unsafe_path"),
+        ("elevation", "unsafe_path"),
+        ("elevation/none.tif", "invalid_argument"),
+        ("elevation/link.tif", "unsafe_path"),
+        ("linked/dem.tif", "unsafe_path"),
+        ("elevation/hard.tif", "unsafe_path"),
     ],
 )
 def test_c2_http_reads_only_plain_files_of_the_project(
-    client: httpx.Client, project: str, folder: Path, tmp_path: Path, source: str
-) -> None:
+    client: httpx.Client, server: Server, project: str, folder: Path, tmp_path: Path,
+    source: str, code: str,
+) -> None:  # fmt: skip
     outside = tmp_path / "outside"
     outside.mkdir()
     real = write_ramp(outside)
+    # a readable elevation file where "../dem.tif" leads: only the check keeps it out
+    write_ramp(Path(server.workspace))
     (folder / "link.tif").symlink_to(real)
     (folder.parent / "linked").symlink_to(outside)
     (folder / "hard.tif").hardlink_to(real)
     response = client.post(f"/projects/{project}/terrain", json=BODY | {"source": source})
     assert response.status_code == 422, response.text
+    assert response.json()["code"] == code, response.text
     message = response.json()["message"]
     assert message.startswith("source")
     assert str(tmp_path) not in message
     assert client.get(f"/projects/{project}/documents/scene/hill").status_code == 404
+
+
+@pytest.mark.parametrize("changes", [{"ground_class": "no such"}, {"credit": "a\x00b"}])
+def test_h2_http_writes_nothing_for_a_scene_that_would_not_be_valid(
+    client: httpx.Client, project: str, folder: Path, changes: dict[str, Any]
+) -> None:
+    response = client.post(f"/projects/{project}/terrain", json=BODY | changes)
+    assert response.status_code == 422, response.text
+    assert not list(folder.parent.rglob("*-elevation-*.tif"))
+    assert client.get(f"/projects/{project}/documents/scene/hill").status_code == 404
+
+
+def test_http_a_scene_changed_meanwhile_is_not_overwritten(
+    client: httpx.Client, project: str, folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert client.post(f"/projects/{project}/terrain", json=BODY).status_code == 200
+    again = BODY | {"add_to_existing": True, "size_m": [200, 200]}
+    cut = terrain_import._cut
+
+    def meanwhile(*args: Any, **options: Any) -> Any:
+        monkeypatch.setattr(terrain_import, "_cut", cut)
+        assert client.post(f"/projects/{project}/terrain", json=again).status_code == 200
+        return cut(*args, **options)
+
+    monkeypatch.setattr(terrain_import, "_cut", meanwhile)
+    response = client.post(f"/projects/{project}/terrain", json=again | {"size_m": [250, 250]})
+    assert response.status_code == 409, response.text
+    assert len(list(folder.parent.rglob("*-elevation-*.tif"))) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs file modes")
+def test_m7_http_an_unreadable_file_is_not_a_server_error(
+    client: httpx.Client, project: str, folder: Path
+) -> None:
+    (folder / "dem.tif").chmod(0)
+    try:
+        response = client.post(f"/projects/{project}/terrain", json=BODY)
+    finally:
+        (folder / "dem.tif").chmod(0o600)
+    assert response.status_code == 422, response.text
+    assert response.json()["message"].startswith("source")
 
 
 def test_c2_http_refusals_name_the_field_and_the_cure(

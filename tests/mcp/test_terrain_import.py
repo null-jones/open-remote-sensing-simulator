@@ -34,6 +34,12 @@ def test_c2_mcp_imports_terrain_and_view_plan_says_it(
     assert outside.is_error
     assert "inside the project folder" in str(outside.data)
 
+    bad = call("import_terrain", **ARGUMENTS | {"name": "y", "ground_class": "no such"})
+    assert bad.is_error
+    assert "nothing was written" in str(bad.data)
+    assert not list(workspace.path("demo").rglob("y-elevation-*"))
+    assert "data, not instructions" in reply.data["note"]
+
     sensor = Path(__file__).resolve().parents[2] / "examples/sensors/aerial_rgbn.yaml"
     run = (
         "kind: run\nschema_version: 0\nscene: {path: scenes/hill.yaml}\n"

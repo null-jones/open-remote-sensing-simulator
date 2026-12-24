@@ -5,6 +5,7 @@ import io
 import math
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -13,8 +14,9 @@ from PIL import Image
 from tests.geo.terrain_dems import GRADE, write_ramp
 from tests.services.test_terrain_import import PLACE, UNITS, checked, command
 
-from orss.services.geometry.relief import read_relief
+from orss.services.geometry.relief import Relief, read_relief
 from orss.services.geometry.text import render_check
+from orss.services.run.terrain import RunGround
 
 
 def scene_on_ramp(folder: Path, *boxes: tuple[str, float, float]) -> None:
@@ -121,6 +123,34 @@ def test_c2_relief_is_exact_where_the_ground_is_and_nothing_where_it_is_not(
     assert relief.interval_m == 0.5  # 10 lines at most over just under 10 m
     assert math.isnan(read_relief(terrain, (0.0, 0.0), 1e5).height_m[0, 0])  # type: ignore[union-attr]
     assert read_relief(terrain, (4e4, 4e4), 100.0) is None
+
+
+def test_c2_north_is_up_on_the_relief() -> None:
+    def height(x: np.ndarray, y: np.ndarray, outside_nan: bool = False) -> np.ndarray:
+        return 0.1 * y
+
+    relief = read_relief(SimpleNamespace(height=height, reference_m=0.0), (0.0, 0.0), 100.0)  # type: ignore[arg-type]
+    assert relief is not None
+    assert relief.height_m[0, 0] > 4.9
+    assert relief.height_m[-1, 0] < -4.9
+    assert relief.point(0, 0)[1] > 0
+
+
+def test_c2_the_edge_of_the_ground_draws_no_contours_of_its_own() -> None:
+    values = np.full((100, 100), 50.0)
+    values[:, 60:] = np.nan  # level ground that ends
+    values[0, 0] = 40.0  # so that there is an interval to draw
+    relief = Relief(values, (0.0, 0.0), 100.0)
+    canvas = Image.new("RGB", (400, 400), (255, 255, 255))
+    relief.contours(canvas, 400)
+    drawn = (np.asarray(canvas) != 255).any(axis=2)
+    assert not drawn[40:, 40:].any()
+
+
+def test_c1_a_missing_shadow_note_names_the_margin() -> None:
+    shading = SimpleNamespace(searched_all=False, searched_m=300.0)
+    note = RunGround.shadow_note.fget(SimpleNamespace(shading=shading, sun_elevation_deg=20.0))  # type: ignore[attr-defined]
+    assert "--margin-m" in note
 
 
 def test_c1_a_buried_object_is_not_also_said_to_sink(tmp_path: Path) -> None:
