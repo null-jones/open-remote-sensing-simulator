@@ -100,6 +100,33 @@ For the made-up hamlet it looks like this:
 The run also writes `out/quicklook.tif`, which [opens in QGIS](products.md#open-the-image-in-qgis)
 over a map of the same place.
 
+## The scene of a place, in a project
+
+From Python, or as the job `scene.from_map`, a map file of a project becomes a scene and a run in that project. There is no Studio button or command for it yet. Nothing is downloaded and no network is used.
+
+<!-- run -->
+```python
+from orss.services.place_job import PlaceParameters, make_place_scene
+from orss.services.place_map import PlaceBox, keep_map, summarise_place
+from orss.services.projects import create_project
+
+create_project("town", "town")
+kept = keep_map("town", "area.osm")  # a copy in documents/scenes/maps, named by its hash
+box = PlaceBox(latitude_deg=45.0, longitude_deg=-30.0, width_m=200, height_m=200)
+print(summarise_place("town", kept.name, box).counts)  # nothing is built
+result = make_place_scene("town", PlaceParameters(map=kept.name, box=box, seed=7))
+print(result.objects, f"{result.heights_guessed} of {result.buildings} heights guessed")
+```
+
+- **The box** is given by its corners (`south_deg`, `west_deg`, `north_deg`, `east_deg`) or its centre with `width_m` and `height_m`. It is 300 m a side unless said, 100 m at least and 600 m at most. `box.shrunk()` is 0.7 of each side round the same middle, for a box that is too full.
+- **The summary** counts what the box holds, how many building heights the map does not give, and the outlines, without building a scene.
+- **The same scene.** The scene records the map file's SHA-256, the box, seed, options and the ORSS version (`provenance.build`). The same input gives the same bytes.
+- **All or nothing.** If the job fails or is cancelled, the project is left as it was. A scene or run of the same name is not overwritten; `replace: true` adds a revision of both.
+- **The run** looks straight down at the middle from 120 m, on 21 June (21 December south of the equator) at 10:30 local solar time, with the drone camera `uav_multispectral`.
+- **3D models** not fetched yet are counted in the result (`models_missing`). Without any to choose from, no cars are placed; they are never plain boxes here.
+
+As a job: `start_place_scene(runner, PlaceParameters(...), project=slug)`, with progress and cancel.
+
 ## Credit OpenStreetMap
 
 The data is © OpenStreetMap contributors, under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Say so wherever you show or share what is made from it. The scene records the source, licence and extract time, and the run's products carry the credit. What the licence asks of your own product is for you to decide ([ADR-0003](../development/adr/0003-georeferencing-and-terrain.md), section 7).
@@ -126,7 +153,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Not built yet**
 
 - Walls, fences and other standing things, which are counted. Tunnels are left out.
-- A Studio button, HTTP route or MCP tool: the command and Python build the scene.
+- A Studio button, an MCP tool, or a command for the scene of a place: the command writes a scene file, and Python and the job build one in a project.
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 
