@@ -1,5 +1,6 @@
 # The 200-car park from a UAV camera, with every truth layer and one acquisition block.
-# Runs with the starter pack (`orss data get`): the cars are painted metal, see the scene.
+# Needs no spectral library. Fetch the scene's 3D models once (it says how large and asks):
+# `orss data get models --scene examples/scenes/car_park.yaml`.
 kind: run
 schema_version: 0
 metadata:

@@ -4,6 +4,7 @@ check there."""
 from pathlib import Path
 
 import pytest
+from tests.example_models import needs_models
 
 from orss.services import SaveResult, save_document
 from orss.services.geometry import report_run
@@ -43,7 +44,11 @@ def test_every_example_saves_into_a_project(
     assert saved[path].valid, saved[path].issues
 
 
-RUNS = sorted(p.name.removesuffix(".run.yaml") for p in EXAMPLES.glob("*.run.yaml"))
+RUNS = sorted(
+    p.name.removesuffix(".run.yaml")
+    for p in EXAMPLES.glob("*.run.yaml")
+    if not needs_models(p.name)
+)
 
 
 @pytest.mark.parametrize("name", RUNS)
