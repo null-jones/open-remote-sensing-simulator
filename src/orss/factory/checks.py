@@ -9,6 +9,7 @@ the set may be released.
 The hashes find damage and mistakes. They do not stop a forger, who rewrites the manifest too.
 """
 
+import csv
 import hashlib
 import json
 from collections import Counter
@@ -22,10 +23,11 @@ import tifffile
 from numpy.typing import NDArray
 from PIL import Image
 
-from orss.factory.chip import value_digest
+from orss.factory.chip import INSTANCES_NAME, value_digest
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, NO_LABEL, SURFACES
 from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
 from orss.factory.spec import DatasetSpec, bay_sites
+from orss.truth.instances import Instances, instance_statistics
 
 __all__ = [
     "CHECKED_FILES",
@@ -48,6 +50,7 @@ __all__ = [
 CHECKED_FILES = ("chip.json", "annotations.json", "attributions.json", "ATTRIBUTION.md")
 """The files of a chip that are hashed byte for byte; the images are hashed by their values,
 in ``chip.json``."""
+_ADDED_FILES = (INSTANCES_NAME,)  # hashed like CHECKED_FILES where a chip has them
 _THUMBNAIL = 16
 _COARSE = 4
 _ALIKE_LEVELS = 2.0  # mean difference of 8-bit levels between two thumbnails; chosen
@@ -84,8 +87,10 @@ def _rle(segmentation: Mapping[str, Any]) -> NDArray[np.bool_]:
 
 
 def file_digests(folder: Path) -> dict[str, str]:
-    """SHA-256 of the bytes of each of :data:`CHECKED_FILES`."""
-    return {n: hashlib.sha256((folder / n).read_bytes()).hexdigest() for n in CHECKED_FILES}
+    """SHA-256 of the bytes of each of :data:`CHECKED_FILES`, and of ``instances.csv`` in the
+    chips that have one."""
+    names = [*CHECKED_FILES, *(n for n in _ADDED_FILES if (folder / n).is_file())]
+    return {n: hashlib.sha256((folder / n).read_bytes()).hexdigest() for n in names}
 
 
 def hash_record(folder: Path) -> Path:
@@ -98,7 +103,8 @@ def damaged_files(folder: Path) -> list[str]:
     values differ from ``chip.json``'s; empty if the chip can be used again."""
     try:
         wanted = read_json(hash_record(folder))
-        wrong = [n for n, found in file_digests(folder).items() if wanted[n] != found]
+        found = file_digests(folder)
+        wrong = [n for n in sorted({*found, *wanted}) if found.get(n) != wanted.get(n)]
     except _DAMAGE:
         return ["the record of its files"]
     return wrong + changed_files(folder)
@@ -107,7 +113,7 @@ def damaged_files(folder: Path) -> list[str]:
 def stray_files(folder: Path) -> list[str]:
     """What lies in a chip's folder that no chip has. Names that start with a dot (a file
     browser's own) are left alone, and are not copied into a dataset."""
-    wanted = {*CHECKED_FILES, *(f"{n}.tif" for n in _TIFFS), "abundance.npy"}
+    wanted = {*CHECKED_FILES, *_ADDED_FILES, *(f"{n}.tif" for n in _TIFFS), "abundance.npy"}
     wanted |= {f"{n}.png" for n in _PNGS}
     return sorted(
         p.name for p in folder.iterdir() if p.name not in wanted and not p.name.startswith(".")
@@ -172,7 +178,37 @@ def _chip_problems(folder: Path) -> list[str]:
         if ids - set(range(len(names))) - {NO_LABEL}:
             problems.append(f"{name} has ids that name nothing")
     problems += [f"{name} is not what was written (hash)" for name in changed_files(folder)]
+    if chip.get("format_version", 1) >= 2:
+        seen = instance_statistics(masks["mask_instance"])
+        problems += _table_problems(folder, chip, coco, seen)
     return problems + _label_problems(chip, coco, masks["mask_instance"], masks["mask_class"])
+
+
+def _table_problems(
+    folder: Path, chip: Mapping[str, Any], coco: Mapping[str, Any], seen: Instances
+) -> list[str]:
+    """What in ``instances.csv`` does not follow from the mask."""
+    with (folder / INSTANCES_NAME).open(encoding="utf-8", newline="") as table:
+        rows = list(csv.DictReader(table))
+    numbers = list(range(1, len(seen.ids) + 1))
+    if seen.ids.tolist() != numbers:
+        return ["mask_instance does not number the instances from 1"]
+    problems = []
+    if [int(r["number"]) for r in rows] != numbers or [
+        int(r["pixels"]) for r in rows
+    ] != seen.counts.tolist():
+        return ["instances.csv does not list the instances of mask_instance and their pixels"]
+    if chip["seen_instances"] != len(rows):
+        problems.append("chip.json counts other instances than instances.csv")
+    for annotation in coco["annotations"]:
+        number = annotation["instance_id"]
+        row = rows[number - 1] if 1 <= number <= len(rows) else None
+        if row is None or (row["name"], int(row["instance_id"])) != (
+            annotation["name"],
+            annotation["scene_instance_id"],
+        ):
+            problems.append(f"annotation {annotation['name']}: instances.csv says otherwise")
+    return problems
 
 
 def _label_problems(
@@ -182,6 +218,7 @@ def _label_problems(
     classes: NDArray[Any],
 ) -> list[str]:
     """What in ``annotations.json`` does not follow from the masks."""
+    seen = instance_statistics(instance)
     problems = []
     image = {
         "id": chip["image_id"],
@@ -195,37 +232,37 @@ def _label_problems(
     for annotation in coco["annotations"]:
         name, number = annotation["name"], annotation["instance_id"]
         annotated.append(number)
-        seen = instance == number
-        if not np.array_equal(_rle(annotation["segmentation"]), seen) or not seen.any():
+        place = seen.place(number)
+        # run lengths written another way than ours are compared pixel by pixel
+        if place is None or (
+            annotation["segmentation"] != seen.rle(place)
+            and not np.array_equal(_rle(annotation["segmentation"]), instance == number)
+        ):
             problems.append(f"annotation {name} does not match mask_instance")
             continue
-        rows, columns = np.nonzero(seen)
-        box = [
-            int(columns.min()),
-            int(rows.min()),
-            int(np.ptp(columns)) + 1,
-            int(np.ptp(rows)) + 1,
-        ]
-        if annotation["bbox"] != box:
+        if annotation["bbox"] != seen.boxes[place].tolist():
             problems.append(f"annotation {name}: its box is not the mask's")
-        if not annotation["area"] == annotation["visible_px"] == int(seen.sum()):
+        if not annotation["area"] == annotation["visible_px"] == int(seen.counts[place]):
             problems.append(f"annotation {name}: its area is not the mask's")
         if (
             annotation["image_id"] != chip["image_id"]
             or annotation["id"] != chip["image_id"] * _IDS_PER_IMAGE + number
         ):
             problems.append(f"annotation {name}: its ids are wrong")
-    if len(set(annotated)) != len(annotated):
+    annotated_set = set(annotated)
+    if len(annotated_set) != len(annotated):
         problems.append("an object is annotated twice")
     listed = chip.get("instances", chip["vehicles"])  # chips of before had vehicles only
     if listed != len(annotated):
         problems.append(f"{len(annotated)} annotations for {listed} objects")
+    of_instance = np.maximum(instance, 0).astype(np.int64)
     for name in INSTANCE_CLASSES:
         own = classes == CLASSES.index(name)
-        for number in sorted(set(np.unique(instance[own]).tolist()) - {0, *annotated}):
+        of_class = np.bincount(of_instance[own], minlength=int(of_instance.max(initial=0)) + 1)
+        for number, pixels in zip(seen.ids.tolist(), seen.counts.tolist(), strict=True):
             # a pixel may be one object's in class and another's in instance; an object that
             # is mostly of the class is of it
-            if own[instance == number].mean() > 0.5:
+            if number not in annotated_set and of_class[number] / pixels > 0.5:
                 problems.append(f"the {name} of instance {number} has no annotation")
     return problems
 
