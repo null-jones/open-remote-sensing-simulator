@@ -16,6 +16,7 @@ import { clampBox, spoken, STEP_M, type Box, type Limits } from './box';
 import { takeDropped } from './PlaceCard';
 import { PlanDrawing } from './PlanDrawing';
 import { sendMap } from './upload';
+import { DETAIL_SPAN_M, following, windowFor, zoomed, type View } from './view';
 import './place.css';
 
 type Summary = Schema<'BoxSummary'>;
@@ -74,7 +75,9 @@ export function PlacePage({ slug }: { slug: string }) {
         }),
       ),
   });
-  const running = jobs.data?.jobs.find((j) => j.operation === OPERATION && ACTIVE.has(j.state));
+  const places = jobs.data?.jobs.filter((j) => j.operation === OPERATION);
+  const running = places?.find((j) => ACTIVE.has(j.state));
+  const last = places?.[0];
   useEffect(() => {
     if (!job && running) set({ job: running.job_id });
   }, [job, running, set]);
@@ -89,14 +92,32 @@ export function PlacePage({ slug }: { slug: string }) {
           <Making slug={slug} job={job} />
         </aside>
       ) : (
-        <Choose slug={slug} />
+        <Choose slug={slug} last={last && !ACTIVE.has(last.state) ? last : undefined} />
       )}
     </div>
   );
 }
 
+/** What became of the last build, for one who left while it ran. */
+function Last({ slug, job }: { slug: string; job: Schema<'JobStatus'> }) {
+  const outcome = useQuery({
+    queryKey: ['jobs', slug, job.job_id, 'result'],
+    enabled: job.state === 'succeeded',
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/jobs/{job_id}/result', { params: { path: { job_id: job.job_id } } })),
+  });
+  const run = outcome.data?.result?.['run'];
+  if (job.state === 'failed') return <p>The last scene was not made. {job.error?.message}</p>;
+  if (typeof run !== 'string') return null;
+  return (
+    <p>
+      Last scene made: <a href={projectHref(slug, 'view3d', 'run', run)}>open it</a>
+    </p>
+  );
+}
+
 /** Step 1: the file. */
-function Choose({ slug }: { slug: string }) {
+function Choose({ slug, last }: { slug: string; last?: Schema<'JobStatus'> }) {
   const { set } = useAddress(slug);
   const [over, setOver] = useState(false);
   const [sending, setSending] = useState<{ file: File; part: number }>();
@@ -162,7 +183,7 @@ function Choose({ slug }: { slug: string }) {
       />
       {sending ? (
         <>
-          <Progress label="Reading the file" stages={['Reading']} stage={0} done={sending.part} />
+          <Sending size={sending.file.size} part={sending.part} />
           <Button
             onClick={() => {
               stop.current?.abort();
@@ -179,6 +200,7 @@ function Choose({ slug }: { slug: string }) {
               <strong>Not used.</strong> {said(failed.error)}
             </p>
           )}
+          {last && !failed && <Last slug={slug} job={last} />}
           <p>Drop a map file here</p>
           <span className="ui-row">
             <Button kind="main" onClick={() => input.current?.click()}>
@@ -199,6 +221,29 @@ function Choose({ slug }: { slug: string }) {
   );
 }
 
+/** The file on its way, then being read, which a large one takes a while. */
+function Sending({ size, part }: { size: number; part: number }) {
+  const reading = part >= 1;
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!reading) return;
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(timer);
+  }, [reading]);
+  const mb = (bytes: number) => Math.max(1, Math.round(bytes / 2 ** 20));
+  return (
+    <>
+      <Progress
+        label="The file"
+        stages={[reading ? 'Reading the map' : 'Sending']}
+        stage={0}
+        done={reading ? undefined : part}
+      />
+      <p>{reading ? `${seconds} s` : `${mb(part * size)} of ${mb(size)} MB`}</p>
+    </>
+  );
+}
+
 /** A value that settles before it is used: a dragged box is not asked about at every step. */
 function useSettled<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
@@ -211,8 +256,6 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-const WINDOW_STEP_M = 300;
-
 /** Steps 2 and 3: the plan with the box, and beside it what the box holds or the building. */
 function Chosen({ slug, map, job }: { slug: string; map: string; job?: string }) {
   const { query, set } = useAddress(slug);
@@ -224,13 +267,13 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
     set(settled);
   }, [settled, set]);
 
-  // A large map is drawn a window at a time, which follows the box.
-  const centre = {
-    east_m: Math.round(settled.east / WINDOW_STEP_M) * WINDOW_STEP_M,
-    north_m: Math.round(settled.north / WINDOW_STEP_M) * WINDOW_STEP_M,
-  };
+  // What is seen: round the box until the person looks elsewhere.
+  const [seen, setSeen] = useState<View>();
+  const [first] = useState({ east: box.east, north: box.north });
+  const asked = useSettled(seen, 200);
+  const centre = windowFor(asked ?? { ...first, span: DETAIL_SPAN_M });
   const plan = useQuery({
-    queryKey: ['map-plan', slug, map, centre.east_m, centre.north_m],
+    queryKey: ['map-plan', slug, map, centre.east_m, centre.north_m, centre.span_m],
     queryFn: ({ signal }) =>
       // the schema's tuples come back from the client as plain arrays
       unwrap(
@@ -275,6 +318,17 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
       : undefined;
   const middle = () => setBox((now) => ({ ...now, east: 0, north: 0 }));
 
+  const streets = useQuery({
+    queryKey: ['map-streets', slug, map],
+    enabled: !!plan.data,
+    staleTime: Infinity,
+    queryFn: () =>
+      unwrap(
+        api.GET('/api/v1/projects/{slug}/maps/{name}/streets', {
+          params: { path: { slug, name: map } },
+        }),
+      ),
+  });
   const another = () => set({ map: undefined, job: undefined, east: undefined, north: undefined, width: undefined, height: undefined }); // prettier-ignore
 
   if (plan.error && !plan.data)
@@ -295,6 +349,21 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
       </section>
     );
 
+  const [west, south, east, north] = plan.data.window_m as [number, number, number, number];
+  const [w, s, e, n] = limits.data as [number, number, number, number];
+  const widest = Math.max(e - w, n - s) + 60;
+  const view = seen ?? { ...first, span: Math.min(DETAIL_SPAN_M, east - west, north - south) };
+  /** The box put somewhere by a key, a field or a button: the view follows it. */
+  const place = (next: Box) => {
+    setBox(next);
+    setSeen(following(view, next.east, next.north));
+  };
+  const goTo = (at: Schema<'Street'>) => {
+    const next = clampBox({ ...box, east: at.east_m, north: at.north_m }, limits);
+    setBox(next);
+    setSeen({ east: next.east, north: next.north, span: Math.min(DETAIL_SPAN_M, widest) });
+  };
+
   return (
     <>
       <div className="place-picture">
@@ -302,9 +371,25 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
           plan={plan.data}
           box={box}
           limits={limits}
+          view={view}
+          widest={widest}
+          onView={setSeen}
           describedBy="place-said"
-          onBox={job ? undefined : setBox}
+          onDrag={job ? undefined : setBox}
+          onBox={job ? undefined : place}
         />
+        <div className="place-zoom">
+          <Button aria-label="Zoom in" onClick={() => setSeen(zoomed(view, 1 / 1.5, widest))}>
+            +
+          </Button>
+          <Button aria-label="Zoom out" onClick={() => setSeen(zoomed(view, 1.5, widest))}>
+            −
+          </Button>
+          <Button onClick={() => setSeen({ east: (w + e) / 2, north: (s + n) / 2, span: widest })}>
+            Whole map
+          </Button>
+        </div>
+        {plan.data.overview && <p className="place-hint">Zoom in for buildings</p>}
         <p className="place-credit">{CREDIT}</p>
       </div>
       <p id="place-said" className="ui-sr" role="status" aria-label="The box">
@@ -319,7 +404,9 @@ function Chosen({ slug, map, job }: { slug: string; map: string; job?: string })
             map={map}
             box={box}
             limits={limits}
-            onBox={setBox}
+            onBox={place}
+            streets={streets.data?.streets ?? []}
+            onStreet={goTo}
             found={current}
             shown={summary.data}
             error={summary.error}
@@ -343,6 +430,8 @@ function Choice(props: {
   box: Box;
   limits: Limits;
   onBox: (box: Box) => void;
+  streets: readonly Schema<'Street'>[];
+  onStreet: (street: Schema<'Street'>) => void;
   /** Of the box as it is. */
   found: Summary | undefined;
   /** The last answer, shown while the next is on its way. */
@@ -401,6 +490,7 @@ function Choice(props: {
 
   return (
     <>
+      {props.streets.length > 0 && <Streets streets={props.streets} onStreet={props.onStreet} />}
       <div className="place-fields">
         {field('East', 'east', Math.floor(west), Math.ceil(east))}
         {field('North', 'north', Math.floor(south), Math.ceil(north))}
@@ -511,19 +601,76 @@ function Choice(props: {
       ) : (
         make.error && <Failure title="Not started." error={make.error} />
       )}
-      <Button
-        kind="main"
-        wide
-        icon={<icons.PlayIcon />}
-        disabled={!found || empty || !!tooMuch || props.nothing || make.isPending || !!props.error}
-        onClick={() => make.mutate({ name: NAME, replace: false })}
-      >
-        Make scene
-      </Button>
+      <div className="place-make">
+        <Button
+          kind="main"
+          wide
+          icon={<icons.PlayIcon />}
+          disabled={
+            !found || empty || !!tooMuch || props.nothing || make.isPending || !!props.error
+          }
+          onClick={() => make.mutate({ name: NAME, replace: false })}
+        >
+          Make scene
+        </Button>
+      </div>
       <Button kind="quiet" onClick={props.another}>
         Other file
       </Button>
     </>
+  );
+}
+
+/** A street of the map by its name: the box goes there. */
+function Streets({
+  streets,
+  onStreet,
+}: {
+  streets: readonly Schema<'Street'>[];
+  onStreet: (street: Schema<'Street'>) => void;
+}) {
+  const [text, setText] = useState('');
+  const [unknown, setUnknown] = useState(false);
+  const find = (typed: string, whole: boolean) => {
+    const low = typed.trim().toLowerCase();
+    const names = (test: (name: string) => boolean) =>
+      streets.find((s) => test(s.name.toLowerCase()));
+    if (!low) return;
+    return (
+      names((name) => name === low) ??
+      (whole ? undefined : (names((n) => n.startsWith(low)) ?? names((n) => n.includes(low))))
+    );
+  };
+  return (
+    <label className="place-search">
+      <span>Street</span>
+      <input
+        type="search"
+        list="place-streets"
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setUnknown(false);
+          const found = find(e.target.value, true);
+          if (found) onStreet(found);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter') return;
+          const found = find(text, false);
+          setUnknown(!found && !!text.trim());
+          if (found) {
+            setText(found.name);
+            onStreet(found);
+          }
+        }}
+      />
+      <datalist id="place-streets">
+        {streets.map((s) => (
+          <option key={s.name} value={s.name} />
+        ))}
+      </datalist>
+      {unknown && <span role="status">No such street.</span>}
+    </label>
   );
 }
 
@@ -584,12 +731,16 @@ function Making({ slug, job }: { slug: string; job: string }) {
   const progress = status.data?.progress;
   return (
     <div className="place-state">
-      <Progress
-        label="Making the scene"
-        stages={[progress?.stage || 'Waiting']}
-        stage={0}
-        done={progress?.fraction}
-      />
+      {state === 'queued' ? (
+        <p role="status">Waiting: another job is running first.</p>
+      ) : (
+        <Progress
+          label="Making the scene"
+          stages={[progress?.stage || 'Starting']}
+          stage={0}
+          done={progress?.fraction}
+        />
+      )}
       <Button
         disabled={done || stop.isPending || status.data?.cancel_requested}
         onClick={() => stop.mutate()}

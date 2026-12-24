@@ -104,8 +104,11 @@ over a map of the same place.
 Choose **A place** (on the start page, or among the scene cards of [Set up](studio.md)).
 
 1. Choose or drop a map file (OSM XML, PBF or Overpass JSON, up to 256 MB).
-2. The plan shows what is mapped. Move and size the box (100 to 600 m) with the mouse, the arrow keys and + and −, or the number fields; beside it stand the buildings, roads and trees in it, how many heights are guessed (≈) and the time to build.
-3. **Make scene** builds it, with progress and **Stop**, and opens Set up on the new scene and run. **Simulate** makes the picture; 3D models the scene lacks are offered there with their size.
+2. The plan shows what is mapped. Find the place: type a street's name, or zoom with the wheel and + and −, drag the plan, or give it the keyboard (arrows pan, Enter brings the box to the middle); a double click brings the box to the pointer, and **Whole map** shows all of it (water and the larger streets only). The name of a street shows under the pointer.
+3. Move and size the box (100 to 600 m) with the mouse, the arrow keys and + and −, or the number fields; beside it stand the buildings, roads and trees in it, how many heights are guessed (≈) and the time to build.
+4. **Make scene** builds it, with progress and **Stop**, and opens Set up on the new scene and run. **Simulate** makes the picture; 3D models the scene lacks are offered there with their size. If you leave while it builds, **A place** says where it went.
+
+A large file takes a while to read (half a minute for a town of 14,000 buildings; a file near 256 MB a few minutes and about 1.3 GB of memory).
 
 ## The scene of a place, in a project
 

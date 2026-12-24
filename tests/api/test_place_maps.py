@@ -136,3 +136,21 @@ def test_wp210c7a_criterion4_with_a_token_nothing_is_taken_without_it(
             ("GET", "/projects/survey/maps/x.osm/plan"),
         ):
             assert client.request(method, path).status_code == 401, path
+
+
+def test_wp210c7a_criterion9_the_streets_and_a_wider_plan_are_routes(
+    client: httpx.Client, project: str
+) -> None:
+    town = hamlet()
+    town.way([(-80, 60), (80, 60)], highway="residential", name="Mill Lane")
+    data = town.xml()
+    upload = start(client, len(data)).json()["upload_id"]
+    send(client, upload, 0, data)
+    name = client.post(f"/projects/{project}/maps/uploads/{upload}/finish").json()["name"]
+    streets = client.get(f"/projects/{project}/maps/{name}/streets").json()["streets"]
+    assert [s["name"] for s in streets] == ["Mill Lane"]
+    plan = client.get(f"/projects/{project}/maps/{name}/plan", params={"span_m": 3000})
+    assert plan.status_code == 200, plan.text
+    assert any(o["name"] == "Mill Lane" for o in plan.json()["outlines"])
+    wrong = client.get(f"/projects/{project}/maps/{name}/plan", params={"span_m": "nan"})
+    assert wrong.status_code == 422

@@ -14,6 +14,7 @@ import os
 import secrets
 import tempfile
 import threading
+from collections.abc import Callable
 from typing import IO
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -167,7 +168,12 @@ class MapUploads:
             self._wait(upload_id, upload)
             return self._status(upload_id, upload)
 
-    def finish(self, root: str | os.PathLike[str], upload_id: str) -> KeptMap:
+    def finish(
+        self,
+        root: str | os.PathLike[str],
+        upload_id: str,
+        keep: Callable[[str | os.PathLike[str], bytes, str], KeptMap] = keep_data,
+    ) -> KeptMap:
         """Read the file that arrived and keep it in the project. The upload ends either way.
 
         Raises:
@@ -187,7 +193,7 @@ class MapUploads:
                 )
             upload.file.seek(0)
             data = upload.file.read()
-        return keep_data(root, data, _SHOWN)
+        return keep(root, data, _SHOWN)
 
     def cancel(self, root: str | os.PathLike[str], upload_id: str) -> None:
         """Remove an upload; one that is not there is no error."""

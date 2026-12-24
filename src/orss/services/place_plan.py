@@ -10,18 +10,20 @@ rests on, are kept in memory (:class:`MapReader`, the last map only), so that a 
 answered quickly. Which features touch a box is asked of the importer's own test.
 """
 
+import contextlib
 import dataclasses
 import os
 import threading
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from orss.errors import PlaceMapError, SceneTooLargeError
+from orss.errors import OrssError, PlaceMapError, SceneTooLargeError
 from orss.geo.frames import LocalFrame
 from orss.osm import features_from_extract
 from orss.osm.features import Features, _touches
-from orss.osm.model import ATTRIBUTION, LICENCE, LICENCE_URL
+from orss.osm.model import ATTRIBUTION, LICENCE, LICENCE_URL, OsmExtract
 from orss.scene.spec.models import MAX_OBJECTS
 from orss.services.osm_scene.builder import Selection
 from orss.services.osm_scene.buildings import ElementKey, prepare_buildings
@@ -33,11 +35,13 @@ from orss.services.place_map import (
     MAX_SIDE_M,
     MIN_SIDE_M,
     BoxTime,
+    KeptMap,
     Outline,
     PlaceBox,
     box_time,
     box_work,
     check_box_load,
+    keep_data,
     length_km,
     lines_of,
     load_map,
@@ -51,6 +55,9 @@ __all__ = [
     "BoxSummary",
     "MapPlan",
     "MapReader",
+    "MapStreets",
+    "PlanOutline",
+    "Street",
 ]
 
 PLAN_SIDE_M = 1500.0
@@ -59,6 +66,37 @@ _EDGE_M = 30.0
 """Room round the data on a plan of a whole map."""
 MAX_PLAN_OUTLINES = 5_000
 MAX_PLAN_POINTS = 50_000
+_SMALL_STREETS_SIDE_M = 7_000.0
+"""An overview wider than this leaves out residential streets too."""
+_MAIN_ROADS = (
+    *("motorway", "motorway_link", "trunk", "trunk_link", "primary", "primary_link"),
+    *("secondary", "secondary_link", "tertiary", "tertiary_link", "unclassified"),
+)
+MAX_STREETS = 5_000
+
+
+class PlanOutline(Outline):
+    """An outline of a plan; a street that the map names has its name."""
+
+    name: str | None = None
+
+
+class Street(BaseModel):
+    """A named road or path and a point on it, to go to."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str
+    east_m: float
+    north_m: float
+
+
+class MapStreets(BaseModel):
+    """The names of the roads and paths of a map, in order."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    streets: tuple[Street, ...]
 
 
 class MapPlan(BaseModel):
@@ -71,7 +109,10 @@ class MapPlan(BaseModel):
     data_m: tuple[float, float, float, float] = Field(
         description="West, south, east, north of the data; a box's middle stays within it."
     )
-    outlines: tuple[Outline, ...]
+    outlines: tuple[PlanOutline, ...]
+    overview: bool = Field(
+        default=False, description="Only water and the larger streets are drawn."
+    )
     outlines_cut: bool
     min_side_m: float = MIN_SIDE_M
     max_side_m: float = MAX_SIDE_M
@@ -129,8 +170,9 @@ class _Read:
     frame: LocalFrame
     data_m: tuple[float, float, float, float]
     features: Features
-    heights: dict[ElementKey, bool]
-    """Of each building that is built: whether its height is guessed."""
+    heights: dict[ElementKey, bool | None]
+    """Of each building that a box has asked about: whether its height is guessed; ``None``
+    for one that is not built."""
 
 
 def _within(features: Features, rect: tuple[float, float, float, float]) -> Selection:
@@ -141,18 +183,30 @@ def _within(features: Features, rect: tuple[float, float, float, float]) -> Sele
     return Selection(dataclasses.replace(features, **chosen), rect, ())  # type: ignore[arg-type]
 
 
-def _heights(features: Features) -> dict[ElementKey, bool]:
-    """Of each building of the map that the importer builds: whether it guesses the height. Its
-    refusal of too many buildings for one scene is of a box, so a large map is given in parts,
-    west to east."""
-    buildings = sorted(features.buildings, key=lambda b: b.polygons[0].outer[0])
-    found: dict[ElementKey, bool] = {}
+def _heights(features: Features, cache: dict[ElementKey, bool | None]) -> None:
+    """Note in ``cache``, for each building of ``features`` not yet there, whether the importer
+    builds it and guesses its height. Its refusal of too many buildings for one scene is of a
+    box, so a great many are given in parts, west to east."""
+    buildings = sorted(
+        (b for b in features.buildings if (b.source.kind, b.source.id) not in cache),
+        key=lambda b: b.polygons[0].outer[0],
+    )
     part = MAX_OBJECTS // 2
     for at in range(0, len(buildings), part):
-        some = dataclasses.replace(features, buildings=tuple(buildings[at : at + part]), areas=())
-        for solid in prepare_buildings(some, 0, BuilderOptions(), BuildReport()):
-            found[solid.key] = solid.assumed == "height"
-    return found
+        some = buildings[at : at + part]
+        cache.update({(b.source.kind, b.source.id): None for b in some})
+        given = dataclasses.replace(features, buildings=tuple(some), areas=())
+        for solid in prepare_buildings(given, 0, BuilderOptions(), BuildReport()):
+            cache[solid.key] = solid.assumed == "height"
+
+
+def _thin(line: list[tuple[float, float]], gap_m: float) -> list[tuple[float, float]]:
+    """``line`` without points nearer than ``gap_m`` to the one kept before; its ends stay."""
+    kept = [line[0]]
+    for point in line[1:-1]:
+        if abs(point[0] - kept[-1][0]) + abs(point[1] - kept[-1][1]) >= gap_m:
+            kept.append(point)
+    return kept + line[-1:] if len(line) > 1 else kept
 
 
 class MapReader:
@@ -162,7 +216,19 @@ class MapReader:
         self._last: _Read | None = None
         self._lock = threading.Lock()
 
-    def read(self, root: str | os.PathLike[str], name: str) -> _Read:
+    def keep(self, root: str | os.PathLike[str], data: bytes, shown: str) -> KeptMap:
+        """:func:`~orss.services.place_map.keep_data`, and read the map for its plan at once,
+        from the same parsing."""
+        found: list[OsmExtract] = []
+        kept = keep_data(root, data, shown, on_read=found.append)
+        # What a plan would refuse, the plan says.
+        with contextlib.suppress(OrssError):
+            self.read(root, kept.name, found.pop())
+        return kept
+
+    def read(
+        self, root: str | os.PathLike[str], name: str, extract: OsmExtract | None = None
+    ) -> _Read:
         path = map_path(root, name)
         info = path.stat()
         key = (os.path.realpath(path), info.st_mtime_ns, info.st_size)
@@ -170,11 +236,17 @@ class MapReader:
             if self._last is not None and self._last.key == key:
                 return self._last
             self._last = None
-            self._last = self._load(root, name, key)
+            self._last = self._load(root, name, key, extract)
             return self._last
 
-    def _load(self, root: str | os.PathLike[str], name: str, key: tuple[str, int, int]) -> _Read:
-        extract = load_map(root, name).extract
+    def _load(
+        self,
+        root: str | os.PathLike[str],
+        name: str,
+        key: tuple[str, int, int],
+        extract: OsmExtract | None,
+    ) -> _Read:
+        extract = extract or load_map(root, name).extract
         bounds = extract.bounds()
         if bounds is None:
             raise PlaceMapError(f"map: nothing is mapped in {name!r}")
@@ -199,7 +271,7 @@ class MapReader:
             frame,
             (float(x[0]), float(y[0]), float(x[1]), float(y[1])),
             features,
-            _heights(features),
+            {},
         )
 
     def plan(
@@ -208,33 +280,57 @@ class MapReader:
         name: str,
         east_m: float = 0.0,
         north_m: float = 0.0,
+        span_m: float = PLAN_SIDE_M,
     ) -> MapPlan:
-        """The plan of a window of the map: all of it if it is small, else
-        :data:`PLAN_SIDE_M` across round ``(east_m, north_m)``."""
+        """The plan of a window of the map: all of it if it is small, else ``span_m`` across
+        round ``(east_m, north_m)``. A window wider than :data:`PLAN_SIDE_M` is an overview:
+        water and the larger streets only, their lines thinned to the scale."""
         read = self.read(root, name)
         window = [0.0, 0.0, 0.0, 0.0]
         for axis, centre in enumerate((east_m, north_m)):
             low, high = read.data_m[axis] - _EDGE_M, read.data_m[axis + 2] + _EDGE_M
             span = max(high - low, DEFAULT_SIDE_M + 2 * _EDGE_M)
             middle = (low + high) / 2
-            if span > PLAN_SIDE_M:
-                half = PLAN_SIDE_M / 2
+            across = max(span_m, PLAN_SIDE_M)
+            if span > across:
+                half = across / 2
                 middle = min(max(centre, low + half), high - half)
-                span = PLAN_SIDE_M
+                span = across
             window[axis], window[axis + 2] = middle - span / 2, middle + span / 2
         west, south, east, north = window
+        across = max(east - west, north - south)
+        overview = across > PLAN_SIDE_M
         selection = _within(read.features, (west, south, east, north))
-        outlines: list[Outline] = []
+        if overview:
+            small = ("residential",) if across <= _SMALL_STREETS_SIDE_M else ()
+            selection = dataclasses.replace(
+                selection,
+                features=dataclasses.replace(
+                    selection.features,
+                    **{n: () for n in _CATEGORIES if n not in ("water_areas", "water_lines")}
+                    | {
+                        "roads": tuple(
+                            r for r in selection.features.roads if r.value in _MAIN_ROADS + small
+                        )
+                    },  # type: ignore[arg-type]
+                ),
+            )
+        names = {id(r.line): r.source.name for r in selection.features.roads}
+        outlines: list[PlanOutline] = []
         points = 0
         cut = False
         for kind, line in lines_of(selection):
+            called = names.get(id(line))
+            if overview:
+                line = _thin(list(line), across / 800)
             if len(outlines) >= MAX_PLAN_OUTLINES or points + len(line) > MAX_PLAN_POINTS:
                 cut = True
                 break
             points += len(line)
             outlines.append(
-                Outline(
+                PlanOutline(
                     kind=kind,
+                    name=called[:120] if called else None,
                     points_m=tuple((round(p[0], 1), round(p[1], 1)) for p in line),
                 )
             )
@@ -248,7 +344,23 @@ class MapReader:
             ),
             outlines=tuple(outlines),
             outlines_cut=cut,
+            overview=overview,
         )
+
+    def streets(self, root: str | os.PathLike[str], name: str) -> MapStreets:
+        """The named roads and paths of the map, each with the middle point of its longest
+        stretch (by points)."""
+        read = self.read(root, name)
+        longest: dict[str, Sequence[tuple[float, float]]] = {}
+        for road in read.features.roads:
+            called = road.source.name
+            if called and len(road.line) > len(longest.get(called[:120], ())):
+                longest[called[:120]] = road.line
+        found = []
+        for called in sorted(longest, key=str.casefold)[:MAX_STREETS]:
+            east, north = longest[called][len(longest[called]) // 2]
+            found.append(Street(name=called, east_m=round(east, 1), north_m=round(north, 1)))
+        return MapStreets(streets=tuple(found))
 
     def box(self, root: str | os.PathLike[str], name: str, request: BoxRequest) -> BoxSummary:
         """What a box of the plan holds.
@@ -274,7 +386,10 @@ class MapReader:
             read.features, (east - half_x, north - half_y, east + half_x, north + half_y)
         )
         features = selection.features
-        built = {(b.source.kind, b.source.id) for b in features.buildings} & read.heights.keys()
+        with self._lock:
+            _heights(features, read.heights)
+            guessed = [read.heights[(b.source.kind, b.source.id)] for b in features.buildings]
+        built = [g for g in guessed if g is not None]
         too_much = None
         try:
             check_box_load(selection)
@@ -289,7 +404,7 @@ class MapReader:
         return BoxSummary(
             box=box,
             buildings=len(built),
-            heights_guessed=sum(read.heights[key] for key in built),
+            heights_guessed=sum(built),
             road_km=length_km(
                 [r.line for r in features.roads if r.value not in FOOT], selection.rect_m
             ),

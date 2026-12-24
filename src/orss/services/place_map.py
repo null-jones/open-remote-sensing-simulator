@@ -16,7 +16,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -327,7 +327,12 @@ def keep_map(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> Kept
     return keep_data(root, _file_bytes(source, shown), shown)
 
 
-def keep_data(root: str | os.PathLike[str], data: bytes, shown: str) -> KeptMap:
+def keep_data(
+    root: str | os.PathLike[str],
+    data: bytes,
+    shown: str,
+    on_read: Callable[[OsmExtract], None] | None = None,
+) -> KeptMap:
     """:func:`keep_map` of bytes already in memory, named ``shown`` in a refusal. A file that
     holds no position is refused, and nothing is written.
 
@@ -342,6 +347,8 @@ def keep_data(root: str | os.PathLike[str], data: bytes, shown: str) -> KeptMap:
     folder = maps_directory(root, create=True)
     keep_bytes(folder, name, data)
     write_credit(folder)
+    if on_read is not None:
+        on_read(extract)  # so that a large file is not parsed a second time
     return _described(name, data, extract)
 
 

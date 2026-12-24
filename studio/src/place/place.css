@@ -13,6 +13,7 @@
     font-size: var(--ui-text-l);
   }
   & .place-picture {
+    position: relative;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -107,6 +108,56 @@
     }
   }
 
+  & .place-zoom {
+    position: absolute;
+    top: var(--ui-2);
+    right: var(--ui-2);
+    display: flex;
+    gap: var(--ui-1);
+    & button {
+      min-width: 2.25em;
+      background: var(--ui-panel);
+    }
+  }
+  & .place-hint,
+  & .place-street {
+    position: absolute;
+    left: var(--ui-2);
+    margin: 0;
+    padding: var(--ui-1) var(--ui-2);
+    border-radius: var(--ui-radius);
+    background: rgb(0 0 0 / 0.75);
+    color: #fff;
+    font-size: var(--ui-text-s);
+    pointer-events: none;
+  }
+  & .place-street {
+    top: var(--ui-2);
+  }
+  & .place-hint {
+    bottom: 2.5em;
+  }
+  & .place-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2);
+    & input {
+      flex: 1;
+      min-width: 0;
+      padding: var(--ui-2);
+      border: 1px solid var(--ui-edge);
+      border-radius: var(--ui-radius);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+    }
+  }
+  & .place-plan:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -2px;
+  }
+
   & .place-outlines path {
     fill: none;
     stroke: #8a8a8a;
@@ -147,6 +198,12 @@
     stroke-linecap: round;
   }
 
+  & .place-outlines .place-names path {
+    stroke: transparent;
+    stroke-width: 12px;
+    pointer-events: stroke;
+  }
+
   & .place-box rect {
     fill: rgb(185 214 92 / 0.08);
     stroke: #b9d65c;
@@ -176,6 +233,9 @@
       stroke-width: 3px;
     }
   }
+  & .place-box[data-small] path {
+    display: none;
+  }
   & .place-box[data-fixed] rect {
     cursor: default;
   }
@@ -191,6 +251,14 @@
     & .place-side {
       overflow: visible;
       border-left: 0;
+    }
+    /* In reach however far down the numbers go. */
+    & .place-make {
+      position: sticky;
+      bottom: 0;
+      z-index: 1;
+      padding: var(--ui-2) 0;
+      background: var(--ui-panel);
     }
     & .place-drop {
       min-height: 50vh;

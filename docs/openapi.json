@@ -4335,13 +4335,19 @@
           },
           "outlines": {
             "items": {
-              "$ref": "#/components/schemas/Outline"
+              "$ref": "#/components/schemas/PlanOutline"
             },
             "title": "Outlines",
             "type": "array"
           },
           "outlines_cut": {
             "title": "Outlines Cut",
+            "type": "boolean"
+          },
+          "overview": {
+            "default": false,
+            "description": "Only water and the larger streets are drawn.",
+            "title": "Overview",
             "type": "boolean"
           },
           "start_side_m": {
@@ -4379,6 +4385,24 @@
           "outlines_cut"
         ],
         "title": "MapPlan",
+        "type": "object"
+      },
+      "MapStreets": {
+        "additionalProperties": false,
+        "description": "The names of the roads and paths of a map, in order.",
+        "properties": {
+          "streets": {
+            "items": {
+              "$ref": "#/components/schemas/Street"
+            },
+            "title": "Streets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "streets"
+        ],
+        "title": "MapStreets",
         "type": "object"
       },
       "MaterialLibraryState": {
@@ -4816,39 +4840,6 @@
         "title": "OperationInfo",
         "type": "object"
       },
-      "Outline": {
-        "additionalProperties": false,
-        "description": "One mapped shape, for drawing over a map: ``points_m`` east and north of the box's\ncentre, metres. A tree or other thing that stands has one point.",
-        "properties": {
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "points_m": {
-            "items": {
-              "maxItems": 2,
-              "minItems": 2,
-              "prefixItems": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "number"
-                }
-              ],
-              "type": "array"
-            },
-            "title": "Points M",
-            "type": "array"
-          }
-        },
-        "required": [
-          "kind",
-          "points_m"
-        ],
-        "title": "Outline",
-        "type": "object"
-      },
       "PatchResult": {
         "additionalProperties": false,
         "description": "Outcome of applying a patch (or of its dry run).",
@@ -5262,6 +5253,50 @@
           }
         },
         "title": "PlaceBox",
+        "type": "object"
+      },
+      "PlanOutline": {
+        "additionalProperties": false,
+        "description": "An outline of a plan; a street that the map names has its name.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "points_m": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Points M",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "points_m"
+        ],
+        "title": "PlanOutline",
         "type": "object"
       },
       "PresetInfo": {
@@ -7444,6 +7479,31 @@
           "chips_without_vehicles"
         ],
         "title": "SplitSummary",
+        "type": "object"
+      },
+      "Street": {
+        "additionalProperties": false,
+        "description": "A named road or path and a point on it, to go to.",
+        "properties": {
+          "east_m": {
+            "title": "East M",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "north_m": {
+            "title": "North M",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "east_m",
+          "north_m"
+        ],
+        "title": "Street",
         "type": "object"
       },
       "SunPath": {
@@ -12832,6 +12892,18 @@
               "title": "North M",
               "type": "number"
             }
+          },
+          {
+            "in": "query",
+            "name": "span_m",
+            "required": false,
+            "schema": {
+              "default": 1500.0,
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "title": "Span M",
+              "type": "number"
+            }
           }
         ],
         "responses": {
@@ -12867,6 +12939,67 @@
           }
         },
         "summary": "Plan",
+        "tags": [
+          "place"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/maps/{name}/streets": {
+      "get": {
+        "operationId": "getMapStreets",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapStreets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Streets",
         "tags": [
           "place"
         ]

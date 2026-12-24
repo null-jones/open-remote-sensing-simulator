@@ -969,6 +969,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/maps/{name}/streets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Streets */
+        get: operations["getMapStreets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/products": {
         parameters: {
             query?: never;
@@ -3415,9 +3432,15 @@ export interface components {
              */
             min_side_m: number;
             /** Outlines */
-            outlines: components["schemas"]["Outline"][];
+            outlines: components["schemas"]["PlanOutline"][];
             /** Outlines Cut */
             outlines_cut: boolean;
+            /**
+             * Overview
+             * @description Only water and the larger streets are drawn.
+             * @default false
+             */
+            overview: boolean;
             /**
              * Start Side M
              * @description The box a map starts with, at the middle (0, 0).
@@ -3434,6 +3457,14 @@ export interface components {
                 number,
                 number
             ];
+        };
+        /**
+         * MapStreets
+         * @description The names of the roads and paths of a map, in order.
+         */
+        MapStreets: {
+            /** Streets */
+            streets: components["schemas"]["Street"][];
         };
         /**
          * MaterialLibraryState
@@ -3635,20 +3666,6 @@ export interface components {
             };
         };
         /**
-         * Outline
-         * @description One mapped shape, for drawing over a map: ``points_m`` east and north of the box's
-         *     centre, metres. A tree or other thing that stands has one point.
-         */
-        Outline: {
-            /** Kind */
-            kind: string;
-            /** Points M */
-            points_m: [
-                number,
-                number
-            ][];
-        };
-        /**
          * PatchResult
          * @description Outcome of applying a patch (or of its dry run).
          */
@@ -3804,6 +3821,21 @@ export interface components {
              * @description East to west, with a centre.
              */
             width_m?: number | null;
+        };
+        /**
+         * PlanOutline
+         * @description An outline of a plan; a street that the map names has its name.
+         */
+        PlanOutline: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name?: string | null;
+            /** Points M */
+            points_m: [
+                number,
+                number
+            ][];
         };
         /** PresetInfo */
         PresetInfo: {
@@ -4803,6 +4835,18 @@ export interface components {
             chips_without_vehicles: number;
             /** Vehicles */
             vehicles: number;
+        };
+        /**
+         * Street
+         * @description A named road or path and a point on it, to go to.
+         */
+        Street: {
+            /** East M */
+            east_m: number;
+            /** Name */
+            name: string;
+            /** North M */
+            north_m: number;
         };
         /** SunPath */
         SunPath: {
@@ -7938,6 +7982,7 @@ export interface operations {
             query?: {
                 east_m?: number;
                 north_m?: number;
+                span_m?: number;
             };
             header?: never;
             path: {
@@ -7955,6 +8000,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MapPlan"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getMapStreets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapStreets"];
                 };
             };
             /** @description The request was refused. */

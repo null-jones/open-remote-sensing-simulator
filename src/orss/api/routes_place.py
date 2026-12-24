@@ -14,7 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from orss.api.context import ContextDep
 from orss.api.errors import ApiError
 from orss.services.place_map import KeptMap
-from orss.services.place_plan import BoxRequest, BoxSummary, MapPlan
+from orss.services.place_plan import (
+    PLAN_SIDE_M,
+    BoxRequest,
+    BoxSummary,
+    MapPlan,
+    MapStreets,
+)
 from orss.services.place_upload import PIECE_BYTES, UploadStatus
 
 __all__ = ["router"]
@@ -61,7 +67,9 @@ def piece(
 @router.post(_UPLOADS + "/{upload_id}/finish", operation_id="finishMapUpload")
 async def finish(slug: str, upload_id: str, request: Request, context: ContextDep) -> KeptMap:
     root = context.project(slug)
-    return await context.maps.run(request, lambda: context.uploads.finish(root, upload_id))
+    return await context.maps.run(
+        request, lambda: context.uploads.finish(root, upload_id, context.places.keep)
+    )
 
 
 @router.delete(_UPLOADS + "/{upload_id}", operation_id="cancelMapUpload", status_code=204)
@@ -78,9 +86,18 @@ async def plan(
     context: ContextDep,
     east_m: Annotated[float, Query(ge=-1e6, le=1e6, allow_inf_nan=False)] = 0.0,
     north_m: Annotated[float, Query(ge=-1e6, le=1e6, allow_inf_nan=False)] = 0.0,
+    span_m: Annotated[float, Query(gt=0, le=1e6, allow_inf_nan=False)] = PLAN_SIDE_M,
 ) -> MapPlan:
     root = context.project(slug)
-    return await context.maps.run(request, lambda: context.places.plan(root, name, east_m, north_m))
+    return await context.maps.run(
+        request, lambda: context.places.plan(root, name, east_m, north_m, span_m)
+    )
+
+
+@router.get("/projects/{slug}/maps/{name}/streets", operation_id="getMapStreets")
+async def streets(slug: str, name: str, request: Request, context: ContextDep) -> MapStreets:
+    root = context.project(slug)
+    return await context.maps.run(request, lambda: context.places.streets(root, name))
 
 
 @router.post("/projects/{slug}/maps/{name}/box", operation_id="summariseMapBox")

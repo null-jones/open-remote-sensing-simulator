@@ -16,6 +16,7 @@ from orss.errors import (
 )
 from orss.geo.frames import LocalFrame
 from orss.osm import limits as osm_limits
+from orss.services import place_plan
 from orss.services.place_job import PlaceParameters, make_place_scene
 from orss.services.place_map import keep_data
 from orss.services.place_plan import BoxRequest, MapReader
@@ -269,3 +270,79 @@ def test_wp210c7a_criterion6_a_5_mb_map_is_summarised_within_a_second(project: P
         taken.append(time.perf_counter() - started)
     assert found.buildings > 2_000
     assert min(taken) < 1.0, taken
+
+
+def test_wp210c7a_criterion4_after_a_restart_the_upload_is_gone_and_nothing_is_left(
+    project: Path,
+) -> None:
+    before = files(project)
+    first = MapUploads(piece_bytes=PIECE)
+    upload = first.start(project, 5000).upload_id
+    first.add(project, upload, 0, b"a" * PIECE)
+    restarted = MapUploads(piece_bytes=PIECE)
+    with pytest.raises(UploadNotFoundError, match="start again"):
+        restarted.add(project, upload, 1, b"a" * PIECE)
+    with pytest.raises(UploadNotFoundError):
+        restarted.finish(project, upload)
+    assert files(project) == before
+    first.close()
+
+
+def test_wp210c7a_criterion4_abandoned_uploads_count_until_they_are_cleared(
+    project: Path,
+) -> None:
+    uploads = MapUploads(piece_bytes=PIECE, idle_s=0.5)
+    for _ in range(uploads.max_uploads):
+        uploads.start(project, 5000)
+    with pytest.raises(UploadStateError, match="being sent"):
+        uploads.start(project, 5000)
+    deadline = time.monotonic() + 10
+    while uploads.open_count() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    uploads.start(project, 5000)
+    assert uploads.open_count() == 1
+    uploads.close()
+
+
+def test_wp210c7a_criterion4_one_byte_over_the_limit_is_refused(
+    project: Path, uploads: MapUploads
+) -> None:
+    with pytest.raises(UploadRefusedError, match="256 MB"):
+        uploads.start(project, osm_limits.MAX_FILE_BYTES + 1)
+    assert uploads.open_count() == 0
+    uploads.cancel(project, uploads.start(project, osm_limits.MAX_FILE_BYTES).upload_id)
+
+
+def street_map() -> Map:
+    """Two named streets and a lane, over 3 km, so that the plan has an overview."""
+    town = Map()
+    town.way([(-4000, 0), (-3999, 0), (4000, 0)], highway="primary", name="Long Street")
+    town.way([(0, -1200), (0, 1200)], highway="residential", name="Side Road")
+    town.way([(100, 100), (200, 100)], highway="service")
+    town.box(20, 20, 30, 30, building="house")
+    return town
+
+
+def test_wp210c7a_criterion6_streets_and_the_overview_of_a_large_map(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reader = MapReader()
+    data = street_map().xml()
+    kept = reader.keep(project, data, "the file")
+    # read when it was kept: not parsed again
+    monkeypatch.setattr(place_plan, "load_map", None)
+    assert [s.name for s in reader.streets(project, kept.name).streets] == [
+        "Long Street",
+        "Side Road",
+    ]
+    near = reader.plan(project, kept.name)
+    assert not near.overview
+    assert {o.kind for o in near.outlines} == {"road", "building"}
+    assert {o.name for o in near.outlines} == {"Long Street", "Side Road", None}
+    far = reader.plan(project, kept.name, span_m=12000)
+    assert far.overview
+    assert far.window_m[2] - far.window_m[0] >= 3000
+    # water and the larger streets only; points closer than the drawing can show are dropped
+    assert {o.kind for o in far.outlines} == {"road"}
+    assert sorted(o.name for o in far.outlines if o.name) == ["Long Street"]
+    assert len(far.outlines[0].points_m) == 2

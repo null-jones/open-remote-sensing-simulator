@@ -1,7 +1,14 @@
 /** WP-2.10c7a: a place from a map file, by clicks, against the real server with real renders.
  * The maps are made up: e2e/maps/hamlet.osm, and a grid of houses written as the test runs. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -387,6 +394,8 @@ for (const scheme of ['dark', 'light'] as const)
       await expect(page.locator('.place-side .ui-readings')).toBeVisible({ timeout: LONG });
       await expect(make(page)).toBeEnabled({ timeout: LONG });
       await look('2-box', width);
+      // on a phone too, without scrolling to it
+      await expect(make(page)).toBeInViewport({ ratio: 1 });
       await make(page).click();
       await expect(page.getByRole('progressbar')).toBeVisible();
       await look('3-building', width);
@@ -406,4 +415,102 @@ test('wp210c7a.1 the start page makes a project for a place', async ({ page }) =
     await server.stop();
     server.dispose();
   }
+});
+
+/** A file dropped on an element, as from a folder. */
+async function drop(page: Page, target: Locator, map: string) {
+  const dataTransfer = await page.evaluateHandle(
+    ({ name, text }) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([text], name));
+      return transfer;
+    },
+    { name: path.basename(map), text: readFileSync(map, 'utf8') },
+  );
+  await target.dispatchEvent('dragover', { dataTransfer });
+  await target.dispatchEvent('drop', { dataTransfer });
+}
+
+test('wp210c7a.1 a file dropped on the card or on the page is taken', async ({ page, real }) => {
+  const slug = await emptyProject(page.request, real);
+  await page.goto(`${real.url}/p/${slug}/view3d`);
+  await drop(page, page.locator('.place-card'), HAMLET);
+  await expect(reading(page, 'Buildings')).toHaveText('6', { timeout: LONG });
+  await page.getByRole('button', { name: 'Other file' }).click();
+  await drop(page, page.getByRole('region', { name: 'Map file' }), HAMLET);
+  await expect(reading(page, 'Buildings')).toHaveText('6', { timeout: LONG });
+});
+
+/** Two named streets across 3 km, houses only at the far end of one. */
+function streets(): string {
+  const town = houses(5, 5, 20, false);
+  const at = (x: number, y: number) =>
+    `lat="${(52 + y / 111_267).toFixed(7)}" lon="${(5 + x / 68_678).toFixed(7)}"`;
+  const way = (id: number, name: string, ...points: [number, number][]) =>
+    points.map(([x, y], i) => `<node id="${id + i}" ${at(x, y)}/>`).join('') +
+    `<way id="${id}">${points.map((_, i) => `<nd ref="${id + i}"/>`).join('')}` +
+    `<tag k="highway" v="residential"/><tag k="name" v="${name}"/></way>`;
+  const long = way(9000, 'Long Street', [-1500, 0], [0, 0], [1500, 0]);
+  const north = way(9100, 'North Lane', [-20, 900], [0, 900], [20, 900]);
+  return town.replace('</osm>', `${long}${north}</osm>`);
+}
+
+test('wp210c7a.6 a large map: a street by name, zoom and pan by wheel, drag and keys', async ({
+  page,
+  real,
+}) => {
+  const slug = await emptyProject(page.request, real);
+  await openPlace(page, real, slug, file('streets.osm', streets()));
+  const plan = page.getByRole('application', { name: /^Map:/ });
+  const seen = () => plan.getAttribute('viewBox');
+  const street = page.getByLabel('Street');
+  await street.fill('Nowhere');
+  await street.press('Enter');
+  await expect(side(page)).toContainText('No such street.');
+  await street.fill('north');
+  await street.press('Enter');
+  await expect(field(page, 'North')).toHaveValue('900');
+  await expect(side(page)).not.toContainText('No such street.');
+  // the name under the pointer
+  const line = page.locator('.place-names path[data-name="North Lane"]');
+  await line.dispatchEvent('pointerover');
+  await expect(page.locator('.place-street')).toHaveText('North Lane');
+
+  let before = await seen();
+  const area = (await plan.boundingBox())!;
+  await page.mouse.move(area.x + 40, area.y + 40);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(seen).not.toBe(before);
+  before = await seen();
+  await page.mouse.down();
+  await page.mouse.move(area.x + 140, area.y + 90);
+  await page.mouse.up();
+  await expect.poll(seen).not.toBe(before);
+  before = await seen();
+  await plan.press('ArrowLeft');
+  await plan.press('-');
+  await expect.poll(seen).not.toBe(before);
+  await expect(field(page, 'North')).toHaveValue('900');
+  await page.getByRole('button', { name: 'Whole map' }).click();
+  await expect(page.getByText('Zoom in for buildings')).toBeVisible();
+  await plan.press('Enter'); // the box comes to the middle of what is seen
+  await expect(field(page, 'North')).not.toHaveValue('900');
+});
+
+test('wp210c7a.7 left while it is built, and told where it went', async ({ page, real }) => {
+  test.setTimeout(2 * LONG);
+  const slug = await emptyProject(page.request, real);
+  await openPlace(page, real, slug);
+  await make(page).click();
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+  await page.goto(`${real.url}/p/${slug}/documents`);
+  const jobs = `${real.url}/api/v1/projects/${slug}/jobs`;
+  await expect
+    .poll(async () => (await (await page.request.get(jobs)).json()).jobs[0].state, {
+      timeout: LONG,
+    })
+    .toBe('succeeded');
+  await page.goto(`${real.url}/p/${slug}/place`);
+  await page.getByRole('link', { name: 'open it' }).click();
+  await expect(page).toHaveURL(/\/view3d\/run\/place$/);
 });
