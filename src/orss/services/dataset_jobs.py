@@ -548,6 +548,7 @@ def plan_project_dataset(
             low_s=math.floor(time.low_s),
             high_s=math.ceil(time.high_s),
             measured_here=time.measured_here,
+            basis=time.basis,
         ),
         needs=needs,
         waits_for=None if runner is None or slug is None else _waits_for(runner, slug, name),
