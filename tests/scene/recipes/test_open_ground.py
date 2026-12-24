@@ -470,3 +470,12 @@ def test_wp113p2_a_mown_lawn_has_fine_lines_along_the_mowing_and_pale_blades() -
     assert "speckle" not in {
         layer["name"] for layer in lawn(condition=0.0)["materials"]["lawn"]["layers"]
     }
+
+
+def test_wp113p2_nir_contrast_at_8_cm() -> None:
+    for condition, most in ((0.5, 0.12), (0.1, 0.08)):
+        found = []
+        for seed in seeds(ROOT, 5):
+            window = Ground(_document("lawn", seed, condition)).image(4.0, 50, 2)[2]
+            found.append(window.std() / window.mean())
+        assert np.median(found) <= most, (condition, found)
