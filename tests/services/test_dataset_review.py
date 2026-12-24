@@ -8,10 +8,11 @@ from typing import Any
 import numpy as np
 import pytest
 
+from orss._net import LOCAL_ONLY
 from orss.factory.draws import draw_scene
 from orss.render.camera import Camera
 from orss.services import dataset_forecast as forecast
-from orss.services.data import LOCAL_ONLY, _open, load_catalogue
+from orss.services.data import _open, load_catalogue
 from orss.services.dataset_kinds import dataset_document, dataset_kinds, few_of, kind_of
 from orss.services.dataset_timing import (
     CHIP_FIXED_S,
