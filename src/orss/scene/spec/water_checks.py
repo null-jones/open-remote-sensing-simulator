@@ -16,6 +16,8 @@ from orss.specs.codes import IssueCode, Severity
 if TYPE_CHECKING:
     import numpy as np
 
+    from orss.scene.spec.water import WaterBody
+
     from orss.scene.spec.models import SceneSpec
     from orss.scene.surface.areas import InsideAreas
 
@@ -222,4 +224,37 @@ def water_warnings(scene: "SceneSpec") -> list[Problem]:
         )
         for path, depth in depths
         if depth < _HARDLY_M
-    ]
+    ] + _content_warnings(water)
+
+
+#: ``(path below content, most that the fits cover, unit, what is beyond them)``
+_FIT_LIMITS = (
+    (("chlorophyll_mg_m3",), 25.0, "mg/m3", "the laws of algae are fitted below it"),
+    (("minerals_mg_l",), 100.0, "mg/L", "the laws of minerals are fitted below it"),
+    (
+        ("cyanobacteria", "chlorophyll_mg_m3"),
+        500.0,
+        "mg/m3",
+        "a bloom so dense floats as a scum, which is not modelled",
+    ),
+    (("dissolved_440_per_m",), 20.0, "1/m", "few measured waters are browner"),
+)
+
+
+def _content_warnings(water: "WaterBody") -> list[Problem]:
+    found = []
+    for path, most, unit, why in _FIT_LIMITS:
+        value: object = water.content
+        for name in path:
+            value = getattr(value, name, None)
+        if isinstance(value, float) and value > most:
+            found.append(
+                Problem(
+                    ("water", "content", *path),
+                    IssueCode.APPROXIMATED,
+                    f"{value:g} {unit} is above {most:g}: {why}; the result there is carried "
+                    "on, not validated",
+                    severity=Severity.WARNING,
+                )
+            )
+    return found
