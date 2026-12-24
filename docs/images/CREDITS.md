@@ -16,6 +16,7 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 - Compact four-door saloon car: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6
 - Container ship, Panamax beam, without deck cargo: RM02, CC-BY-4.0, https://sketchfab.com/3d-models/container-ship-aaa41cca946b4a08bc08cf692b7757be
 - Counterbalance fork-lift truck: Arsen Ismailov, CC-BY-4.0, https://sketchfab.com/3d-models/forklift-bdb03db7036e436286f4e2fd34c02a89
+- Dense evergreen shrub: James Ray Cock, Jenelle van Heerden, CC0-1.0, https://polyhaven.com/a/searsia_lucida
 - Extended-cab pickup: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Five-door estate car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Five-door supermini hatchback: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd
@@ -27,9 +28,12 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 - Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Large panel van: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465
+- Mid-engined two-seat sports car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Mobile harbour crane with container spreader: MisterH, CC-BY-4.0, https://sketchfab.com/3d-models/harbor-crane-d4d582ebd707426f93f1f5a9cdd0ce03
 - Narrow-leaved shrub: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/shrub_02
+- Rural bungalow with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
 - Rural house on stilts: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf
+- Short-wheelbase two-door off-road vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5
 - Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02
 - Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01
 - Street lamp column with two lanterns: Sebastian ramirez muñoz, CC-BY-4.0, https://sketchfab.com/3d-models/medellin-street-lamp-6cfedb57645b42b4a11d6c06411014b6
@@ -37,6 +41,7 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 
 ## Which picture shows which
 
+- `car-park-classes.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, estate_midsize, hatchback_city, hatchback_compact, hatchback_supermini, mpv_large, offroad_short, rural_bungalow, saloon_compact, saloon_midsize, shrub_searsia, shrub_willowleaf, sports_car_mid_engine, street_lamp_two_arm, suv_compact, suv_large, van_panel_large
 - `car-park-street.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, hatchback_compact, hatchback_supermini, mpv_large, pickup_extended_cab, rural_stilt_house, shrub_willowleaf, suv_large, van_panel_large
 - `terminal-aerial.webp`: forklift_counterbalance, harbour_crane_mobile, iso_container_20ft, iso_container_40ft, ship_container_panamax, street_lamp_two_arm, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed, truck_utility_service_body
 - `terminal-classes.webp`: estate_midsize, fence_chainlink_panel, forklift_counterbalance, harbour_crane_mobile, hatchback_city, hatchback_compact, hatchback_supermini, iso_container_20ft, iso_container_40ft, mpv_large, pickup_extended_cab, saloon_compact, saloon_midsize, ship_container_panamax, street_lamp_two_arm, suv_compact, suv_large, truck_box_cabover, truck_box_cabover_deflector, truck_recovery_flatbed

@@ -53,7 +53,7 @@ SCREENSHOTS = ("first-run-car-park.webp", "studio-look.webp")
 # ------------------------------------------------------------------------------- the list
 
 #: the car park in the example's 1280 x 960 frame, so that it fills most of the picture
-CAR_PARK_CROP = (170, 170, 1150, 870)
+CAR_PARK_CROP = (170, 194, 1150, 870)
 
 #: the time the car park example is written with
 EXAMPLE_TIME = "2024-06-21T10:30:00Z"
@@ -110,7 +110,7 @@ seed: 2027
 count: 10
 car_park: {occupancy: {min: 0.45, max: 0.9}}
 lawn: {share: 0}
-samples_per_pixel: {car_park: 32}
+samples_per_pixel: {car_park: 16}
 """
 
 
@@ -555,7 +555,7 @@ def _terminal_chart(work: Path) -> str:
     centres = np.asarray(layer.bands.centre_nm)
     wavelength_nm, order = [], []
     for index in np.argsort(centres):
-        if layer.bands.ids[index] != "pan":
+        if (layer.bands.names or ())[index] != "pan":
             order.append(int(index))
             wavelength_nm.append(float(centres[index]))
     values = np.asarray(layer[:], dtype=np.float64)[:, :, order]
@@ -601,9 +601,12 @@ def studio_pictures(work: Path, folder: Path) -> dict[str, dict[str, Any]]:
     port = _free_port()
     workspace = work / "studio-workspace"
     shutil.rmtree(workspace, ignore_errors=True)
+    # the app finds its data itself, as it does for a reader; a set variable would stop it
+    found = {k: v for k, v in os.environ.items() if k != "ORSS_OPENSPECLIB_DIR"}
     server = subprocess.Popen(  # noqa: S603
         [sys.executable, "-m", "orss", "serve", "--workspace", str(workspace), "--port", str(port)],
         cwd=work,
+        env=found,
     )
     shots = [work / f"{Path(name).stem}.png" for name in SCREENSHOTS]
     try:

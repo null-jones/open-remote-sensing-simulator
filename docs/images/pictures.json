@@ -1,4 +1,65 @@
 {
+  "car-park-classes.webp": {
+    "shows": "the class label of each pixel",
+    "size": [
+      980,
+      700
+    ],
+    "scene": "the Studio's car park example (orss.services.car_park_example)",
+    "time_utc": "2024-06-21T10:30:00Z",
+    "samples": 32,
+    "display": "classes",
+    "stand_ins": 0,
+    "crop": [
+      170,
+      170,
+      1150,
+      870
+    ],
+    "models": [
+      "broadleaf_tree_island",
+      "broadleaf_tree_small",
+      "estate_large_1980s",
+      "estate_midsize",
+      "hatchback_city",
+      "hatchback_compact",
+      "hatchback_supermini",
+      "mpv_large",
+      "offroad_short",
+      "rural_bungalow",
+      "saloon_compact",
+      "saloon_midsize",
+      "shrub_searsia",
+      "shrub_willowleaf",
+      "sports_car_mid_engine",
+      "street_lamp_two_arm",
+      "suv_compact",
+      "suv_large",
+      "van_panel_large"
+    ],
+    "credits": [
+      "Small spreading broadleaf tree: Rob Tuytel, Rico Cilliers, CC0-1.0, https://polyhaven.com/a/island_tree_01",
+      "Small broadleaf tree: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/tree_small_02",
+      "Large estate car, 1980s style: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/fairheaven-sw-84-low-poly-model-aa0becb6e854422596cac6b21bf79787",
+      "Five-door estate car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "City car, five-door: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Compact five-door hatchback: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Five-door supermini hatchback: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/ace-11-low-poly-model-055ff8a21b8d4d279debca089e2fafcd",
+      "Large multi-purpose vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Short-wheelbase two-door off-road vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Rural bungalow with porch: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/rural-buildings-set-low-poly-models-51ab7e74bac347a89725f1d22b928edf",
+      "Compact four-door saloon car: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/kiri-10-low-poly-model-7fd6e15785fa4aa9bfd6e31eb7c97ba6",
+      "Four-door saloon car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Dense evergreen shrub: James Ray Cock, Jenelle van Heerden, CC0-1.0, https://polyhaven.com/a/searsia_lucida",
+      "Narrow-leaved shrub: Rico Cilliers, CC0-1.0, https://polyhaven.com/a/shrub_02",
+      "Mid-engined two-seat sports car: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Street lamp column with two lanterns: Sebastian ramirez muñoz, CC-BY-4.0, https://sketchfab.com/3d-models/medellin-street-lamp-6cfedb57645b42b4a11d6c06411014b6",
+      "Compact five-door sport utility vehicle: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d",
+      "Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5",
+      "Large panel van: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-civil-service-vehicles-pack-8ff2a13f30914932a70c7950cfa58465"
+    ],
+    "data": []
+  },
   "car-park-street.webp": {
     "shows": "a street with parking and houses",
     "size": [
@@ -420,12 +481,14 @@
       0.0
     ],
     "centre_m": [
-      -40.0,
-      -90.0
+      -55.0,
+      -95.0
     ],
     "samples": 64,
     "seed": 3,
     "display": "true_colour",
+    "stand_ins": 0,
+    "crop": null,
     "models": [
       "harbour_crane_mobile",
       "iso_container_20ft",
@@ -495,6 +558,13 @@
       "Compact five-door sport utility vehicle: Daniel Zhabotinsky, CC-BY-4.0, https://sketchfab.com/3d-models/urban-10-low-poly-model-2866efdfa943484391ef8313768e074d",
       "Large five-door sport utility vehicle: Comrade1280, CC-BY-4.0, https://sketchfab.com/3d-models/generic-passenger-car-pack-20f9af9b8a404d5cb022ac6fe87f21f5"
     ],
+    "data": []
+  },
+  "terminal-spectra.svg": {
+    "shows": "spectra",
+    "scene": "a chart of the runs above",
+    "models": [],
+    "credits": [],
     "data": []
   }
 }
