@@ -104,8 +104,8 @@ _LEVEL_MERGE_M = 1.0
 
 _SKY_ERROR_TEXT = (
     "sky radiance from eight skies of the solver's own (to 60 degrees from the zenith within "
-    "about 4 percent, 14 percent in the 1130 nm water vapour band, aerosol asymmetry 0.6 to "
-    "0.76; irradiance on shaded surfaces within about 1 percent of the light they receive); "
+    "about 4 percent, 14 percent in the 1130 nm water vapour band, moderately peaked "
+    "aerosols; irradiance on shaded surfaces within about 1 percent of the light they receive); "
     "light thrown back by the ground is added as a level sky"
 )
 
