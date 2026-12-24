@@ -35,13 +35,15 @@ You see the picture appear in pieces. When it says **Finished**, press **Look**.
 
 ## 4. Read the grass
 
-Under the picture are a chart and a table. Three pixels are already chosen and marked 1, 2 and 3. Find the row "Lush grass" in the table.
+Under the picture are a chart and a table. Three pixels are already chosen and marked 1, 2 and 3. Find the row marked **1**. It is the grass round the car park. Its name is the kind of grass, such as "Dry grass".
 
 The numbers at the top, 475 to 840, are *wavelengths* in nanometres (nm), which say which colour of light. Each column is one *band*, one slice of light that the camera measures. The numbers in the row are *reflectance*: the share of the arriving light that comes back to the camera, in percent. For the grass you should see about:
 
+<!-- first-image: written by scripts/first_image.py -->
 | Band | 475 (blue) | 560 (green) | 670 (red) | 720 | 840 (infrared) |
 |---|---|---|---|---|---|
 | Reflectance, % | 3.5 | 7.9 | 4.9 | 20 | 42 |
+<!-- /first-image -->
 
 Grass absorbs red light for its growth and sends back much of the infrared, which your eye cannot see. That jump is how satellites find plants.
 

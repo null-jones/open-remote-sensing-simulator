@@ -4,7 +4,8 @@ names a render (from 1) that raises; ``ORSS_FAKE_NOISE`` is the renderer's noise
 the inputs count as measured unless ``ORSS_FAKE_LIMITED`` is set. With ``ORSS_FAKE_WAIT_FILE``
 the job does not start to read until that file is there. With ``ORSS_FAKE_HOLD`` (``n:file``)
 the render after the ``n``-th waits for the file; ``ORSS_FAKE_DISK_FULL_AFTER`` (``n``) makes it
-fail as on a full disk; ``ORSS_FAKE_RENDERS`` names a file that gets a line per render."""
+fail as on a full disk; ``ORSS_FAKE_FILL`` names a file that the third render
+writes before it fails; ``ORSS_FAKE_RENDERS`` names a file that gets a line per render."""
 
 import errno
 import os
@@ -40,6 +41,9 @@ def _render(*args: Any, check_cancelled: Any = None, **kwargs: Any) -> Rendered:
                 check_cancelled()
             time.sleep(0.05)
     _rendered += 1
+    if (fill := os.environ.get("ORSS_FAKE_FILL")) and _rendered == 3:
+        Path(fill).touch()
+        raise RuntimeError("no room for the run")
     if os.environ.get("ORSS_FAKE_FAIL") == str(_rendered):
         raise RuntimeError("the stand-in renderer fails here")
     if log := os.environ.get("ORSS_FAKE_RENDERS"):

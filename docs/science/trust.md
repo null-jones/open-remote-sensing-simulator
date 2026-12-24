@@ -29,6 +29,22 @@ Each dot is one test. A test renders its scene many times. The dot shows the wor
 
 A scene with a known answer is simple: a flat plate, a shadow, a hollow ball. The tests show that ORSS does the mathematics of light correctly there. They do not show that your scene looks like the real one.
 
+## Which wavelengths can I trust?
+
+Gases absorb some colours of light. A band there is less exact. The *air mass* is how much air the light crosses, 1 straight down.
+
+| Around | What absorbs | What was found |
+|---|---|---|
+| 760 nm | Oxygen | A band about 1 nm wide at this line can be 37 % off; 10 nm wide, 0.2 % ([atmosphere](physics/atmosphere.md)). ASTM G173 agrees within the test's limit of 0.035 in transmittance ([test](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/tests/atmosphere/gas_build/test_real_table.py)) |
+| 940 nm | Water vapour | ASTM G173 agrees within 0.04 in transmittance (same test) |
+| 1130 nm | Water vapour | A 10 nm band is 1.1 % off at air mass 1, and 6 % off in very wet air on a long path ([gas table](physics/gas-table-build.md#limits-of-the-method)) |
+| 1380 nm | Water vapour | Almost no light reaches the ground. A 3 nm band at 1345 nm is 5.9 % off ([gas table](physics/gas-table-build.md)). Not compared with an outside source |
+| 1900 nm | Water vapour | Almost no light reaches the ground (under 0.1 of it at air mass 1, [test](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/tests/atmosphere/gas_build/test_real_table.py)). Not compared with an outside source |
+| 2000 nm | Carbon dioxide | **Disagrees with ASTM G173**: 0.299 against 0.356 transmitted, not explained ([gas table](physics/gas-table-build.md#open)) |
+| 2200 nm | Methane and water, weakly | With measured haze that stops at 1020 or 1640 nm, the haze here can be 30 to 50 % too low or too high ([atmosphere](physics/atmosphere.md)). ASTM G173 agrees within 0.025 at 2290 to 2350 nm (same test) |
+
+At 940, 1130, 1380 and 1900 nm, and in all humid air, one thing is missing: the **water-vapour continuum**, a weak absorption between the lines. So the clear gaps between the water bands come out too clear, more so in moist air ([gas table](physics/gas-table-build.md#what-the-table-does-not-hold)). Its data may be used for research only, so ORSS does not bundle it.
+
 The details of each comparison are in the physics pages: [atmosphere](physics/atmosphere.md), [gas table](physics/gas-table-build.md), [instrument](physics/instrument.md), [water](physics/water.md).
 
 ## What was never tested
@@ -42,12 +58,13 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 ## What is not modelled
 
 - Clouds, thermal infrared, LiDAR, radar, line-scanning cameras.
+- The water-vapour continuum (see [the wavelengths](#which-wavelengths-can-i-trust)).
 - Polarisation. In blue light the air's own light can be up to 4.5 % too low.
 - Stray light, smile, keystone and darkening towards the corners.
 - One quantum efficiency (the share of photons counted) is used for all bands.
 - Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot be written.
 - One reflectance for the land around the picture.
-- Water has no waves; a pool has no walls yet ([water](../guides/water.md)).
+- Water has no waves; the light on a pool's walls is approximate ([water](../guides/water.md)).
 
 ## What limits your picture most
 

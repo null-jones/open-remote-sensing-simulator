@@ -131,7 +131,7 @@ semantic_class on a layer (road_marking on paint) gives that share of a pixel it
 Scatter choices can draw materials: [{material, weight}] and dirt: {material, amount: [0, 0.2]}.
 
 ## Water
-A scene may hold one level body of clear water: water: {outline: {areas: [...]}, bottom:
+A scene may hold one level body of water, pure or not: water: {outline: {areas: [...]}, bottom:
 {depth: 4, material: m, zones: [{depth_m: 1, areas: [...]}]}}. It mirrors, absorbs and
 scatters as pure water: no turbidity, algae or waves (asking is refused). Upright walls stand
 at the outline and at every step (wall_material: optional). depth may slope (needs an outline):

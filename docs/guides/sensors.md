@@ -14,7 +14,7 @@ or operator.
 | `worldview_legion` | 1 pan + 8 | 0.34 and 1.36 m | flat-topped, from published edges | no |
 | `safran_seeing230_ident` | 1 pan + 7 | 1.03 and 2.06 m | assumed stand-ins | yes, illustrative |
 
-The first three rows are described in [specs.md](specs.md#sensor). The rest are below. Each
+The first three rows are described in [Spec documents](specs.md#sensor). The rest are below. Each
 preset file in `src/orss/instrument/spec/presets/` lists its sources with the date they were read,
 and its description repeats what is assumed, so a run's records carry it too.
 

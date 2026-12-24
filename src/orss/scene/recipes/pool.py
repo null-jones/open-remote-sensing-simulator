@@ -1,8 +1,9 @@
-"""``pool``: clear water over sand at three depths, with a deck and a few things on and beside
+"""``pool``: water over sand at three depths, with a deck and a few things on and beside
 it (WP-8.3).
 
 Layout (metres, x east, y north, centred on the origin): a 12 m square of water over a bottom of
-sand in three strips from west to east, 1 m, 3 m and ``deep_m`` deep; round it a paved deck
+sand in three strips from west to east, 1 m, 3 m and ``deep_m`` deep (a middle strip no deeper
+than ``deep_m``); round it a paved deck
 ``deck_m`` wide, then lawn. On the water a float and a ball; on the deck two loungers
 and a parasol. Every material is a class of the starter pack. The amounts are chosen, not taken
 from a study.
@@ -50,8 +51,8 @@ class PoolParams(BaseModel):
 
     seed: int = Field(default=0, ge=0, le=2**53, description="Same seed, same document.")
     deep_m: float = Field(
-        default=10.0, ge=3, le=40, description="Depth of the deepest third, m; the others are 1 m "
-        "and 3 m."
+        default=10.0, ge=2, le=40, description="Depth of the deepest third, m; the others are 1 m "
+        "and 3 m, the middle one no deeper than this."
     )  # fmt: skip
     deck_m: float = Field(default=2.0, ge=1, le=20, description="Width of the deck round it, m.")
     water: Literal[
@@ -82,6 +83,7 @@ def pool(library: object = None, **parameters: object) -> Document:
         InvalidRecipeParameterError: an unknown parameter or a value out of range.
     """
     p = parse(PoolParams, parameters)
+    middle_m = min(3.0, p.deep_m)
     outer = HALF_M + p.deck_m
     numbers = stream(p.seed, "pool")
     turn = [mm(v) for v in numbers.uniform(-25.0, 25.0, 4)]
@@ -158,9 +160,11 @@ def pool(library: object = None, **parameters: object) -> Document:
         "schema_version": 0,
         "metadata": metadata(
             "Pool over sand",
-            f"{'Clear water' if p.water == 'pure_water' else 'Water'} over sand, 1 m, 3 m and "
-            f"{p.deep_m:g} m deep from west to east, in a 12 m square with a deck round it. "
-            f"{_WATERS[p.water]}{' or waves' if p.water == 'pure_water' else ', with no waves'}.",
+            f"{'Clear water' if p.water == 'pure_water' else 'Water'} over sand, 1 m, "
+            f"{middle_m:g} m and {p.deep_m:g} m deep from west to east, "
+            "in a 12 m square with a deck round it. "
+            f"{_WATERS[p.water]}"
+            f"{' or waves' if p.water == 'pure_water' else ', with no waves'}.",
             objects,
             None,
         ),
@@ -174,7 +178,7 @@ def pool(library: object = None, **parameters: object) -> Document:
                 "material": "sand",
                 "zones": [
                     {"depth_m": 1.0, "areas": _strip(-HALF_M)},
-                    {"depth_m": 3.0, "areas": _strip(-HALF_M + _STRIP_M)},
+                    {"depth_m": mm(middle_m), "areas": _strip(-HALF_M + _STRIP_M)},
                 ],
             },
         },

@@ -45,7 +45,7 @@ complete and filled spectra alike, up to the 2515 nm that sensors here reach. It
 kind of assumption as the end rule.
 
 **Wavelengths the run does not need** are filled as before, without limit and without a record
-in `gap_fills`: the view's linear fill ([materials.md](materials.md) section 5.3) draws a line
+in `gap_fills`: the view's linear fill ([the materials notes](materials.md) section 5.3) draws a line
 across a gap and holds the end value beyond the ends. They are the water-vapour bands and the
 far tails of the bands (between a response of 2^-9 and 2^-4, which the run does not require).
 This applies with `strict_spectra: true` too.

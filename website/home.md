@@ -12,9 +12,9 @@ hide:
 
 # Spectral images of 3D scenes, as a sensor would record them
 
-<p class="home-lead">ORSS shows what a camera on a drone or a satellite would record of a place that exists
+<p class="home-lead" markdown="1">ORSS shows what a camera on a drone or a satellite would record of a place that exists
 only in a computer. Each pixel comes with the truth about what is there.
-<a href="what-orss-does/">What it does, and cannot do</a>.</p>
+[What it does, and cannot do](what-orss-does.md).</p>
 
 <div class="downloads" markdown>
 [Download for Windows](https://github.com/null-jones/open-remote-sensing-simulator/releases){ .md-button .md-button--primary }
@@ -22,9 +22,9 @@ only in a computer. Each pixel comes with the truth about what is there.
 [Download for Linux](https://github.com/null-jones/open-remote-sensing-simulator/releases){ .md-button .md-button--primary }
 </div>
 
-<p class="home-note">The first release is being prepared, so there is nothing to download yet (the
+<p class="home-note" markdown="1">The first release is being prepared, so there is nothing to download yet (the
 releases page holds only data files, which ORSS fetches itself). The Mac download will not be signed or
-notarised at first: [how to open it](https://github.com/null-jones/open-remote-sensing-simulator#opening-orss-on-a-mac).
+notarised at first: [how to open it](mac-app.md).
 Today ORSS runs from source: it is developed on macOS and tested on Ubuntu. On Windows the tests pass,
 but no person has tried it there yet.</p>
 

@@ -29,11 +29,13 @@ message: codes do not change once released.
 | `data_error` | `DataError` | A data set could not be fetched, imported or removed (`orss data`). `reason` says in a fixed word why, for a client to act on: `unreachable`, `interrupted`, `disk_full`, `wrong_content`, `busy`, `cancelled` or `other`. A failed job of `models.fetch` has it in `error.details`. |
 | `data_space` | `DataSpaceError` | There is not enough free space. |
 | `data_verification` | `DataVerificationError` | A file does not have the size or SHA-256 the catalogue states. |
+| `disk_full` | `DiskSpaceError` | There is not enough free disk space for what was asked. |
 | `mesh_format` | `MeshFormatError` | A mesh file cannot be read for its material names or its extent. |
 | `model_archive_refused` | `ModelArchiveError` | A model archive holds other files than the index states: another name, a link, a path out of the folder, a different size or content, or more files. Nothing of it is used. |
 | `orss_error` | `OrssError` | Base class for all errors raised by ORSS. Every subclass has a stable machine-readable `code` (snake_case; the table is in `docs/guides/error-codes.md`) and may carry structured data in `details`; `orss.services.errors_info.error_info` turns any of them into a serialisable model. |
 | `osm_scene_empty` | `SceneEmptyError` | Nothing is mapped where a scene was asked for. Check the bbox, or allow an empty scene. |
 | `osm_scene_too_large` | `SceneTooLargeError` | A scene built from a map is beyond the limits of a scene; use a smaller area. |
+| `place_map` | `PlaceMapError` | A map file that a scene of a place was to be made from cannot be used: not there, not a regular file, too large or changed since it was kept. |
 | `polygon_invalid` | `PolygonError` | A ring that does not make a solid. `ring` is 0 for the outline and `k + 1` for hole `k`; `point` is the index of the point (or of the edge starting there), or `None`. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
 | `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |

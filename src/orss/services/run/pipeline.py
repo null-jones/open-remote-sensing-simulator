@@ -17,7 +17,7 @@ import json
 import math
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -73,7 +73,7 @@ from orss.render.view_geometry import (
 )
 from orss.render.water_document import optics_note
 from orss.scene.layered import class_spectra
-from orss.scene.spec.models import SceneSpec
+from orss.scene.spec.models import SceneSpec, TableLayout
 from orss.scene.terrain import resolution_statement
 from orss.services.data_files import DataFile, gas_record, sun_record
 from orss.services.run.accuracy import (
@@ -161,6 +161,7 @@ from orss.services.run.water import (
     water_credit,
     water_record,
 )
+from orss.truth.names import compact_instance_labels
 
 __all__ = [
     "PRODUCT_NAME",
@@ -612,9 +613,13 @@ def _write(
         write_zarr(Product(layers, provenance, georeference), staging, PRODUCT_NAME)
 
     names = tuple(layer.name for layer in layers)
+    seen: set[int] = set()
+    if plan.bundle.scene.scatter and "instance_mask" in made.truth:
+        seen = set(np.unique(made.truth["instance_mask"]).tolist())
     return _describe(
-        plan, made, staging, output, clock, stretch, quicklook, names, None, split, write
-    )
+        plan, made, staging, output, clock, stretch, quicklook, names, None, split, write,
+        seen_instances=seen,
+    )  # fmt: skip
 
 
 @contextlib.contextmanager
@@ -643,12 +648,13 @@ def _describe(
     write_product: Callable[[Provenance, dict[str, Any] | None], None],
     first_pass: tuple[dict[str, Any], str | None] | None = None,
     streamed: bool = False,
+    seen_instances: Collection[int] = (),
 ) -> RunReport:
     """The picture, the product (by ``write_product``) and, last, the summary."""
     environment = made.environment
     with _writing(output):
         Image.fromarray(quicklook, "RGB").save(staging / QUICKLOOK_NAME)
-    labels = _labels(plan)
+    labels = _labels(plan, seen_instances)
     materials = material_sources(plan.bundle)
     provenance = _provenance(plan, made, labels, stretch, materials)
     glint = _glint_record(plan, made, saturated_glinting)
@@ -1470,10 +1476,23 @@ def _layers(
     return tuple(layers)
 
 
-def _labels(plan: RunPlan) -> dict[str, Any]:
+def _labels(plan: RunPlan, seen: Collection[int] = ()) -> dict[str, Any]:
+    """The names behind the numbers of the truth layers. A scene with scatter entries names its
+    copies by ranges of ids (:mod:`orss.truth.names`); ``seen`` is the instance ids the image
+    shows."""
     names = plan.scene.labels
-    return {
-        "instance_mask": {str(i): name for i, name in sorted(names.instances.items())},
+    scene = plan.bundle.scene
+    if scene.scatter:
+        instances = compact_instance_labels(
+            names.instances,
+            {0, *(o.instance_id for o in scene.objects.values())},
+            {k for k, e in scene.scatter.items() if not isinstance(e.layout, TableLayout)},
+            {k for k, e in scene.scatter.items() if isinstance(e.layout, TableLayout)},
+            seen,
+        )  # fmt: skip
+    else:
+        instances = {"instance_mask": {str(i): n for i, n in sorted(names.instances.items())}}
+    return instances | {
         "class_mask": {str(i): name for i, name in enumerate(names.classes)},
         "material_id": {str(i): name for i, name in enumerate(names.materials)},
         "abundance": list(names.materials),
