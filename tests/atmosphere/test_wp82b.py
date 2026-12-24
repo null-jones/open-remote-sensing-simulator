@@ -246,7 +246,7 @@ def test_wp82b_old_cached_tables_are_not_served(tables, tmp_path) -> None:
     """The backend's version says that the tables hold mirror samples, and a cache entry
     round-trips them."""
     backend = do.default_backend(SUN)
-    assert backend.version.startswith("5+")
+    assert backend.version.startswith("6+")
     cache = TableCache(tmp_path)
     cache.put(tables, backend)
     again = cache.get(backend, state(), view(), GRID)

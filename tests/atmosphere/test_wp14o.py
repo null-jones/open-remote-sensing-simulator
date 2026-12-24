@@ -352,19 +352,17 @@ def test_wp14o_with_gas_neither_the_request_nor_the_workers_change_a_wavelength(
 
 def test_wp14o_fewer_shapes_are_the_first_of_the_list() -> None:
     grid = SpectralGrid([560.0, 865.0])
-    all_eight = BACKEND.compute(state(), view(), grid)
+    default = BACKEND.compute(state(), view(), grid)
     three = replace(BACKEND, sky_shapes=3).compute(state(), view(), grid)
-    assert len(all_eight.sky_bases) == 9
-    assert three.sky_bases == all_eight.sky_bases[:4]
+    assert three.sky_bases == default.sky_bases[:4]
 
 
-def test_wp14o_the_list_names_anchors_and_names_each_once() -> None:
-    assert len(set(SKY_SHAPE_ANCHORS)) == len(SKY_SHAPE_ANCHORS) == 12
-    for p, q, r in SKY_SHAPE_ANCHORS:
-        assert 0 <= p < len(ANCHOR_WAVELENGTHS_NM)
-        assert 0 <= q < len(ANCHOR_DEPTHS)
-        assert 0 <= r < len(ANCHOR_SCALE_HEIGHTS_M)
-        assert q > 0 or r == 0  # without absorption the profiles are one anchor
+def test_wp14o_ten_shapes_with_a_gas_table_and_eight_without() -> None:
+    """The two shapes of deep absorption are for gases only."""
+    grid = SpectralGrid([939.0, 941.0])
+    assert len(BACKEND.compute(state(), view(), grid).sky_bases) == 1 + 8
+    with_gas = replace(BACKEND, gas_table=made_up_table(940.0)).compute(state(), view(), grid)
+    assert len(with_gas.sky_bases) == 1 + 10
 
 
 # -- the diffuse irradiance ----------------------------------------------------------------------

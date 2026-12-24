@@ -52,9 +52,10 @@ ANCHOR_SCALE_HEIGHTS_M: tuple[float, ...] = (8000.0, 4200.0, 1400.0)
 #: Anchors whose skies the sky shapes are chosen from: ``(wavelength, depth, profile)``.
 #: The anchors whose skies are the tabulated shapes, as indices into
 #: :data:`ANCHOR_WAVELENGTHS_NM`, :data:`ANCHOR_DEPTHS` and :data:`ANCHOR_SCALE_HEIGHTS_M`; a
-#: backend takes the first ``sky_shapes`` of them. Chosen once, by how well they fit
-#: independent solves from 450 to 2200 nm (the atmosphere physics note), so that what is asked
-#: for has no say: 1858, 518, 746, 432, 2229 and 1075 nm, then deeper absorption.
+#: backend takes the first ``sky_shapes`` of them. The first eight (1858, 518, 746, 432, 2229
+#: and 1075 nm, then weak absorption) were chosen by how well they fit independent solves
+#: (the atmosphere physics note), so that what is asked for has no say. The ninth and tenth
+#: are deep absorption, without which matt walls inside gas bands were lit up to half wrong.
 SKY_SHAPE_ANCHORS: tuple[tuple[int, int, int], ...] = (
     (11, 0, 0),
     (4, 0, 0),
@@ -64,11 +65,14 @@ SKY_SHAPE_ANCHORS: tuple[tuple[int, int, int], ...] = (
     (7, 3, 2),
     (8, 0, 0),
     (12, 3, 0),
+    (7, 5, 2),
+    (12, 5, 0),
     (5, 0, 0),
     (12, 3, 1),
-    (9, 0, 0),
-    (10, 0, 0),
 )
+#: The number of shapes without gases: the ones beyond are for absorption, which a sky
+#: without gases has none of.
+SKY_SHAPES_WITHOUT_GASES = 8
 _DEPTH_FLOOR = 0.01
 #: Below this a quantity (per unit extraterrestrial irradiance) is not worth correcting.
 _TINY = 1e-9

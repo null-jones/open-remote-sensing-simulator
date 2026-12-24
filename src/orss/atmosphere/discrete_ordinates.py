@@ -56,6 +56,7 @@ from orss.atmosphere.points import (
     POINT_STREAMS,
     PROFILE_SPLIT_M,
     SKY_SHAPE_ANCHORS,
+    SKY_SHAPES_WITHOUT_GASES,
     PointSolution,
     anchor_shapes,
     solve_points,
@@ -103,7 +104,7 @@ _AEROSOL_QUANTILES = (0.75, 0.5, 0.25, 0.1, 0.02)
 _LEVEL_MERGE_M = 1.0
 
 _SKY_ERROR_TEXT = (
-    "sky radiance from eight skies of the solver's own (to 60 degrees from the zenith within "
+    "sky radiance from fixed skies of the solver's own (to 60 degrees from the zenith within "
     "about 4 percent, 14 percent in the 1130 nm water vapour band, moderately peaked "
     "aerosols; irradiance on shaded surfaces within about 1 percent of the light they receive); "
     "light thrown back by the ground is added as a level sky"
@@ -310,7 +311,8 @@ class DiscreteOrdinatesBackend:
         streams: number of discrete ordinates, even, in [8, 64].
         wavelength_nodes: number of wavelengths solved, in [4, 4000]; a grid with no more
             wavelengths is solved at every one.
-        sky_shapes: number of tabulated sky shapes, in [1, 12]; fewer than 8 loses accuracy.
+        sky_shapes: number of tabulated sky shapes, in [1, 12]; fewer than the default loses
+            accuracy. Without a gas table at most 8 are used.
         gas_table: absorption data; ``None`` leaves gas absorption out. With a table, the
             tables hold the means of products formed at its points
             (:mod:`orss.atmosphere.gas_tables`), ``two_way_resolved`` and ``line_products``.
@@ -330,7 +332,7 @@ class DiscreteOrdinatesBackend:
     aerosol_scale_height_m: float = 2000.0
     streams: int = 32
     wavelength_nodes: int = 32
-    sky_shapes: int = 8
+    sky_shapes: int = 10
     gas_table: GasTable | None = None
     water_vapour_cm: float | None = None
     ozone_du: float | None = None
@@ -392,7 +394,7 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         base = (
-            f"5+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"6+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
@@ -687,7 +689,7 @@ class DiscreteOrdinatesBackend:
             solver.solve(
                 ANCHOR_WAVELENGTHS_NM[p], None if q == 0 else ANCHOR_DEPTHS[q] * gases[r], sky=True
             )
-            for p, q, r in SKY_SHAPE_ANCHORS[: self.sky_shapes]
+            for p, q, r in SKY_SHAPE_ANCHORS[: min(self.sky_shapes, SKY_SHAPES_WITHOUT_GASES)]
         ]
         every = [*solved, *shaped]
         fit = SkyFit(
