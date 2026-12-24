@@ -1,4 +1,4 @@
-"""Step A's side check: a real lake at Utrecht beside ORSS's predicted range for a black one.
+"""Step A's side check: a lake at Utrecht (Sentinel-2A) beside ORSS's floor for a black one.
 
     mise exec -- uv run python -m validation.l5.lake --data data/sentinel2
 
@@ -8,8 +8,10 @@ that lie wholly inside the water of the Maarsseveense Plassen (OpenStreetMap, as
 time, not committed: ODbL) are used, with half a pixel more round each as a shore margin. The
 result, ``stored/dark_water_results.json``, is reported, not judged.
 
-The water of a lake is not black, so the range is not a limit: it shows how much the sky and the
-surroundings contribute.
+The predicted range is a **floor**, not a prediction of a real lake: it is for a black lake with
+no reflection at its surface, so a real one (water-leaving light, glint) should lie above it.
+
+It shows how much the sky and the surroundings contribute.
 """
 
 from __future__ import annotations
@@ -134,6 +136,8 @@ def results(data: Path) -> dict[str, Any]:
     return {
         "prediction_commit": commit,
         "water_source": "OpenStreetMap contributors, ODbL",
+        "satellite": scene["spacecraft"],
+        "range_is": "a floor: a black lake with no reflection at its surface, not a real lake",
         "bands": bands,
     }
 
