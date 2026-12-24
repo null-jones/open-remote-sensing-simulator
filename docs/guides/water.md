@@ -201,8 +201,24 @@ of the bottom: the colour of that bottom seen through that much water. It is wor
 water as a run, under an even sky seen from straight above (no sun, shadow or ripple): a colour to
 look at, not the simulation. Clicking it says how deep
 it is there. No walls are
-drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group for the depths and the bottom's material; what is in the water is set in the scene document. In Look, the
+drawn: beside the water the bottom goes on under the bank, as it is simulated. Set up has a **Water** group (below). In Look, the
 `water_depth` layer is in metres, and a picked pixel of water says its depth.
+
+In **Set up**, the Water group starts with what is in the water:
+
+- **Seven squares**, one for each preset; hover for the name, or pick it from the list under them.
+  The colour of a square is that of endlessly deep water of the kind, seen straight down with the
+  sun 30° from the zenith, with all seven brightened by one factor so that the dark ones can be
+  told apart. A click saves the preset in the scene document, drops what the last one had in it,
+  and can be undone.
+- **Visibility** is the Secchi depth of the chosen water under the run's sun.
+- **Adjust** (the sliders button) opens sediment, algae, cyanobacteria and brown matter
+  (`minerals_mg_l`, `chlorophyll_mg_m3`, `cyanobacteria.chlorophyll_mg_m3`,
+  `dissolved_440_per_m`). A changed preset is called, for example, "Coastal, adjusted", and
+  **Set back** returns to the preset. A value outside the document's range is refused at its field.
+  Salinity, phycocyanin and the minerals' backscatter share are set in the document.
+
+Below are the depth of each part of the bottom and the bottom's material.
 
 <details markdown="1">
 <summary>The true values a run can write</summary>

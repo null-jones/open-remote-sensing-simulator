@@ -7895,6 +7895,245 @@
         ],
         "title": "WaitsFor",
         "type": "object"
+      },
+      "WaterAmount": {
+        "description": "One of the amounts in the water that a person may adjust.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "maximum": {
+            "title": "Maximum",
+            "type": "number"
+          },
+          "minimum": {
+            "title": "Minimum",
+            "type": "number"
+          },
+          "preset_value": {
+            "title": "Preset Value",
+            "type": "number"
+          },
+          "step": {
+            "title": "Step",
+            "type": "number"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "unit",
+          "value",
+          "preset_value",
+          "minimum",
+          "maximum",
+          "step"
+        ],
+        "title": "WaterAmount",
+        "type": "object"
+      },
+      "WaterChoice": {
+        "additionalProperties": false,
+        "description": "Part of a scene document's ``water``, as it is written there.",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "preset": {
+            "default": "pure_water",
+            "enum": [
+              "pure_water",
+              "clear_sea",
+              "coastal",
+              "river_mouth",
+              "green_lake",
+              "cyanobacteria_bloom",
+              "bog_lake"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "salinity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salinity"
+          },
+          "sun_zenith_deg": {
+            "anyOf": [
+              {
+                "maximum": 180.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The run's sun, degrees from the zenith, for the Secchi depth; default 30.",
+            "title": "Sun Zenith Deg"
+          }
+        },
+        "title": "WaterChoice",
+        "type": "object"
+      },
+      "WaterDescription": {
+        "description": "What a choice of water means. With ``problems``, the choice is not valid and the other\nfields are those of the preset alone.",
+        "properties": {
+          "adjusted": {
+            "title": "Adjusted",
+            "type": "boolean"
+          },
+          "amounts": {
+            "items": {
+              "$ref": "#/components/schemas/WaterAmount"
+            },
+            "title": "Amounts",
+            "type": "array"
+          },
+          "preset": {
+            "enum": [
+              "pure_water",
+              "clear_sea",
+              "coastal",
+              "river_mouth",
+              "green_lake",
+              "cyanobacteria_bloom",
+              "bog_lake"
+            ],
+            "title": "Preset",
+            "type": "string"
+          },
+          "problems": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WaterProblem"
+            },
+            "title": "Problems",
+            "type": "array"
+          },
+          "secchi_m": {
+            "title": "Secchi M",
+            "type": "number"
+          },
+          "seeing": {
+            "title": "Seeing",
+            "type": "string"
+          },
+          "sun_zenith_deg": {
+            "title": "Sun Zenith Deg",
+            "type": "number"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "title",
+          "adjusted",
+          "seeing",
+          "secchi_m",
+          "sun_zenith_deg",
+          "amounts"
+        ],
+        "title": "WaterDescription",
+        "type": "object"
+      },
+      "WaterKind": {
+        "description": "One preset, as a choice.",
+        "properties": {
+          "colour": {
+            "title": "Colour",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "preset": {
+            "enum": [
+              "pure_water",
+              "clear_sea",
+              "coastal",
+              "river_mouth",
+              "green_lake",
+              "cyanobacteria_bloom",
+              "bog_lake"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "preset",
+          "name",
+          "colour"
+        ],
+        "title": "WaterKind",
+        "type": "object"
+      },
+      "WaterKinds": {
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/WaterKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kinds"
+        ],
+        "title": "WaterKinds",
+        "type": "object"
+      },
+      "WaterProblem": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "message"
+        ],
+        "title": "WaterProblem",
+        "type": "object"
       }
     }
   },
@@ -13669,6 +13908,100 @@
           }
         },
         "summary": "Path",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/water/describe": {
+      "post": {
+        "description": "How far down you can see in a water, its amounts, and what the document would refuse of\nthem. Nothing is saved.",
+        "operationId": "describeWater",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WaterChoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaterDescription"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Water",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/water/kinds": {
+      "get": {
+        "description": "The waters a scene can have, each with a name and the colour of it deep.",
+        "operationId": "listWaterKinds",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaterKinds"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Waters",
         "tags": [
           "catalog"
         ]
