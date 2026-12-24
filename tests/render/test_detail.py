@@ -34,7 +34,7 @@ from orss.scene.scatter import expand_scatter
 from orss.scene.spec import SceneSpec
 from orss.services.run import plan
 from orss.services.run.plan import _object_path
-from orss.services.specs.crosscheck import _map_pixels, check_mesh_slots
+from orss.services.specs.crosscheck import check_mesh_slots, map_pixels_of
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -794,7 +794,7 @@ def test_an_object_without_maps_adds_nothing_to_the_input_hash(tmp_path, monkeyp
 
 def test_a_scenes_memory_estimate_counts_the_pixels_of_its_maps(tmp_path):
     spec = scene(tmp_path, GOOD, {"mix": "second"})
-    assert _map_pixels(spec, tmp_path, "") == 16
+    assert map_pixels_of(spec, tmp_path, "") == 16
 
 
 def test_the_renderer_counts_the_memory_of_the_maps(tmp_path):
