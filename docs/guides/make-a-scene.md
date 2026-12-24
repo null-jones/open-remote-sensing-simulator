@@ -2,7 +2,7 @@
 
 **At the end:** you have a scene of your own, made from a few numbers.
 
-![A car park seen from above, simulated by ORSS: parked box-shaped cars, asphalt, grass, trees and shadows](../images/car-park-simulated.png)
+![A simulated car park seen from above: cars on asphalt with painted bays, a long building, grass around](../images/first-run-car-park.png)
 
 A **recipe** is a generator: you give it a few numbers, and it writes a scene file that you can read and change. The same numbers give the same file.
 
