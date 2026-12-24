@@ -176,7 +176,7 @@ _SCALES_M: Mapping[str, list[float]] = MappingProxyType(
     }
 )
 _STRETCH: Mapping[str, float] = MappingProxyType({"lawn": 4.0, "meadow": 2.5, "none": 1.2})
-_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.07, "meadow": 0.3, "none": 0.3})
+_LEAF_SHARE: Mapping[str, float] = MappingProxyType({"lawn": 0.12, "meadow": 0.3, "none": 0.3})
 _MOWING: Mapping[str, Mowing] = MappingProxyType(
     {"lawn": "lawn", "meadow": "meadow", "verge": "meadow"}
 )
@@ -189,7 +189,7 @@ _MOST_DRY = 0.75
 # even tone; rough grass shade between tufts, from a hand's breadth to some metres
 _SHADE_SCALES_M: Mapping[str, list[float]] = MappingProxyType(
     {
-        "lawn": [41.0, 13.0, 0.7],
+        "lawn": [41.0, 13.0, 4.3, 1.5, 0.45],
         "meadow": [0.9, 0.45, 0.2, 0.15],
         "verge": [0.9, 0.45, 0.2, 0.15],
     }
