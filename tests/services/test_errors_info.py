@@ -98,6 +98,7 @@ def test_job_error_codes_are_unchanged() -> None:
         "InvalidJobRequestError": "invalid_request",
         "UnknownJobError": "unknown_job",
         "JobNotFinishedError": "job_not_finished",
+        "NothingMadeError": "nothing_made",
         "CorruptJobStateError": "corrupt_job_state",
         "OperationRegistrationError": "invalid_operation_registration",
         "InvalidProgressError": "invalid_progress",
