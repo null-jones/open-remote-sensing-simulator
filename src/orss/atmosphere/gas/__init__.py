@@ -21,15 +21,19 @@ from orss.atmosphere.gas.fit import CellFit, fit_cell
 from orss.atmosphere.gas.lookup import GasOpticalDepth, cross_sections, layer_optical_depth
 from orss.atmosphere.gas.profiles import (
     GASES,
+    PROFILE_COLUMNS,
     AtmosphereProfile,
     LayerColumns,
     layer_columns,
+    profile_atmosphere,
+    profile_columns,
     standard_profile,
 )
 from orss.atmosphere.gas.table import GasTable, load_gas_table, save_gas_table
 
 __all__ = [
     "GASES",
+    "PROFILE_COLUMNS",
     "AssemblyCellTables",
     "AtmosphereProfile",
     "BeamCellTables",
@@ -48,6 +52,8 @@ __all__ = [
     "layer_optical_depth",
     "load_gas_table",
     "points_in_intervals",
+    "profile_atmosphere",
+    "profile_columns",
     "save_gas_table",
     "standard_profile",
 ]

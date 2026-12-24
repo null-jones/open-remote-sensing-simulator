@@ -128,6 +128,23 @@ def test_every_page_of_the_navigation_and_home_page_exists() -> None:
         site.resolve_page(name, pages)
 
 
+def test_a_planned_page_is_left_out_until_it_exists() -> None:
+    learn = [{"Bands": "?learn/bands.md"}, {"Air": "?learn/air.md"}]
+    nav = [{"Learn": learn}, {"New": [{"X": "?x.md"}]}]
+    assert site.resolve_nav(nav, ["learn/air.md"]) == [{"Learn": [{"Air": "learn/air.md"}]}]
+
+
+def test_a_picture_for_each_colour_scheme_follows_the_sites_theme() -> None:
+    text = (
+        'A\n\n<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="i/x-dark.svg">\n'
+        '  <img src="i/x-light.svg" alt="Grass [measured]">\n</picture>\n\nB'
+    )
+    assert site.theme_pictures(text) == (
+        "A\n\n![Grass (measured)](i/x-light.svg){ .only-light }\n"
+        "![Grass (measured)](i/x-dark.svg){ .only-dark }\n\nB"
+    )
+
+
 def test_an_ambiguous_or_missing_page_name_is_an_error() -> None:
     with pytest.raises(site.SiteError, match="several files"):
         site.resolve_page("a.md", ["x/a.md", "y/a.md"])

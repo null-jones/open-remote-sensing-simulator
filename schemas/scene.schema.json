@@ -5853,12 +5853,12 @@
     },
     "WaterBody": {
       "additionalProperties": false,
-      "description": "A level body of clear water (ADR-0009). Absorption is the only thing it does to light so\nfar: no scattering, waves, or walls.",
+      "description": "A level body of clear water (ADR-0009). It absorbs light and scatters it a little, as\npure water does: no particles, waves or walls.",
       "properties": {
         "preset": {
           "const": "pure_water",
           "default": "pure_water",
-          "description": "Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. So far only its absorption is simulated, not its own scattering, so results with it will change when scattering comes (WP-8.4). Below 700 nm its absorption is still illustrative, not measured.",
+          "description": "Which water. 'pure_water': the optics of real, pure fresh water at 25 degC. It absorbs light and scatters it as pure water does; turbidity and algae are not there yet. Below 700 nm its absorption is still illustrative, not measured.",
           "title": "Preset",
           "type": "string"
         },

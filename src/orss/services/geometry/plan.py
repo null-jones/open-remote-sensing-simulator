@@ -27,12 +27,13 @@ from orss.scene.spec.surfaces import (
     NoiseLayer,
     OfLayerMask,
 )
+from orss.scene.spec.water import WaterBody
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.instances import CYLINDER, SPHERE, Instances
 from orss.services.geometry.models import GeometryReport
 from orss.services.geometry.relief import Relief, read_relief
 
-__all__ = ["GroundShapes", "draw_plan", "ground_shapes", "plan_relief"]
+__all__ = ["GroundShapes", "draw_plan", "ground_shapes", "plan_relief", "water_sentence"]
 
 FloatArray = NDArray[np.float64]
 
@@ -150,6 +151,10 @@ def _arrow(
         for a in (0.45, -0.45)
     ]
     draw.polygon([end, *head], fill=colour)
+
+
+_WATER_AREA = (96, 170, 196)
+_WATER_EDGE = (16, 70, 100)
 
 
 def _ground_colour(ground_class: str) -> tuple[int, int, int]:
@@ -452,6 +457,44 @@ def plan_relief(items: Instances, camera: Camera, terrain: TerrainSurface) -> Re
     return read_relief(terrain, (float(to.centre[0]), float(to.centre[1])), to.span)
 
 
+def water_sentence(water: WaterBody) -> str:
+    """The water of a scene in one sentence, for the notes of a check and of the 3D view."""
+    where = "everywhere" if water.outline is None else "inside its outline"
+    steps = [water.bottom.depth.depth_m, *(z.depth_m for z in water.bottom.zones)]
+    depths = [f"{d:g}" for d in sorted(set(steps))]
+    said = depths[0] if len(depths) == 1 else f"{', '.join(depths[:-1])} and {depths[-1]}"
+    return f"water, level at {water.level_m:g} m {where}, {said} m deep"
+
+
+def _water_fill(water: WaterBody, to: "_Map") -> Image.Image:
+    """255 where the water is: inside its outline's areas and none of their holes."""
+    if water.outline is None:
+        return Image.new("L", (_MAP, _MAP), 255)
+    return _fill_mask(InsideAreasMask(type="inside_areas", areas=water.outline.areas), to)
+
+
+def _depth_places(water: WaterBody, to: "_Map") -> list[tuple[tuple[float, float], str]]:
+    """Where to write each depth: in each zone, and in the middle of the rest."""
+    places = []
+    zoned = Image.new("L", (_MAP, _MAP), 0)
+    for zone in water.bottom.zones:
+        mask = _fill_mask(InsideAreasMask(type="inside_areas", areas=zone.areas), to)
+        zoned = ImageChops.lighter(zoned, mask)
+        places.append((mask, zone.depth_m))
+    rest = ImageChops.subtract(_water_fill(water, to), zoned)
+    places.append((rest, water.bottom.depth.depth_m))
+    found = []
+    for mask, depth_m in places:
+        at = np.argwhere(np.asarray(mask) > 0)
+        if len(at):
+            # the point of the area nearest a place above its middle: the word lies on the
+            # water, clear of the camera's mark in the middle of the plan
+            aim = at.mean(axis=0) - [(at[:, 0].max() - at[:, 0].min()) / 4, 0]
+            y, x = at[np.argmin(((at - aim) ** 2).sum(axis=1))]
+            found.append(((float(x), float(y)), f"{depth_m:g} m deep"))
+    return found
+
+
 def draw_plan(
     items: Instances,
     camera: Camera,
@@ -460,15 +503,18 @@ def draw_plan(
     ground_class: str = "ground",
     ground_layers: Sequence[GroundShapes] = (),
     note: str | None = None,
+    water: WaterBody | None = None,
     terrain: TerrainSurface | None = None,
 ) -> bytes:
     """A PNG (1140 x 800) of the footprint, the ground and the areas of its labelled layers
     (:func:`ground_shapes`), the objects by class (a group as one),
-    the heights of tall and stacked ones, the sun and shadows, the camera, a scale bar and
-    north. Objects with a problem are outlined red and numbered; the numbers are listed beside
-    the map. With ``terrain`` the ground is shaded and drawn with contour lines and their
-    heights. ``note`` is written under the map."""
-    image = _compose(items, camera, sun, report, ground_class, ground_layers, terrain)[0]
+    the heights of tall and stacked ones, the water with its depths, the sun and shadows, the
+    camera, a scale bar and north. Objects with a problem are outlined red and numbered; the
+    numbers are listed beside the map. With ``terrain`` the ground is shaded and drawn with
+    contour lines and their heights. ``note`` is written under the map."""
+    image = _compose(
+        items, camera, sun, report, ground_class, ground_layers, water=water, terrain=terrain
+    )[0]
     if note:
         draw = ImageDraw.Draw(image)
         draw.text(
@@ -489,6 +535,7 @@ def _compose(
     report: GeometryReport,
     ground_class: str,
     ground_layers: Sequence[GroundShapes] = (),
+    water: WaterBody | None = None,
     terrain: TerrainSurface | None = None,
 ) -> tuple[Image.Image, PlanLayout]:
     footprint = camera.footprint()
@@ -513,6 +560,14 @@ def _compose(
     if relief is not None:
         relief.shaded(canvas, _MAP)
         contour_labels = relief.contours(canvas, _MAP)
+    if water is not None:
+        canvas.paste(_WATER_AREA, (0, 0), _water_fill(water, to))
+        edges = [] if water.outline is None else list(water.outline.areas)
+        draw = ImageDraw.Draw(canvas)
+        for area in edges + [a for z in water.bottom.zones for a in z.areas]:
+            for ring in (area.outer_m, *area.holes_m):
+                corners_px = [to(*p) for p in ring]
+                draw.line([*corners_px, corners_px[0]], fill=_WATER_EDGE, width=2)
     draw = ImageDraw.Draw(canvas)
 
     corners = items.corners()
@@ -579,6 +634,11 @@ def _compose(
     ) -> None:
         furniture.append(draw.textbbox(at, words, font=face, stroke_width=3))
         draw.text(at, words, fill=colour, font=face, stroke_width=3, stroke_fill=(255, 255, 255))
+
+    if water is not None:
+        for (x, y), words in _depth_places(water, to):
+            width = draw.textlength(words, font=font)
+            text((x - width / 2, y - 8), words, _WATER_EDGE)
 
     if footprint is not None:
         outline = [to(*p) for p in footprint]
@@ -731,6 +791,9 @@ def _compose(
         lines.append(("boxed: top above ground (xN alike)", None, _INK))
     lines.append(("", None, _INK))
     lines.append((f"ground: {ground_class}", ground, _INK))
+    if water is not None:
+        where = "everywhere" if water.outline is None else "in its outline"
+        lines.append((f"water at {water.level_m:g} m, {where}", _WATER_AREA, _INK))
     lines += [(f"  {name}", swatch, _INK) for name, swatch in list(laid.items())[:8]]
     if len(laid) > 8:
         lines.append((f"  and {len(laid) - 8} more classes", None, _INK))

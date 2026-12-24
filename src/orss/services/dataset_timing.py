@@ -1,0 +1,215 @@
+"""How long images take on this computer (WP-2.4g3).
+
+Each image a build or a preview renders is noted in one file of the computer, with its kind of
+scene, size in pixels and samples per pixel. The model of one image is a fixed part (planning,
+loading) and a part that grows with pixels times samples; both were measured once on one
+computer (:data:`CHIP_FIXED_S`, :data:`CHIP_S_PER_PIXEL_SAMPLE`). Another computer has its own
+two proportions, which are fitted when the timed images differ enough in their share of each.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import statistics
+from collections import Counter
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from orss import _os
+from orss._folders import cache_dir
+from orss._fsutil import atomic_write
+from orss.factory.draws import draw_scene
+from orss.factory.spec import DatasetSpec
+
+__all__ = [
+    "CHIP_FIXED_S",
+    "CHIP_S_PER_PIXEL_SAMPLE",
+    "Estimate",
+    "Timing",
+    "estimate_time",
+    "note_timing",
+    "read_timings",
+    "timings_file",
+]
+
+# Measured on an 8-core Mac under load: 119 s for a 256 px chip at 64 samples, 25 s for 128 px
+# at 16. Planning and loading is the fixed part, the render grows with pixels times samples.
+CHIP_FIXED_S = 19.0
+CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
+
+_RECIPE_SCENES = 2000  # scenes drawn to know how many of each kind are left
+_MIN_TIMED = 2
+_PERCENTILES_FROM = 20
+_LATEST = 200
+_MOST_BYTES = 200_000
+_UNTIMED = (0.7, 2.0)
+_TIMED = (0.67, 1.5)
+_OTHERS = (0.75, 1.33)  # times the range, when timed images of another size or kind stand in
+_EXTRAPOLATED = (0.4, 2.5)  # only one share of fixed and per-sample time was timed, not this one
+_NEAR = 1.5  # shares of per-sample work closer than this factor are the same
+_WIDEST = 6.0  # a measured range is never wider than this factor
+
+
+@dataclass(frozen=True)
+class Timing:
+    recipe: str
+    px: int
+    spp: int
+    seconds: float
+    preview: bool = False
+
+
+@dataclass(frozen=True)
+class Estimate:
+    low_s: float
+    central_s: float
+    high_s: float
+    measured_here: bool
+
+
+def timings_file() -> Path | None:
+    """``$ORSS_TIMINGS`` (``off`` for none), else a file in the computer's cache folder."""
+    given = os.environ.get("ORSS_TIMINGS")
+    if given:
+        return None if given == "off" else Path(given).expanduser()
+    base = cache_dir()
+    return None if base is None else base / "chip-timings.jsonl"
+
+
+def note_timing(timing: Timing) -> None:
+    """Add one image to the computer's record. A record that cannot be written is left."""
+    path = timings_file()
+    if path is None:
+        return
+    line = json.dumps(vars(timing), sort_keys=True, allow_nan=False) + "\n"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file() and path.stat().st_size > _MOST_BYTES:
+            kept = path.read_text("utf-8").splitlines(keepends=True)[-_LATEST * 2 :]
+            atomic_write(path.parent, path.name, "".join(kept).encode(), overwrite=True)
+        with _os.open_append(path) as handle:
+            handle.write(line.encode())
+    except (OSError, UnicodeError):
+        return
+
+
+def read_timings() -> list[Timing]:
+    """The newest records, oldest first; lines that are not records are passed over."""
+    path = timings_file()
+    if path is None:
+        return []
+    try:
+        if path.stat().st_size > 4 * _MOST_BYTES:
+            return []
+        lines = path.read_text("utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return []
+    out = []
+    for line in lines:
+        try:
+            said = json.loads(line)
+            timing = Timing(
+                str(said["recipe"]),
+                int(said["px"]),
+                int(said["spp"]),
+                float(said["seconds"]),
+                bool(said.get("preview", False)),
+            )
+        except (ValueError, KeyError, TypeError):
+            continue
+        if timing.px > 0 and timing.spp > 0 and 0 < timing.seconds < math.inf:
+            out.append(timing)
+    return out[-_LATEST:]
+
+
+def _work_s(px: int, spp: int) -> float:
+    return CHIP_S_PER_PIXEL_SAMPLE * px**2 * spp
+
+
+def _proportions(timed: Sequence[Timing]) -> tuple[float, float]:
+    """``(fixed, per sample)`` factors of the model that fit ``timed``, by least squares of the
+    relative error, both at least 0."""
+    rows = [(CHIP_FIXED_S / t.seconds, _work_s(t.px, t.spp) / t.seconds) for t in timed]
+    aa = math.fsum(a * a for a, _ in rows)
+    bb = math.fsum(b * b for _, b in rows)
+    ab = math.fsum(a * b for a, b in rows)
+    a1 = math.fsum(a for a, _ in rows)
+    b1 = math.fsum(b for _, b in rows)
+    det = aa * bb - ab * ab
+    if det > 0:
+        fixed, work = (a1 * bb - b1 * ab) / det, (b1 * aa - a1 * ab) / det
+        if fixed >= 0 and work >= 0:
+            return fixed, work
+    # one part alone: the one that fits better
+    alone = [(a1 / aa, 0.0), (0.0, b1 / bb)]
+    return min(alone, key=lambda f: math.fsum((f[0] * a + f[1] * b - 1) ** 2 for a, b in rows))
+
+
+def _percentile(sorted_values: Sequence[float], share: float) -> float:
+    return sorted_values[round(share * (len(sorted_values) - 1))]
+
+
+def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Timing]) -> Estimate:
+    """The seconds to make the images ``missing`` (scene numbers) of ``spec``: a central figure
+    and a range around it. ``timed`` are the computer's images, the newest last."""
+    numbers = list(missing)
+    looked = numbers[:_RECIPE_SCENES]
+    recipes = Counter(draw_scene(spec, i).recipe for i in looked)
+    scale = len(numbers) / len(looked) if looked else 0.0
+    builds = [t for t in timed if not t.preview]
+    # once the builds have been timed, previews (at fewer samples) only blur the figure
+    pool = builds if len(builds) >= _MIN_TIMED else list(timed)
+    px = spec.sensor.chip_px
+    total = 0.0
+    spread: list[float] = []
+    stand_in = extrapolated = False
+    for recipe, count in recipes.items():
+        spp = getattr(spec.samples_per_pixel, recipe)
+        model = CHIP_FIXED_S + _work_s(px, spp)
+        if len(pool) < _MIN_TIMED:
+            total += count * model
+            continue
+        same_recipe = [t for t in pool if t.recipe == recipe]
+        choices = [
+            [t for t in same_recipe if t.px == px],
+            same_recipe,
+            [t for t in pool if t.px == px],
+            pool,
+        ]
+        rank, used = next((i, c) for i, c in enumerate(choices) if c)
+        stand_in = stand_in or rank > 0
+        work = [_work_s(t.px, t.spp) for t in used]
+        if max(work) > _NEAR * min(work):
+            fixed, per = _proportions(used)
+            one = fixed * CHIP_FIXED_S + per * _work_s(px, spp)
+            predicted = [fixed * CHIP_FIXED_S + per * w for w in work]
+        else:
+            ratio = statistics.median(
+                t.seconds / (CHIP_FIXED_S + w) for t, w in zip(used, work, strict=True)
+            )
+            one = ratio * model
+            predicted = [ratio * (CHIP_FIXED_S + w) for w in work]
+            extrapolated = extrapolated or not any(
+                _work_s(px, spp) / _NEAR <= w <= _work_s(px, spp) * _NEAR for w in work
+            )
+        total += count * one
+        spread += [t.seconds / p for t, p in zip(used, predicted, strict=True) if p > 0]
+    total *= scale
+    if len(pool) < _MIN_TIMED:
+        low, high = _UNTIMED
+        return Estimate(total * low, total, total * high, False)
+    spread.sort()
+    bounds = (spread[0], spread[-1]) if spread else (1.0, 1.0)
+    if len(spread) >= _PERCENTILES_FROM:
+        bounds = (_percentile(spread, 0.1), _percentile(spread, 0.9))
+    low, high = min(_TIMED[0], bounds[0]), max(_TIMED[1], bounds[1])
+    if stand_in:
+        low, high = low * _OTHERS[0], high * _OTHERS[1]
+    if extrapolated:
+        low, high = min(low, _EXTRAPOLATED[0]), max(high, _EXTRAPOLATED[1])
+    else:
+        high = min(high, low * _WIDEST)
+    return Estimate(total * low, total, total * high, not extrapolated)

@@ -19,7 +19,7 @@ from orss.services.geometry.camera import Camera
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.instances import instances_of
 from orss.services.geometry.models import GeometryReport, Qualities, QualityCheck, RunSummary
-from orss.services.geometry.plan import draw_plan, ground_shapes, plan_relief
+from orss.services.geometry.plan import draw_plan, ground_shapes, plan_relief, water_sentence
 from orss.services.geometry.summary import summarise_run
 from orss.services.geometry.sun import sun_angles
 from orss.services.material_classes import class_catalog
@@ -71,7 +71,15 @@ class RunCheck:
         note = None if self.terrain is None else "object shadows as if level"
         layers = ground_shapes(self.bundle.scene)
         return draw_plan(
-            items, camera, sun, self.geometry, ground, layers, note, terrain=self.terrain
+            items,
+            camera,
+            sun,
+            self.geometry,
+            ground,
+            layers,
+            note,
+            water=self.bundle.scene.water,
+            terrain=self.terrain,
         )
 
     def terrain_text(self) -> str | None:
@@ -165,6 +173,9 @@ def check_run(
         scatter_ids=tuple(bundle.scene.scatter),
         terrain=terrain,
     )
+    if (water := bundle.scene.water) is not None:
+        said = (*geometry.notes, water_sentence(water))
+        geometry = geometry.model_copy(update={"notes": said})
     summary = summarise_run(bundle, terrain)
     warnings = (*bundle.warnings, *_sharpness(bundle))
     return RunCheck(summary, geometry, warnings, bundle, bounds, base_dir / scene_dir, terrain)

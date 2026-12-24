@@ -13,6 +13,8 @@ import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import numpy as np
+
 from orss import _os
 from orss.errors import InvalidInstrumentParameterError, SpecValidationError
 from orss.geo.terrain import MAX_TRIANGLES
@@ -21,11 +23,14 @@ from orss.instrument.spec.models import FramingCamera
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
 from orss.render.detail import MAX_SCENE_TEXELS
+from orss.render.renderer import RenderSettings, memory_budget
 from orss.render.water_document import bottom_materials
+from orss.render.water_trace import water_tile_bytes
 from orss.scene.placement import SEATING_BYTES
 from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
+from orss.scene.surface.areas import InsideAreas
 from orss.services.geometry.camera import Camera
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.materials import used_materials
@@ -136,6 +141,16 @@ _SURFACE_WORK_BYTES = 100_000_000
 #: demo, modelled at about 4 minutes, has run in 3.6), much slower on a busy or smaller one.
 _FAST_FACTOR = 0.7
 _SLOW_FACTOR = 3.0
+#: Extra time of a camera ray that meets water, as a share of a dry one. Measured with the
+#: Python tracer, 128 x 128 pixels of level water, 64 samples: CPU time of the trace 1.5 s dry,
+#: 2.5 s for water that only absorbs and 6.6 s for pure water, which scatters (a busy machine).
+_WATER_COST = 3.5
+#: Water that scatters solves its column once for the run's transfer wavelengths (and once for
+#: those of the noise estimate). Per transfer wavelength: the solver's time (measured, pure
+#: water, 4 threads) and the column kept, bytes. What the solver holds while it works is apart.
+_WATER_SOLVE_S_PER_NODE = 0.01
+_WATER_COLUMN_BYTES_PER_NODE = 150_000
+_WATER_SOLVER_BYTES = 300_000_000
 _PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
@@ -352,6 +367,36 @@ def with_gas_atmosphere(estimate: RunEstimate, span_nm: float, views: int = 0) -
     )
 
 
+def _water_share(bundle: RunBundle, camera: Camera) -> float:
+    """The share of the picture that shows water, from a 32 x 32 grid over the ground the
+    camera sees (straight rays to the ground plane); all of it where there is no outline or
+    the horizon is in view."""
+    water = bundle.scene.water
+    corners = camera.footprint()
+    if water is None or water.outline is None or corners is None:
+        return 0.0 if water is None else 1.0
+    top_left, top_right, bottom_right, bottom_left = (np.array(c[:2]) for c in corners)
+    at = (np.arange(32) + 0.5) / 32
+    across, down = (g.reshape(-1, 1) for g in np.meshgrid(at, at))
+    top = top_left + across * (top_right - top_left)
+    bottom = bottom_left + across * (bottom_right - bottom_left)
+    outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
+    return float(outline.evaluate(top + down * (bottom - top)).mean())
+
+
+def _water_memory(
+    bundle: RunBundle, camera: Camera, samples: int, bases: int, nodes: int, workers: int
+) -> int:
+    """What water adds to the tiles in flight, bytes: every tile taken to see water in every
+    pixel, and no more of them at once than the renderer's memory budget holds."""
+    side = tile_px(samples)
+    pixels = min(side, camera.rows) * min(side, camera.columns)
+    spectra = len(set(bottom_materials(bundle.expanded_scene)))
+    one = water_tile_bytes(pixels, bases, spectra, nodes, scatters=True)
+    tiles = math.ceil(camera.rows / side) * math.ceil(camera.columns / side)
+    return min(min(workers, tiles) * one, max(one, memory_budget(RenderSettings())))
+
+
 def estimate_run(
     bundle: RunBundle,
     *,
@@ -420,10 +465,15 @@ def estimate_run(
         scratch += (12 if "dn" in outputs else 4) * bands + noisy * 4 * 4 * (1 + bases)
 
     render = pixels * samples / _SAMPLES_PER_S
+    if bundle.scene.water is not None:
+        render *= 1.0 + _WATER_COST * _water_share(bundle, traced)
+    # a document's water is pure water, which scatters
+    water_solves = 0 if bundle.scene.water is None else 1 + bool(run.noise_estimate)
     assembly = pixels * len(grid) / _ASSEMBLY_POINTS_PER_S
     hits = samples * _HITS_PER_SAMPLE
     surfaces = _surface_seconds(bundle, pixels * hits)
     seconds = (0.2 if clear else _ATMOSPHERE_S) + _BUILD_S + render + surfaces + assembly
+    seconds += water_solves * _WATER_SOLVE_S_PER_NODE * nodes
     if not blur.is_identity:
         # one image per band (twice with DN) and per noise estimate, one term per kernel tap
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
@@ -486,6 +536,9 @@ def estimate_run(
         beside += first_pass_bytes
     memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
+    if water_solves:
+        memory += _water_memory(bundle, traced, samples, bases, nodes, workers)
+        memory += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     ground, terrain_bytes = bundle.expanded_scene.ground, 0

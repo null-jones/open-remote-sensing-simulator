@@ -6,7 +6,6 @@ Commands only parse arguments, call a service function and format its result.
 import json
 import os
 import secrets
-import shlex
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -160,7 +159,9 @@ def _run_models_hint(exc: Exception, run_path: Path) -> None:
     if not any(i.code is IssueCode.MISSING_MODELS for i in getattr(exc, "issues", ())):
         return
     if (scene := scene_of_run(run_path)) is not None:
-        typer.echo(f"`orss data get models --scene {shlex.quote(str(scene))}` gets them", err=True)
+        typer.echo(
+            f"`orss data get models --scene {_os.command_line([str(scene)])}` gets them", err=True
+        )
         typer.echo(_NO_NETWORK, err=True)
 
 
@@ -180,7 +181,7 @@ def _missing_models_line(found: "SceneModels", scene: Path) -> str:
 
     return (
         f"note: {missing_sentence(found)}; `orss data get models --scene "
-        f"{shlex.quote(str(scene))}` gets them"
+        f"{_os.command_line([str(scene)])}` gets them"
     )
 
 
@@ -541,6 +542,14 @@ def build_app(
         test_operations: Annotated[
             bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
         ] = False,
+        replace_question: Annotated[
+            bool,
+            typer.Option(
+                "--replace-question",
+                hidden=True,
+                help="For the macOS application: ask it about another running version.",
+            ),
+        ] = False,
     ) -> None:
         """Serve the HTTP API and the Web Studio for one workspace."""
         if workspace is None:
@@ -557,10 +566,9 @@ def build_app(
         )
         from orss.api.security import LOOPBACK_HOSTS
         from orss.errors import OrssError
-        from orss.services.dataset_jobs import register_dataset_operation
         from orss.services.material_library import warm_material_library
+        from orss.services.operations import register_user_operations
         from orss.services.renderer_state import start_renderer_check
-        from orss.services.run.job import register_run_operation
 
         token = None
         if host not in LOOPBACK_HOSTS:
@@ -580,8 +588,7 @@ def build_app(
             test_operations=test_operations,
             token=token,
         )
-        register_run_operation()
-        register_dataset_operation()
+        register_user_operations()
         # Only here: what a source checkout has beside it, unless the environment says.
         use_found_data(lambda line: typer.echo(line, err=True))
         try:
@@ -628,6 +635,14 @@ def build_app(
         test_operations: Annotated[
             bool, typer.Option("--test-operations", help="Offer the test.* job operations.")
         ] = False,
+        replace_question: Annotated[
+            bool,
+            typer.Option(
+                "--replace-question",
+                hidden=True,
+                help="For the macOS application: ask it about another running version.",
+            ),
+        ] = False,
     ) -> None:
         """Open the Web Studio, starting ORSS on this machine if it is not running."""
         if workspace is None:
@@ -644,6 +659,7 @@ def build_app(
                 workspace,
                 say=lambda line: typer.echo(line, err=True),
                 ask=_ask if _os.person_to_ask() else None,
+                confirm_replace=_ask_the_application if replace_question else None,
                 port=port,
                 browse=browser,
                 print_address=print_address,
@@ -807,7 +823,7 @@ def _supervise(command: list[str], again: list[str]) -> int:
     typer.echo(
         f"error: the build process was ended by {name} (a crash in the renderer, too little "
         "memory, or a kill); the finished chips are kept. Resume with:\n  orss "
-        + shlex.join(again),
+        + _os.command_line(again),
         err=True,
     )
     return 2
@@ -1405,6 +1421,16 @@ def _new_scene(
 
 
 app = build_app()
+
+
+#: The same as ``QUESTION`` of packaging/macos/launch.py (a test holds the two together).
+_APPLICATION_QUESTION = "ORSS asks: "
+
+
+def _ask_the_application(sentence: str) -> bool:
+    """Ask the macOS application (packaging/macos/launch.py): one line out, the answer in."""
+    typer.echo(f"{_APPLICATION_QUESTION}{sentence}", err=True)
+    return sys.stdin.readline().strip() == "yes"
 
 
 def _ask(question: str) -> bool:
