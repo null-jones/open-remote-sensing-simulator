@@ -365,6 +365,15 @@ def test_wp14o_ten_shapes_with_a_gas_table_and_eight_without() -> None:
     assert len(with_gas.sky_bases) == 1 + 10
 
 
+def test_wp14o_the_list_names_anchors_and_names_each_once() -> None:
+    assert len(set(SKY_SHAPE_ANCHORS)) == len(SKY_SHAPE_ANCHORS) == 12
+    for p, q, r in SKY_SHAPE_ANCHORS:
+        assert 0 <= p < len(ANCHOR_WAVELENGTHS_NM)
+        assert 0 <= q < len(ANCHOR_DEPTHS)
+        assert 0 <= r < len(ANCHOR_SCALE_HEIGHTS_M)
+        assert q > 0 or r == 0  # without absorption the profiles are one anchor
+
+
 # -- the diffuse irradiance ----------------------------------------------------------------------
 
 
