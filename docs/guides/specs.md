@@ -793,7 +793,9 @@ objects = expand_scatter(load_file(Path("park.yaml"))).objects
 trees = [o.transform.translation_m for n, o in objects.items() if n.startswith("trees")]
 # every trunk is on the lawn and off the 3 m path; crowns may reach over it
 foot = 1.32  # half width of a 2 m sphere below 0.5 m above its lowest point
-print(len(trees), all(abs(x) <= 30 - foot and 1.5 + foot <= abs(y) <= 20 - foot for x, y, z in trees))
+print(
+    len(trees), all(abs(x) <= 30 - foot and 1.5 + foot <= abs(y) <= 20 - foot for x, y, z in trees)
+)
 print(any(abs(y) - 2 < 1.5 for x, y, z in trees))
 ```
 
