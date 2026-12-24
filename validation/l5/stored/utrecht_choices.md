@@ -9,7 +9,8 @@ responses are from the metadata of the product, "contains modified Copernicus Se
 
 ## Known beforehand, from step A (nothing is corrected for it)
 
-Added before any tile of the picture was rendered, after `wp/2.16ab-desert` finished:
+Added after `wp/2.16ab-desert` finished, while the one tile that measures time and noise was
+rendering and before the other 35; nothing above changed:
 
 - At the Gobabeb desert site ORSS is 1 to 6 % brighter than the satellite in every judged band.
   The prediction for Utrecht stays as ORSS makes it.
