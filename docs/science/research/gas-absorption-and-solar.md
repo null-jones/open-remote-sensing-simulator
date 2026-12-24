@@ -12,13 +12,13 @@ HAPI2LIBIS (GMD 2025) is close precedent: line-by-line at 0.01 cm-1 and REPTRAN 
 
 | Item | Terms found | Consequence |
 |---|---|---|
-| HITRAN lines | Free, needs an account and API key; no redistribution terms found | Never commit line lists. Decided by the owner on 2026-12-23: the calculated table is published with its citation ([data-setup.md](../../development/design/data-setup.md)). Asking HITRAN is still open for HITRAN |
+| HITRAN lines | Free, needs an account and API key; no redistribution terms found | Never commit line lists. Decided by the owner on 2026-12-23: the calculated table is published with its citation ([the data set-up design](../../development/design/data-setup.md)). Asking HITRAN is still open for HITRAN |
 | MT_CKD water-vapour continuum | "for scientific and research purposes only"; commercial products need consent | Optional file the user fetches; never in the package. Products record its absence |
 | TSIS-1 HSRS v2 solar spectrum (doi:10.25980/ta3f-7h90) | CC BY 4.0 (LASP LISIRD, tab Acknowledgments, read 2026-12-23; an earlier version of this table said none was found) | Passed on unchanged in `data-v1`. Best quality: 0.3% over 460-2365 nm; vacuum wavelengths |
 | Eradiate absorption tables, AER line file | No terms, and research only | Not used |
 | `sasktran2_ext` | No licence found | Not used |
 
-At the time of this research no solar spectrum was confirmed redistributable. Since then TSIS-1 HSRS was found to be CC BY 4.0 (2026-12-23), and ORSS brings it ([data-setup.md](../../development/design/data-setup.md)); the synthetic sun remains for when there is no file.
+At the time of this research no solar spectrum was confirmed redistributable. Since then TSIS-1 HSRS was found to be CC BY 4.0 (2026-12-23), and ORSS brings it ([the data set-up design](../../development/design/data-setup.md)); the synthetic sun remains for when there is no file.
 
 ## Accuracy to expect
 

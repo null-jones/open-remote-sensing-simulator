@@ -121,7 +121,7 @@ largest column that stays below it. At sea level that is about 5.5 cm (`tropical
 (mid-latitude summer, winter), 2.8 and 0.52 (subarctic summer, winter).
 
 **Accuracy for these shapes.** The table was fitted to atmospheres with a simple water-vapour
-shape (exponential, 2 km; [gas-table-build.md](gas-table-build.md)). An independent line-by-line
+shape (exponential, 2 km; [building the gas table](gas-table-build.md)). An independent line-by-line
 sum for the AFGL atmospheres, made in review from the same HITRAN lines, agreed with ORSS within
 0.1 % in the window bands and 0.5 % in B09 for Sentinel-2 bands B05 to B12. Using the same lines,
 it cannot show their errors; neither has a water-vapour continuum, so the windows of humid air
@@ -129,7 +129,7 @@ are too clear in both.
 
 ## Not included
 
-Water-vapour and other continua, collision-induced absorption, ozone (cross-section data, not lines; the table build adds it from its own file, see gas-table-build.md), line mixing, Raman scattering. A table records what it omits in `absent`, and in `water_line_wings` whether the H2O lines hold the whole profile inside the 25 cm-1 cut (`cut_25cm`) or have the value at 25 cm-1 subtracted (`cut_25cm_minus_pedestal`, the only form an MT_CKD continuum may be added to).
+Water-vapour and other continua, collision-induced absorption (the table holds it for O2), ozone (cross-section data, not lines; the table build adds it from its own file, see gas-table-build.md), line mixing, Raman scattering. A table records what it omits in `absent`, and in `water_line_wings` whether the H2O lines hold the whole profile inside the 25 cm-1 cut (`cut_25cm`) or have the value at 25 cm-1 subtracted (`cut_25cm_minus_pedestal`, the only form an MT_CKD continuum may be added to).
 
 ## What the table builder must supply
 

@@ -1,6 +1,6 @@
 # Use your own 3D model
 
-**At the end:** a model file of yours stands in a scene, with a material.
+**At the end:** a model file of yours stands in a scene, with a material. Read this to answer “how do I add my own 3D model?”.
 
 A **mesh** is a 3D model made of triangles. ORSS reads `.obj`, `.ply`, `.gltf` and `.glb` files. It takes the shape from the file. The colours come from your scene, not from the file.
 
