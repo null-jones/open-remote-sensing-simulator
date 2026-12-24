@@ -12,6 +12,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from orss import _os
+from orss._site import doc_url
 from orss.factory.checks import (
     file_digests,
     is_for_release,
@@ -430,7 +431,7 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
             "Val, test and test_assets car parks are not unseen layouts: the recipe builds "
             "every car park from the same grid of bays, so every val and test car park has all "
             "of its bays on bays of one training car park (test_assets: 98 % or more). See "
-            "docs/guides/datasets.md.",
+            f"{doc_url('guides/datasets.md')}",
             "",
         ]
     if "terminal" in recipes:
@@ -438,7 +439,7 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
             "Val and test terminals have block grids of their own, and their own aisles, ship, "
             "cranes and warehouse side, but the same quay line, perimeter road, fence, gate and "
             "public road at the same places as every terminal: measured over 100 scenes of the "
-            "guide's documents, " + _TERMINAL_SHARED + " See docs/guides/datasets.md.",
+            "guide's documents, " + _TERMINAL_SHARED + " See " + doc_url("guides/datasets.md"),
             "",
         ]
     return lines
