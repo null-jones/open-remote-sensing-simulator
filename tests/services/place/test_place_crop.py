@@ -6,6 +6,7 @@ from tests.services.place.small_map import ORIGIN, Map
 from orss.errors import OsmLimitError
 from orss.osm import limits as osm_limits
 from orss.osm import parse_osm
+from orss.osm._maps import IdMap
 from orss.services.osm_scene.builder import select_features
 from orss.services.place_crop import near_box
 from orss.services.place_map import PlaceBox
@@ -38,3 +39,12 @@ def test_wp210c7a_criterion1_what_lies_far_from_the_box_does_not_count_against_i
     assert near.features.water_areas == whole.features.water_areas
     assert near.rect_m == whole.rect_m
     assert osm_limits.MAX_BOX_AREA_EDGES > 100
+
+
+def test_wp210c7a_criterion1_ids_from_the_file_are_not_keys_of_a_plain_dict() -> None:
+    extract = parse_osm(town().xml(), name="town")
+    bbox = PlaceBox(latitude_deg=ORIGIN[0], longitude_deg=ORIGIN[1]).bbox()
+    cut = near_box(extract, bbox)
+    # ids chosen to collide in a dict make reading quadratic: see orss.osm._maps
+    for found in (cut.nodes, cut.ways, cut.relations):
+        assert isinstance(found, IdMap)

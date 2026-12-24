@@ -10,6 +10,7 @@ import dataclasses
 from collections.abc import Iterable
 
 from orss.geo.frames import LocalFrame
+from orss.osm._maps import IdMap, id_key
 from orss.osm.model import GeoBounds, OsmExtract, OsmRelation, OsmWay
 
 __all__ = ["MARGIN_M", "near_box"]
@@ -61,28 +62,37 @@ def near_box(extract: OsmExtract, bbox: tuple[float, float, float, float]) -> Os
             span[2] < low_lat or span[0] > high_lat or span[3] < low_lon or span[1] > high_lon
         )
 
+    # Ids come from the file and may be chosen to collide in a dict: keyed by their bytes.
     relations = {
-        key: relation
-        for key, relation in extract.relations.items()
+        id_key(relation.id): relation
+        for relation in extract.relations.values()
         if near(_span(_relation_points(extract, relation)))
     }
-    ways = {key: way for key, way in extract.ways.items() if near(_span(_way_points(extract, way)))}
+    ways = {
+        id_key(way.id): way
+        for way in extract.ways.values()
+        if near(_span(_way_points(extract, way)))
+    }
     for relation in relations.values():
         for member in relation.members:
             if member.kind == "way" and (way := extract.ways.get(member.ref)) is not None:
-                ways[member.ref] = way
+                ways[id_key(member.ref)] = way
     nodes = {
-        key: node
-        for key, node in extract.nodes.items()
+        id_key(node.id): node
+        for node in extract.nodes.values()
         if node.tags and near((node.lat_deg, node.lon_deg, node.lat_deg, node.lon_deg))
     }
     for way in ways.values():
         for node_id in way.node_ids:
-            if (node := extract.nodes.get(node_id)) is not None:
-                nodes[node_id] = node
+            if (held := extract.nodes.get(node_id)) is not None:
+                nodes[id_key(node_id)] = held
     covers = extract.declared_bounds
     if not covers and (bounds := extract.bounds()) is not None:
         covers = (GeoBounds(*bounds),)
     return dataclasses.replace(
-        extract, nodes=nodes, ways=ways, relations=relations, declared_bounds=covers
+        extract,
+        nodes=IdMap(nodes),
+        ways=IdMap(ways),
+        relations=IdMap(relations),
+        declared_bounds=covers,
     )
