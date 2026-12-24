@@ -16,7 +16,7 @@ The short answer: the parts are tested, the whole is not. **No simulated image h
 | Camera noise | The design figure of the HYPSO-1 satellite | 1 %. A design figure, not a measurement in orbit |
 | Camera blur | An exact calculation | About 2 % of the contrast on average, 8 % in the worst pixel |
 | Water | A second simulation, made by a reviewer | Mid-pool sunlight: 1 to 14 % too bright. Next to walls and hulls: up to twice the true value |
-| Water | The same | A dark patch on a bright bottom: 1 to 62 % too dark |
+| Water | A [separate light tracer](physics/water-reference.md), kept with the code | A dark patch on a bright bottom, as wide as the water is deep: 6 to 28 % too dark |
 | Algae in water | [Measured lakes and rivers](../guides/water.md#how-it-compares-with-measured-water) (GLORIA) | A colour ratio of blooms: about 10 % below the measured middle value |
 | Mud in water | The same | Near-infrared brightness: up to 27 % below the measured middle value |
 
