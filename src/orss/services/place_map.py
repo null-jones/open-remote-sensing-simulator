@@ -1,6 +1,6 @@
 """A place on a map (WP-2.10c): the box, the map file a project keeps, and what a box holds.
 
-The map file is one the user already has (OSM XML, PBF or Overpass JSON). :func:`keep_map`
+The map file is one the user already has (OSM XML, PBF or JSON). :func:`keep_map`
 copies it into the project as ``documents/scenes/maps/<sha256>.<ext>``, beside the scenes built
 from it. That kept file, with its box and hash, is what :mod:`orss.services.place_job` builds a
 scene from, and what :func:`summarise_place` counts without building one.

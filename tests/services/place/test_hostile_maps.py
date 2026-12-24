@@ -223,7 +223,7 @@ def test_wp210c2_text_of_a_map_reaches_no_scene_result_or_summary(
 
 
 def _json(xml: bytes) -> bytes:
-    """The same map as an Overpass reply."""
+    """The same map in the importer's JSON form."""
     from orss.osm import parse_osm
 
     extract = parse_osm(xml)
