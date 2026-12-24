@@ -354,8 +354,8 @@ def test_m7_a_file_that_cannot_be_read_is_the_callers_to_cure(tmp_path: Path) ->
 def test_more_posts_than_an_import_holds_are_refused_before_they_are_decoded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # 16 million posts of 4 bytes, and no more than a gigabyte decoded
-    assert terrain_import._LIMITS.max_grid_bytes == 64_000_000
+    # 8 million posts of 4 bytes, and no more than a gigabyte decoded
+    assert terrain_import._LIMITS.max_grid_bytes == 32_000_000
     assert terrain_import._LIMITS.max_decoded_bytes == 2**30
     monkeypatch.setattr(terrain_import, "_LIMITS", ElevationLimits(max_grid_bytes=4000))
     source = write_ramp(tmp_path)
@@ -371,3 +371,13 @@ def test_h1_the_number_pattern_of_envi_headers_is_linear_too() -> None:
     )
     for good in ("0", "-12", "1.", "1.5", ".5", "+2.0e-3"):
         assert envi._INT_TEXT.fullmatch(good), good
+
+
+def test_a_margin_that_holds_too_many_posts_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the area with its 30 m cover is about 4000 posts; the margin of 300 m about 12000
+    monkeypatch.setattr(terrain_import, "_LIMITS", ElevationLimits(max_grid_bytes=4 * 8000))
+    source = write_ramp(tmp_path)
+    with pytest.raises(ElevationLimitError, match=r"^margin_m needs"):
+        write_terrain_scene(source, asked(margin_m=300, size_m=[400, 300]), out=tmp_path / "s.yaml")

@@ -116,8 +116,8 @@ def field_names(field: str, value: str | None = None) -> str:
     return field if value is None else f"{field}: {value}"
 
 
-#: no more posts of the file are held at once, so that an import stays near 1 GB of memory
-_LIMITS = ElevationLimits(max_grid_bytes=4 * 16_000_000, max_decoded_bytes=2**30)
+#: no more posts of the file are held at once (8 million), so that an import stays near 1 GB
+_LIMITS = ElevationLimits(max_grid_bytes=4 * 8_000_000, max_decoded_bytes=2**30)
 _ONE_AT_A_TIME = threading.Lock()
 
 
@@ -393,7 +393,9 @@ def _explained(error: GeoError, say: Say, size: str) -> GeoError:
         field = f"{say('centre')} {field.split('_')[1]}"
     elif field == "crop" and error.code != "elevation_limit":
         field, cure = "place", "Choose a place inside the file, or a file that covers it"
-    elif field in ("extent_m", "elevation_m") or error.code == "elevation_limit":
+    elif field in ("extent_m", "elevation_m") or (
+        field == "crop" and error.code == "elevation_limit"
+    ):
         field, text = say(size), text.replace("extent_m", say(size))
     elif field in ("GeoKeyDirectory", "file"):
         field, cure = say("source"), _AS_GEOTIFF
@@ -708,14 +710,15 @@ def _cut(
         surface = build_terrain(near, frame, fill_holes_m=fill, **limit)
         measured = _posts(near, frame, extent) or (*_measure(surface, extent), False)
         lowest, highest, slope, mostly_steep = measured
-        wide = _read(
-            source,
-            request,
-            frame,
-            _grow(box, max(request.margin_m, COVER_MARGIN_M)),
-            cover=False,
-            sha256=inner.sha256,
-        )
+        with _refusals(say, "margin_m"):
+            wide = _read(
+                source,
+                request,
+                frame,
+                _grow(box, max(request.margin_m, COVER_MARGIN_M)),
+                cover=False,
+                sha256=inner.sha256,
+            )
         data = _geotiff(wide)
     block: dict[str, Any] = {
         "sha256": hashlib.sha256(data).hexdigest(),
