@@ -3,7 +3,9 @@ of them, and what is missing."""
 
 # ruff: noqa: F811 - the fixtures are imported from the other test modules
 
+import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,8 @@ from tests.api.test_dataset_builds import (
 from orss.services import data_jobs, dataset_data
 from orss.services.data_setup import data_listing
 from orss.services.dataset_forecast import model_needs
+from orss.services.dataset_jobs import _cost
+from orss.services.datasets import load_dataset
 from orss.services.jobs.models import OperationSpec
 from orss.services.jobs.registry import DEFAULT_REGISTRY
 from orss.services.models import NeededModel
@@ -127,7 +131,11 @@ def test_wp24g3_4_without_spectra_needs_names_them_and_one_request_gets_them(
     root: Path,
     start_server: Callable[..., Any],
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
+    # held until the other requests have been refused (review of WP-2.4g3, M5)
+    gate = tmp_path / "get"
+    monkeypatch.setenv("ORSS_TEST_HOLD", str(gate))
     monkeypatch.setattr(
         dataset_data,
         "_SPEC",
@@ -152,8 +160,16 @@ def test_wp24g3_4_without_spectra_needs_names_them_and_one_request_gets_them(
         ]
         assert all(n["what"] == "data" and n["bytes"] > 0 and n["licence"] for n in needs)
         assert plan(api)["next_step"].startswith("fetch the missing data")
-        accepted = api.post("/projects/p/datasets/cars/get-data")
-        assert accepted.status_code == 202, accepted.text
+        with ThreadPoolExecutor(6) as pool:
+            asked = list(
+                pool.map(lambda _: api.post("/projects/p/datasets/cars/get-data"), range(6))
+            )
+        assert sorted(r.status_code for r in asked) == [202, *[409] * 5], [r.text for r in asked]
+        accepted = next(r for r in asked if r.status_code == 202)
+        assert api.get("/data").json()["job"]["job_id"] == accepted.json()["job_id"]
+        other = api.post("/data/fetch", json={"names": ["solar"]})
+        assert (other.status_code, other.json()["code"]) == (409, "data_busy"), other.text
+        gate.touch()
         done = wait(api, accepted.json()["job_id"])
         assert done["state"] == "succeeded", done
         assert plan(api)["needs"] == []
@@ -212,3 +228,16 @@ def test_wp24g3_m1_images_of_other_data_are_not_counted_as_made(
     assert "the data changed, 2 images will be made again" in found["warnings"]
     assert found["time"]["high_s"] > 0
     assert found["estimated_time_s"] > 0
+
+
+def test_wp24g3_l6_the_disk_asked_for_is_less_by_the_images_made(
+    api: httpx.Client, tmp_path: Path
+) -> None:
+    save(api, "cars", document(3))
+    spec = load_dataset(json.dumps(document(3)).encode())
+    root = str(tmp_path / "workspace" / "p")
+    before = _cost(root, spec)[1]
+    assert wait(api, submit(api))["state"] == "succeeded"
+    time, disk, made = _cost(root, spec)
+    assert (len(made), time.central_s) == (3, 0)
+    assert 0 < disk == pytest.approx(before / 2, abs=2)
