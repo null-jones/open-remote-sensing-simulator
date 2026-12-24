@@ -342,14 +342,15 @@ function Page(props: {
   );
 
   const document = stored.data?.data;
-  // What is chosen before the set is written shows at once.
+  // What is chosen shows at once: before the set is written, and while it is being written.
   const [picked, setPicked] = useState<{ count?: number; px?: number; quality?: Quality }>({});
-  const count = (document?.['count'] as number | undefined) ?? picked.count ?? kind.first.count;
-  const quality = document
-    ? qualityOf(kind, document['samples_per_pixel'])
-    : (picked.quality ?? (name ? undefined : 'full'));
-  const px =
-    (document?.['sensor'] as { chip_px?: number } | undefined)?.chip_px ?? picked.px ?? 256;
+  if (document && !saving && Object.keys(picked).length > 0) setPicked({});
+  const held = saving > 0 || !document ? picked : {};
+  const count = held.count ?? (document?.['count'] as number | undefined) ?? kind.first.count;
+  const quality =
+    held.quality ??
+    (document ? qualityOf(kind, document['samples_per_pixel']) : name ? undefined : 'full');
+  const px = held.px ?? (document?.['sensor'] as { chip_px?: number } | undefined)?.chip_px ?? 256;
   const gsd =
     (document?.['view'] as { gsd_m?: { min: number; max: number } } | undefined)?.gsd_m ??
     kind.sensors[0]!.gsd_m;
