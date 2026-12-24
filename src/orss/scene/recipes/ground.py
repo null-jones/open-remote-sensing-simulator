@@ -301,10 +301,18 @@ class OpenGround:
             layer["masks"] = masks
         return layer
 
-    def details(self, prefix: str = "", masks: list[Document] | None = None) -> list[Document]:
-        """The structure of rough grass as layers, each named ``prefix`` plus its own name."""
+    def details(
+        self,
+        prefix: str = "",
+        masks: list[Document] | None = None,
+        only: tuple[str, ...] | None = None,
+    ) -> list[Document]:
+        """The structure of rough grass as layers, each named ``prefix`` plus its own name;
+        ``only`` those of these names, where a ground cannot afford them all."""
         out = []
         for found in self.structure:
+            if only is not None and found["name"] not in only:
+                continue
             layer = {**found, "name": prefix + str(found["name"])}
             if masks:
                 layer["masks"] = masks

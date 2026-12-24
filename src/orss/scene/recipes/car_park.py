@@ -86,6 +86,9 @@ WALKWAY_M = 2.0
 FOOTWAY_M = 2.4
 THROAT_M = 6.0
 KERB_M = 0.15
+_MOST_STRUCTURED_M2 = 6000.0
+"""The largest lot (about 200 bays) whose surroundings have the structure of rough grass: above
+it the checker's limit on the time per point leaves no room."""
 _SURROUND_M = 8.0
 _TALLEST_M = 30.0
 _BUILDING_DEPTH_M = 6.0
@@ -532,7 +535,8 @@ def _verge_layers(params: CarParkParams, plan: Layout, use: Materials) -> list[D
     ]
     edges = [_closed(plan.paved), _closed(_building_outline(plan))]
     size_m = min(plan.width_m, plan.depth_m)
-    layers = surroundings(outside, edges, c, use, params.seed, size_m)
+    structure = plan.width_m * plan.depth_m <= _MOST_STRUCTURED_M2
+    layers = surroundings(outside, edges, c, use, params.seed, size_m, structure)
     if c > 0:
         half_x, half_y = plan.width_m / 2, plan.depth_m / 2
         layers.append(

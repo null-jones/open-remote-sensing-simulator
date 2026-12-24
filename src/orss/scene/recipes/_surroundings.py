@@ -4,6 +4,8 @@ A greener band where water runs off the paving or a wall gives shade, and thinne
 the paving, lie over it. The kerbed islands of a car park take the same verge.
 """
 
+from dataclasses import replace
+
 from orss.scene.recipes import _grass
 from orss.scene.recipes._common import Document, Materials, curve
 from orss.scene.recipes.ground import OpenGround, open_ground
@@ -23,18 +25,24 @@ def surroundings(
     use: Materials,
     seed: int,
     size_m: float | None = None,
+    structure: bool = True,
 ) -> list[Document]:
     """The layers of the grass where the masks ``outside`` hold.
 
     ``edges_m`` are the closed or open polylines of kerbs and walls, in metres. Worn strips
     where people walk are the caller's, who knows where they walk. Layer names: ``verge``,
-    ``verge_leaves``, ``verge_edge`` and ``verge_soil``.
+    ``verge_leaves``, ``verge_edge`` and ``verge_soil``, and with ``structure`` the drifts and
+    swathes of rough grass, ``verge_drifts`` and ``verge_swathes``. A site that is itself dear to
+    evaluate goes without them: they are reckoned at every point, on the paving too.
     """
     c = condition
     ground = verge_ground(c, use, seed, size_m)
+    if not structure:  # nor the drift of its patches' direction
+        ramp = {key: value for key, value in ground.ramp.items() if key != "warp"}
+        ground = replace(ground, ramp=ramp)
     layers: list[Document] = [
         ground.layer("verge", outside),
-        *ground.details("verge_", outside),
+        *(ground.details("verge_", outside, only=("drifts", "swathes")) if structure else []),
         ground.grain("verge_leaves", outside),
     ]
 

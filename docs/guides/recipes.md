@@ -244,7 +244,14 @@ The lawn's turf and the grass of a car park are **open ground**
 * The largest patches are a quarter of the lawn's shorter side, so that a small garden has the
   shares that were asked for.
 * The mower leaves fine lines about 0.6 m apart along its direction, wider in every second pass,
-  and short pale blades of the last cut lie on the turf.
+  and short pale blades of the last cut lie on the turf. The lines wander by a few centimetres,
+  differ in width and stop in places.
+* A lawn that is used has one broad worn area, its edge ragged and fading: dead grass, and bare
+  earth in its middle. A new lawn has none.
+* Rough grass (meadow, verge) has structure over the ramp: broad drifts of dry and lush ground
+  and patches of another mix of species with no edges, streaks and swathes whose direction
+  drifts, tussocks of 0.3 to 1 m with a shaded side away from a southern sun (flat: tone, not
+  height) and a speckle of pale stems.
 
 ## The ground round a car park, mowing and spectra
 
