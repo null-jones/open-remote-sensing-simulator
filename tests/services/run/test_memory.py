@@ -3,6 +3,7 @@ machines."""
 
 from __future__ import annotations
 
+import ast
 import inspect
 import os
 from pathlib import Path
@@ -131,20 +132,22 @@ def test_c1_the_mode_is_chosen_by_need(
     bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=64)))
     lean = estimate_run(bundle)  # the test process keeps none
     _keeping(monkeypatch, 1000)
-    full = estimate_run(bundle)
+    full = estimate_run(bundle, restarts=True)
     assert full.memory_bytes > lean.memory_bytes
     assert not full.thrifty
     assert "slower" not in full.describe()
     between = (lean.memory_bytes + full.memory_bytes) / 2e9
     _keeping(monkeypatch, between)
-    second = estimate_run(bundle)
+    second = estimate_run(bundle, restarts=True)
     assert (second.memory_bytes, second.thrifty) == (lean.memory_bytes, True)
     assert "; less memory, up to a third slower" in second.describe()
     check_resources(second, tmp_path / "out")
     _keeping(monkeypatch, between, may=False)
+    assert estimate_run(bundle, restarts=True).memory_bytes == full.memory_bytes
+    # a caller that will not restart, and the plan of a run in this process: kept blocks
     assert estimate_run(bundle).memory_bytes == full.memory_bytes
     _keeping(monkeypatch, 0.5)
-    none = estimate_run(bundle)
+    none = estimate_run(bundle, restarts=True)
     assert none.memory_bytes == lean.memory_bytes
     with pytest.raises(RunResourceError, match=f"about {lean.memory_bytes / 1e9:.1f} GB"):
         check_resources(none, tmp_path / "out")
@@ -162,7 +165,10 @@ def test_c1_check_states_the_memory_that_the_start_of_the_run_states(
     path = write_run(scene, sensor_document(pixels=256, gsd_m=0.02), samples_per_pixel=8)
     bundle = load_run_bundle(path)
     _keeping(monkeypatch, budget_gb=1000 if mode == "full speed" else 0.001)
-    check = estimate_run(bundle)
+    check = estimate_run(bundle, restarts=True)
+    if mode == "thrifty":  # the program that was started again, where the run is planned
+        monkeypatch.setattr(estimate_module._os, "large_blocks_are_kept", lambda: False)
+        monkeypatch.setattr(estimate_module._os, "is_thrifty", lambda: True)
     run = plan_run(bundle, path.parent).estimate
     assert check.thrifty is run.thrifty is (mode == "thrifty")
     assert check.memory_bytes == pytest.approx(run.memory_bytes, rel=0.02, abs=0)
@@ -208,3 +214,31 @@ def test_c1_check_counts_the_spectra_of_a_split_camera_hit(
     # five of the scene's materials are in use: two bases, two layers and the panel's mix
     assert check.spectra_per_hit == 10
     assert check.spectra_per_hit >= run.spectra_per_hit > 0
+
+
+#: who plans for a process that starts itself again where that is needed: `orss run` (by
+#: ``run_file``), the ``render.run`` job, its estimate, and whether such a job would start
+_RESTARTS = {
+    "services/geometry/run.py:quality",  # inside run_qualities
+    "services/geometry/run.py:run_qualities",
+    "services/run/api.py:run_file",
+    "services/run/job.py:estimate_render_run",
+    "services/run/job.py:needs_thrift",
+    "services/run/job.py:render_run",
+}
+
+
+def test_c1_only_callers_that_restart_plan_without_kept_blocks() -> None:
+    """A new caller that asks for it must start its process again (``_os.restart_thrifty``) and
+    be listed here; every other one is planned with kept blocks."""
+    root = Path(estimate_module.__file__).parents[2]
+    found = set()
+    for path in root.rglob("*.py"):
+        for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(function, ast.FunctionDef):
+                continue
+            for node in ast.walk(function):
+                if isinstance(node, ast.Call) and any(k.arg == "restarts" for k in node.keywords):
+                    found.add(f"{path.relative_to(root).as_posix()}:{function.name}")
+    found.discard("services/run/estimate.py:estimate_run")  # it passes its own on
+    assert found == _RESTARTS

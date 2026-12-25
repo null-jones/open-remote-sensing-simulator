@@ -371,7 +371,9 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
         if spectra := spectra_issues(check.bundle, preview=preview):
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in spectra))
         try:
-            estimate = estimate_run(check.bundle, preview=preview, scene_dir=check.scene_dir)
+            estimate = estimate_run(
+                check.bundle, preview=preview, scene_dir=check.scene_dir, restarts=True
+            )
             check_resources(estimate, Path(output))
         except RunResourceError as exc:
             return QualityCheck(can_run=False, reason=str(exc))

@@ -154,7 +154,9 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         require_product(bundle, preview=parameters.preview)
         scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
         _require_models(bundle.scene, scene_dir)
-        estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
+        estimate = estimate_run(
+            bundle, preview=parameters.preview, scene_dir=scene_dir, restarts=True
+        )
         check_resources(estimate, output)
         library_share = min(_LIBRARY_S / (_LIBRARY_S + estimate.time_s), _LIBRARY_SHARE_MAX)
         surroundings = bundle.run.surroundings
@@ -173,7 +175,9 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         documents = load_run_bundle(Path(run_path))
         scene_dir = base / documents.run.scene.path.rpartition("/")[0]
         _require_models(documents.scene, scene_dir)
-        estimate = estimate_run(documents, preview=parameters.preview, scene_dir=scene_dir)
+        estimate = estimate_run(
+            documents, preview=parameters.preview, scene_dir=scene_dir, restarts=True
+        )
         check_resources(estimate, output)
         bundle, pack = load_run(run_path)
 
@@ -253,7 +257,9 @@ def estimate_render_run(
         else:
             bundle, base = load_run_bundle(Path(run_path)), Path(run_path).parent
         scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
-        estimate = estimate_run(bundle, preview=parameters.preview, scene_dir=scene_dir)
+        estimate = estimate_run(
+            bundle, preview=parameters.preview, scene_dir=scene_dir, restarts=True
+        )
     except (OrssError, OSError):
         # The job itself reports what is wrong; an estimator that raised would stop the submit.
         return CostEstimate(
@@ -285,7 +291,7 @@ def needs_thrift(
         bundle, base = load_run_bundle(path), path.parent
     scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
     preview = bool(parameters.get("preview", False))
-    return estimate_run(bundle, preview=preview, scene_dir=scene_dir).thrifty
+    return estimate_run(bundle, preview=preview, scene_dir=scene_dir, restarts=True).thrifty
 
 
 RENDER_RUN_SPEC = OperationSpec(

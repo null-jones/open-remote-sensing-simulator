@@ -310,15 +310,15 @@ def traced_camera(camera: Camera, margin_px: int) -> Camera:
     return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
 
 
-def in_memory_mode(estimate: RunEstimate, kept_bytes: int) -> RunEstimate:
+def in_memory_mode(estimate: RunEstimate, kept_bytes: int, restarts: bool = False) -> RunEstimate:
     """``estimate``, whose ``memory_bytes`` leave kept blocks out, in the mode that would be
     used: with them as long as the run fits so (full speed, nothing changed); else without,
-    where this program or its jobs can be started to keep none. A run that fits neither way
-    is refused with the smaller figure."""
+    where ``restarts`` and this program or its jobs can be started to keep none. A run that fits
+    neither way is refused with the smaller figure."""
     if _os.is_thrifty():
         return replace(estimate, thrifty=True)
     total = estimate.memory_bytes + kept_bytes
-    if total > memory_budget_bytes() and kept_bytes and _os.can_be_thrifty():
+    if restarts and total > memory_budget_bytes() and kept_bytes and _os.can_be_thrifty():
         return replace(estimate, thrifty=True)
     return replace(estimate, memory_bytes=total)
 
@@ -417,10 +417,13 @@ def estimate_run(
     preview: bool = False,
     settings: PreviewSettings | None = None,
     scene_dir: Path | None = None,
+    restarts: bool = False,
 ) -> RunEstimate:
     """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
     memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
-    a run gives it, so that such a scene is refused before the meshes are loaded."""
+    a run gives it, so that such a scene is refused before the meshes are loaded. ``restarts``:
+    the caller starts its process again where the run needs that (:func:`in_memory_mode`);
+    every other caller is planned with kept blocks."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
@@ -621,4 +624,4 @@ def estimate_run(
         streamed=streamed,
         beside_bytes=beside,
     )
-    return in_memory_mode(estimate, figures.kept_bytes)
+    return in_memory_mode(estimate, figures.kept_bytes, restarts)
