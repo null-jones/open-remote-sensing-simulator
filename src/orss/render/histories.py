@@ -269,6 +269,10 @@ class Histories:
         rank = np.empty_like(order)
         rank[order] = np.arange(len(order))
         symbols, length = self.symbols[order], self.length[order]
+        # the factors in the order of their symbols, not of the first path that met them, which
+        # depends on the tile: the same bytes however a picture is cut
+        padding = np.iinfo(SYMBOL).max
+        symbols = np.sort(np.where(valid[order], symbols, padding), axis=1)
         n_at_least = [int(np.sum(length > i)) for i in range(symbols.shape[1])]
         column = rank[np.searchsorted(self.key, self.pair_key)]
         matrices: list[Any] = []

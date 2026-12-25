@@ -141,31 +141,26 @@ def _leaf_count(renderer: Renderer) -> int:
 
 
 @pytest.mark.parametrize("loop", LOOPS)
-@pytest.mark.parametrize("scene", [_leaves, _layered])
-def test_c2_a_split_tile_gives_the_same_picture(
-    scene: Any, loop: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("scene", ["leaves", "ramp", "mixed", "glass"])
+def test_c2_tile_sizes_splits_and_workers_give_the_same_bytes(
+    scene: str, loop: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Leaves, and a layered ground with a gloss, a leaf and a mixture. Surface reflectance and
-    truth are the same to the last bit; the transfer to a few units in the last place of float32
-    and the noise estimate to 5e-5 (1.7e-5 was seen), because a history's spectra are
-    multiplied in the order of the first path that met them, which depends on the block."""
+    """Every output, to the last bit: a history's spectra are multiplied in the order of their
+    symbols, whichever path met them first. Ramp is a layered ground with a gloss, a leaf and
+    a mixture."""
     _loop(loop, monkeypatch)
-    built = scene()
+    built = {"leaves": _leaves, "ramp": _layered, "mixed": _mixed_ground, "glass": _glass}[scene]()
     whole = _renderer(built)
     assert _leaf_count(whole) == 1
-    one = _image(whole)
+    one = _bytes(_image(whole))
+    tiled = _renderer(built, tile_size=16, workers=3)
+    assert len(tiled.blocks()) > 1
+    assert _bytes(_image(tiled, backwards=True)) == one
     monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
-    split = _renderer(built)
+    split = _renderer(built, workers=8)
     assert _leaf_count(split) >= 4
     assert split.tracer_name == ("python" if split.unsupported else loop)
-    other = _image(split)
-    for name, values in one.items():
-        if name in ("dir", "sky"):  # 6e-8 is half a unit in the last place; 1.2e-7 was seen
-            np.testing.assert_allclose(other[name], values, rtol=5e-7, atol=0, err_msg=name)
-        elif name.startswith("noise"):
-            np.testing.assert_allclose(other[name], values, rtol=5e-5, atol=0, err_msg=name)
-        else:
-            assert np.array_equal(values, other[name], equal_nan=True), name
+    assert _bytes(_image(split)) == one
 
 
 def _pairs(parts: Any, block: tuple[int, int, int, int]) -> dict[str, np.ndarray]:

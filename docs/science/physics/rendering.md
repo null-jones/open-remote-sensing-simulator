@@ -217,7 +217,7 @@ arm64, 2026-12-22).
 
 Every random number belongs to its pixel, sample and bounce ([below](#random-numbers-and-nets-specification)),
 so results depend on the seed, not on the tiles, the batches, the threads or the memory budget
-(records may be added up in another order, which can move the last bit). Three scrambled Sobol
+(the spectra of a history are multiplied in the order of their symbols). Three scrambled Sobol
 nets per pixel (position in the pixel, first scattering direction, sky direction) each have their
 own random permutation of the sample index and their own Owen scramble of the values. The sky
 direction takes one number for the zenith and one for the azimuth, so both are stratified. Use a
