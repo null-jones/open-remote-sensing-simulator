@@ -161,6 +161,7 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-2.13k | Container terminal training sets: right labels, more variety | **Merged** 2026-12-24 | wp/2.13k-fixes | Combined review, findings done |
 | WP-8.3a, b | Water in scene documents, as a pool recipe, in Set up, the 3D view, the plan and the results | **Merged** 2026-12-24 | wp/8.3b-studio-water | Review; browser journeys; used by the orchestrator. The thin line of wrong depth at depth steps went with the walls (WP-8.9a) |
 | WP-8.1b | Water scatters light: molecules and particles, solved in depth | **Merged** 2026-12-24 | wp/8.1b-solver | Scientific review; Mobley's problems 2 and 6 met within twice the published spread. Light does not yet spread sideways (WP-8.10a) |
+| WP-1.16h | The memory of a tile is counted | **Merged** 2026-12-25 | wp/1.16h-counted | Independent review: 5 findings (pool refused on 8 GB, peaks up to 48 % over the plan, needless waiting, last-bit differences, silent cut), all fixed; 16 surviving faults now caught. 8 GB was pretended on a 24 GB Mac, not tried on a real one |
 | WP-1.17 | Images up to very large sizes, piece by piece on disk | **Merged** 2026-12-24 | wp/1.17-fixes | Combined review; the memory plan is being replaced by a counted bound (WP-1.16h) |
 | WP-2.15d | A detector's fixed pattern noise | **Merged** 2026-12-24 | wp/2.15d-fixed-pattern | Combined review |
 | WP-2.14p | The published 3D models are used by default | **Merged** 2026-12-24 | wp/2.14p-models-on | Orchestrator's check and browser journeys |
