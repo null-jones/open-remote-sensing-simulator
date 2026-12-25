@@ -19,8 +19,11 @@ export const jobsQuery = (slug: string) => ({
     // A set's builds and previews are shown under Datasets, not as runs.
     return {
       ...listed,
+      // A scene of a place is made on its own page.
       jobs: listed.jobs.filter(
-        (j) => j.operation !== 'models.fetch' && !j.operation.startsWith('dataset.'),
+        (j) =>
+          !['models.fetch', 'scene.from_map'].includes(j.operation) &&
+          !j.operation.startsWith('dataset.'),
       ),
     };
   },
