@@ -150,6 +150,9 @@ A critical review of the whole project ([docs/development/reviews/2026-12-21-cri
 | WP-2.10e to n Realistic buildings in map scenes | Roofs with form, eaves and parts, windows and doors, wall colours, roof ageing, shares by region, labels of parts, library houses where they fit. Order, files and tests of each in [the design](design/buildings-in-map-scenes.md) | 2.10b, 2.9d | B |
 | WP-2.10c7a A place, from a map file | In the Studio, a person with a map file of their own (OSM XML, PBF or JSON, up to 256 MB, sent in pieces) goes from an empty project to a finished quick simulation by clicks or keys: file, box on the plan with what it holds, scene, run. No outside map, tile or name service is asked | 2.10c2 | B |
 | WP-2.10c7b Small things on the place page | From the review of 2.10c7a: unmapped strips between house and street are paved up to 15 m wide (`GAP_M`; 8,114 m² of asphalt in one 200 m box): make them gardens where houses stand; a file dropped beside the target; some gzip files called UTF-16; street names on hover inside the box; `summarise_place` counts area edges of the whole file | 2.10c7a | B |
+| WP-2.10o Grass by season and care | From the Utrecht comparison (half of the miss in the near infrared): measured spectra of dense green swards beside dry ones, chosen by climate and month, drawn per field and not once per scene. A rule for any place, never fitted to Utrecht; judged on another place | 2.16d | A |
+| WP-2.10p Greenery where there is some | Mapped woods are closed in leaf season with a shaded floor (today half is sunlit litter); trees in streets and gardens from open tree-cover data or typical shares of towns | 2.16d | A |
+| WP-2.10q Road surfaces as measured | Paving from measured surfaces in use with a range of ages, no pale granite by default; then water with mirrored sky and a darker body | 2.16d | A |
 
 ### Public project (owner's request, 2026-12-22)
 
