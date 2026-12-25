@@ -89,7 +89,7 @@ If something is missing, `mise run doctor` says what; `mise run check` runs the 
 
 ## Can I trust it?
 
-Each part is tested against published numbers, exact solutions or a second program. The whole chain has been compared with a satellite only once, at one flat desert site on one day. No scene with objects has been compared with a real picture. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
+Each part is tested against published numbers, exact solutions or a second program. The whole chain agreed with a satellite at one flat desert site on one day, which says nothing about scenes with objects. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
 
 ## Use it from a language model
 

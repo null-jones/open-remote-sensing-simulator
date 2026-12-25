@@ -423,7 +423,8 @@ keep workspaces and outputs near the root of a drive. What differs:
 What was compared with what, and the full list of what is not modelled:
 [Can I trust the numbers?](../science/trust.md)
 
-- Results are not yet validated against field measurements.
+- The whole chain agreed with a satellite at one flat desert site on one day, which says nothing
+  about scenes with objects.
 - Gas absorption only with a gas table, and then without the water-vapour continuum, NO2 and line
   mixing; without a measured sun the solar spectrum is synthetic. Both are found by themselves once
   fetched ([Data ORSS finds by itself](#data-orss-finds-by-itself)).
