@@ -37,6 +37,7 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 | WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
 | WP-1.16h Counted memory | A tile's memory is bounded by counting its path histories, not by estimating them (rule in `docs/science/physics/rendering.md`). **Open:** the truth arrays kept for each material are not counted; `Renderer.tiles` with 0 wavelengths keeps histories that are not counted | d, 1.17 | A |
 | WP-1.16i An outdated Rust core says so | After a pull that changes the core's interface, a core built earlier fails with "expected tuple of length 11". Compare a version of the interface at import; when it differs, say to run `python scripts/rust.py build` and, under `auto`, use the Python loop | 1.16h | C |
+| WP-1.16j A given memory limit is planned for | `ORSS_MEMORY_BUDGET_GB` only refuses: the tiles and histories are sized by the machine's memory, so the car park at Quick is refused under 4 GB on a 24 GB machine though fewer tiles at once would nearly fit. Size them by the smaller of the two | 1.16h | A |
 
 Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (accepted); measurements: [spikes/rust-core/RESULT.md](../../spikes/rust-core/RESULT.md).
 

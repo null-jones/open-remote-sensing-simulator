@@ -1,7 +1,7 @@
 /** WP-2.4g6: a set seen while it is built, paused, failed and done, and the list of sets,
  * against a real `orss serve` that renders; the faults are made by e2e/faults. Needs the
  * renderer, the asset library (ORSS_ASSET_LIBRARY) and the OpenSpecLib release. */
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import {
@@ -284,6 +284,10 @@ test('WP-2.4g6.5 with 1000 images the page has under 400 pictures and answers at
 
 test('WP-2.4g6 a long build is asked about first', async ({ page, real }) => {
   const problems = watch(page);
+  // Images that took a minute each: 6000 of them are over a day, however fast the ones that
+  // the tests before this one made.
+  const slow = { recipe: 'car_park', px: 64, spp: 64, seconds: 60, preview: false };
+  writeFileSync(real.timings, `${JSON.stringify(slow)}\n`.repeat(20));
   await setsOf(page, real, 'long', ['cars'], 6000);
   await go(page, real, 'long', 'cars');
   real.fault('hold', '0');
@@ -298,6 +302,7 @@ test('WP-2.4g6 a long build is asked about first', async ({ page, real }) => {
   await expect(button(page, 'Pause')).toBeVisible({ timeout: LONG });
   await button(page, 'Pause').click();
   await expect(line(page)).toContainText('Paused', { timeout: LONG });
+  rmSync(real.timings);
   // pressed before the figures had come, the server's refusal is what asks
   expect(problems.filter((p) => !p.includes('422'))).toEqual([]);
 });

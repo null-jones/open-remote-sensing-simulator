@@ -21,6 +21,8 @@ export const LONG = 600_000;
 
 export type Faulty = Server & {
   faults: string;
+  /** The server's record of how long images took, which its time estimates start from. */
+  timings: string;
   fault: (name: string, value?: string) => void;
   mend: () => void;
 };
@@ -40,6 +42,7 @@ export const test = base.extend<object, { real: Faulty }>({
           ORSS_SCENE_CACHE: path.join(caches, 'scene'),
           ORSS_SURFACE_CACHE: path.join(caches, 'surface'),
           ORSS_VIEW_CACHE: path.join(caches, 'view'),
+          ORSS_TIMINGS: path.join(caches, 'timings.jsonl'),
           PYTHONPATH: path.join(import.meta.dirname, 'faults'),
           ORSS_E2E_FAULTS: flags,
         },
@@ -47,6 +50,7 @@ export const test = base.extend<object, { real: Faulty }>({
       ) as Faulty;
       const names = ['disk', 'render', 'hold'];
       server.faults = flags;
+      server.timings = path.join(caches, 'timings.jsonl');
       server.fault = (name, value = '') => writeFileSync(path.join(flags, name), value);
       server.mend = () => names.forEach((n) => rmSync(path.join(flags, n), { force: true }));
       await server.start();
