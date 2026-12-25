@@ -201,14 +201,16 @@ def b2_b3(
             "pass": bool(angle <= limit) if judged and limit is not None else None,
         }
 
-    def status(table: Mapping[str, Any]) -> str:
+    def summary(table: Mapping[str, Any]) -> dict[str, Any]:
         judged = [v["pass"] for v in table.values() if v["judged"] and v.get("pass") is not None]
-        return verdict(all(judged)) if judged else "not_computed"
+        return {
+            "classes": table,
+            "classes_judged": len(judged),
+            "classes_total": len(CLASSES),
+            "status": verdict(all(judged)) if judged else "not_computed",
+        }
 
-    return (
-        {"classes": medians, "status": status(medians)},
-        {"classes": angles, "status": status(angles)},
-    )
+    return summary(medians), summary(angles)
 
 
 # ----------------------------------------------------------------------------------- B5
@@ -438,6 +440,31 @@ def decide(
             entry["pass"] = None
 
 
+def withhold(results: dict[str, Any], reason: str) -> None:
+    """Take every verdict of B1 to B7 back (the numbers stay) and say why."""
+
+    def clear(value: Any) -> None:
+        if isinstance(value, dict):
+            if "pass" in value:
+                value["pass"] = None
+            for inner_value in value.values():
+                clear(inner_value)
+
+    results["withheld"] = reason
+    for i in range(1, 8):
+        clear(results[f"B{i}"])
+        results[f"B{i}"]["status"] = "withheld"
+
+
+def stop_reason(registration: Mapping[str, Any]) -> str | None:
+    """Why the design stops the study at this registration, if it does."""
+    if registration["at_the_limit"]:
+        return "the shift is at the limit of the search (3 pixels): the real one may be larger"
+    if registration["above_15_m"]:
+        return "the shift is above 15 m: the design stops the study until it is explained"
+    return None
+
+
 def compare(
     synthetic: FloatArray,
     real: FloatArray,
@@ -470,7 +497,8 @@ def compare(
     classes_east, classes_south = (east, south) if mask_shift is None else mask_shift
     classes = {k: inner(v) for k, v in shift_shares(shares, classes_east, classes_south).items()}
     local: list[Edge] = [
-        ((a - EDGE_PX, b - EDGE_PX), (c - EDGE_PX, d - EDGE_PX)) for (a, b), (c, d) in edges
+        ((a - EDGE_PX + east, b - EDGE_PX + south), (c - EDGE_PX + east, d - EDGE_PX + south))
+        for (a, b), (c, d) in edges
     ]
     blocks = Blocks.make((fixed.shape[0], fixed.shape[1]), replicates)
     length_m = PIXEL_M * math.hypot(east, south)
@@ -527,4 +555,6 @@ def compare(
             "edge_seed": [SEED, STREAM, 3],
         },
     }
+    if reason := stop_reason(results["registration"]):
+        withhold(results, reason)
     return results, moved

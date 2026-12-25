@@ -227,10 +227,14 @@ def test_an_image_compared_with_itself_passes_all_seven(
 
 
 def test_a_shift_of_200_m_fails_b6(base: tuple[FloatArray, dict[str, FloatArray]]) -> None:
-    """WP-2.16d: moved by 200 m, beyond what registration may take out."""
+    """WP-2.16d: moved by 200 m. B6 itself fails; the whole comparison, whose registration
+    cannot take that out, gives no pass either (the verdicts are withheld at the limit)."""
     picture, shares = base
+    moved = r.inner(np.roll(picture, 20, axis=1))
+    there = r.inner(picture)
+    assert m.b6(moved, there, m.Blocks.make((244, 244), 20))["status"] == "fail"
     results = run_compare(np.roll(picture, 20, axis=1), picture, shares)
-    assert results["B6"]["status"] == "fail"
+    assert results["B6"]["status"] in ("fail", "withheld")
 
 
 def test_a_wrong_mean_fails_b1_alone(base: tuple[FloatArray, dict[str, FloatArray]]) -> None:
@@ -399,7 +403,7 @@ def made_up_run(folder: Path, shares: dict[str, FloatArray]) -> Path:
     (folder / "main").mkdir(parents=True)
     materials = ["grass", "water", "asphalt", "clay_tile_roof", "sand"]
     named = [shares[k] for k in ("grass", "water", "asphalt", "roofs")]
-    layers = np.stack([*named, 1 - sum(named) - shares["trees"]], axis=-1).astype(np.float32)
+    layers = np.stack([*named, 1 - sum(named) - shares["woods"]], axis=-1).astype(np.float32)
     margin, side, last = 6, synthetic.TILE_PX, synthetic.TILES - 1
     padded = np.pad(layers, ((margin, margin), (margin, margin), (0, 0)), mode="edge")
 
@@ -417,13 +421,27 @@ def made_up_run(folder: Path, shares: dict[str, FloatArray]) -> Path:
     return folder
 
 
-def committed_store(folder: Path, run: Path | None = None) -> Path:
+def numbers_of(npz: Path) -> str:
+    """The committed numbers of a made-up picture: its band means."""
+    with np.load(npz) as data:
+        means = data["toa_reflectance"].astype(np.float64).mean(axis=(0, 1))
+    return json.dumps(
+        {"toa_reflectance": {b: {"mean": v} for b, v in zip(synthetic.BANDS, means, strict=True)}}
+    )
+
+
+def committed_store(
+    folder: Path, run: Path | None = None, pictures: dict[str, Path] | None = None
+) -> Path:
     """A repository of its own with the files of :data:`u.BEFORE` committed."""
     folder.mkdir()
     for name in u.BEFORE:
         (folder / name).write_text("made up\n", "utf-8")
     if run is not None:
-        u.write_masks(run, folder / "masks-out", folder)
+        assert pictures is not None
+        for key, name in u.NUMBERS.items():
+            (folder / name).write_text(numbers_of(pictures[key]), "utf-8")
+        u.write_masks(run, folder / "masks-out", pictures, folder)
 
     def git(*arguments: str) -> None:
         subprocess.run(
@@ -456,17 +474,17 @@ def test_without_unseal_nothing_of_the_real_folder_is_opened(
 def test_unseal_needs_the_files_committed_and_unchanged(tmp_path: Path) -> None:
     """WP-2.16d seal: a changed or missing file refuses."""
     store = committed_store(tmp_path / "store")
-    assert set(u.check_unsealed(True, store)) == set(u.BEFORE)
+    assert set(u.check_unsealed(True, store, ())) == set(u.BEFORE)
     for name in u.BEFORE:
         (store / name).write_text("changed\n", "utf-8")
         with pytest.raises(jp2.SealedImageError, match=name):
-            u.check_unsealed(True, store)
+            u.check_unsealed(True, store, ())
         (store / name).write_text("made up\n", "utf-8")
     (store / u.BEFORE[0]).unlink()
     with pytest.raises(jp2.SealedImageError):
-        u.check_unsealed(True, store)
+        u.check_unsealed(True, store, ())
     with pytest.raises(jp2.SealedImageError, match="--unseal"):
-        u.check_unsealed(False, store)
+        u.check_unsealed(False, store, ())
 
 
 def test_masks_of_another_run_are_refused(
@@ -475,7 +493,8 @@ def test_masks_of_another_run_are_refused(
     """WP-2.16d: only the masks whose checksum is committed."""
     _, shares = base
     run = made_up_run(tmp_path / "run", shares)
-    store = committed_store(tmp_path / "store", run)
+    picture = made_up_picture(tmp_path / "picture", base[0])
+    store = committed_store(tmp_path / "store", run, {"first": picture, "second": picture})
     got = u.checked_shares(run, store)
     np.testing.assert_allclose(got["grass"], shares["grass"], atol=1e-6)
     other = dict(shares, grass=shares["grass"] * 0.5)
@@ -494,12 +513,18 @@ def test_the_whole_path_on_a_stand_in_gives_the_same_bytes(
     second = made_up_picture(tmp_path / "second", picture * 1.01)
     run = made_up_run(tmp_path / "run", shares)
     (tmp_path / "map.osm").write_text(osm_text(), "utf-8")
-    store = committed_store(tmp_path / "store", run)
+    store = committed_store(tmp_path / "store", run, {"first": first, "second": second})
     for out in ("a", "b"):
         results = u.run(
             first, second, run, tmp_path / "real", tmp_path / out, osm=tmp_path / "map.osm",
-            unseal=True, stored=store, replicates=REPLICATES,
+            unseal=True, stored=store, code=(), replicates=REPLICATES,
         )  # fmt: skip
+    for other in (None, first):  # one picture, or not the recorded one
+        with pytest.raises(ValueError, match="SHA-256"):
+            u.run(
+                first, other, run, tmp_path / "real", tmp_path / "c", osm=tmp_path / "map.osm",
+                unseal=True, stored=store, code=(),
+            )  # fmt: skip
     assert (tmp_path / "a" / "results.json").read_bytes() == (
         tmp_path / "b" / "results.json"
     ).read_bytes()
@@ -513,7 +538,9 @@ def test_the_whole_path_on_a_stand_in_gives_the_same_bytes(
         assert word not in text
     assert one["masks"]["pure_pixels"]["grass"] > r.MIN_PURE
     # the digital numbers round to 0.0001, so the first is very nearly the real one
-    assert one["limits"] == ALL_PASS
+    assert {k: v.split(",")[0] for k, v in one["limits"].items()} == ALL_PASS
+    assert one["limits"]["B2"] == "pass, 4 of 5 classes judged"
+    assert one["limits"]["B3"] == "pass, 3 of 5 classes judged"
     for number in (1, 2, 6):
         assert (tmp_path / "a" / f"figure{number}.png").is_file()
         assert (tmp_path / "a" / f"figure{number}_first.png").is_file()
@@ -521,6 +548,7 @@ def test_the_whole_path_on_a_stand_in_gives_the_same_bytes(
         svg = (tmp_path / "a" / f"figure{number}.svg").read_text("utf-8")
         for text in ("Copernicus Sentinel data 2025", "OpenStreetMap contributors", "Simulated"):
             assert text in svg
+        assert number == 7 or "4 of 5 classes judged" in svg
 
 
 def test_a_real_folder_is_read_exactly_and_a_missing_band_refused(
@@ -546,10 +574,15 @@ def test_the_command_writes_the_masks(
     base: tuple[FloatArray, dict[str, FloatArray]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """WP-2.16d: the masks' checksum is written where it is committed, the raster elsewhere."""
-    _, shares = base
+    picture, shares = base
     run = made_up_run(tmp_path / "run", shares)
+    npz = made_up_picture(tmp_path / "picture", picture)
+    for name in u.NUMBERS.values():
+        (tmp_path / name).write_text(numbers_of(npz), "utf-8")
     monkeypatch.setattr(u, "STORED", tmp_path)
-    assert u.main(["--write-masks", "--abundance", str(run), "--out", str(tmp_path / "o")]) == 0
+    arguments = ["--write-masks", "--abundance", str(run), "--out", str(tmp_path / "o"),
+                 "--synthetic", str(npz), "--second", str(npz)]  # fmt: skip
+    assert u.main(arguments) == 0
     record = json.loads((tmp_path / u.MASKS).read_text("utf-8"))
     assert record["pure_pixels_before_shift"]["grass"] > r.MIN_PURE
     assert (tmp_path / "o" / "utrecht_masks.npz").is_file()
@@ -590,3 +623,78 @@ def test_missing_data_is_not_computed_not_failed(
     for name in ("B1", "B4", "B5", "B6"):
         assert results[name]["status"] == "not_computed"
         assert all(v["pass"] is None for v in results[name]["bands"].values())
+
+
+@pytest.mark.parametrize(
+    ("material", "wanted"),
+    [
+        ("aggregate", "asphalt"), ("illustrative_crack", "asphalt"),
+        ("illustrative_grime", "asphalt"), ("illustrative_oil", "asphalt"),
+        ("illustrative_paint", "asphalt"), ("asphalt", "asphalt"), ("litter", "woods"),
+        ("illustrative_bark", "woods"), ("leaves", "woods"), ("soil", None),
+        ("illustrative_car_white", None), ("clay_tile", "roofs"),
+    ],
+)  # fmt: skip
+def test_worn_asphalt_and_the_woods_floor_count_with_them(
+    material: str, wanted: str | None
+) -> None:
+    """WP-2.16d, after the review: each material to its one class."""
+    assert [c for c in r.CLASSES if u.class_of(material, c)] == ([wanted] if wanted else [])
+
+
+@pytest.mark.parametrize(("east", "south"), [(1.5, 0.0), (2.5, -1.5)])
+def test_the_edges_follow_the_registration(
+    base: tuple[FloatArray, dict[str, FloatArray]], east: float, south: float
+) -> None:
+    """WP-2.16d B7, after the review: the real picture lies this far from the map; the same
+    edges are found and measure the same sharpness. 0.02 is the fit's own tolerance."""
+    picture, shares = base
+    there = run_compare(picture, picture, shares)["B7"]
+    moved = run_compare(picture, r.shift_picture(picture, east, south), shares)["B7"]
+    assert moved["edges_usable_in_both"] >= there["edges_usable_in_both"] - 1
+    assert moved["edges_usable_real"] >= moved["edges_usable_in_both"]
+    assert moved["edges_usable_synthetic"] >= moved["edges_usable_in_both"]
+    assert moved["difference"] == pytest.approx(0, abs=0.02)
+
+
+def test_a_shift_of_5_pixels_withholds_every_verdict(
+    base: tuple[FloatArray, dict[str, FloatArray]],
+) -> None:
+    """WP-2.16d, after the review: the design stops the study there."""
+    picture, shares = base
+    results = run_compare(picture, np.roll(picture, 5, axis=1), shares)
+    assert results["registration"]["at_the_limit"]
+    assert "limit of the search" in results["withheld"]
+    for i in range(1, 8):
+        assert results[f"B{i}"]["status"] == "withheld"
+    assert results["B1"]["bands"]["B04"]["pass"] is None
+    assert results["B2"]["classes"]["grass"]["pass"] is None
+    assert m.stop_reason({"at_the_limit": False, "above_15_m": True}) is not None
+
+
+def test_the_tile_id_and_the_code_are_guarded(tmp_path: Path) -> None:
+    """WP-2.16d, after the review: a copy under other names is still the sealed tile; changed
+    code refuses."""
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    (copy / "MTD_TL.xml").write_text(
+        '<T><TILE_ID metadataLevel="Brief">S2A_OPER_MSI_L1C_TL_X_T31UFT_N05.11</TILE_ID></T>',
+        "utf-8",
+    )
+    assert u.is_sealed(copy)
+    store = committed_store(tmp_path / "store")
+    code = (store / "utrecht_choices.md",)
+    assert u.check_unsealed(True, store, code)
+    with pytest.raises(jp2.SealedImageError, match="code_that_is_not"):
+        u.check_unsealed(True, store, (store / "code_that_is_not_committed.py",))
+
+
+def test_a_picture_other_than_the_committed_numbers_is_refused(
+    base: tuple[FloatArray, dict[str, FloatArray]], tmp_path: Path
+) -> None:
+    npz = made_up_picture(tmp_path / "picture", base[0])
+    (tmp_path / "numbers.json").write_text(numbers_of(npz), "utf-8")
+    u.check_numbers(npz, tmp_path / "numbers.json")
+    other = made_up_picture(tmp_path / "other", base[0] * 1.001)
+    with pytest.raises(ValueError, match="not the picture"):
+        u.check_numbers(other, tmp_path / "numbers.json")

@@ -21,8 +21,8 @@ EDGE_PX = 4
 MAX_SHIFT_PX = 3.0
 #: a shift above this is flagged (the design stops the study), m
 SHIFT_FLAG_M = 15.0
-CLASSES = ("grass", "trees", "asphalt", "roofs", "water")
-PLANTS = ("grass", "trees")
+CLASSES = ("grass", "woods", "asphalt", "roofs", "water")
+PLANTS = ("grass", "woods")
 BUILT = ("asphalt", "roofs")
 PURE_SHARE = 0.9
 MIN_PURE = 50

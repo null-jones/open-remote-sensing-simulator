@@ -4,7 +4,8 @@ First, once, the class masks, from the abundance of the second picture's run (it
 folder, with ``main/tile_*.npz``); their checksum goes to ``stored/utrecht_masks.json``, which
 is committed:
 
-    python -m validation.l5.utrecht --write-masks --abundance <folder> --out <folder>
+    python -m validation.l5.utrecht --write-masks --abundance <folder> --out <folder> \\
+        --synthetic <npz> --second <npz>
 
 Then the comparison:
 
@@ -14,11 +15,11 @@ Then the comparison:
 ``<npz>`` is ``synthetic_utrecht.npz`` of :mod:`validation.l5.synthetic`; ``<folder>`` of
 ``--real`` is the product's own: its band files and two metadata files.
 
-**The seal.** The sealed product, known by its resolved path (the data's ``sentinel2/utrecht``)
-and by its tile's file names, is not opened, not even listed, without ``--unseal`` and with the
-synthetic numbers, the masks' checksum and the choices of the measures committed and unchanged.
-No other parameter changes that. ``--window`` and ``--epsg`` try the reader on a product that is
-not sealed.
+**The seal.** The sealed product, known by its resolved path (the data's ``sentinel2/utrecht``),
+its tile's file names or the tile ID in ``MTD_TL.xml``, is not opened without ``--unseal`` and
+with :data:`BEFORE` and the code (:data:`CODE`) committed and unchanged; the two synthetic
+pictures must be those whose SHA-256 ``utrecht_masks.json`` holds. No other parameter changes
+that. ``--window`` and ``--epsg`` try the reader on a product that is not sealed.
 
 Every number goes to ``results.json`` in ``--out``; the figures of the design's page go beside
 it (:mod:`validation.l5.utrecht_figures`). The choices are in ``stored/utrecht_measures.md``.
@@ -31,6 +32,7 @@ import hashlib
 import itertools
 import json
 import math
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -49,8 +51,20 @@ from validation.l5.utrecht_edges import field_edges
 
 STORED = Path(__file__).with_name("stored")
 MASKS = "utrecht_masks.json"
+#: the committed numbers of each synthetic picture
+NUMBERS = {"first": "utrecht_synthetic.json", "second": "utrecht_synthetic_2.json"}
 #: what must be committed before the real folder is opened
-BEFORE = ("utrecht_synthetic.json", "utrecht_measures.md", MASKS)
+BEFORE = (*NUMBERS.values(), "utrecht_choices.md", "utrecht_measures.md", MASKS)
+#: the code that reads and measures, committed and unchanged too
+CODE = tuple(
+    Path(__file__).with_name(f"{name}.py")
+    for name in (
+        "utrecht", "utrecht_register", "utrecht_measures", "utrecht_edges", "utrecht_figures",
+        "crops", "jp2", "metadata", "synthetic",
+    )
+)  # fmt: skip
+#: the sealed product's tile, as its MTD_TL.xml names it
+SEALED_TILE = re.compile(rb"<TILE_ID[^>]*>[^<]*_T31UFT_")
 CREDIT_REAL = "contains modified Copernicus Sentinel data 2025"
 CREDIT_SYNTHETIC = "© OpenStreetMap contributors"
 SIZE_PX = synthetic.TILES * synthetic.TILE_PX
@@ -83,8 +97,14 @@ def _under_seal(path: Path) -> bool:
 
 def is_sealed(folder: Path) -> bool:
     """Whether reading ``folder`` would read the sealed product: the folder itself (which is
-    then not even listed), a file of it that leads there, or a band file of its tile."""
+    then not even listed), a file of it that leads there, a band file of its tile, or a
+    ``MTD_TL.xml`` that names its tile."""
     if _under_seal(folder):
+        return True
+    description = folder / "MTD_TL.xml"
+    if _under_seal(description):
+        return True
+    if description.is_file() and SEALED_TILE.search(description.read_bytes()):
         return True
     return folder.is_dir() and any(
         f.name.casefold().startswith(jp2.SEALED_NAME.casefold()) or _under_seal(f)
@@ -92,7 +112,9 @@ def is_sealed(folder: Path) -> bool:
     )
 
 
-def check_unsealed(unseal: bool, stored: Path = STORED) -> dict[str, str]:
+def check_unsealed(
+    unseal: bool, stored: Path = STORED, code: Sequence[Path] = CODE
+) -> dict[str, str]:
     """The commits that hold what had to be committed first.
 
     Raises:
@@ -105,9 +127,10 @@ def check_unsealed(unseal: bool, stored: Path = STORED) -> dict[str, str]:
             "says so"
         )
     commits = {}
-    for name in BEFORE:
+    for path in (*(stored / name for name in BEFORE), *code):
+        name = path.name
         try:
-            commits[name] = crops.committed_at(stored / name)
+            commits[name] = crops.committed_at(path)
         except jp2.SealedImageError as error:
             raise jp2.SealedImageError(
                 f"{name} is not committed as it stands (git status must show it unchanged): "
@@ -167,10 +190,17 @@ def read_synthetic(path: Path) -> FloatArray:
 
 
 def class_of(material: str, name: str) -> bool:
-    """Whether a material counts to the class ``name`` of B2 and B3."""
+    """Whether a material counts to the class ``name`` of B2 and B3. Worn asphalt carries its
+    stone, cracks, stains and markings; a wood's floor shows between its leaves."""
+    low = material.lower()
+    words = set(low.split("_"))  # whole words: "soil" holds "oil"
     if name == "asphalt":
-        return "asphalt" in material.lower()
-    return synthetic.cover_of(material) == {"roofs": "buildings"}.get(name, name)
+        worn = words & {"aggregate", "crack", "grime", "oil", "paint"}
+        return "asphalt" in low or (bool(worn) and "car" not in words)
+    cover = synthetic.cover_of(material)
+    if name == "woods":
+        return cover == "trees" or "litter" in words
+    return cover == {"roofs": "buildings"}.get(name, name)
 
 
 def read_shares(run: Path) -> dict[str, FloatArray]:
@@ -210,9 +240,30 @@ def masks_checksum(shares: Mapping[str, FloatArray]) -> str:
     return digest.hexdigest()
 
 
-def write_masks(run: Path, out: Path, stored: Path = STORED) -> dict[str, Any]:
-    """The masks of a run: the shares to ``out`` (a raster from the map: not committed), their
-    checksum and pure pixels (before any shift) to ``stored``, to be committed."""
+def check_numbers(npz: Path, committed: Path) -> None:
+    """That a picture is the one whose band means are committed (to 1e-5, the file's float32).
+
+    Raises:
+        ValueError: another picture.
+    """
+    with np.load(npz, allow_pickle=False) as data:
+        picture = data["toa_reflectance"].astype(np.float64)
+        bands = [str(b) for b in data["bands"]]
+    wanted = json.loads(committed.read_text("utf-8"))["toa_reflectance"]
+    for k, name in enumerate(bands):
+        if not math.isclose(picture[..., k].mean(), wanted[name]["mean"], rel_tol=1e-5):
+            raise ValueError(f"{npz.name} is not the picture of {committed.name} ({name})")
+
+
+def write_masks(
+    run: Path, out: Path, pictures: Mapping[str, Path], stored: Path = STORED
+) -> dict[str, Any]:
+    """The masks of a run: the shares to ``out`` (a raster from the map: not committed); their
+    checksum, the pure pixels (before any shift) and the SHA-256 of both synthetic pictures
+    (``first``, ``second``), each held to its committed numbers, to ``stored``, to be
+    committed."""
+    for name, numbers in NUMBERS.items():
+        check_numbers(pictures[name], stored / numbers)
     shares = read_shares(run)
     out.mkdir(parents=True, exist_ok=True)
     arrays: dict[str, Any] = {k: v.astype(np.float32) for k, v in shares.items()}
@@ -221,6 +272,7 @@ def write_masks(run: Path, out: Path, stored: Path = STORED) -> dict[str, Any]:
         "credit": CREDIT_SYNTHETIC + " (ODbL 1.0)",
         "from": "abundance of the second synthetic picture",
         "sha256": masks_checksum(shares),
+        "pictures_sha256": {name: _sha256(pictures[name]) for name in NUMBERS},
         "pure_pixels_before_shift": {
             k: int(r.pure_pixels(r.inner(v)).sum()) for k, v in shares.items()
         },
@@ -265,6 +317,18 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def limits_table(measured: Mapping[str, Any]) -> dict[str, str]:
+    """The outcome of each limit as the table shows it; B2 and B3 with the classes judged."""
+    table = {}
+    for i in range(1, 8):
+        entry = measured[f"B{i}"]
+        table[f"B{i}"] = entry["status"]
+        if "classes_judged" in entry:
+            judged = f"{entry['classes_judged']} of {entry['classes_total']} classes judged"
+            table[f"B{i}"] += f", {judged}"
+    return table
+
+
 def run(
     first: Path,
     second: Path | None,
@@ -275,6 +339,7 @@ def run(
     osm: Path,
     unseal: bool,
     stored: Path = STORED,
+    code: Sequence[Path] = CODE,
     replicates: int = 500,
     area: Area = STUDY,
 ) -> dict[str, Any]:
@@ -284,7 +349,7 @@ def run(
         SealedImageError: before anything of ``real`` is touched (:func:`check_unsealed`).
     """
     sealed = is_sealed(real)
-    commits = check_unsealed(unseal, stored) if sealed else {}
+    commits = check_unsealed(unseal, stored, code) if sealed else {}
     if sealed and area != STUDY:
         raise ValueError("the sealed product is read at the study area only")
     # everything synthetic is read before the real folder is, so that a fault in it shows first
@@ -292,6 +357,10 @@ def run(
     # a trial on another product has made-up masks, with no checksum to hold them to
     shares = checked_shares(abundance, stored) if sealed else read_shares(abundance)
     inputs = {"first": first} | ({} if second is None else {"second": second})
+    if sealed:
+        wanted = json.loads((stored / MASKS).read_text("utf-8"))["pictures_sha256"]
+        if second is None or {k: _sha256(p) for k, p in inputs.items()} != wanted:
+            raise ValueError(f"both pictures are needed, with the SHA-256 stored in {MASKS}")
     loaded = {k: read_synthetic(p) for k, p in inputs.items()}
     headline = "second" if second is not None else "first"
     truth = read_real(real, area, unsealed=sealed)
@@ -325,9 +394,14 @@ def run(
         if mask_shift is None:
             mask_shift = (measured["masks"]["moved_east_px"], measured["masks"]["moved_south_px"])
         measured["sha256"] = _sha256(inputs[name])
-        measured["limits"] = {f"B{i}": measured[f"B{i}"]["status"] for i in range(1, 8)}
         results["pictures"][name] = measured
         registered[name] = moved
+    # the study stops for all of them: the masks hang on the headline's shift
+    reasons = [p["withheld"] for p in results["pictures"].values() if "withheld" in p]
+    for measured in results["pictures"].values():
+        if reasons:
+            m.withhold(measured, reasons[0])
+        measured["limits"] = limits_table(measured)
     results = dict(_clean(results))
     out.mkdir(parents=True, exist_ok=True)
     text = json.dumps(results, indent=1, sort_keys=True, allow_nan=False, ensure_ascii=False)
@@ -362,7 +436,10 @@ def main(arguments: Sequence[str]) -> int:
     parser.add_argument("--epsg", type=int, default=STUDY.epsg)
     options = parser.parse_args(arguments)
     if options.write_masks:
-        record = write_masks(options.abundance, options.out, STORED)
+        if options.synthetic is None or options.second is None:
+            parser.error("--write-masks records both pictures: --synthetic and --second")
+        pictures = {"first": options.synthetic, "second": options.second}
+        record = write_masks(options.abundance, options.out, pictures, STORED)
         say(f"commit {STORED / MASKS}: {record['pure_pixels_before_shift']}")
         return 0
     if options.synthetic is None or options.real is None:
@@ -388,6 +465,8 @@ def main(arguments: Sequence[str]) -> int:
         return 2
     for name, measured in results["pictures"].items():
         say(f"{name}: {measured['limits']}")
+        if "withheld" in measured:
+            say(f"{name}: verdicts withheld: {measured['withheld']}")
     return 0
 
 

@@ -24,7 +24,7 @@ _ZOOM = 3
 _GAP = 12
 _REAL = "Real (Sentinel-2): contains modified Copernicus Sentinel data 2025"
 _SIMULATED = "Simulated, not a satellite image. © OpenStreetMap contributors"
-_CLASSES = ("grass", "trees", "asphalt", "roofs")
+_CLASSES = ("grass", "woods", "asphalt", "roofs")
 
 
 def _image(rgb: FloatArray) -> Image.Image:
@@ -86,7 +86,7 @@ def difference_map(synthetic: FloatArray, real: FloatArray, patches: list[Any]) 
 
 def spectra(measured: Mapping[str, Any]) -> Canvas:
     """Figure 5: median spectra of the classes, with the real 5 to 95 % range."""
-    canvas = Canvas(LIGHT, height=640)
+    canvas = Canvas(LIGHT, height=690)
     real, ours = LIGHT.series[1], LIGHT.series[0]
     after = canvas.key(50, 22, "Real", real)
     canvas.key(after, 22, "Simulated", ours)
@@ -113,7 +113,9 @@ def spectra(measured: Mapping[str, Any]) -> Canvas:
             canvas.dot(x, panel.y(entry["median_real"][k]), real, radius=3.5)
             canvas.dot(x, panel.y(entry["median_synthetic"][k]), ours, radius=3.0)
     canvas.text(240, 606, "Band; bars: real 5 to 95 %", size=15, anchor="middle", muted=True)
-    _credit(canvas, 624)
+    for y, name in ((624, "B2"), (640, "B3")):
+        canvas.text(240, y, f"{name}: {measured['limits'][name]}", size=12, anchor="middle")
+    _credit(canvas, 662)
     return canvas
 
 

@@ -185,10 +185,14 @@ def b7(
 ) -> dict[str, Any]:
     """B7: the median MTF at Nyquist over the field edges (B04 and B08) usable in both."""
     found: list[dict[str, Any]] = []
+    alone: dict[str, set[int]] = {"synthetic": set(), "real": set()}
     for number, edge in enumerate(edges):
         for name in EDGE_BANDS:
             a = fit_edge(synthetic[..., band(name)], edge)
-            b = fit_edge(real[..., band(name)], edge) if a is not None else None
+            b = fit_edge(real[..., band(name)], edge)
+            for label, fit in (("synthetic", a), ("real", b)):
+                if fit is not None:
+                    alone[label].add(number)
             if a is not None and b is not None:
                 # MTF only: nothing here places an edge of the map
                 found.append(
@@ -203,6 +207,8 @@ def b7(
     out: dict[str, Any] = {
         "edges_from_map": len(edges),
         "edges_usable_in_both": len(numbers),
+        "edges_usable_synthetic": len(alone["synthetic"]),
+        "edges_usable_real": len(alone["real"]),
         "measurements": found,
         "limit": 0.10,
     }

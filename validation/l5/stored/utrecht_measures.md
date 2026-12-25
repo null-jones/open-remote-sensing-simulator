@@ -22,8 +22,10 @@ image". The code is `validation/l5/utrecht.py` and the `utrecht_*.py` beside it.
 | Fixed before | the shares' SHA-256 in `utrecht_masks.json`, committed before the image is opened; the comparison refuses other shares | |
 | Moved with | the shift of the headline (second) picture, linear between pixels, the same for both | the masks lie on the simulated grid |
 | Pure | share at least 0.9 in the pixel and in its eight neighbours | "one pixel away from any border" |
-| grass, trees, water | the covers of `synthetic.cover_of` (dry grass is grass; bark and leaves are trees) | the same grouping as the committed land-cover shares |
-| asphalt | materials with "asphalt" in the name | the class of the design, not all paving |
+| grass, water | the covers of `synthetic.cover_of` (dry grass is grass) | the same grouping as the committed land-cover shares |
+| woods (the design's "trees") | the cover "trees" (bark, leaves) and litter. After the review, before the opening | a wood's floor is about half litter: with leaves alone no pixel reached 0.9 |
+| asphalt | "asphalt" in the name, and aggregate, crack, grime, oil and road paint (not car paint). After the review, before the opening | worn asphalt is 60 parts asphalt and 40 aggregate, with cracks, stains and markings |
+| Classes judged | the verdict of B2 and B3 says "n of 5 classes judged" in the results, the table and figure 5. After the review, before the opening | a pass over few classes says little |
 | roofs | the cover "buildings" | walls are hardly seen from above |
 | Too few | a class with under 50 pure pixels is reported, not judged; B2 and B3 pass if every judged class passes, and are "not computed" if none is | a class that is absent is no evidence |
 | Water, B3 | angle reported, no limit | the design gives limits for plants and built surfaces |
@@ -39,8 +41,9 @@ image". The code is `validation/l5/utrecht.py` and the `utrecht_*.py` beside it.
 | B6 | Pearson's r in B04, B08 and NDVI `(B08 - B04) / (B08 + B04)` of the reflectances. The values it must beat are r after **every** circular shift of 200 m or more (20 pixels, wrapping round); it must be at least 0.5 and above their 99th percentile, in all three | nothing is drawn at random, so nothing depends on a seed |
 | B7, edges | sides of map ways tagged `landuse` farmland, meadow or grass (not relations), pieces turning under 2 degrees joined; at least 100 m, 10 pixels inside the picture, at least 4 degrees off the grid's axes, one of any pair on the same line; at most the 200 longest | the map only; an edge along the grid cannot be sampled between pixels |
 | B7, fit | pixels within 4 of the line, 1 pixel off each end; a step blurred by a Gaussian and integrated over the square pixel, with offset (at most 2 pixels, for map error) and width free; MTF at Nyquist = `exp(-pi^2 sigma^2 / 2) * sinc(0.5)` | a parametric fit works with few pixels and takes the map's small error up in the offset |
+| B7, edges follow | the map's end points move by the registration shift, as picture and masks do. After the review, before the opening | else a shift near 15 m loses or blurs edges |
 | B7, usable | step at least 5 times the residual and at least 0.01; offset under 1.9, sigma under 2.9 pixels; in B04 or B08, and in the synthetic **and** the real picture | the same rule for both, and the same edges compared |
-| B7, judged | medians over all usable edge and band pairs; difference within 0.10; under 5 distinct edges: "not computed". The results give the count and lengths of the map's edges and their MTF values, no coordinates | the map is ODbL |
+| B7, judged | medians over all usable edge and band pairs; difference within 0.10; under 5 distinct edges: "not computed". Usable edges are also counted in each picture alone (after the review, before the opening). The results give the count and lengths of the map's edges and their MTF values, no coordinates | the map is ODbL |
 
 ## Not computed
 
@@ -51,11 +54,36 @@ decided by these rules alone:
 |---|---|
 | B1 | over 10 % of the compared pixels lack data in one of the ten bands, or a difference is not finite |
 | B2 | no class has 50 pure pixels with data |
-| B3 | no class that has a limit (grass, trees, asphalt, roofs) has 50 pure pixels with data |
+| B3 | no class that has a limit (grass, woods, asphalt, roofs) has 50 pure pixels with data |
 | B4 | over 10 % lack data in B04, B08 or B11, or a ratio is not finite (a real picture of one value) |
 | B5 | over 10 % lack data in B04 or B08, or a slope is not finite |
 | B6 | over 10 % lack data in B04 or B08, or a correlation is not finite (a picture of one value) |
 | B7 | fewer than 5 distinct edges are usable in both pictures |
+
+## Verdicts withheld
+
+After the review, before the opening. If the shift is above 15 m or at the limit of the search,
+the design stops the study: B1 to B7 of every picture read "withheld", with the reason; the
+numbers are still in the results.
+
+## B7 is blunt
+
+After the review, before the opening. In the reviewer's trial (the first synthetic picture
+against itself blurred, on the map's edges) a true difference of 0.137 in MTF read as 0.101.
+On ideal edges the fit finds an added blur of 0.35 pixel (0.1225 in sigma squared) as 0.116 to
+0.122, whether the scene or the finished picture is blurred; on the map's edges the median edge
+gains about 0.05. The likely cause, not proven: within 4 pixels of a mapped edge there is more
+than one clean step, and that structure does not widen with the blur as an edge does. So **a
+pass of B7 near the limit is not proof**: a true difference up to about 0.15 may pass.
+
+## The guard
+
+After the review, before the opening. The sealed product is known by its resolved path, its band
+file names and the tile ID in `MTD_TL.xml`. It is opened only with `--unseal` and with these
+committed and unchanged: `utrecht_synthetic.json`, `utrecht_synthetic_2.json`,
+`utrecht_choices.md`, this file, `utrecht_masks.json` and the code (`utrecht*.py`, `crops.py`,
+`jp2.py`, `metadata.py`, `synthetic.py`). The masks' file stores the SHA-256 of both synthetic
+pictures, each held to its committed band means; both are required and checked.
 
 ## The reader on another product
 
