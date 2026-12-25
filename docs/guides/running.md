@@ -166,7 +166,7 @@ is not looked at. A run that is split this way differs in the last bit from the 
 
 The command first prints what to expect. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": it takes the light paths of the tiles
-in flight at the most they may take or are likely to, so a run can peak well below it. A run
+in flight at the most they may take, so a run can peak well below it. A run
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 

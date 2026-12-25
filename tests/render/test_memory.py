@@ -26,7 +26,14 @@ from orss.render.geometry import box_mesh, plane_mesh, transform_matrix
 from orss.render.histories import Histories
 from orss.render.ledger import LEDGER, Share
 from orss.render.materials import BiLambertian, Lambertian, Mixture
-from orss.render.renderer import Rays, Renderer, estimate_render, history_bytes, tile_bytes
+from orss.render.renderer import (
+    Rays,
+    Renderer,
+    estimate_render,
+    history_budget,
+    history_bytes,
+    tile_bytes,
+)
 from orss.render.scene import RenderScene
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
@@ -303,21 +310,23 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     noisy = settings(samples_per_pixel=64, tile_size=32, noise_wavelength_nm=(450.0, 550.0))
     without = tile_bytes(plain, 32, 32, 2, 10)
     assert tile_bytes(noisy, 32, 32, 2, 10) - without == 32 * 32 * 2 * 8 * 4 * 3 * 2
-    most, likely = history_bytes(plain, 32 * 32, 2, Rays())
+    most = history_bytes(plain, 32 * 32, 2, Rays())
     monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 1000)
-    assert history_bytes(plain, 32 * 32, 2, Rays())[0] == most - renderer_module._HISTORY_COPIES * (
+    assert history_bytes(plain, 32 * 32, 2, Rays()) == most - renderer_module._HISTORY_COPIES * (
         288 * 2**20 - 1000
     )
     monkeypatch.undo()
-    assert 0 < likely < most
     # a small tile cannot have more histories than its samples make
     few = settings(samples_per_pixel=1, tile_size=8, max_depth=2)
-    assert history_bytes(few, 8 * 8, 2, Rays())[0] < 16 * 2**20
+    assert history_bytes(few, 8 * 8, 2, Rays()) < 16 * 2**20
     made = _renderer(_leaves(), workers=8)
     estimate = estimate_render(made.scene, made.camera, made.settings, 2, 100)
     figures = made.tile_figures(100)
     assert estimate.tiles_in_flight == figures.in_flight == 2  # the image has two tiles
-    assert figures.history_bytes >= figures.most_bytes
+    # every tile in flight may take the most, up to the budget for all of them
+    assert figures.history_bytes == max(
+        figures.most_bytes, min(history_budget(made.settings), 2 * figures.most_bytes)
+    )
     assert estimate.peak_bytes > figures.total_bytes
     assert made.provenance()["table_limit_bytes"] == made.table_limit_bytes
 
@@ -572,7 +581,7 @@ def test_c1_no_tile_counts_more_than_its_rays_can_give(
         surface_reflectance=False,
     )
     rays = renderer_module.scene_rays(renderer.scene, waiting=renderer._compiled is None)
-    bound = history_bytes(renderer.settings, 64, len(renderer.sky_bases), rays)[0]
+    bound = history_bytes(renderer.settings, 64, len(renderer.sky_bases), rays)
     assert bound < 3 * renderer_module.TABLE_LIMIT_BYTES
     assert renderer.tile_figures(WL.size).history_bytes == bound
     seen: list[int] = []

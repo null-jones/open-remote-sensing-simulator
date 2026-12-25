@@ -228,8 +228,6 @@ TABLE_LIMIT_BYTES = 288 * 2**20
 #: tiles are split sooner
 _HISTORY_COPIES, _PYTHON_COPIES, _RUST_COPIES = 3, 7, 4
 _MANY_SAMPLES = 256
-#: the merged table of a camera sample, bytes, as the median tile of the example scenes takes it
-_LIKELY_SAMPLE_BYTES = 64
 #: camera samples a second on eight cores of an Apple M-series machine, order of magnitude
 _SAMPLES_PER_SECOND = 1.0e6
 
@@ -411,12 +409,10 @@ class Rays:
         return cls(terms, spectra_per_hit, per_pixel, width, waiting)
 
 
-def history_bytes(
-    settings: RenderSettings, pixels: int, n_sky_bases: int, rays: Rays
-) -> tuple[int, int]:
-    """``(most, likely)``: what the path histories of a tile of ``pixels`` take, bytes.
+def history_bytes(settings: RenderSettings, pixels: int, n_sky_bases: int, rays: Rays) -> int:
+    """The most the path histories of a tile of ``pixels`` take, bytes.
 
-    Most is the tile's limit, or less where its rays cannot fill that: each way of a sample
+    That is the tile's limit, or less where its rays cannot fill that: each way of a sample
     begins at most ``terms`` histories at each of its ``max_depth + 1`` vertices, one as it
     leaves the scene, and one for each spectrum of a split camera hit.
     """
@@ -426,13 +422,10 @@ def history_bytes(
     # Histories.table_bytes, with a history of its own for every pair
     width = (settings.max_depth + 1) * rays.symbols_per_term
     table = pairs * (36 + 8 * (1 + n_sky_bases) + 2 * width)
-    waiting, likely_waiting = 0, 0
+    waiting = 0
     if rays.waiting:  # each vertex records the sun and the sky apart
         waiting = _RECORD_BYTES * min(settings.buffer_limit, 2 * pairs)
-        likely_waiting = _RECORD_BYTES * min(settings.buffer_limit, 8 * samples)
-    most = _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, table) + waiting
-    likely = _HISTORY_COPIES * _LIKELY_SAMPLE_BYTES * samples + likely_waiting
-    return most, min(most, likely)
+    return _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, table) + waiting
 
 
 @dataclass(frozen=True)
@@ -472,8 +465,8 @@ def tile_figures(
     """The tiles of a ``rows`` by ``cols`` image traced at once and their memory.
 
     As many as the workers, the tiles of the image and the fixed parts in
-    :func:`memory_budget` allow. The histories of all get the most one tile may take and what
-    they are all likely to, up to :func:`history_budget`: a tile that needs more waits.
+    :func:`memory_budget` allow. The histories of all get the most each may take, up to
+    :func:`history_budget`: where that is less, a tile that needs more waits.
     """
     fixed = water_bytes + tile_bytes(
         settings, rows, cols, n_sky_bases, n_wavelengths, spectra_per_hit, specular
@@ -484,12 +477,9 @@ def tile_figures(
     in_flight = max(1, min(workers, tiles, memory_budget(settings) // fixed))
     rays = rays or Rays(spectra_per_hit=spectra_per_hit)
     pixels = min(size, rows) * min(size, cols)
-    most, likely = history_bytes(settings, pixels, n_sky_bases, rays)
-    # the oldest may take the most; what the others are granted is counted with what it holds,
-    # so the budget beside its limit is what all of them are likely to take
-    held = most
-    if in_flight > 1:
-        held = max(most, min(history_budget(settings), most + in_flight * likely))
+    most = history_bytes(settings, pixels, n_sky_bases, rays)
+    # every tile in flight may take the most, so none waits unless the budget is less than that
+    held = max(most, min(history_budget(settings), in_flight * most))
     return TileFigures(in_flight, fixed, held, most)
 
 
@@ -1446,7 +1436,7 @@ class Renderer:
         )
         water = scene_water_bytes(self.scene, n_wavelengths)
         rays = scene_rays(self.scene, waiting=self._compiled is None)
-        most = history_bytes(settings, rows * cols, bases, rays)[0]
+        most = history_bytes(settings, rows * cols, bases, rays)
         return each + water + _with_kept_blocks(most)
 
     def tiles(self, wavelength_nm: ArrayLike | None = None) -> Iterator[Tile]:
