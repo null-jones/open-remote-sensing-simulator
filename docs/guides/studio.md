@@ -2,7 +2,7 @@
 
 **At the end:** you have taken a scene through all stages of the Studio, the part of ORSS in your web browser.
 
-![The Studio in its dark theme: the simulated car park in colour infrared, grass and trees red, with the spectra of three marked pixels below](../images/studio-look.webp)
+![The Studio in its dark theme: the simulated car park in colour infrared, trees and patches of grass red, with the spectra of three marked pixels below](../images/studio-look.webp)
 
 *The car park example simulated in the Studio, in colour infrared, with three pixels read ([credits](../images/CREDITS.md)).*
 

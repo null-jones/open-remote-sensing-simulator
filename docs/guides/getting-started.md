@@ -44,10 +44,10 @@ The numbers at the top, 475 to 840, are *wavelengths* in nanometres (nm), which 
 <!-- first-image: written by scripts/first_image.py -->
 | Band | 475 (blue) | 560 (green) | 670 (red) | 720 | 840 (infrared) |
 |---|---|---|---|---|---|
-| Reflectance, % | 3.5 | 7.9 | 4.9 | 20 | 42 |
+| Reflectance, % | 8.38 | 12.0 | 15.8 | 17.9 | 21.1 |
 <!-- /first-image -->
 
-Grass absorbs red light for its growth and sends back much of the infrared, which your eye cannot see. That jump is how satellites find plants.
+Dry grass sends back a little more at each longer wavelength. Now read row **3**, the leaves of a plant: about 4 at 670 and 47 at 840. Living leaves absorb red light for their growth and send back much of the infrared, which your eye cannot see. That jump is how satellites find plants.
 
 Click any pixel in the picture to see that one instead. Press Shift and click to add another. Press **Radiance** above the chart to see the light that reaches the camera instead of the share: its unit is W m⁻² sr⁻¹ nm⁻¹, power per area, direction and nanometre.
 
