@@ -110,3 +110,11 @@ differences (mean of the ten bands) with the three squares of 100 m that differ 
 
 Each gets its own shift and is judged by the same limits through the same masks. The headline is
 the second (`utrecht_choices.md`).
+
+## Pure pixels, counted before the opening
+
+From the second picture's masks, before any shift: grass 3,098, woods 324, water 227, roofs 37,
+asphalt 9. So **roofs and asphalt will not be judged** (50 are needed): B2 is judged on at most
+three of five classes, B3 on two (grass and woods). The rule was not loosened for them, although
+roofs are the first thing the design expects to fail. Their medians are shown with their pixel
+counts and without a verdict, and a pass of B2 or B3 says nothing about roofs or asphalt.
