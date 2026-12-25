@@ -118,3 +118,9 @@ asphalt 9. So **roofs and asphalt will not be judged** (50 are needed): B2 is ju
 three of five classes, B3 on two (grass and woods). The rule was not loosened for them, although
 roofs are the first thing the design expects to fail. Their medians are shown with their pixel
 counts and without a verdict, and a pass of B2 or B3 says nothing about roofs or asphalt.
+
+## After the opening
+
+The real image was opened on 2026-12-24 at 23:32 (UTC-6), after commit 6f63a0cc, by one run of the
+command above; `utrecht_results.json` is its output, unchanged. No measure, limit, mask or picture
+was changed afterwards.
