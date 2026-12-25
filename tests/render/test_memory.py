@@ -3,7 +3,6 @@ limit is traced as quarters, to the same picture on every machine."""
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 from collections.abc import Callable
@@ -346,32 +345,59 @@ def test_c1_a_process_that_keeps_freed_blocks_is_planned_with_them(
     made = _renderer(_leaves())
     returned, one = made.tile_figures(10), made.tile_memory((0, 0, 48, 48), 10)
     total = returned.total_bytes
+    assert returned.kept_bytes == 0
     monkeypatch.setattr(renderer_module._os, "large_blocks_are_kept", lambda: True)
     kept = made.tile_figures(10)
     assert (kept.history_bytes, kept.most_bytes) == (returned.history_bytes, returned.most_bytes)
-    assert kept.total_bytes - total == int(0.6 * returned.history_bytes)
+    assert (kept.total_bytes, kept.kept_bytes) == (total, int(0.6 * returned.history_bytes))
     assert made.tile_memory((0, 0, 48, 48), 10) - one == int(0.6 * returned.most_bytes)
 
 
 @pytest.mark.parametrize(
-    ("platform", "value", "kept", "changed"),
-    [
-        ("darwin", None, True, True),
-        ("darwin", "0", False, False),
-        ("darwin", "1", True, False),  # the user's setting stays
-        ("linux", None, False, False),
-    ],
+    ("platform", "value", "kept"),
+    [("darwin", None, True), ("darwin", "0", False), ("linux", None, False)],
 )
-def test_c1_the_processes_started_return_freed_blocks(
-    platform: str, value: str | None, kept: bool, changed: bool, monkeypatch: pytest.MonkeyPatch
+def test_c1_freed_blocks_are_kept_on_macos_alone(
+    platform: str, value: str | None, kept: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(renderer_module._os.sys, "platform", platform)
     monkeypatch.delenv("MallocLargeCache", raising=False)
     if value is not None:
         monkeypatch.setenv("MallocLargeCache", value)
     assert renderer_module._os.large_blocks_are_kept() is kept
-    assert renderer_module._os.keep_no_large_blocks() is changed
-    assert os.environ.get("MallocLargeCache") == ("0" if changed else value)  # noqa: SIM112
+
+
+def test_c1_a_program_is_started_again_once_and_only_where_it_may(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Never for library use, under pytest or a debugger, or where the user has set the
+    allocator; after the restart the setting it made keeps it from another."""
+    system = renderer_module._os
+    started: list[list[str]] = []
+    monkeypatch.setattr(system.os, "execv", lambda path, argv: started.append(argv))
+    monkeypatch.setattr(system.sys, "platform", "darwin")
+    monkeypatch.setattr(system.sys, "gettrace", lambda: None)  # coverage traces
+    for name in ("MallocLargeCache", "ORSS_THRIFTY"):
+        monkeypatch.setenv(name, "1")  # so that what the restart sets is taken back
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(system, "_may_restart", [True])
+    assert not system.can_be_thrifty()  # pytest is imported
+    monkeypatch.delitem(sys.modules, "pytest")
+    monkeypatch.setattr(system, "_may_restart", [])
+    system.restart_thrifty()
+    monkeypatch.setattr(system, "_may_restart", [True])
+    monkeypatch.setattr(system.sys, "gettrace", lambda: print)
+    system.restart_thrifty()
+    monkeypatch.setattr(system.sys, "gettrace", lambda: None)
+    monkeypatch.setenv("MallocLargeCache", "1")
+    system.restart_thrifty()
+    assert not started
+    monkeypatch.delenv("MallocLargeCache")
+    assert not system.is_thrifty()
+    system.restart_thrifty()
+    system.restart_thrifty()
+    assert started == [sys.orig_argv]
+    assert system.is_thrifty()
 
 
 def test_c3_the_tiles_in_flight_do_not_count_their_histories_at_their_worst() -> None:

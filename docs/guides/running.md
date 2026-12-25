@@ -164,7 +164,8 @@ it waits for another to finish. How many tiles are traced at once, how large tha
 whether a run is refused, goes by the machine's total memory; what other programs use
 is not looked at. A run that is split this way gives the same values.
 
-The command first prints what to expect. The time is a range, measured on an eight-core machine
+The command first prints what to expect. On a Mac, a run that fits only if freed memory is
+returned at once says "less memory, up to a third slower" and runs that way. The time is a range, measured on an eight-core machine
 with Embree; treat it as rough. The memory figure is a guard, "at most about": it takes the light paths of the tiles
 in flight at the most they may take, so a run can peak well below it. A run
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or

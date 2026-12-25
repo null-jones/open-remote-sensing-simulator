@@ -196,6 +196,9 @@ class RunEstimate:
     beside_bytes: int = 0
     """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
     streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
+    thrifty: bool = False
+    """The run fits only in a program that keeps no freed blocks (macOS), which ``orss`` and
+    its jobs become; ``memory_bytes`` is what it takes there."""
 
     @property
     def typical_s(self) -> float:
@@ -209,15 +212,19 @@ class RunEstimate:
     def describe(self) -> str:
         """One line for a person or a model."""
         return (
-            f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
-            f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
-            f"{self.memory_bytes / 1e9:.1f} GB of memory (mapped scratch "
-            f"files not counted) and {self.disk_bytes / 1e9:.2f} GB of "
-            "disk while it runs"
-        ) + (
-            f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"
-            if self.surfaces_s
-            else ""
+            (
+                f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
+                f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
+                f"{self.memory_bytes / 1e9:.1f} GB of memory (mapped scratch "
+                f"files not counted) and {self.disk_bytes / 1e9:.2f} GB of "
+                "disk while it runs"
+            )
+            + ("; less memory, up to a third slower" if self.thrifty else "")
+            + (
+                f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"
+                if self.surfaces_s
+                else ""
+            )
         )
 
 
@@ -301,6 +308,19 @@ def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
 def traced_camera(camera: Camera, margin_px: int) -> Camera:
     """``camera`` with ``margin_px`` more pixels on every side: the same pixels in the middle."""
     return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
+
+
+def in_memory_mode(estimate: RunEstimate, kept_bytes: int) -> RunEstimate:
+    """``estimate``, whose ``memory_bytes`` leave kept blocks out, in the mode that would be
+    used: with them as long as the run fits so (full speed, nothing changed); else without,
+    where this program or its jobs can be started to keep none. A run that fits neither way
+    is refused with the smaller figure."""
+    if _os.is_thrifty():
+        return replace(estimate, thrifty=True)
+    total = estimate.memory_bytes + kept_bytes
+    if total > memory_budget_bytes() and kept_bytes and _os.can_be_thrifty():
+        return replace(estimate, thrifty=True)
+    return replace(estimate, memory_bytes=total)
 
 
 def memory_budget_bytes() -> int:
@@ -586,7 +606,7 @@ def estimate_run(
     memory += follow_bytes
     if scene_dir is not None:
         memory += mesh_memory_bytes(bundle, scene_dir)
-    return RunEstimate(
+    estimate = RunEstimate(
         camera.rows,
         camera.columns,
         samples,
@@ -601,3 +621,4 @@ def estimate_run(
         streamed=streamed,
         beside_bytes=beside,
     )
+    return in_memory_mode(estimate, figures.kept_bytes)

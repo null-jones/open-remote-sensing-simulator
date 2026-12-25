@@ -434,7 +434,7 @@ def history_bytes(settings: RenderSettings, pixels: int, n_sky_bases: int, rays:
 class TileFigures:
     """The tiles in flight and what they take: ``in_flight`` of them, ``fixed_bytes`` each
     without histories, and ``history_bytes`` for the histories of all together, of which any
-    one may take ``most_bytes``."""
+    one may take ``most_bytes``. :attr:`kept_bytes` comes on top where freed blocks are kept."""
 
     in_flight: int
     fixed_bytes: int
@@ -443,7 +443,11 @@ class TileFigures:
 
     @property
     def total_bytes(self) -> int:
-        return self.in_flight * self.fixed_bytes + _with_kept_blocks(self.history_bytes)
+        return self.in_flight * self.fixed_bytes + self.history_bytes
+
+    @property
+    def kept_bytes(self) -> int:
+        return _with_kept_blocks(self.history_bytes) - self.history_bytes
 
 
 def _with_kept_blocks(history_bytes: int) -> int:
@@ -492,6 +496,9 @@ class RenderEstimate:
     peak_bytes: int
     seconds: float
     tiles_in_flight: int
+    kept_bytes: int = 0
+    """Part of ``peak_bytes`` that freed blocks the allocator keeps may take; 0 in a process
+    that keeps none."""
 
 
 def _split_spectra(scene: RenderScene) -> int:
@@ -564,6 +571,7 @@ def estimate_render(
     read = sum(len(scene.meshes[m].faces) for m in written)
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
     peak = PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
+    peak += figures.kept_bytes
     peak += read * _MESH_TRIANGLE_BYTES
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
@@ -579,7 +587,7 @@ def estimate_render(
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
-    return RenderEstimate(int(peak), float(seconds), int(in_flight))
+    return RenderEstimate(int(peak), float(seconds), int(in_flight), figures.kept_bytes)
 
 
 _TIE_SHARE = 1e-6

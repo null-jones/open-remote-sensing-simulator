@@ -11,7 +11,7 @@ or, outside a project (library use), after ``register_run_operation(run_files=Tr
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -266,6 +266,26 @@ def estimate_render_run(
         confidence="low",
         basis=f"{estimate.describe()}; rates measured on an eight-core machine",
     )
+
+
+def needs_thrift(
+    parameters: Mapping[str, object], output_dir: str | None, inputs: Sequence[JobInput]
+) -> bool:
+    """Whether the run of a job fits in memory only without kept blocks
+    (:attr:`~orss.services.run.estimate.RunEstimate.thrifty`)."""
+    from orss.services.run.estimate import estimate_run
+    from orss.services.run.project import load_project_bundle
+    from orss.services.specs.crosscheck import load_run_bundle
+
+    if inputs:
+        assert output_dir is not None  # noqa: S101 - a project's job has one
+        bundle, base = load_project_bundle(Path(output_dir).parent.parent, inputs)
+    else:
+        path = Path(str(parameters["run_path"]))
+        bundle, base = load_run_bundle(path), path.parent
+    scene_dir = base / bundle.run.scene.path.rpartition("/")[0]
+    preview = bool(parameters.get("preview", False))
+    return estimate_run(bundle, preview=preview, scene_dir=scene_dir).thrifty
 
 
 RENDER_RUN_SPEC = OperationSpec(

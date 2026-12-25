@@ -116,9 +116,44 @@ def test_a_run_of_which_one_tile_does_not_fit_is_refused(
         check_resources(plan.estimate, tmp_path / "out")
 
 
+def _keeping(monkeypatch: pytest.MonkeyPatch, budget_gb: float, may: bool = True) -> None:
+    """A process on macOS whose allocator keeps freed blocks."""
+    monkeypatch.setattr(estimate_module._os, "large_blocks_are_kept", lambda: True)
+    monkeypatch.setattr(estimate_module._os, "can_be_thrifty", lambda: may)
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", str(budget_gb))
+
+
+def test_c1_the_mode_is_chosen_by_need(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With the kept blocks while the run fits so; else without; and refused with that smaller
+    figure where it fits neither way. Library use has only the first."""
+    bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=64)))
+    lean = estimate_run(bundle)  # the test process keeps none
+    _keeping(monkeypatch, 1000)
+    full = estimate_run(bundle)
+    assert full.memory_bytes > lean.memory_bytes
+    assert not full.thrifty
+    assert "slower" not in full.describe()
+    between = (lean.memory_bytes + full.memory_bytes) / 2e9
+    _keeping(monkeypatch, between)
+    second = estimate_run(bundle)
+    assert (second.memory_bytes, second.thrifty) == (lean.memory_bytes, True)
+    assert "; less memory, up to a third slower" in second.describe()
+    check_resources(second, tmp_path / "out")
+    _keeping(monkeypatch, between, may=False)
+    assert estimate_run(bundle).memory_bytes == full.memory_bytes
+    _keeping(monkeypatch, 0.5)
+    none = estimate_run(bundle)
+    assert none.memory_bytes == lean.memory_bytes
+    with pytest.raises(RunResourceError, match=f"about {lean.memory_bytes / 1e9:.1f} GB"):
+        check_resources(none, tmp_path / "out")
+
+
+@pytest.mark.parametrize("mode", ["full speed", "thrifty"])
 @pytest.mark.parametrize("wet", [True, False])
 def test_c1_check_states_the_memory_that_the_start_of_the_run_states(
-    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, wet: bool
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, wet: bool, mode: str
 ) -> None:
     """A dry plate and a pool, on a pretended 8 GB, within 2 %: `orss check` compiles nothing,
     so what it takes the scene to be made of is compared with what the plan finds."""
@@ -126,9 +161,11 @@ def test_c1_check_states_the_memory_that_the_start_of_the_run_states(
     scene = water_pool() if wet else plate_scene()
     path = write_run(scene, sensor_document(pixels=256, gsd_m=0.02), samples_per_pixel=8)
     bundle = load_run_bundle(path)
-    check = estimate_run(bundle).memory_bytes
-    run = plan_run(bundle, path.parent).estimate.memory_bytes
-    assert check == pytest.approx(run, rel=0.02, abs=0)
+    _keeping(monkeypatch, budget_gb=1000 if mode == "full speed" else 0.001)
+    check = estimate_run(bundle)
+    run = plan_run(bundle, path.parent).estimate
+    assert check.thrifty is run.thrifty is (mode == "thrifty")
+    assert check.memory_bytes == pytest.approx(run.memory_bytes, rel=0.02, abs=0)
 
 
 def _rays_taken(
