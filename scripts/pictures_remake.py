@@ -105,7 +105,7 @@ def sheet(before: Path, target: Path) -> None:
     page.save(target, quality=88)
 
 
-def remake(folder: Path, via: list[str]) -> int:
+def remake(folder: Path, via: list[str], only: list[str] | None = None) -> int:
     before, done_file = folder / "before", folder / "done.json"
     if not before.is_dir():
         partial = folder / "before.partial"
@@ -116,6 +116,8 @@ def remake(folder: Path, via: list[str]) -> int:
     done: dict[str, float] = json.loads(done_file.read_text("utf-8")) if done_file.is_file() else {}
     failed = []
     for name, commands in steps():
+        if only and name not in only:
+            continue
         if name in done:
             print(f"{name}: done already ({done[name]:.0f} s)", flush=True)  # noqa: T201
             continue
@@ -154,6 +156,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("folder", type=Path, nargs="?", help="where the run is kept")
     parser.add_argument("--via", default="", help="a command to put before each step")
+    parser.add_argument("--only", action="append", help="make this step only (may be repeated)")
     parser.add_argument("--list", action="store_true", help="print the steps and stop")
     parser.add_argument("--shrink", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -165,7 +168,7 @@ def main() -> int:
         return 0
     if args.folder is None:
         parser.error("name a folder to keep the run in")
-    return remake(args.folder.resolve(), shlex.split(args.via))
+    return remake(args.folder.resolve(), shlex.split(args.via), args.only)
 
 
 if __name__ == "__main__":
