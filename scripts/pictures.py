@@ -294,6 +294,10 @@ def build_scene(name: str, folder: Path) -> str:
     command = COMMANDS[name]
     if not built:
         _orss(*command.split()[1:], cwd=folder)
+        if name == "roadside":
+            picture_scenes.library_houses_only(folder)
+    if name == "roadside":
+        return f"{command}, its plain houses replaced by library models"
     return command
 
 

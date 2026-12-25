@@ -309,6 +309,43 @@ class _Placing:
         (folder / "scene.yaml").write_text(text, "utf-8")
 
 
+def library_houses_only(folder: Path) -> None:
+    """Put a library house on each plot where a recipe built one from boxes and plates.
+
+    Such a house has no windows or door and reads as a box. The model stands where it stood and
+    faces the road as the recipe's own library houses do.
+    """
+    path = folder / "scene.yaml"
+    document = yaml.load(path.read_text("utf-8"), Loader=yaml.CSafeLoader)
+    objects = document["objects"]
+    plain: dict[str, list[str]] = {}
+    for name, entry in objects.items():
+        if str(entry.get("group", "")).startswith("building_h"):
+            plain.setdefault(entry["group"], []).append(name)
+    if not plain:
+        return
+    road = next(o for n, o in objects.items() if n.startswith("house"))
+    heading = float(road["transform"]["rotation_deg"][2])
+    place = _Placing(0.1)
+    # (model, scale, turn from facing the road): the scales keep them clear of each other
+    models = [("farmhouse_american", 0.72, 0.0), ("mobile_home_gable", 1.0, -90.0)]
+    for number, (group, names) in enumerate(plain.items()):
+        walls = objects[names[0]]
+        x, y, _ = walls["transform"]["translation_m"]
+        model, scale, turn = models[number % 2]
+        entry = place.entry(model, (x, y, 0.0), heading + turn, "building", None, scale)
+        entry["instance_id"] = walls["instance_id"]
+        for name in names:
+            del objects[name]
+        place.objects[group] = entry
+    document["materials"] = dict(place.use.table) | document["materials"]
+    for key, value in place.use.details.items():
+        document.setdefault("details", {}).setdefault(key, value)
+    objects.update(place.objects)
+    place.write({"objects": place.objects, "materials": {}}, folder)
+    path.write_text(yaml.dump(document, sort_keys=False, Dumper=_NoAlias), "utf-8")
+
+
 # ------------------------------------------------------------------------------- the marina
 
 
