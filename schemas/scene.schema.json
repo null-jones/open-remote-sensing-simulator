@@ -639,10 +639,10 @@
     },
     "BottomZoneSpec": {
       "additionalProperties": false,
-      "description": "A level step of the bottom, shallower than the rest.",
+      "description": "A level part of the bottom; over a level rest, a step shallower than it.",
       "properties": {
         "depth_m": {
-          "description": "Depth of this part below the water level, m, above 0 and not more than bottom.depth. A place with no water is ground: leave it out of the outline.",
+          "description": "Depth of this part below the water level, m, above 0, and, where bottom.depth is constant, not more than it. A place with no water is ground: leave it out of the outline.",
           "exclusiveMinimum": 0,
           "maximum": 10000.0,
           "title": "Depth (m)",
@@ -665,7 +665,7 @@
           "title": "Material"
         },
         "areas": {
-          "description": "Where this step is, seen from above (metres east and north). Zones may touch but not overlap. There are no upright faces between steps.",
+          "description": "Where this step is, seen from above (metres east and north). Zones may touch but not overlap. An upright wall stands between parts of different depth.",
           "items": {
             "$ref": "#/$defs/AreaShape"
           },
@@ -884,6 +884,74 @@
       "title": "BuildRecord",
       "type": "object"
     },
+    "Chimney": {
+      "additionalProperties": false,
+      "description": "A chimney: an upright block on a roof.",
+      "properties": {
+        "type": {
+          "const": "chimney",
+          "description": "Selects a chimney.",
+          "title": "Type",
+          "type": "string"
+        },
+        "at_m": {
+          "description": "Its centre [x, y] in the object's frame, metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "At (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "default": [
+            0.6,
+            0.45
+          ],
+          "description": "Plan size [along the ridge, across it], metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        },
+        "height_m": {
+          "default": 0.7,
+          "description": "Height above the highest point of the roof under it, metres.",
+          "exclusiveMinimum": 0,
+          "maximum": 20,
+          "title": "Height (m)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "at_m"
+      ],
+      "title": "Chimney",
+      "type": "object"
+    },
     "ClassSpectrum": {
       "additionalProperties": false,
       "description": "Spectra drawn from a material class of a material pack, instead of one spectrum.",
@@ -947,7 +1015,7 @@
     },
     "ConstantDepth": {
       "additionalProperties": false,
-      "description": "One depth over the whole water body (where no zone is shallower).",
+      "description": "One depth over the whole water body (where no zone says otherwise).",
       "properties": {
         "type": {
           "const": "constant",
@@ -1758,7 +1826,7 @@
     },
     "ExtrudedPolygon": {
       "additionalProperties": false,
-      "description": "A solid with vertical walls and a flat roof over an outline, such as a building.",
+      "description": "A solid with vertical walls over an outline, such as a building: a flat top, or a\n``roof`` and a ``facade``.",
       "properties": {
         "type": {
           "const": "extruded_polygon",
@@ -1828,11 +1896,37 @@
           "type": "number"
         },
         "top_m": {
-          "description": "Height of the flat roof above the object's origin, metres; at least 0.01 above base_m.",
+          "description": "Height of the flat roof, or of the eaves of 'roof', above the object's origin, metres; at least 0.01 above base_m.",
           "maximum": 1000000.0,
           "minimum": -1000000.0,
           "title": "Top (m)",
           "type": "number"
+        },
+        "roof": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Roof"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The roof; left out, a flat top.",
+          "title": "Roof"
+        },
+        "facade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Facade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Windows and doors; left out, plain walls.",
+          "title": "Facade"
         }
       },
       "required": [
@@ -1841,6 +1935,124 @@
         "top_m"
       ],
       "title": "ExtrudedPolygon",
+      "type": "object"
+    },
+    "Facade": {
+      "additionalProperties": false,
+      "description": "Windows and doors, flush in the walls. Edges are numbered as in ``outer_m``.",
+      "properties": {
+        "storeys": {
+          "default": 1,
+          "description": "Rows of windows, equal shares of the wall's height.",
+          "maximum": 100,
+          "minimum": 1,
+          "title": "Storeys",
+          "type": "integer"
+        },
+        "window_m": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000.0,
+                  "type": "number"
+                },
+                {
+                  "exclusiveMinimum": 0,
+                  "maximum": 1000000.0,
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Size [width, height] of a window, metres; left out, none.",
+          "title": "Window (m)"
+        },
+        "sill_m": {
+          "default": 0.9,
+          "description": "Height of a window's sill above its storey's floor, metres.",
+          "maximum": 10,
+          "minimum": 0.05,
+          "title": "Sill (m)",
+          "type": "number"
+        },
+        "spacing_m": {
+          "default": 2.8,
+          "description": "A wall gets one window a storey for every whole spacing_m of its length less 0.8 m.",
+          "maximum": 50,
+          "minimum": 0.5,
+          "title": "Spacing (m)",
+          "type": "number"
+        },
+        "doors": {
+          "default": [],
+          "description": "Each door as [edge of outer_m, distance of its centre along that edge from its start, metres].",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "type": "array"
+          },
+          "maxItems": 16,
+          "title": "Doors",
+          "type": "array"
+        },
+        "door_m": {
+          "default": [
+            1.0,
+            2.1
+          ],
+          "description": "Size [width, height] of the doors.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Door (m)",
+          "type": "array"
+        },
+        "blank": {
+          "default": [],
+          "description": "Edges of outer_m without openings or overhang, such as party walls.",
+          "items": {
+            "type": "integer"
+          },
+          "maxItems": 2000,
+          "title": "Blank",
+          "type": "array"
+        },
+        "glass": {
+          "default": false,
+          "description": "Render the panes (the 'windows' slot, roof windows too) as clear glass that mirrors sun and sky, not with the slot's material: it needs more samples (rare bright specks at the default 64) and traces the whole run in Python, which is slower.",
+          "title": "Glass",
+          "type": "boolean"
+        }
+      },
+      "title": "Facade",
       "type": "object"
     },
     "FlatGround": {
@@ -4834,6 +5046,143 @@
       "title": "RectangleStroke",
       "type": "object"
     },
+    "Roof": {
+      "additionalProperties": false,
+      "description": "The roof of an extruded polygon, over the smallest rectangle along ``ridge_deg`` that\nholds its outline. ``top_m`` of the polygon is the eaves, the ridge ``rise_m`` above.",
+      "properties": {
+        "form": {
+          "description": "The shape of the roof.",
+          "enum": [
+            "flat",
+            "gabled",
+            "hipped"
+          ],
+          "title": "Form",
+          "type": "string"
+        },
+        "ridge_deg": {
+          "default": 0.0,
+          "description": "Direction of the ridge, degrees counter-clockwise from east.",
+          "maximum": 360,
+          "minimum": -360,
+          "title": "Ridge (degrees)",
+          "type": "number"
+        },
+        "rise_m": {
+          "default": 0.0,
+          "description": "Height of the ridge above the eaves, metres: above 0 for gabled and hipped, left out for flat.",
+          "maximum": 50,
+          "minimum": 0,
+          "title": "Rise (m)",
+          "type": "number"
+        },
+        "eave_m": {
+          "default": 0.0,
+          "description": "Overhang of the roof past the walls at the eaves (and hipped ends), metres. Walls named in facade.blank get none.",
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Eave (m)",
+          "type": "number"
+        },
+        "verge_m": {
+          "default": 0.0,
+          "description": "Overhang past the walls at gable ends, metres.",
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Verge (m)",
+          "type": "number"
+        },
+        "parts": {
+          "default": [],
+          "description": "Chimneys and roof windows, each at its place.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "chimney": "#/$defs/Chimney",
+                "roof_window": "#/$defs/RoofWindow"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/Chimney"
+              },
+              {
+                "$ref": "#/$defs/RoofWindow"
+              }
+            ]
+          },
+          "maxItems": 32,
+          "title": "Parts",
+          "type": "array"
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "title": "Roof",
+      "type": "object"
+    },
+    "RoofWindow": {
+      "additionalProperties": false,
+      "description": "A pane of the ``windows`` material standing 4 cm proud of one slope.",
+      "properties": {
+        "type": {
+          "const": "roof_window",
+          "description": "Selects a roof window.",
+          "title": "Type",
+          "type": "string"
+        },
+        "at_m": {
+          "description": "Its centre [x, y] in the object's frame, metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            },
+            {
+              "maximum": 1000000.0,
+              "minimum": -1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "At (m)",
+          "type": "array"
+        },
+        "size_m": {
+          "default": [
+            0.8,
+            0.9
+          ],
+          "description": "Plan size [along the ridge, across it], metres.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 1000000.0,
+              "type": "number"
+            }
+          ],
+          "title": "Size (m)",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type",
+        "at_m"
+      ],
+      "title": "RoofWindow",
+      "type": "object"
+    },
     "RowsLayout": {
       "additionalProperties": false,
       "description": "Copies in straight rows: parked cars, orchards, crops, container yards, solar arrays.",
@@ -5042,7 +5391,7 @@
         "count": {
           "anyOf": [
             {
-              "maximum": 20000,
+              "maximum": 250000,
               "minimum": 1,
               "type": "integer"
             },
@@ -5913,6 +6262,63 @@
         "end_m"
       ],
       "title": "SegmentStroke",
+      "type": "object"
+    },
+    "SlopeDepth": {
+      "additionalProperties": false,
+      "description": "A sloping bottom: a plane, given by its depth at one place, its slope and its direction.\nIt needs an outline, inside which it may not rise above the water. Zones are level.",
+      "properties": {
+        "type": {
+          "const": "slope",
+          "description": "Selects this depth.",
+          "title": "Type",
+          "type": "string"
+        },
+        "depth_m": {
+          "description": "Depth below the water level at at_m, m.",
+          "exclusiveMinimum": 0,
+          "maximum": 10000.0,
+          "title": "Depth (m)",
+          "type": "number"
+        },
+        "at_m": {
+          "description": "The place (metres east and north) where the depth is depth_m.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "At (m)",
+          "type": "array"
+        },
+        "slope_deg": {
+          "description": "Angle of the bottom against the level, degrees; 0 is the same as a constant depth.",
+          "maximum": 45.0,
+          "minimum": 0,
+          "title": "Slope (degrees)",
+          "type": "number"
+        },
+        "down_toward_deg": {
+          "description": "Compass direction, degrees clockwise from north, in which the bottom gets deeper (0 north, 90 east).",
+          "maximum": 360,
+          "minimum": 0,
+          "title": "Down toward (degrees)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "depth_m",
+        "at_m",
+        "slope_deg",
+        "down_toward_deg"
+      ],
+      "title": "SlopeDepth",
       "type": "object"
     },
     "SlotDetail": {
@@ -6807,7 +7213,7 @@
     },
     "WaterBody": {
       "additionalProperties": false,
-      "description": "A level body of water (ADR-0009): pure, or with minerals, algae, cyanobacteria and\ndissolved matter in it, the same at every depth. No waves or walls.",
+      "description": "A level body of water (ADR-0009): pure, or with minerals, algae, cyanobacteria and\ndissolved matter in it, the same at every depth. No waves.",
       "properties": {
         "preset": {
           "default": "pure_water",
@@ -6882,7 +7288,7 @@
     },
     "WaterBottom": {
       "additionalProperties": false,
-      "description": "The bottom: one depth for the whole body, and level zones that are shallower.",
+      "description": "The bottom: a level or sloping rest, and level zones in it.",
       "properties": {
         "depth": {
           "anyOf": [
@@ -6893,9 +7299,12 @@
             },
             {
               "$ref": "#/$defs/ConstantDepth"
+            },
+            {
+              "$ref": "#/$defs/SlopeDepth"
             }
           ],
-          "description": "The deepest part, which is everywhere no zone is: metres, or {type: constant, depth_m: ...}.",
+          "description": "The rest of the bottom, which is everywhere no zone is: metres, or {type: constant, depth_m: ...}, or {type: slope, ...}. A constant one is the deepest part.",
           "title": "Depth"
         },
         "material": {
@@ -6916,13 +7325,29 @@
         },
         "zones": {
           "default": [],
-          "description": "Level steps, each shallower than depth.",
+          "description": "Level parts; over a constant depth, each shallower than it.",
           "items": {
             "$ref": "#/$defs/BottomZoneSpec"
           },
           "maxItems": 64,
           "title": "Zones",
           "type": "array"
+        },
+        "wall_material": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Material of every upright wall, at the outline and at the steps (matt); default: each wall has the bottom material of the shallower part beside it (at the outline, of the part it borders).",
+          "title": "Wall material"
         }
       },
       "required": [

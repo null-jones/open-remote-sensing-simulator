@@ -1,13 +1,15 @@
 /** A set that is being built, was stopped or is done: its images, a line on where it stands and
  * what can be done about it. */
 import { useQuery } from '@tanstack/react-query';
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Button, Dialog, Info, Progress, Segmented } from '../ui';
 import { duration, size, sunHigh, why } from './format';
 import { pictureUrl } from './Frames';
+import { Legend } from './Legend';
 import { useBuildChips, useReport, type Kind } from './queries';
+import { askFor, useTiles } from './tiles';
 
 type Summary = Schema<'DatasetSummary'>;
 type Chip = Schema<'ChipSummary'>;
@@ -64,6 +66,8 @@ function Grid(props: {
   const ref = useRef<HTMLUListElement>(null);
   const [at, setAt] = useState(0);
   const focused = Math.min(at, cells.length - 1);
+  const many = cells.length > 100;
+  const side = useTiles(ref, cells.length, many ? 2 : 8, 48);
   const onKey = (e: KeyboardEvent) => {
     const list = ref.current!;
     const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
@@ -87,7 +91,8 @@ function Grid(props: {
       className="datasets-grid"
       ref={ref}
       aria-label="Images"
-      data-many={cells.length > 100 || undefined}
+      data-many={many || undefined}
+      style={{ gridTemplateColumns: `repeat(auto-fill, ${side}px)` }}
       onKeyDown={onKey}
     >
       {cells.map((cell, i) => {
@@ -108,7 +113,7 @@ function Grid(props: {
             >
               {cell.state === 'made' && (
                 <img
-                  src={pictureUrl(props.job, cell.chip!.id, props.layer, 128)}
+                  src={pictureUrl(props.job, cell.chip!.id, props.layer, askFor(side))}
                   alt=""
                   loading="lazy"
                   decoding="async"
@@ -156,7 +161,7 @@ function Image(props: { job: string; chip: Chip; layer: string; onClose: () => v
         <p className="datasets-problem">{why(chip.error ?? '')}</p>
       ) : (
         <div className="datasets-large">
-          <img src={pictureUrl(job, chip.id, props.layer, 512)} alt="" />
+          <img src={pictureUrl(job, chip.id, props.layer, askFor(512))} alt="" />
           <dl>
             <div>
               <dt>Objects</dt>
@@ -194,6 +199,8 @@ export function Build(props: {
   /** The samples of this set, to say what more of them cost. */
   samples?: number;
   onDocument: () => void;
+  /** Choose full quality, for a set made to try. */
+  onFull: () => void;
   onPause: () => void;
   onResume: () => void;
   onFinish: () => void;
@@ -208,6 +215,18 @@ export function Build(props: {
   const [layer, setLayer] = useState('none');
   const [open, setOpen] = useState<Chip>();
   const cells = cellsOf(set.count, chips.data ?? [], set.state === 'running');
+  // said on the button itself: a message over the page would lie on what is beside it
+  const [copied, setCopied] = useState<boolean>();
+  const copy = () =>
+    void navigator.clipboard.writeText(set.folder!).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+  useEffect(() => {
+    if (copied === undefined) return;
+    const back = setTimeout(() => setCopied(undefined), 2000);
+    return () => clearTimeout(back);
+  }, [copied]);
 
   const main = kind.classes.find((c) => c.id === kind.main_class);
   const found = report.data?.classes?.find((c) => c.id === main?.id);
@@ -247,13 +266,14 @@ export function Build(props: {
             }))}
           />
         )}
+        {layer === 'objects' && <Legend grouped={kind.id === 'terminals'} />}
       </div>
       <div className="datasets-field">
         <Grid job={job} cells={cells} layer={layer} onOpen={setOpen} />
       </div>
       <div className="datasets-strip">
         <span className="ui-sr" role="status">
-          {said}
+          {copied ? 'Path copied' : said}
         </span>
         <div className="datasets-line-of">
           {set.state === 'failed' ? (
@@ -307,7 +327,10 @@ export function Build(props: {
           )}
           {failed > 0 && cause !== 'images_failed' && <span>{failed} failed</span>}
           {set.state === 'ready' && <span>{size(set.bytes)}</span>}
-          {set.state === 'ready' && noisy.length > 0 && (
+          {set.state === 'ready' && set.quality === 'quick' && (
+            <strong className="datasets-changed">Quick: for trying, not for release</strong>
+          )}
+          {set.state === 'ready' && set.quality !== 'quick' && noisy.length > 0 && (
             <span className="datasets-noisy">
               <strong>
                 {noisy.length} of {set.made} noisy
@@ -318,7 +341,9 @@ export function Build(props: {
                   {needed > 0 && props.samples
                     ? ` About ${needed} samples per pixel would meet it (now ${props.samples}), in about ${times(needed / props.samples)} times the time.`
                     : ' More samples per pixel lower it.'}{' '}
-                  Set samples_per_pixel in the dataset document, then make it again.
+                  {set.quality === 'full'
+                    ? 'Set samples_per_pixel in the dataset document, then make it again.'
+                    : 'Full quality has more; or set samples_per_pixel in the dataset document.'}
                 </p>
                 <Button onClick={props.onDocument}>Open the document</Button>
               </Info>
@@ -339,10 +364,36 @@ export function Build(props: {
             </span>
           </div>
         )}
+        {set.state === 'ready' && set.folder && (
+          <div className="datasets-folder">
+            <span className="datasets-path" title={set.folder}>
+              <bdi>{set.folder}</bdi>
+            </span>
+            <span className="ui-label">Images, masks and COCO boxes</span>
+            <Info title="Next step">
+              <p>To check the set:</p>
+              <p>
+                <code>orss dataset check "{set.folder}"</code>
+              </p>
+              <p>
+                To see the labels in a labelling tool, load annotations/train.json as COCO; its
+                image names are relative to this folder.
+              </p>
+            </Info>
+          </div>
+        )}
         <div className="datasets-actions">
           <Button kind="quiet" onClick={props.onChoices}>
             Choices
           </Button>
+          {set.state === 'ready' && set.quality === 'quick' && (
+            <Button onClick={props.onFull}>Use Full</Button>
+          )}
+          {set.state === 'ready' && set.folder && (
+            <Button kind="main" onClick={copy}>
+              {copied ? 'Copied' : copied === false ? 'Not copied' : 'Copy folder path'}
+            </Button>
+          )}
           {finish && (
             <Button disabled={props.busy} onClick={props.onFinish}>
               Finish with {set.finishable}

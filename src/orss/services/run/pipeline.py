@@ -51,6 +51,7 @@ from orss.io import (
     write_geotiff,
     write_zarr,
 )
+from orss.io._json import MAX_JSON_INT
 from orss.render.assembly import (
     DIFFUSE_LIMIT_SR,
     ClippedTransfer,
@@ -143,6 +144,7 @@ from orss.services.run.renderer import (
 from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
 from orss.services.run.terrain import credit_notice
 from orss.services.run.tiles import (
+    TRUTH_DESCRIPTIONS,
     TRUTH_LAYERS,
     put_noise,
     put_transfer,
@@ -267,7 +269,7 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
         raise RunResourceError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
             f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB)"
-            f"{_lighter_scene(estimate, budget)}"
+            f"{_lighter_scene(estimate, budget) or _FEWER_PATHS}"
         )
     free = free_disk_bytes(output)
     if estimate.disk_bytes > free:
@@ -277,6 +279,8 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
         )
 
 
+#: what to lower where nothing in the scene document stands out
+_FEWER_PATHS = "; fewer samples_per_pixel or a smaller image needs less"
 #: a written-out copy of a triangle while traced, and a mesh's triangle as read, bytes
 #: (orss.render.renderer)
 _TRIANGLE_BYTES, _MESH_TRIANGLE_BYTES = 200, 350
@@ -352,14 +356,6 @@ def _interruptible[T](work: Callable[[], T], check: Callable[[], None] | None) -
 
 def _memmap(path: Path, dtype: Any, shape: tuple[int, ...]) -> NDArray[Any]:
     return np.lib.format.open_memmap(path, mode="w+", dtype=dtype, shape=shape)
-
-
-_TRUTH_DESCRIPTIONS = {
-    "water_depth": "Truth: depth of the water where the refracted view meets the bottom, below "
-    "the water level (what the pixel shows); NaN off water",
-    "water_depth_below": "Truth: depth of the water straight below where the view meets the "
-    "surface (at the pixel's place on a map); NaN off water",
-}
 
 
 @dataclass(frozen=True)
@@ -447,7 +443,7 @@ def _prepare(
             shadows_covered=plan.ground is not None and plan.ground.shadows_covered,
             check_cancelled=check_cancelled,
             noise_independent=plan.bundle.run.noise_independent,
-            water_depth=bool(outputs & _TRUTH_DESCRIPTIONS.keys()),
+            water_depth=bool(outputs & TRUTH_DESCRIPTIONS.keys()),
         ),
     )
     return _Prepared(outputs, tables, views, nodes, one_view_reason, view_angle, noise_nm, renderer)
@@ -1466,7 +1462,7 @@ def _layers(
             )
     for name, (_, _, kind, unit, nodata) in TRUTH_LAYERS.items():
         if name in truth and name in outputs:
-            text = _TRUTH_DESCRIPTIONS.get(name, "")
+            text = TRUTH_DESCRIPTIONS.get(name, "")
             if name == "shadow_fraction" and plan.bundle.scene.water is not None:
                 text = (
                     "Truth: share of the pixel in shadow; on water, of the water's surface, "
@@ -1563,7 +1559,11 @@ def _warning_texts(plan: RunPlan, environment: Environment) -> list[str]:
 
 
 def _clean(value: Any) -> Any:
-    """Line breaks and control characters are not allowed in provenance text."""
+    """What provenance cannot hold, made to fit: line breaks and control characters in text
+    become spaces, and a whole number beyond +-(2**53 - 1), such as a seed of 2**63 - 1, is
+    written as its digits, since a JavaScript reader would change it. ``int()`` gives it back."""
+    if isinstance(value, int) and abs(value) > MAX_JSON_INT:
+        return str(value)
     if isinstance(value, str):
         return "".join(ch if ch.isprintable() else " " for ch in value)
     if isinstance(value, dict):

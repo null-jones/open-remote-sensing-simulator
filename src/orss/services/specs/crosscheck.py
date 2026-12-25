@@ -51,13 +51,14 @@ from orss.instrument.spec.models import (
 )
 from orss.scene.catalog import MaterialCatalog
 from orss.scene.contact import Contact, MeshExtent
+from orss.scene.copies import Expansion
 from orss.scene.mesh_slots import (
     MeshFormatError,
     read_mesh_bounds,
     read_mesh_slots,
     slot_problems,
 )
-from orss.scene.scatter import Bounds, expand_scatter
+from orss.scene.scatter import Bounds, expand_copies
 from orss.scene.spec.models import (
     GlassMaterial,
     Material,
@@ -69,7 +70,6 @@ from orss.scene.spec.models import (
     slot_maps,
 )
 from orss.scene.spec.water import LOWEST_WAVELENGTH_NM as WATER_FROM_NM
-from orss.scene.terrain import scatter_heights
 from orss.services.specs.acquisition import (
     ELEVATION_TOLERANCE_M,
     EffectiveAcquisition,
@@ -557,21 +557,32 @@ class RunBundle:
     spectral_grid: RegularGrid
     acquisition: EffectiveAcquisition
     """The sun, site and view this run uses: record these, not the documents' values."""
-    expanded_scene: SceneSpec
-    """The scene to render: scatter placed, copies kept out of every object."""
+    expansion: Expansion
+    """The scene to render, scatter placed and copies kept out of every object, its copies
+    still as arrays."""
     warnings: tuple[Issue, ...] = ()
     map_pixels: int = 0
     """Pixels of the distinct maps (``detail``) of the scene to render, from their headers."""
 
+    @property
+    def expanded_scene(self) -> SceneSpec:
+        """The scene to render as ordinary objects (:meth:`~orss.scene.copies.Expansion.spec`),
+        for consumers that do not read :attr:`expansion`. Made on first use."""
+        return self.expansion.spec()
 
-def map_pixels_of(scene: SceneSpec, base_dir: Path, scene_dir: str) -> int:
+
+def map_pixels_of(scene: SceneSpec | Expansion, base_dir: Path, scene_dir: str) -> int:
     """The pixels of the distinct maps the scene's objects name (files already checked)."""
     from orss.render.detail import png_shape  # imports NumPy: only a scene with maps pays
 
+    expansion = scene if isinstance(scene, Expansion) else Expansion.of(scene)
+    written = expansion.written
+    details = [o.detail for o in written.objects.values()]
+    details += [choice.detail for _, choice in expansion.used_choices()]
     paths = {
         chosen.sha256: chosen.path
-        for item in scene.objects.values()
-        for entry in slot_maps(scene, item.detail).values()
+        for detail in details
+        for entry in slot_maps(written, detail).values()
         for _, chosen in entry.maps()
     }
     total = 0
@@ -708,11 +719,14 @@ def _read_meshes[T](
 
 
 def read_mesh_extents(
-    scene: SceneSpec, base_dir: Path, scene_dir: str = ""
+    scene: SceneSpec | Expansion, base_dir: Path, scene_dir: str = ""
 ) -> tuple[dict[str, Bounds], list[Issue]]:
     """The extent of every mesh ``scene`` uses, by mesh path as written, and the files that
     could not be read. Paths are relative to ``base_dir / scene_dir``, as for
     :func:`check_mesh_slots`."""
+    if isinstance(scene, Expansion):
+        uses = [(("objects", name), path) for name, path in scene.mesh_uses()]
+        return _read_meshes(uses, read_mesh_bounds, base_dir, scene_dir)
     wanted: list[tuple[tuple[str | int, ...], str]] = [
         (("objects", k), o.geometry.path)
         for k, o in scene.objects.items()
@@ -771,21 +785,24 @@ def _with_contacts(
 
 def _expand(
     scene: SceneSpec, base_dir: Path, scene_dir: str
-) -> tuple[SceneSpec | None, list[Issue]]:
+) -> tuple[Expansion | None, list[Issue]]:
     """The scene with its scatter placed around the real extents of its meshes."""
     if not scene.scatter:
-        return scene, []
+        return Expansion.of(scene), []
     bounds, issues = read_mesh_extents(scene, base_dir, scene_dir)
     tables, wrong = read_tables(scene, base_dir, scene_dir)
     if issues or wrong:
         return None, [*issues, *wrong]
+    # Imported here: it loads numpy, which opening a document without scatter does not need.
+    from orss.scene.terrain import scatter_heights
+
     try:
         heights = scatter_heights(scene, base_dir / scene_dir)
     except OrssError as exc:
         pointer = "/ground/elevation"
         return None, [Issue("scene", pointer, IssueCode.INVALID_VALUE, str(exc), None)]
     try:
-        return expand_scatter(scene, bounds, tables, heights), []
+        return expand_copies(scene, bounds, tables, heights), []
     except SpecValidationError as exc:
         return None, list(exc.issues)
 
@@ -800,7 +817,7 @@ def expand_scene(scene: SceneSpec, base_dir: Path, scene_dir: str = "") -> Scene
     expanded, issues = _expand(scene, base_dir, scene_dir)
     if expanded is None:
         raise SpecValidationError(issues)
-    return expanded
+    return expanded.spec()
 
 
 def _load_path(
@@ -875,7 +892,7 @@ def load_run_bundle(run_path: Path, *, catalog: MaterialCatalog | None = None) -
     issues: list[Issue] = list(run_result.issues)
     scene, found, scene_source = _load_path(run.scene.path, "scene", base_dir, run_source, catalog)
     issues += found
-    expanded: SceneSpec | None = None
+    expanded: Expansion | None = None
     if isinstance(scene, SceneSpec):
         scene_dir = run.scene.path.rpartition("/")[0]
         issues += with_source(check_mesh_slots(scene, base_dir, scene_dir), scene_source)

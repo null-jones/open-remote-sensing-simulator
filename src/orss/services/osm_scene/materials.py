@@ -46,6 +46,17 @@ SPECTRA: dict[str, tuple[str, ...]] = {
         "slum:C002_sw",
     ),
     "metal_light": ("usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF",),
+    # of detailed buildings: one colour of brick, painted metal, painted trim; slate is drawn as
+    # a slate-grey concrete tile, as the pack has no slate
+    "brick_red": ("slum:B013_sw",),
+    "brick_yellow": ("slum:B014_sw",),
+    "brick_dark": ("usgs_splib07:splib07a_Brick_GDS350_Dk_Red_Building_ASDFRa_AREF",),
+    "door_grey": ("slum:Z005_sw",),
+    "door_green": ("slum:Z003_sw",),
+    "trim": ("slum:V002_sw",),
+    "slate": ("slum:R006_sw",),
+    # a matt dark pane: a black plastic (PET) stands in for a window seen from above
+    "window_pane": ("usgs_splib07:splib07a_Plastic_PETE_GDS382_Black_ASDFRa_AREF",),
 }
 
 # Drawn by hand, not measured: turbid green-brown water, loose stone, cracks, sealant, oil, moss.
@@ -58,6 +69,7 @@ DRAWN: dict[str, tuple[float, ...]] = {
     "moss": (0.03, 0.045, 0.085, 0.060, 0.30, 0.22, 0.12, 0.08),
     "paint": (0.24, 0.38, 0.43, 0.45, 0.47, 0.43, 0.34, 0.28),
     "grime": (0.050, 0.065, 0.082, 0.100, 0.135, 0.185, 0.170, 0.150),
+    "render": (0.20, 0.42, 0.58, 0.62, 0.66, 0.55, 0.42, 0.30),  # cream painted render
 }
 
 

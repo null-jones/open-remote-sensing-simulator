@@ -1,4 +1,4 @@
-"""WP-8.3 review: under the bank, memory and what the renderer says of water."""
+"""WP-8.3 review: beside the water, memory and what the renderer says of water."""
 
 from typing import Any
 
@@ -8,12 +8,10 @@ import yaml
 
 from orss.errors import RenderError
 from orss.render.camera import Camera
-from orss.render.renderer import Renderer, RenderSettings, estimate_render, tile_bytes
+from orss.render.renderer import Renderer, RenderSettings, estimate_render, scene_rays
 from orss.render.scene import RenderScene, compile_scene
-from orss.render.water_bank import Bank
 from orss.render.water_trace import water_tile_bytes
 from orss.render.water_truth import water_depths
-from orss.scene.surface.areas import InsideAreas
 from orss.services.specs.documents import check_text
 
 WAVELENGTH_NM = np.array([450.0, 650.0])
@@ -68,73 +66,39 @@ def look(doc: dict[str, Any], view_deg: float = 40.0) -> tuple[np.ndarray, np.nd
 
 
 @pytest.mark.parametrize("past_m", [0.0, 1.0])
-def test_review_h1_beside_an_outline_the_bottom_goes_on_as_at_the_outline(past_m: float) -> None:
+def test_wp89a_beside_an_outline_stands_its_wall(past_m: float) -> None:
     light, depth, _ = look(document(shelf(past_m)))
     row = depth[20]
-    west = np.flatnonzero(np.isfinite(row))[:8]
-    # every pixel of the shelf's west edge: the rays go on under the bank, where the bottom
-    # is as at the edge, 1 m; before, they landed on the 3 m of the rest
-    assert row[west] == pytest.approx(np.ones(8), abs=1e-5)
+    west = np.flatnonzero(np.isfinite(row))[:6]
+    # the shelf's west edge, seen from the east at 40 degrees: the wall, 0 at the edge and
+    # deeper eastwards until the shelf's 1 m, 0.55 m (tan of the refracted angle) on
+    assert row[west[0]] < 0.4
+    assert np.all(np.diff(row[west[:3]]) > 0)
+    assert np.nanmax(row) <= 3.0 + 1e-5
+    assert row[west[4]] == pytest.approx(1.0, abs=1e-5)
     # and the zone drawn past the outline is the same picture as the one that ends at it
     ended = look(document(shelf(0.0)))
     np.testing.assert_array_equal(light, ended[0])
     np.testing.assert_array_equal(depth, ended[1])
 
 
-def test_review_h1_the_bank_is_an_islands_and_overlapping_areas_are_one_water() -> None:
-    hole = ring(1.0, -1.0, 2.0, 1.0)
-    outline = InsideAreas(
-        [(ring(-3, -3, 1.5, 3), []), (ring(0, -3, 3, 3), [hole])]  # type: ignore[list-item]
-    )
-    bank = Bank(outline)
-    points = np.array(
-        [
-            [-4.0, 0.5],  # beyond the west edge
-            [4.0, 4.0],  # beyond a corner
-            [1.9, 0.2],  # in the hole, east of where the first area covers it
-            [0.5, 0.5],  # in the water, where the areas overlap
-            [0.0, 3.5],  # beyond an edge the two areas share a line of
-        ]
-    )
-    found = bank.place(points)
-    want = np.array([[-3.0, 0.5], [3.0, 3.0], [2.0, 0.2], [0.5, 0.5], [0.0, 3.0]])
-    # a micrometre inside the outline
-    assert found == pytest.approx(want, abs=1e-5)
-    assert np.all(outline.evaluate(found) > 0)
-
-
-def test_review_h1_the_nearest_point_of_a_fine_outline_is_found() -> None:
-    angle = np.linspace(0.0, 2 * np.pi, 5000, endpoint=False)
-    circle = np.stack([10 * np.cos(angle), 10 * np.sin(angle)], axis=1)
-    outline = InsideAreas([(circle, [])])
-    rng = np.random.default_rng(3)
-    at, out = rng.uniform(0, 2 * np.pi, 2000), rng.uniform(10.001, 25.0, 2000)
-    points = out[:, None] * np.stack([np.cos(at), np.sin(at)], axis=1)
-    found = Bank(outline).place(points)
-    # nearest: as near as the circle is (the polygon is within 2 micrometres of it, the nudge
-    # one more), and on it
-    assert np.linalg.norm(points - found, axis=1) == pytest.approx(out - 10, abs=1e-5)
-    assert np.linalg.norm(found, axis=1) == pytest.approx(np.full(2000, 10.0), abs=1e-5)
-
-
 def test_review_m3_water_counts_in_the_estimate_and_in_the_tiles_at_once() -> None:
+    """A tile of water holds its table of water spectra beside what a dry one holds, and its
+    records among its histories."""
     wet, dry = compiled(document(shelf())), compiled(document(None))
     camera = Camera(960, 1280, 0.02)
-    each = tile_bytes(RenderSettings(tile_size=128), 960, 1280, 9, 95)
-    more = water_tile_bytes(128 * 128, 9, 1, 95, scatters=True)
-    assert more > 4e8
-    settings = RenderSettings(tile_size=128, workers=8, memory_budget_bytes=3 * (each + more))
-    one = estimate_render(wet, camera, settings, 9, 95)
-    none = estimate_render(dry, camera, settings, 9, 95)
-    assert one.tiles_in_flight == 3 < none.tiles_in_flight
-    # per tile in flight, what water takes (the scenes are otherwise the same)
-    assert one.peak_bytes - 3 * (each + more) == pytest.approx(
-        none.peak_bytes - none.tiles_in_flight * each, abs=10_000
-    )
-    found = Renderer(wet, camera, 30.0, 180.0, settings=settings)
-    assert found.tiles_in_flight(95) < Renderer(
-        dry, camera, 30.0, 180.0, settings=settings
-    ).tiles_in_flight(95)
+    settings = RenderSettings(tile_size=128, workers=4, history_budget_bytes=1)
+    found = [Renderer(s, camera, 30.0, 180.0, settings=settings) for s in (wet, dry)]
+    with_water, without = (r.tile_figures(95) for r in found)
+    table = water_tile_bytes(1, 95, scatters=True)
+    # the table, and a little for the sampler's points: nothing for each record
+    assert with_water.fixed_bytes - without.fixed_bytes == pytest.approx(table, rel=0.1, abs=0)
+    rays = [scene_rays(r.scene, waiting=True) for r in found]
+    assert rays[0].per_pixel > 0 == rays[1].per_pixel
+    assert rays[0].terms > rays[1].terms
+    one = estimate_render(wet, camera, settings, 1, 95)
+    assert one.tiles_in_flight == with_water.in_flight
+    assert one.peak_bytes > with_water.total_bytes
 
 
 def test_review_m5_a_camera_under_the_water_is_said_to_be_so() -> None:

@@ -20,6 +20,7 @@ from numpy.typing import NDArray
 from orss.errors import OutsideTerrainError
 from orss.geo import TerrainSurface
 from orss.render.geometry import transform_matrix
+from orss.scene.copies import Expansion, Posed
 from orss.scene.footprints import Rings, contains, to_world
 from orss.scene.polygon import make_polygon
 from orss.scene.scatter import MeshBounds
@@ -81,7 +82,7 @@ class Placement:
         return out
 
 
-def default_seat(obj: SceneObject) -> str:
+def default_seat(obj: SceneObject | Posed) -> str:
     """``obj.seat``, else by shape: buildings cut into a hill, trees stand where they grow."""
     if obj.seat is not None:
         return obj.seat
@@ -100,7 +101,7 @@ class Footprint:
     at: tuple[float, float]
 
 
-def footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> Footprint:
+def footprint(name: str, obj: SceneObject | Posed, meshes: MeshBounds) -> Footprint:
     """The footprint of one object; ``base_m`` and ``top_m`` count from the document's 0."""
     g, t = obj.geometry, obj.transform
     matrix = transform_matrix(t.translation_m, t.rotation_deg, t.scale)
@@ -112,12 +113,10 @@ def footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> Footprint:
             to_world(shape.ring(k), matrix[:, :3] / t.scale, t.scale, t.translation_m)
             for k in range(shape.rings)
         ]
-        z = [t.translation_m[2] + h * t.scale[2] for h in (g.base_m, g.top_m)]
+        z = [t.translation_m[2] + h * t.scale[2] for h in (g.base_m, g.highest_m)]
         return Footprint(Rings.of(*rings), z[0], z[1], at)
     if isinstance(g, ExtrudedPolygon):
-        points = np.asarray(g.outer_m, np.float64)
-        low = (*points.min(axis=0), g.base_m)
-        high = (*points.max(axis=0), g.top_m)
+        low, high = g.extent_m
     elif isinstance(g, Mesh):
         if g.path not in meshes:
             low = high = (0.0, 0.0, 0.0)  # unknown extent: its position only
@@ -151,7 +150,7 @@ def footprint(name: str, obj: SceneObject, meshes: MeshBounds) -> Footprint:
 
 
 def objects_extent(
-    scene: SceneSpec, mesh_bounds: MeshBounds | None = None
+    scene: SceneSpec | Expansion, mesh_bounds: MeshBounds | None = None
 ) -> tuple[float, float, float, float] | None:
     """``(x_min, y_min, x_max, y_max)`` round the footprints of an expanded scene, metres;
     ``None`` without objects."""
@@ -296,7 +295,7 @@ def _turn_to(normal: FloatArray) -> FloatArray:
     return np.asarray(np.eye(3) + cross + cross @ cross / (1.0 + z), np.float64)
 
 
-def _placed_together(scene: SceneSpec) -> list[list[str]]:
+def _placed_together(scene: SceneSpec | Expansion) -> list[list[str]]:
     """The object ids that share one seat: those of one group, and those joined by
     ``level_with`` (with the groups of both), in scene order."""
     parent: dict[tuple[str, str], tuple[str, str]] = {}
@@ -318,7 +317,7 @@ def _placed_together(scene: SceneSpec) -> list[list[str]]:
 
 
 def seat_scene(
-    scene: SceneSpec, surface: TerrainSurface, mesh_bounds: MeshBounds | None = None
+    scene: SceneSpec | Expansion, surface: TerrainSurface, mesh_bounds: MeshBounds | None = None
 ) -> dict[str, Placement]:
     """Where every object of an expanded scene stands on ``surface``.
 
@@ -339,8 +338,19 @@ def seat_scene(
     asked = (
         "seats",
         tuple(
-            (name, o.geometry, o.transform, o.seat, o.group, o.level_with)
+            # the transform's numbers, so that an object and a copy's pose are one key
+            (
+                name,
+                o.geometry,
+                t.translation_m,
+                t.rotation_deg,
+                t.scale,
+                o.seat,
+                o.group,
+                o.level_with,
+            )
             for name, o in scene.objects.items()
+            for t in (o.transform,)
         ),
         tuple(
             (o.geometry.path, meshes.get(o.geometry.path))

@@ -16,7 +16,7 @@ import math
 import os
 import re
 import stat
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -54,8 +54,11 @@ __all__ = [
     "PlaceBox",
     "PlaceSummary",
     "extension_of",
+    "keep_data",
     "keep_map",
     "kept_maps",
+    "length_km",
+    "lines_of",
     "load_map",
     "summarise_place",
 ]
@@ -321,12 +324,31 @@ def keep_map(root: str | os.PathLike[str], path: str | os.PathLike[str]) -> Kept
     """
     source = Path(path)
     shown = repr(source.name[:120])
-    data = _file_bytes(source, shown)
+    return keep_data(root, _file_bytes(source, shown), shown)
+
+
+def keep_data(
+    root: str | os.PathLike[str],
+    data: bytes,
+    shown: str,
+    on_read: Callable[[OsmExtract], None] | None = None,
+) -> KeptMap:
+    """:func:`keep_map` of bytes already in memory, named ``shown`` in a refusal. A file that
+    holds no position is refused, and nothing is written.
+
+    Raises:
+        PlaceMapError: nothing is mapped in it.
+        OsmError: it is not a map file ORSS reads.
+    """
     extract = parse_osm(data, name=shown)
+    if extract.bounds() is None:
+        raise PlaceMapError(f"{shown}: nothing is mapped in it")
     name = f"{hashlib.sha256(data).hexdigest()}.{extension_of(data)}"
     folder = maps_directory(root, create=True)
     keep_bytes(folder, name, data)
     write_credit(folder)
+    if on_read is not None:
+        on_read(extract)  # so that a large file is not parsed a second time
     return _described(name, data, extract)
 
 
@@ -380,7 +402,7 @@ def kept_maps(root: str | os.PathLike[str]) -> tuple[str, ...]:
 # ------------------------------------------------------------------------ a box of a map
 
 
-def _lines(selection: Selection) -> Iterator[tuple[str, Sequence[Any]]]:
+def lines_of(selection: Selection) -> Iterator[tuple[str, Sequence[Any]]]:
     """``(kind, points)`` of everything that touches the box."""
     f = selection.features
     for b in f.buildings:
@@ -413,7 +435,7 @@ def check_box_load(selection: Selection) -> None:
         SceneTooLargeError: above :data:`MAX_BOX_FEATURES` or :data:`MAX_BOX_POSITIONS`.
     """
     things = positions = 0
-    for _, points in _lines(selection):
+    for _, points in lines_of(selection):
         things += 1
         positions += len(points)
     if things > MAX_BOX_FEATURES or positions > MAX_BOX_POSITIONS:
@@ -438,6 +460,7 @@ class Outline(BaseModel):
 # 300 m, 3.6 work, 5.5 s; 600 m, 6.4 work, 9 to 15 s; 600 m, 14.8 work, 34 s.
 _TIME_S, _TIME_POWER, _LEAST_S = 1.05, 1.3, 2.0
 _LOW, _HIGH, _HIGH_ADD_S = 0.4, 2.0, 5.0
+_READ_HIGH = 3.0
 """The range round the fit: a busy computer took up to 1.8 times the time of a quiet one."""
 WARN_ABOVE_S = 60.0
 ADVISE_BELOW_S = 30.0
@@ -459,20 +482,23 @@ def box_work(selection: Selection) -> float:
     """What the time grows with: thousands of outline points, plus hundreds of outlines of
     buildings, ground, water and car parks, plus hundreds of mapped trees."""
     points = things = 0
-    for kind, line in _lines(selection):
+    for kind, line in lines_of(selection):
         points += len(line)
         things += kind in ("building", "parking", "ground", "water", "tree")
     return points / 1000 + things / 100
 
 
-def box_time(work: float, area_m2: float) -> BoxTime:
-    """The range of the time of a box of ``area_m2`` holding ``work`` (:func:`box_work`).
+def box_time(work: float, area_m2: float, read_s: float = 0.0) -> BoxTime:
+    """The range of the time of a box of ``area_m2`` holding ``work`` (:func:`box_work`), of a
+    map that took ``read_s`` to read: the build reads it again, on a busier machine perhaps.
     The advice assumes the same things per square metre in a smaller box."""
     middle = max(_TIME_S * work**_TIME_POWER, _LEAST_S)
-    low, high = round(_LOW * middle), round(_HIGH * middle + _HIGH_ADD_S)
+    low = round(_LOW * middle + read_s)
+    high = round(_HIGH * middle + _HIGH_ADD_S + _READ_HIGH * read_s)
     warning = None
     if high > WARN_ABOVE_S:
-        quick = ((ADVISE_BELOW_S - _HIGH_ADD_S) / _HIGH / _TIME_S) ** (1 / _TIME_POWER)
+        spare = max(ADVISE_BELOW_S - _HIGH_ADD_S - _READ_HIGH * read_s, 1.0)
+        quick = (spare / _HIGH / _TIME_S) ** (1 / _TIME_POWER)
         side = max(int(math.sqrt(area_m2 * quick / work) / 10) * 10, int(MIN_SIDE_M))
         warning = (
             f"Building this box may take up to {high} s. A box of about {side} x {side} m "
@@ -506,7 +532,7 @@ class PlaceSummary(BaseModel):
     credit: str
 
 
-def _length_km(lines: Sequence[Sequence[Any]], rect: tuple[float, float, float, float]) -> float:
+def length_km(lines: Sequence[Sequence[Any]], rect: tuple[float, float, float, float]) -> float:
     total = 0.0
     for line in lines:
         for a, b in itertools.pairwise(line):
@@ -544,7 +570,7 @@ def summarise_extract(
     outlines: list[Outline] = []
     points = 0
     cut = False
-    for kind, line in _lines(selection):
+    for kind, line in lines_of(selection):
         if points + len(line) > MAX_OUTLINE_POINTS:
             cut = True
             break
@@ -576,10 +602,10 @@ def summarise_extract(
         heights_guessed=len(guessed),
         heights_from_levels=len(levels),
         counts=counts,
-        road_km=_length_km(
+        road_km=length_km(
             [r.line for r in features.roads if r.value not in FOOT], selection.rect_m
         ),
-        path_km=_length_km([r.line for r in features.roads if r.value in FOOT], selection.rect_m),
+        path_km=length_km([r.line for r in features.roads if r.value in FOOT], selection.rect_m),
         outlines=tuple(outlines),
         outlines_cut=cut,
         notes=selection.notes,

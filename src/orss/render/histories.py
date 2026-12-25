@@ -10,13 +10,16 @@ Channel 0 is the direct (sun) term, channels 1 to J the sky bases.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy import sparse
 
-__all__ = ["Histories", "symbol_keys"]
+from orss.errors import RenderError
+
+__all__ = ["Histories", "HistoryLimitError", "symbol_keys"]
 
 SYMBOL = np.uint16
 _KEY_SEED = 0x0E55
@@ -49,14 +52,28 @@ def _group(values: NDArray[np.uint64]) -> tuple[NDArray[np.int64], NDArray[np.in
     return order[new], group
 
 
+class HistoryLimitError(RenderError):
+    """The histories of a block passed their limit: the renderer traces it as smaller ones."""
+
+
 class Histories:
     """The histories of a block of ``n_pixels`` pixels.
 
     :meth:`add` buffers records and :meth:`compact` merges them, so memory is bounded by the
-    distinct (pixel, multiset) pairs plus one buffer, not by symbols**depth.
+    distinct (pixel, multiset) pairs plus one buffer, not by symbols**depth. A merge that leaves
+    :attr:`table_bytes` above ``limit_bytes`` raises :class:`HistoryLimitError`.
     """
 
-    def __init__(self, n_pixels: int, n_channels: int, buffer_limit: int = 2_000_000) -> None:
+    def __init__(
+        self,
+        n_pixels: int,
+        n_channels: int,
+        buffer_limit: int = 2_000_000,
+        limit_bytes: int | None = None,
+        hold: Callable[[int, int], None] | None = None,
+    ) -> None:
+        self.limit_bytes = limit_bytes
+        self.hold = hold
         self.n_pixels = n_pixels
         self.n_channels = n_channels
         self.buffer_limit = buffer_limit
@@ -123,6 +140,8 @@ class Histories:
         count = int(np.count_nonzero(keep))
         if not count:
             return
+        if self.hold is not None:  # before the memory is taken
+            self.hold(self.table_bytes, self._buffered + count)
         full = np.zeros((count, self.n_channels), np.float32)
         full[:, channel : channel + weight.shape[1]] = weight[keep]
         self._buffer.append((pixel[keep], key[keep], symbols[keep], length[keep], full))
@@ -144,18 +163,25 @@ class Histories:
 
         pair_hash = np.concatenate([self._pair_hash, key + self._salt[pixel]])
         first, group = _group(pair_hash)
-        pixels = np.concatenate([self.pixel, pixel])
-        keys = np.concatenate([self.pair_key, key])
-        weights = np.concatenate([self.weight] + [b[4] for b in buffered])
         merged = np.empty((len(first), self.n_channels))
-        for c in range(self.n_channels):
-            merged[:, c] = np.bincount(group, weights=weights[:, c], minlength=len(first))
-        working = self.nbytes + 3 * (pair_hash.nbytes + weights.nbytes)
+        for c in range(self.n_channels):  # a column at a time: one copy of the weights
+            column = np.concatenate([self.weight[:, c]] + [b[4][:, c] for b in buffered])
+            merged[:, c] = np.bincount(group, weights=column, minlength=len(first))
+        del group
+        working = self.nbytes + 4 * pair_hash.nbytes + merged.nbytes
         self._pair_hash = pair_hash[first]
-        self.pixel, self.pair_key = pixels[first], keys[first]
+        del pair_hash
         self.weight = merged
+        self.pixel = np.concatenate([self.pixel, pixel])[first]
+        self.pair_key = np.concatenate([self.pair_key, key])[first]
         self._buffer, self._buffered = [], 0
         self.peak_bytes = max(self.peak_bytes, working + self.nbytes)
+        if self.limit_bytes is not None and self.table_bytes > self.limit_bytes:
+            raise HistoryLimitError(
+                f"the path histories of {self.n_pixels} pixels passed {self.limit_bytes} bytes"
+            )
+        if self.hold is not None:
+            self.hold(self.table_bytes, 0)
 
     def _add_histories(
         self,
@@ -206,6 +232,13 @@ class Histories:
         return sum(a.nbytes for a in arrays)
 
     @property
+    def table_bytes(self) -> int:
+        """Size of the merged table by its counts, the same on every machine: 24 B a (pixel,
+        multiset) pair and 8 B a channel of it, 12 B a multiset and 2 B a symbol of its width."""
+        pair, one = 24 + 8 * self.n_channels, 12 + 2 * self.symbols.shape[1]
+        return self.n_pairs * pair + self.n_histories * one
+
+    @property
     def n_histories(self) -> int:
         """Distinct multisets."""
         return len(self.key)
@@ -236,6 +269,10 @@ class Histories:
         rank = np.empty_like(order)
         rank[order] = np.arange(len(order))
         symbols, length = self.symbols[order], self.length[order]
+        # the factors in the order of their symbols, not of the first path that met them, which
+        # depends on the tile: the same bytes however a picture is cut
+        padding = np.iinfo(SYMBOL).max
+        symbols = np.sort(np.where(valid[order], symbols, padding), axis=1)
         n_at_least = [int(np.sum(length > i)) for i in range(symbols.shape[1])]
         column = rank[np.searchsorted(self.key, self.pair_key)]
         matrices: list[Any] = []

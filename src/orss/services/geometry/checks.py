@@ -18,10 +18,12 @@ from orss.errors import InvalidInstrumentParameterError, RenderError
 from orss.geo import TerrainSurface
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
+from orss.scene.copies import Expansion
 from orss.scene.footprints import contains
 from orss.scene.placement import GROUND_CONTACT_M, Placement, footprint, seat_scene
-from orss.scene.scatter import Bounds, Tables, expand_scatter
+from orss.scene.scatter import Bounds, Tables, expand_copies
 from orss.scene.spec.models import SceneSpec, TableLayout, TerrainGround
+from orss.scene.spec.surfaces import InsideAreasMask, LayeredMaterial
 from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import coarse_shoulder, resolution_statement
 from orss.services.geometry.camera import Camera, azimuth_deg
@@ -152,7 +154,39 @@ class _Found:
 
 
 def _kinds(classes: Sequence[str], words: frozenset[str]) -> BoolArray:
-    return np.array([bool(words & set(re.split(r"[_.\-]", c))) for c in classes], dtype=bool)
+    found = {c: bool(words & set(re.split(r"[_.\-]", c))) for c in set(classes)}
+    return np.array([found[c] for c in classes], dtype=bool)
+
+
+def _by_thing(items: Instances) -> tuple[list[str], NDArray[np.intp], NDArray[np.intp]]:
+    """The things in order, the thing number of every object and the first object of each."""
+    numbers: dict[str, int] = {}
+    code = np.array([numbers.setdefault(t, len(numbers)) for t in items.things], dtype=np.intp)
+    first = np.unique(code, return_index=True)[1]
+    return list(numbers), code, first
+
+
+def _all_parts(code: NDArray[np.intp], count: int, values: BoolArray) -> BoolArray:
+    """Whether ``values`` holds for every part of each thing."""
+    found = np.ones(count, dtype=bool)
+    np.logical_and.at(found, code, values)
+    return found
+
+
+def _grounded(items: Instances, wet: NDArray[np.bool_], level_m: float) -> BoolArray:
+    """Objects that reach the ground, or the water they are over."""
+    base = np.where(wet, level_m, 0.0)
+    low, high = items.low[:, 2] - base, items.high[:, 2] - base
+    return np.asarray(low <= np.maximum(FLOATING_M, FLOATING_FRACTION * (high - low)))
+
+
+def _plants_apart(items: Instances, wet: NDArray[np.bool_], level_m: float) -> BoolArray:
+    """Plants whose pairs with one another can report nothing: two plants are never said to
+    overlap, and two that stand on the ground do not carry each other. An outline is left in,
+    as its pairs use up work that the report speaks of."""
+    skip = _kinds(items.classes, _VEGETATION) & _grounded(items, wet, level_m)
+    skip[list(items.outlines)] = False
+    return np.asarray(skip)
 
 
 def _label(items: Instances, k: int) -> str:
@@ -190,14 +224,44 @@ def _over_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
     return out
 
 
+def _on_painted_water(items: Instances, scene: SceneSpec) -> NDArray[np.bool_]:
+    """Objects whose middle is on ground painted as water.
+
+    A scene may draw water as an opaque ground: a layer of the ground's surface with
+    ``semantic_class: water``, as the container terminal's harbour is. What floats there has its
+    hull below z = 0 on purpose. Only layers with hard outlines that cover fully are read, in
+    their order, so that a later quay or road over the water is not water.
+    """
+    out = np.zeros(len(items), bool)
+    surface = scene.materials.get(scene.ground.material)
+    if not isinstance(surface, LayeredMaterial):
+        return out
+    middles = items.center[:, :2]
+    for layer in surface.layers:
+        masks: Sequence[object] = getattr(layer, "masks", ())
+        if getattr(layer, "coverage", None) != 1.0 or len(masks) != 1:
+            continue
+        mask = masks[0]
+        if not isinstance(mask, InsideAreasMask) or mask.invert:
+            continue
+        area = InsideAreas(
+            [(a.outer_m, a.holes_m) for a in mask.areas],
+            [(line.points_m, line.width_m) for line in mask.lines],
+        )
+        out[area.evaluate(middles) > 0] = layer.semantic_class == "water"
+    return out
+
+
 def _below_ground(
     items: Instances,
     z_of: Mapping[str, float],
     found: _Found,
     wet: NDArray[np.bool_],
     level_m: float,
+    afloat: NDArray[np.bool_],
 ) -> None:
-    """``wet`` objects are over water at ``level_m``: the water is their ground."""
+    """``wet`` objects are over water at ``level_m``: the water is their ground. ``afloat``
+    ones are on ground painted as water: part of them may be below it."""
     # heights above what is under each object
     base = np.where(wet, level_m, 0.0)
     low, high = items.low[:, 2] - base, items.high[:, 2] - base
@@ -231,7 +295,7 @@ def _below_ground(
         )
     tolerance = np.maximum(BURIED_M, BURIED_FRACTION * height)
     wholly = (high <= BURIED_M) & (low < -BURIED_M) & ~wet
-    partly = (low < -tolerance) & ~wholly & ~wet
+    partly = (low < -tolerance) & ~wholly & ~wet & ~afloat
     for code, chosen, words, short in (
         (
             "below_ground",
@@ -291,7 +355,7 @@ def _floating(
     base = np.where(wet, level_m, 0.0)
     low, high = items.low[:, 2] - base, items.high[:, 2] - base
     height = high - low
-    grounded = low <= np.maximum(FLOATING_M, FLOATING_FRACTION * height)
+    grounded = _grounded(items, wet, level_m)
     graph = coo_matrix(
         (np.ones(int(touching.sum())), (i[touching], j[touching])), shape=(count, count)
     )
@@ -558,11 +622,8 @@ def _visibility(
             f"{_n(min(north))} to {_n(max(north))} m"
         )
     # A thing is out of the image when all of it is; small when all of it is.
-    parts: dict[str, list[int]] = {}
-    for k, thing in enumerate(items.things):
-        parts.setdefault(thing, []).append(k)
-    names = list(parts)
-    out = np.array([view.outside[parts[n]].all() for n in names])
+    names, code, first_of = _by_thing(items)
+    out = _all_parts(code, len(names), view.outside)
     if out.all():
         middle = (items.low.min(axis=0) + items.high.max(axis=0)) / 2
         found.add(
@@ -578,7 +639,7 @@ def _visibility(
         return
     lost = out.copy()
     # Scattered context may spill past the image; it is a mistake when most of it does.
-    entries = np.array([entry_of[parts[n][0]] or "" for n in names])
+    entries = np.array([entry_of[k] or "" for k in first_of.tolist()])
     for entry in set(entries[lost].tolist()) - {""}:
         of_entry = entries == entry
         if out[of_entry].mean() <= 0.5:
@@ -592,18 +653,19 @@ def _visibility(
             "out_of_view",
             f"{_plural(len(chosen))} entirely outside the image ({where})",
             [] if larger else [names[k] for k in chosen],
-            [f"{names[k]} at {_at(items.center[parts[names[k]][0]])}" for k in chosen[:_EXAMPLES]],
+            [f"{names[k]} at {_at(items.center[first_of[k]])}" for k in chosen[:_EXAMPLES]],
             "Move them inside, raise the altitude or widen the view, or move the image with "
             "acquisition.scene_centre_offset_m",
             count=len(chosen),
             lines=() if larger else _each([names[k] for k in chosen], "is outside the image"),
         )
-    biggest = np.array([np.max(view.pixels[parts[n]]) for n in names])  # NaN: partly behind
+    biggest = np.full(len(names), -np.inf)
+    np.maximum.at(biggest, code, view.pixels)  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
     if len(small):
         small = small[np.argsort(biggest[small], kind="stable")]
         sizes = 2 * items.extent
-        first = [parts[names[k]][0] for k in small]
+        first = first_of[small].tolist()
         found.add(
             "smaller_than_a_pixel",
             f"{_plural(len(small))} smaller than one pixel (nadir GSD {_n(camera.nadir_gsd_m)} m)",
@@ -702,7 +764,7 @@ def _shadows(
 
 
 def check_geometry(
-    scene: SceneSpec,
+    scene: SceneSpec | Expansion,
     *,
     sensor: SensorSpec | None = None,
     acquisition: EffectiveAcquisition | None = None,
@@ -716,7 +778,8 @@ def check_geometry(
 
     Args:
         scene: a valid scene. Scatter entries are expanded here; to check an already expanded
-            scene, name its entries in ``scatter_ids``.
+            scene (or its :class:`~orss.scene.copies.Expansion`), name its entries in
+            ``scatter_ids``.
         sensor: the camera. Without it only the scene is checked.
         acquisition: the run's effective sun, view and altitude; default: the documents'.
         mesh_bounds: extent of each mesh path (see
@@ -736,18 +799,24 @@ def check_geometry(
         SpecValidationError: a scatter entry cannot be placed.
     """
     meshes = mesh_bounds or {}
-    if scene.scatter:
+    if isinstance(scene, Expansion):
+        expansion = scene
+    elif scene.scatter:
         scatter_ids = tuple(scene.scatter)
         table_ids = tuple(
             name for name, e in scene.scatter.items() if isinstance(e.layout, TableLayout)
         )
         heights = None if terrain is None else terrain.heights
-        scene = expand_scatter(scene, meshes, tables, heights)
-    items = instances_of(scene, meshes)
+        expansion = expand_copies(scene, meshes, tables, heights)
+    else:
+        expansion = Expansion.of(scene)
+    scene = expansion.written  # for the ground, the water and the provenance
+    items = instances_of(expansion, meshes)
     # A copy is ``<entry>-<number or row id>``, and neither of those holds a '-'.
-    found = _Found([], {}, frozenset(n for n in scene.objects if n.rpartition("-")[0] in table_ids))
+    tabled = frozenset(table_ids)
+    found = _Found([], {}, frozenset(n for n in expansion.names if n.rpartition("-")[0] in tabled))
     notes: list[str] = []
-    missing = len(scene.objects) - len(items)
+    missing = len(expansion) - len(items)
     if missing:
         notes.append(f"{_plural(missing)} with a mesh of unknown size not checked")
     if np.any(items.kind == MESH):
@@ -756,8 +825,8 @@ def check_geometry(
     on_terrain = isinstance(scene.ground, TerrainGround)
     seats: dict[str, Placement] = {}
     if terrain is not None:
-        seats = seat_scene(scene, terrain, meshes)
-        _terrain_checks(scene, items, terrain, seats, meshes, found)
+        seats = seat_scene(expansion, terrain, meshes)
+        _terrain_checks(expansion, items, terrain, seats, meshes, found)
         notes.extend(
             f"ground.graded.{i} cuts up to {cut:.1f} m and fills up to {fill:.1f} m"
             for i, (cut, fill) in enumerate(terrain.earthworks_m)
@@ -838,11 +907,12 @@ def check_geometry(
     if total:
         low, high = items.low.min(axis=0), items.high.max(axis=0)
         extent = SceneExtent(min_m=tuple(low.tolist()), max_m=tuple(high.tolist()))
-        z_of = {n: scene.objects[n].transform.translation_m[2] for n in items.names}
+        z_of = dict(zip(items.names, items.translation[:, 2].tolist(), strict=True))
         wet = _over_water(items, scene)
         level_m = 0.0 if scene.water is None else scene.water.level_m
-        _below_ground(items, z_of, found, wet, level_m)
-        i, j, looked = near_pairs(items, CONTACT_TOLERANCE_M)
+        _below_ground(items, z_of, found, wet, level_m, _on_painted_water(items, scene))
+        apart = _plants_apart(items, wet, level_m)
+        i, j, looked = near_pairs(items, CONTACT_TOLERANCE_M, apart)
         if looked < total:
             notes.append(
                 f"objects are piled so thickly that overlaps and floating were checked only for "
@@ -864,16 +934,11 @@ def check_geometry(
             _camera_checks(items, camera, found)
             corners = items.corners()
             view = _view_of(corners, camera)
-            whole: dict[str, list[int]] = {}
-            for k, thing in enumerate(items.things):
-                whole.setdefault(thing, []).append(k)
-            inside = sum(bool(view.inside[p].all()) for p in whole.values())
-            outside = sum(bool(view.outside[p].all()) for p in whole.values())
-            partly = [
-                thing
-                for thing, p in whole.items()
-                if not view.inside[p].all() and not view.outside[p].all()
-            ]
+            whole, code, _ = _by_thing(items)
+            within = _all_parts(code, len(whole), view.inside)
+            without = _all_parts(code, len(whole), view.outside)
+            inside, outside = int(within.sum()), int(without.sum())
+            partly = [whole[k] for k in np.flatnonzero(~within & ~without).tolist()]
             counts = ObjectCounts(
                 total=things,
                 in_view=inside,
@@ -881,11 +946,9 @@ def check_geometry(
                 out_of_view=outside,
                 partly_in_view_names=tuple(partly[:_NAMED]),
             )
+            entries = set(scatter_ids)
             entry_of = (
-                [
-                    head if (head := n.rpartition("-")[0]) in set(scatter_ids) else None
-                    for n in items.names
-                ]
+                [head if (head := n.rpartition("-")[0]) in entries else None for n in items.names]
                 if scatter_ids
                 else [None] * total
             )
@@ -954,6 +1017,7 @@ def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] 
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(x, y, float(terrain.height(x, y))),
         projection="perspective",
+        level=camera.level,
     )
     try:
         return frame_overhang(render, TerrainMesh(terrain, np.asarray(render.target_m)))
@@ -962,7 +1026,7 @@ def _past_terrain(camera: Camera, terrain: TerrainSurface) -> tuple[float, str] 
 
 
 def _uneven(
-    scene: SceneSpec,
+    scene: Expansion,
     seats: Mapping[str, Placement],
     meshes: Mapping[str, Bounds],
     buried: frozenset[str],
@@ -1023,7 +1087,7 @@ def _uneven(
 
 
 def _terrain_checks(
-    scene: SceneSpec,
+    scene: Expansion,
     items: Instances,
     terrain: TerrainSurface,
     seats: Mapping[str, Placement],

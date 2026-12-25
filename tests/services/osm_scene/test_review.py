@@ -24,6 +24,7 @@ from orss.services.osm_scene import (
 )
 
 FLAT_OFF = BuilderOptions(wear=0.0)
+PLAIN = FLAT_OFF.model_copy(update={"buildings": "plain"})
 _INSIDE_M = 0.1
 """Sampled points this far inside a drawn thing count as on it: outlines are rounded to 1 mm
 and hedge sides are ragged by 0.1 m."""
@@ -190,7 +191,7 @@ def test_a_stated_height_stays_when_gables_are_given_up(monkeypatch: pytest.Monk
     for n in range(6):
         made.box(n * 20 - 60, 0, n * 20 - 50, 12, building="house", height="9")
     monkeypatch.setattr(builder, "MAX_OBJECTS", 10)
-    built = made.build(options=FLAT_OFF)
+    built = made.build(options=PLAIN)
     assert [e["geometry"]["top_m"] for e in buildings(built).values()] == [9.0] * 6
     assert any("built flat to fit" in line for line in built.report)
 
@@ -198,7 +199,7 @@ def test_a_stated_height_stays_when_gables_are_given_up(monkeypatch: pytest.Monk
 def test_a_gable_has_its_ridge_along_the_long_side_at_the_stated_height() -> None:
     made = Map()
     made.box(-5, -10, 5, 10, building="house", height="8")
-    built = made.build(options=FLAT_OFF)
+    built = made.build(options=PLAIN)
     objs = built.document["objects"]
     (house,) = (v for k, v in objs.items() if k.startswith("building_"))
     east, west, ends = (

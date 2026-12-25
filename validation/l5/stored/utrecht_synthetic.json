@@ -1,0 +1,205 @@
+{
+ "angles": {
+  "earth_sun_distance_au": 1.015045,
+  "solar_azimuth_deg": 155.807,
+  "solar_zenith_deg": 30.641,
+  "view_azimuth_deg": 111.307,
+  "view_zenith_deg": 10.031
+ },
+ "credit": "© OpenStreetMap contributors (ODbL 1.0); contains modified Copernicus Sentinel metadata 2025",
+ "fine_pixels_per_pixel": 9,
+ "grid": {
+  "epsg": 32631,
+  "north_m": 5777520.0,
+  "pixel_m": 10.0,
+  "size_px": 252,
+  "west_m": 644760.0
+ },
+ "land_cover_share": {
+  "buildings": 0.088868,
+  "grass": 0.44051,
+  "other": 0.01306,
+  "paved": 0.26759,
+  "soil": 0.07917,
+  "trees": 0.038027,
+  "vehicles": 0.0010441,
+  "water": 0.071733
+ },
+ "material_share": {
+  "aggregate": 0.05838,
+  "asphalt": 0.08825,
+  "bitumen": 0.02494,
+  "brick_wall": 0.009961,
+  "clay_tile": 0.01451,
+  "clay_tile_r002": 0.005879,
+  "clay_tile_r007": 0.003936,
+  "clay_tile_r010": 0.006684,
+  "clay_tile_r012": 0.004692,
+  "cobble": 0.0007731,
+  "concrete": 0.0008306,
+  "concrete_paver": 0.1021,
+  "concrete_tile": 0.009975,
+  "concrete_tile_r006": 0.003358,
+  "concrete_wall": 0.0001852,
+  "dry_grass": 0.000733,
+  "illustrative_aluminium": 6.767e-06,
+  "illustrative_bark": 0.001978,
+  "illustrative_car_black": 0.0002459,
+  "illustrative_car_blue": 7.663e-05,
+  "illustrative_car_brown": 6.042e-06,
+  "illustrative_car_dirt": 6.021e-05,
+  "illustrative_car_green": 4.117e-06,
+  "illustrative_car_grey": 0.0001648,
+  "illustrative_car_red": 3.214e-05,
+  "illustrative_car_silver": 6.543e-05,
+  "illustrative_car_white": 0.0001597,
+  "illustrative_car_yellow": 8.852e-06,
+  "illustrative_crack": 0.004481,
+  "illustrative_fabric": 2.898e-08,
+  "illustrative_galvanised": 3.978e-07,
+  "illustrative_glass": 0.0002022,
+  "illustrative_gravel": 0.01706,
+  "illustrative_grime": 0.006527,
+  "illustrative_moss": 0.0006949,
+  "illustrative_oil": 1.29e-05,
+  "illustrative_paint": 0.0001457,
+  "illustrative_plastic": 6.869e-06,
+  "illustrative_rubber": 4.587e-06,
+  "illustrative_water": 0.07173,
+  "lawn": 0.288,
+  "leaves": 0.02338,
+  "litter": 0.03472,
+  "loam": 0.001182,
+  "metal_light": 0.004745,
+  "pasture": 0.1518,
+  "plant_leaves": 0.01267,
+  "plant_needles": 6.906e-05,
+  "sand": 0.00114,
+  "soil": 0.04331,
+  "timber": 0.0001058
+ },
+ "noise_median_relative_before_blur": {
+  "560": 0.0483,
+  "840": 0.0749
+ },
+ "render_seed": 6915024812264756,
+ "samples_per_pixel": 1026,
+ "scene_seed": 20250612,
+ "surroundings": {
+  "type": "tabulated",
+  "values": [
+   0.0677,
+   0.0677,
+   0.08068,
+   0.11085,
+   0.11708,
+   0.14946,
+   0.21463,
+   0.23241,
+   0.24023,
+   0.24491,
+   0.2548,
+   0.23952,
+   0.23128,
+   0.17561,
+   0.17561
+  ],
+  "wavelength_nm": [
+   380.0,
+   442.5,
+   492.0,
+   560.0,
+   664.5,
+   704.5,
+   740.5,
+   783.0,
+   835.0,
+   864.5,
+   945.0,
+   1373.5,
+   1613.5,
+   2199.5,
+   2500.0
+  ]
+ },
+ "toa_reflectance": {
+  "B01": {
+   "mean": 0.149699,
+   "p05": 0.133286,
+   "p95": 0.167597,
+   "std": 0.0133361
+  },
+  "B02": {
+   "mean": 0.129457,
+   "p05": 0.10858,
+   "p95": 0.1647,
+   "std": 0.021989
+  },
+  "B03": {
+   "mean": 0.12221,
+   "p05": 0.0934967,
+   "p95": 0.156595,
+   "std": 0.0234523
+  },
+  "B04": {
+   "mean": 0.120301,
+   "p05": 0.0802645,
+   "p95": 0.171832,
+   "std": 0.0330195
+  },
+  "B05": {
+   "mean": 0.140359,
+   "p05": 0.099565,
+   "p95": 0.177946,
+   "std": 0.0266594
+  },
+  "B06": {
+   "mean": 0.194685,
+   "p05": 0.129944,
+   "p95": 0.247021,
+   "std": 0.0365101
+  },
+  "B07": {
+   "mean": 0.215261,
+   "p05": 0.138634,
+   "p95": 0.276591,
+   "std": 0.0442304
+  },
+  "B08": {
+   "mean": 0.211629,
+   "p05": 0.114231,
+   "p95": 0.278832,
+   "std": 0.0510932
+  },
+  "B09": {
+   "mean": 0.0848187,
+   "p05": 0.0644057,
+   "p95": 0.104639,
+   "std": 0.013919
+  },
+  "B10": {
+   "mean": 0.000581389,
+   "p05": 0.000558233,
+   "p95": 0.000597494,
+   "std": 1.21609e-05
+  },
+  "B11": {
+   "mean": 0.208791,
+   "p05": 0.136887,
+   "p95": 0.257132,
+   "std": 0.0391056
+  },
+  "B12": {
+   "mean": 0.148471,
+   "p05": 0.0804422,
+   "p95": 0.218686,
+   "std": 0.0462706
+  },
+  "B8A": {
+   "mean": 0.230957,
+   "p05": 0.145744,
+   "p95": 0.299898,
+   "std": 0.0512152
+  }
+ }
+}

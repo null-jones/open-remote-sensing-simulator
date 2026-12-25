@@ -2,7 +2,7 @@
 
 **At the end:** you know what was tested, how close it came, and what was never tested.
 
-The short answer: the parts are tested, the whole is not. **No simulated image has ever been compared with a picture from a real camera, in the field, from an aircraft or from a satellite.** The one comparison with measurements made outdoors is of the colour of water, not of a picture. Do not use ORSS output as a measurement.
+The short answer: the parts are tested, the whole only once. **ORSS was compared with a satellite at one flat desert site, on one day. No scene with objects and shadows has ever been compared with a real picture.** Do not use ORSS output as a measurement.
 
 ## What was compared with what
 
@@ -15,8 +15,10 @@ The short answer: the parts are tested, the whole is not. **No simulated image h
 | Measured sunlight | Published USGS band values | 4 % |
 | Camera noise | The design figure of the HYPSO-1 satellite | 1 %. A design figure, not a measurement in orbit |
 | Camera blur | An exact calculation | About 2 % of the contrast on average, 8 % in the worst pixel |
+| The whole chain, one flat place | [Sentinel-2B over a desert](#one-real-place-seen-by-a-satellite) | 4 % too bright in the ten bands judged |
 | Water | A second simulation, made by a reviewer | Mid-pool sunlight: 1 to 14 % too bright. Next to walls and hulls: up to twice the true value |
 | Water | A [separate light tracer](physics/water-reference.md), kept with the code | A dark patch on a bright bottom, as wide as the water is deep: 6 to 28 % too dark |
+| Sky light on shaded walls, and the sky mirrored by water and glass, in the gases' absorption bands | The solver's own sky | Shaded walls mostly within 8 % of their light, up to 50 % in deep bands; the mirrored sky up to 60 % off with a low sun |
 | Algae in water | [Measured lakes and rivers](../guides/water.md#how-it-compares-with-measured-water) (GLORIA) | A colour ratio of blooms: about 10 % below the measured middle value |
 | Mud in water | The same | Near-infrared brightness: up to 27 % below the measured middle value |
 
@@ -28,6 +30,28 @@ The short answer: the parts are tested, the whole is not. **No simulated image h
 Each dot is one test. A test renders its scene many times. The dot shows the worst miss, counted in units of the render's own noise. The limit is five of these units.
 
 A scene with a known answer is simple: a flat plate, a shadow, a hollow ball. The tests show that ORSS does the mathematics of light correctly there. They do not show that your scene looks like the real one.
+
+## One real place, seen by a satellite
+
+The gravel plain at Gobabeb in Namibia is bright, flat and even. On 8 June 2022, the satellite Sentinel-2B looked at it. At the same hour, an instrument on a mast measured how the ground reflects, and another instrument measured the air. ORSS was given the ground and the air, and computed what the satellite should see.
+
+| Bands | ORSS against Sentinel-2B |
+|---|---|
+| Ten bands, 443 to 865 nm and 1610 nm | 0 to 4 % brighter, 2 % on average. Within the limits set for the test (8 to 9 %) |
+| 945 nm (water vapour) | 12 % brighter. Not judged: ORSS lacks the water-vapour continuum |
+| 1375 nm (cirrus) | Almost no light in either. Not judged: the ground is invisible |
+| 2200 nm | 16 % brighter. Not judged: the mast measures only to 1680 nm, so ORSS was given the ground's value at 1610 nm |
+
+What this does not show:
+
+- It is one place, one day, clear air and a flat ground. It says nothing about shadows, buildings, trees or water.
+- All ten bands come out too bright. An error that all bands share, up to about 5 %, could hide in the uncertainty of the mast and the satellite.
+- Which bands count, and the limits, were written down before the result was seen. Two things changed after it: the direction the mast looks was corrected, because its files state it the wrong way round, and one uncertainty was raised; the limits stayed. As the files state it, ORSS is 1 to 6 % brighter, which also passes.
+- How the desert's haze scatters light was assumed, not measured.
+
+**Whom to thank.** The picture: contains modified Copernicus Sentinel data 2022. The ground: [HYPERNETS](https://doi.org/10.5281/zenodo.8039303) (De Vis, P., Bialek, A., Sinclair, M., 2023). The air: [AERONET](https://aeronet.gsfc.nasa.gov/); we thank the principal investigators of the Gobabeb site, Stuart Piketh and Gillian Maggs-Kölling, and their staff. None of them has checked or endorsed this comparison.
+
+[How it was done, and how to repeat it](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/validation/README.md#level-l5-a-real-sentinel-2-image).
 
 ## Which wavelengths can I trust?
 
@@ -49,7 +73,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 
 ## What was never tested
 
-- A simulated image against a real one. A comparison with Sentinel-2 is planned. It is not done.
+- A picture of a place with buildings, trees and shadows against a real picture. A comparison with Sentinel-2 over a town is being made.
 - The whole chain, from scene to file, as one. A hand check of radiance against reflectance on one car park agreed within 0.45 %. No test repeats it.
 - A complex scene against another renderer.
 - Whether the invented surfaces (wear, cracks, stains) have the statistics of real ones.
@@ -64,7 +88,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 - One quantum efficiency (the share of photons counted) is used for all bands.
 - Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot be written.
 - One reflectance for the land around the picture.
-- Water has no waves; a pool has no walls yet ([water](../guides/water.md)).
+- Water has no waves; the light on a pool's walls is approximate ([water](../guides/water.md)).
 
 ## What limits your picture most
 

@@ -17,6 +17,7 @@ from orss.services.geometry.instances import MESH, PLANE, SPHERE, Instances
 __all__ = [
     "MAX_CANDIDATES",
     "MAX_FOOTPRINT_WORK",
+    "PLANT_TREES_FROM",
     "depths",
     "flat",
     "footprint_of",
@@ -32,6 +33,10 @@ MAX_CANDIDATES = 4_000_000
 """Most pairs compared. Beyond it the objects are piled so thickly that only a part is looked
 at, which the report says."""
 _CHUNK = 200_000
+PLANT_TREES_FROM = 20_000
+"""Above this many objects, those whose pairs are not wanted are kept in trees of their own,
+which are never searched against each other. Below it they are found with the rest and dropped
+before any is compared, which keeps the order of the other pairs."""
 MAX_FOOTPRINT_WORK = 100_000_000
 """Most work on pairs of outlines (:class:`~orss.scene.footprints.Work`, a few seconds): beyond
 it the remaining pairs are not judged, which the report says."""
@@ -47,31 +52,40 @@ def _classes(radius: FloatArray) -> list[IndexArray]:
     return [np.flatnonzero(level == k) for k in np.unique(level)]
 
 
-def near_pairs(items: Instances, tolerance_m: float) -> tuple[IndexArray, IndexArray, int]:
+def near_pairs(
+    items: Instances, tolerance_m: float, skip: NDArray[np.bool_] | None = None
+) -> tuple[IndexArray, IndexArray, int]:
     """Pairs ``(i, j)`` whose footprints' bounding rectangles come within ``tolerance_m``,
     and how many objects were looked at (all of them unless :data:`MAX_CANDIDATES` was
-    reached)."""
+    reached). Two objects that are both in ``skip`` are no pair."""
     count = len(items)
     while True:
-        i, j = _pairs(items, count, tolerance_m)
+        i, j = _pairs(items, count, tolerance_m, skip)
         if i is not None and j is not None:
             return i, j, count
         count //= 2
 
 
 def _pairs(
-    items: Instances, count: int, tolerance_m: float
+    items: Instances, count: int, tolerance_m: float, skip: NDArray[np.bool_] | None
 ) -> tuple[IndexArray | None, IndexArray | None]:
     xy = items.center[:count, :2]
     half = items.extent[:count, :2]
     radius = half.max(axis=1, initial=0.0)
     groups = _classes(radius) if count else []
+    skipped = [False] * len(groups)
+    if skip is not None and len(items) > PLANT_TREES_FROM:
+        parts = [(g[skip[g] == is_skipped], is_skipped) for g in groups for is_skipped in (0, 1)]
+        groups = [g for g, _ in parts if len(g)]
+        skipped = [bool(is_skipped) for g, is_skipped in parts if len(g)]
     trees = [cKDTree(xy[g]) for g in groups]
     found_i: list[IndexArray] = [np.empty(0, dtype=np.intp)]
     found_j: list[IndexArray] = [np.empty(0, dtype=np.intp)]
     candidates = 0
     for a in range(len(groups)):
         for b in range(a, len(groups)):
+            if skipped[a] and skipped[b]:
+                continue
             reach = float(radius[groups[a]].max() + radius[groups[b]].max() + tolerance_m)
             candidates += int(trees[a].count_neighbors(trees[b], reach, p=np.inf))
             if candidates > MAX_CANDIDATES * (2 if a == b else 1) and count > 1000:
@@ -79,7 +93,10 @@ def _pairs(
             near = trees[a].sparse_distance_matrix(trees[b], reach, p=np.inf, output_type="ndarray")
             i, j = groups[a][near["i"]], groups[b][near["j"]]
             keep = (i < j) if a == b else np.ones(len(i), dtype=bool)
-            keep &= np.all(np.abs(xy[i] - xy[j]) <= half[i] + half[j] + tolerance_m, axis=1)
+            if skip is not None:
+                keep &= ~(skip[i] & skip[j])
+            i, j = i[keep], j[keep]
+            keep = np.all(np.abs(xy[i] - xy[j]) <= half[i] + half[j] + tolerance_m, axis=1)
             found_i.append(i[keep])
             found_j.append(j[keep])
     return np.concatenate(found_i), np.concatenate(found_j)

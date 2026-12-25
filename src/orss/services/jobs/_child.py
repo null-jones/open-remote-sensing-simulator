@@ -11,6 +11,7 @@ validates the result and writes ``outcome.json``. A process that dies before wri
 import contextlib
 import errno
 import os
+import sys
 import traceback
 from pathlib import Path
 from typing import Literal
@@ -211,13 +212,27 @@ def run_job(jobs_dir: str, job_id: str, lock_fd: int | None = None) -> int:
     return 0
 
 
+def _restart_for_memory(jobs_dir: str, job_id: str) -> None:
+    """A run that only fits without kept blocks: this program again, before the job begins."""
+    if not _os.can_be_thrifty():
+        return
+    with contextlib.suppress(Exception):  # the job itself reports what is wrong
+        record = JobStore(jobs_dir).read_record(job_id)
+        if record.operation.name == "render.run":
+            from orss.services.run.job import needs_thrift
+
+            if needs_thrift(record.parameters, record.output_dir, record.inputs):
+                sys.stderr.write("orss: less memory, up to a third slower\n")
+                _os.restart_thrifty()
+
+
 def main(argv: list[str]) -> int:
     """Entry point: ``<jobs_dir> <job_id> [<lock_fd>]``."""
     jobs_dir, job_id = argv[0], argv[1]
+    _os.allow_restart()
+    _restart_for_memory(jobs_dir, job_id)  # before anything is taken or written
     return run_job(jobs_dir, job_id, int(argv[2]) if len(argv) > 2 else None)
 
 
 if __name__ == "__main__":
-    import sys
-
     sys.exit(main(sys.argv[1:]))

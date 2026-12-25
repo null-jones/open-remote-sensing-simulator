@@ -462,6 +462,8 @@ def trace_block(
     block: tuple[int, int, int, int],
     noise_spectra: np.ndarray | None = None,
     check: Callable[[], None] | None = None,
+    history_limit_bytes: int | None = None,
+    hold: Callable[[int, int], None] | None = None,
 ) -> TraceResult:
     """Trace the pixels of ``block`` = (row, col, rows, cols).
 
@@ -473,12 +475,15 @@ def trace_block(
     each pixel's samples (:func:`noise_groups`), without any change to what is traced. With
     ``settings.noise_sub_nets`` each group is instead drawn as its own net, which makes the
     groups independent estimates and the image noisier.
+
+    ``history_limit_bytes`` stops the block with :class:`~orss.render.histories.HistoryLimitError`
+    once :attr:`~orss.render.histories.Histories.table_bytes` passes it.
     """
     r0, c0, rows, cols = block
     n_pix = rows * cols
     tracer = _Tracer(scene, sun, sky, settings)
     spp = settings.samples_per_pixel
-    histories = Histories(n_pix, 1 + len(sky), settings.buffer_limit)
+    histories = Histories(n_pix, 1 + len(sky), settings.buffer_limit, history_limit_bytes, hold)
     groups = NOISE_GROUPS if noise_spectra is not None and spp >= NOISE_GROUPS else 1
     truth = _TruthSums(scene, n_pix, spp, groups, settings.surface_shares)
     recorder = _Recorder(histories, groups, noise_spectra, n_pix)

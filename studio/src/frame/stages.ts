@@ -25,6 +25,7 @@ export const stageHref = (slug: string, stage: StageId) => projectHref(slug, SEC
 export function stageOf(route: Route): StageId | undefined {
   switch (route.page) {
     case 'view3d':
+    case 'place':
       return 'setup';
     case 'runs':
       return 'simulate';

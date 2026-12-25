@@ -301,6 +301,31 @@ def depth_weights(depth_m: ArrayLike) -> tuple[IntArray, FloatArray]:
     return node, weight
 
 
+@lru_cache(maxsize=1)
+def wall_sky_share() -> float:
+    """The share ``w``, dimensionless, of the sky's light on an upright wall below level water,
+    taken on a level bed as 1, that reaches it from above:
+
+        w = E_wall / E_level
+          = int_0^tc (1 - F) sin^2 t dt / (pi int_0^tc (1 - F) sin t cos t dt),
+
+    ``t`` the zenith angle in the water, ``tc = asin(1 / n)`` and ``F`` the reflectance of the
+    surface at the angle in air ``asin(n sin t)``; ``n`` is :data:`REFRACTION_INDEX`. The sky is
+    uniform and the surface level and still: its light below the surface fills a cone of half
+    angle 48 degrees only, so a wall gets about 0.19 of what a level bed gets, and not the half
+    it would get in air (``n = 1``). Without absorption and scattering. Integrated by
+    Gauss-Legendre quadrature over the angle in air. Born and Wolf, Principles of Optics,
+    section 1.5.
+    """
+    x, weight = np.polynomial.legendre.leggauss(_GAUSS)
+    air = (x + 1.0) * np.pi / 4.0
+    sine = np.sin(air) / REFRACTION_INDEX
+    cosine = np.sqrt(1.0 - sine**2)
+    through = 1.0 - fresnel_reflectance(np.cos(air), REFRACTION_INDEX, 0.0)
+    step = weight * np.cos(air) / (REFRACTION_INDEX * cosine) * through  # (1 - F) dt
+    return float(np.sum(step * sine**2) / (np.pi * np.sum(step * sine * cosine)))
+
+
 @dataclass(frozen=True, eq=False)
 class Column:
     """The column at the depth nodes and at direction nodes (module docstring).

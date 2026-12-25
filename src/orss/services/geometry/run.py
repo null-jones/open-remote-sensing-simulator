@@ -13,7 +13,7 @@ from orss.errors import InvalidInstrumentParameterError, OrssError, SpecValidati
 from orss.geo import TerrainSurface
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
-from orss.scene.scatter import Bounds, expand_scatter
+from orss.scene.scatter import Bounds, expand_copies
 from orss.scene.spec.models import SceneSpec, TerrainGround
 from orss.scene.terrain import load_terrain, scatter_heights
 from orss.services.geometry.camera import Camera
@@ -70,7 +70,7 @@ class RunCheck:
         camera = replace(
             Camera.of(self.bundle.sensor, self.bundle.acquisition), terrain=self.terrain
         )
-        items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
+        items = instances_of(self.bundle.expansion, self.mesh_bounds)
         sun = sun_angles(self.bundle.acquisition)
         ground = self.bundle.scene.ground.semantic_class
         note = None if self.terrain is None else "object shadows as if level"
@@ -94,7 +94,7 @@ class RunCheck:
         camera = replace(
             Camera.of(self.bundle.sensor, self.bundle.acquisition), terrain=self.terrain
         )
-        items = instances_of(self.bundle.expanded_scene, self.mesh_bounds)
+        items = instances_of(self.bundle.expansion, self.mesh_bounds)
         relief = plan_relief(items, camera, self.terrain)
         return None if relief is None else relief.words(self.terrain.vertical_datum)
 
@@ -167,11 +167,11 @@ def check_run(
     """Summary and geometry of a loaded run. Mesh paths are read relative to
     ``base_dir / scene_dir`` for their extents; one that cannot be read is noted and its
     objects are not checked. ``terrain`` is the ground if a caller has read it already."""
-    bounds, _ = read_mesh_extents(bundle.expanded_scene, base_dir, scene_dir)
+    bounds, _ = read_mesh_extents(bundle.expansion, base_dir, scene_dir)
     if terrain is None:
         terrain = run_terrain(bundle, base_dir / scene_dir, bounds)
     geometry = check_geometry(
-        bundle.expanded_scene,
+        bundle.expansion,
         sensor=bundle.sensor,
         acquisition=bundle.acquisition,
         mesh_bounds=bounds,
@@ -221,7 +221,7 @@ def run_terrain(
     Raises:
         TerrainError, ElevationError: as :func:`orss.scene.terrain.load_terrain`.
     """
-    if not isinstance(bundle.expanded_scene.ground, TerrainGround):
+    if not isinstance(bundle.expansion.ground, TerrainGround):
         return None
     camera = Camera.of(bundle.sensor, bundle.acquisition)
     below = camera.position_m[:2]
@@ -231,7 +231,7 @@ def run_terrain(
     grow = 0.5 * float((high - low).max()) + 200.0
     (x0, y0), (x1, y1) = (low - grow).tolist(), (high + grow).tolist()
     return load_terrain(
-        bundle.expanded_scene,
+        bundle.expansion,
         directory,
         cover_m=(x0, y0, x1, y1),
         mesh_bounds=mesh_bounds,
@@ -371,7 +371,9 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
         if spectra := spectra_issues(check.bundle, preview=preview):
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in spectra))
         try:
-            estimate = estimate_run(check.bundle, preview=preview, scene_dir=check.scene_dir)
+            estimate = estimate_run(
+                check.bundle, preview=preview, scene_dir=check.scene_dir, restarts=True
+            )
             check_resources(estimate, Path(output))
         except RunResourceError as exc:
             return QualityCheck(can_run=False, reason=str(exc))
@@ -456,7 +458,7 @@ def check_project_run(
         atmosphere,
         effective_grid(run, sensor),
         effective_acquisition(run.acquisition, scene, sensor),
-        expand_scatter(scene, bounds, tables, scatter_heights(scene, base_dir / "scenes")),
+        expand_copies(scene, bounds, tables, scatter_heights(scene, base_dir / "scenes")),
         _warnings(issues),
     )
     return check_run(bundle, base_dir, "scenes")

@@ -727,9 +727,8 @@ def test_wp82_what_water_adds_to_a_tile_is_stated() -> None:
     assert len(tile.histories.pixel) <= water_records_per_pixel(2)
     (tile,) = look(pool([(2.0, 0, None)], [grey(0.3)]), rows=1, cols=1).tiles()
     assert len(tile.histories.pixel) <= water_records_per_pixel(1)
-    one = water_tile_bytes(1000, n_sky_bases=1, spectra_per_pixel=1, n_wavelengths=100)
-    eight = water_tile_bytes(1000, n_sky_bases=8, spectra_per_pixel=1, n_wavelengths=100)
-    assert eight > one > 1000 * water_records_per_pixel(1) * 8
+    one = water_tile_bytes(spectra_per_pixel=1, n_wavelengths=100)
+    assert water_tile_bytes(2, 100) > one > 100 * 8  # a row of every water spectrum
 
 
 def test_wp82_water_constants_reach_beyond_2500_nm_and_are_never_silently_missing() -> None:
@@ -844,16 +843,15 @@ def test_wp81b_6_the_records_of_scattering_water() -> None:
     (tile,) = look(scene, 40.0, rows=1, cols=1, gsd=1.0).tiles()
     assert len(tile.histories.pixel) <= water_records_per_pixel(2, scatters=True)
     assert water_records_per_pixel(1, scatters=True) == water_records_per_pixel(1) + 80
-    clear = water_tile_bytes(1000, 1, 1, 100)
-    assert water_tile_bytes(1000, 1, 1, 100, scatters=True) > clear
+    assert water_tile_bytes(1, 100, scatters=True) > water_tile_bytes(1, 100)
 
 
 def test_wp81b_7_a_run_says_what_scattering_water_leaves_out() -> None:
-    """Criterion 7 and the run's notes: scattering is in, waves and walls are not; the
+    """Criterion 7 and the run's notes: scattering is in, waves are not; the
     absorption below 700 nm stays marked illustrative; provenance names the scattering."""
     renderer = look(pool([(2.0, 0, None)], [grey(0.3)], optics=pure_water()))
     notes = renderer.issues
-    for words in ("it scatters", "no waves or walls", "sideways", "surface only", "illustrative"):
+    for words in ("it scatters", "no waves yet", "sideways", "surface only", "illustrative"):
         assert sum(words in note for note in notes) == 1, words
     assert not any("absorption only" in note for note in notes)
     record = renderer.provenance()["water"]

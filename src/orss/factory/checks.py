@@ -69,6 +69,7 @@ _DAMAGE = (
     IndexError,
     AttributeError,
     tifffile.TiffFileError,
+    csv.Error,  # a field over the reader's limit; not a ValueError
 )
 
 

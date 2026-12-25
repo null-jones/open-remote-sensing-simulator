@@ -1,0 +1,290 @@
+/* "A place": the plan, and beside it the numbers. Colours and sizes come from ui/tokens.css. */
+.place:is(.ui, #ui) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+
+  & .place-title {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: var(--ui-3) var(--ui-4);
+    font-size: var(--ui-text-l);
+  }
+  & .place-picture {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--ui-stage);
+  }
+  & .place-plan {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    touch-action: none;
+    user-select: none;
+  }
+  /* Always on a dark ground, so light in both themes. */
+  & .place-credit {
+    margin: 0;
+    padding: var(--ui-1) var(--ui-3);
+    color: var(--ui-muted);
+    font-size: var(--ui-text-s);
+  }
+  & .place-picture .place-credit {
+    color: #c8c8c8;
+  }
+  & .place-side {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-3);
+    overflow: auto;
+    padding: var(--ui-4);
+    border-left: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+    /* The button stands last, below what is said about the box. */
+    & p {
+      margin: 0;
+    }
+  }
+  & .place-drop {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-3);
+    margin: var(--ui-4);
+    padding: var(--ui-5);
+    border: 2px dashed var(--ui-edge);
+    border-radius: var(--ui-radius);
+    text-align: center;
+    & p {
+      margin: 0;
+      max-width: 40em;
+      overflow-wrap: anywhere;
+    }
+    & .ui-progress {
+      width: min(100%, 320px);
+    }
+  }
+  & .place-drop[data-over] {
+    border-color: var(--ui-accent);
+  }
+  & .place-state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ui-2);
+    overflow-wrap: anywhere;
+    & .ui-progress {
+      align-self: stretch;
+    }
+  }
+  & .place-bad,
+  & .place-state[role='alert'] strong {
+    color: var(--ui-bad);
+  }
+  & .place-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--ui-2);
+    & .ui-number {
+      flex-wrap: wrap;
+    }
+    & .ui-label {
+      width: 3.5em;
+    }
+    & input {
+      width: 5ch;
+    }
+    & .ui-problem {
+      position: static;
+      flex-basis: 100%;
+    }
+  }
+
+  & .place-zoom {
+    position: absolute;
+    top: var(--ui-2);
+    right: var(--ui-2);
+    display: flex;
+    gap: var(--ui-1);
+    & button {
+      min-width: 2.25em;
+      background: var(--ui-panel);
+    }
+  }
+  & .place-hint,
+  & .place-street {
+    position: absolute;
+    left: var(--ui-2);
+    margin: 0;
+    padding: var(--ui-1) var(--ui-2);
+    border-radius: var(--ui-radius);
+    background: rgb(0 0 0 / 0.75);
+    color: #fff;
+    font-size: var(--ui-text-s);
+    pointer-events: none;
+  }
+  & .place-street {
+    top: var(--ui-2);
+  }
+  & .place-hint {
+    bottom: 2.5em;
+  }
+  & .place-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2);
+    & input {
+      flex: 1;
+      min-width: 0;
+      padding: var(--ui-2);
+      border: 1px solid var(--ui-edge);
+      border-radius: var(--ui-radius);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+    }
+  }
+  & .place-plan:focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: -2px;
+  }
+
+  & .place-outlines path {
+    fill: none;
+    stroke: #8a8a8a;
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+  }
+  & .place-outlines [data-kind='building'] {
+    fill: #b9b2a6;
+    stroke: #e6dfd2;
+  }
+  & .place-outlines [data-kind='ground'] {
+    fill: #1f2a1f;
+    stroke: #3f5a3f;
+  }
+  & .place-outlines [data-kind='parking'] {
+    fill: #2a2a2a;
+  }
+  & .place-outlines [data-kind='water'] {
+    fill: #1d3550;
+    stroke: #4f86c6;
+  }
+  & .place-outlines [data-kind='road'] {
+    stroke: #d8d8d8;
+    stroke-width: 3px;
+  }
+  & .place-outlines [data-kind='hedge'],
+  & .place-outlines [data-kind='tree_row'] {
+    stroke: #6ea35a;
+    stroke-width: 2px;
+  }
+  & .place-outlines [data-kind='tree'] {
+    stroke: #6ea35a;
+    stroke-width: 6px;
+    stroke-linecap: round;
+  }
+  & .place-outlines [data-kind='standing'] {
+    stroke-width: 4px;
+    stroke-linecap: round;
+  }
+
+  & .place-outlines .place-names path {
+    stroke: transparent;
+    stroke-width: 12px;
+    pointer-events: stroke;
+  }
+
+  & .place-box rect {
+    fill: rgb(185 214 92 / 0.08);
+    stroke: #b9d65c;
+    stroke-width: 2px;
+    vector-effect: non-scaling-stroke;
+    cursor: move;
+  }
+  & .place-box path {
+    stroke: #b9d65c;
+    stroke-width: 16px;
+    stroke-linecap: round;
+    vector-effect: non-scaling-stroke;
+  }
+  & .place-box [data-corner='-1,1'],
+  & .place-box [data-corner='1,-1'] {
+    cursor: nwse-resize;
+  }
+  & .place-box [data-corner='1,1'],
+  & .place-box [data-corner='-1,-1'] {
+    cursor: nesw-resize;
+  }
+  & .place-box:focus-visible {
+    outline: none;
+    & rect {
+      stroke: #fff;
+      stroke-dasharray: 8 4;
+      stroke-width: 3px;
+    }
+  }
+  & .place-box[data-small] path {
+    display: none;
+  }
+  & .place-box[data-fixed] rect {
+    cursor: default;
+  }
+}
+@media (max-width: 800px) {
+  .place:is(.ui, #ui) {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+    & .place-picture {
+      height: 45vh;
+    }
+    & .place-side {
+      overflow: visible;
+      border-left: 0;
+    }
+    /* In reach however far down the numbers go. */
+    & .place-make {
+      position: sticky;
+      bottom: 0;
+      z-index: 1;
+      padding: var(--ui-2) 0;
+      background: var(--ui-panel);
+    }
+    & .place-drop {
+      min-height: 50vh;
+    }
+  }
+}
+
+.place-card {
+  display: contents;
+}
+.place-card .setup-card {
+  text-decoration: none;
+}
+.place-sketch {
+  display: block;
+  width: 100%;
+  height: 84px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.setup-strip .place-sketch {
+  color: var(--ui-muted);
+}
+@media (max-width: 599px) {
+  .setup-strip .place-sketch {
+    height: 62px;
+  }
+}

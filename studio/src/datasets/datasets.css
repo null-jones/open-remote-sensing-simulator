@@ -279,6 +279,14 @@ main > .datasets {
       flex-basis: 0;
     }
   }
+  & .datasets-refused {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-2);
+    & p {
+      flex-basis: 100%;
+    }
+  }
   & .datasets-progress {
     display: grid;
     gap: var(--ui-1);
@@ -374,6 +382,8 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
     min-height: calc(var(--ui-control) + 2 * var(--ui-2));
   }
   & .datasets-field {
+    display: grid;
+    align-content: safe center;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -382,10 +392,10 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
   }
   & .datasets-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
-    gap: var(--ui-2);
+    /* the side of a tile is set from the room there is (tiles.ts) */
+    justify-content: center;
+    gap: 8px;
     &[data-many] {
-      grid-template-columns: repeat(auto-fill, minmax(48px, 1fr));
       gap: 2px;
     }
     & button {
@@ -440,16 +450,35 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
     gap: var(--ui-1) var(--ui-4);
     font-variant-numeric: tabular-nums;
   }
+  & .datasets-folder {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2);
+    min-width: 0;
+    order: 1;
+    flex-basis: 100%;
+  }
+  /* the end of a long path says the most: it is cut at the start */
+  & .datasets-path {
+    overflow: hidden;
+    max-width: min(100%, 60ch);
+    direction: rtl;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--ui-mono);
+    font-size: var(--ui-text-s);
+  }
   & .datasets-noisy {
     display: inline-flex;
     align-items: center;
-    gap: var(--ui-1);
+    gap: var(--ui-2);
     color: var(--ui-caution);
   }
   & .datasets-cause {
     display: inline-flex;
     align-items: center;
-    gap: var(--ui-1);
+    gap: var(--ui-2);
     color: var(--ui-bad);
   }
   & .datasets-changed {
@@ -506,7 +535,6 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
   & > ul {
     display: grid;
     width: 100%;
-    max-width: 720px;
     gap: var(--ui-2);
   }
   & li {
@@ -521,7 +549,7 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
   & a {
     display: grid;
     flex: 1;
-    grid-template-columns: auto minmax(0, 1fr) 6.5em 4em 3.5em;
+    grid-template-columns: auto minmax(0, 1fr) 8em 9em 5em;
     align-items: center;
     gap: var(--ui-3);
     color: inherit;
@@ -553,6 +581,23 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
   & .datasets-name {
     font-weight: 600;
   }
+  & .datasets-state {
+    font-weight: 600;
+    color: var(--ui-muted);
+    &[data-state='ready'] {
+      color: var(--ui-accent);
+    }
+    &[data-state='running'],
+    &[data-state='queued'] {
+      color: var(--ui-ink);
+    }
+    &[data-state='paused'] {
+      color: var(--ui-caution);
+    }
+    &[data-state='failed'] {
+      color: var(--ui-bad);
+    }
+  }
   @media (max-width: 520px) {
     & a {
       grid-template-columns: auto minmax(0, 1fr) auto;
@@ -563,4 +608,44 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
       display: none;
     }
   }
+}
+
+/* The colours of the boxes, as the server draws them. */
+.datasets-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ui-text-s);
+  & li {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-1);
+  }
+  & li::before {
+    content: '';
+    width: 10px;
+    height: 10px;
+    border: 2px solid;
+  }
+  & [data-box='whole']::before {
+    border-color: rgb(255 220 0);
+  }
+  & [data-box='cut']::before {
+    border-color: rgb(255 60 60);
+  }
+  & [data-box='grouped']::before {
+    border-color: rgb(160 160 160);
+  }
+}
+.datasets:is(.ui, #ui) .datasets-why {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--ui-2);
+  padding: var(--ui-1) var(--ui-4);
+  color: var(--ui-muted);
+  font-size: var(--ui-text-s);
 }

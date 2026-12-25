@@ -22,8 +22,9 @@ from orss.instrument import SensorBlur, blur_from_sensor
 from orss.instrument.spec.models import FramingCamera
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
+from orss.render import rust_loop
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.render.renderer import RenderSettings, memory_budget
+from orss.render.renderer import PROCESS_BYTES, Rays, RenderSettings, tile_figures
 from orss.render.water_document import bottom_materials
 from orss.render.water_trace import water_tile_bytes
 from orss.scene.placement import SEATING_BYTES
@@ -152,12 +153,10 @@ _WATER_COST = 3.5
 _WATER_SOLVE_S_PER_NODE = 0.01
 _WATER_COLUMN_BYTES_PER_NODE = 150_000
 _WATER_SOLVER_BYTES = 300_000_000
-_PROCESS_BYTES = 600_000_000
 #: The store's metadata (with provenance), the picture and the summary, whatever the size.
 _METADATA_BYTES = 1_000_000
 #: a terrain triangle while traced, bytes (orss.render.renderer)
 _TERRAIN_BYTES = 200
-_TILE_BYTES = 250_000_000
 
 
 @dataclass(frozen=True)
@@ -197,6 +196,9 @@ class RunEstimate:
     beside_bytes: int = 0
     """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
     streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
+    thrifty: bool = False
+    """The run fits only in a program that keeps no freed blocks (macOS), which ``orss`` and
+    its jobs become; ``memory_bytes`` is what it takes there."""
 
     @property
     def typical_s(self) -> float:
@@ -210,15 +212,19 @@ class RunEstimate:
     def describe(self) -> str:
         """One line for a person or a model."""
         return (
-            f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
-            f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
-            f"{self.memory_bytes / 1e9:.1f} GB of memory (mapped scratch "
-            f"files not counted) and {self.disk_bytes / 1e9:.2f} GB of "
-            "disk while it runs"
-        ) + (
-            f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"
-            if self.surfaces_s
-            else ""
+            (
+                f"{self.columns} x {self.rows} pixels at {self.samples_per_pixel} samples: "
+                f"{_duration(self.time_s)} to {_duration(self.time_max_s)}, at most about "
+                f"{self.memory_bytes / 1e9:.1f} GB of memory (mapped scratch "
+                f"files not counted) and {self.disk_bytes / 1e9:.2f} GB of "
+                "disk while it runs"
+            )
+            + ("; less memory, up to a third slower" if self.thrifty else "")
+            + (
+                f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"
+                if self.surfaces_s
+                else ""
+            )
         )
 
 
@@ -302,6 +308,19 @@ def run_blur(bundle: RunBundle, camera: Camera) -> SensorBlur:
 def traced_camera(camera: Camera, margin_px: int) -> Camera:
     """``camera`` with ``margin_px`` more pixels on every side: the same pixels in the middle."""
     return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
+
+
+def in_memory_mode(estimate: RunEstimate, kept_bytes: int, restarts: bool = False) -> RunEstimate:
+    """``estimate``, whose ``memory_bytes`` leave kept blocks out, in the mode that would be
+    used: with them as long as the run fits so (full speed, nothing changed); else without,
+    where ``restarts`` and this program or its jobs can be started to keep none. A run that fits
+    neither way is refused with the smaller figure."""
+    if _os.is_thrifty():
+        return replace(estimate, thrifty=True)
+    total = estimate.memory_bytes + kept_bytes
+    if restarts and total > memory_budget_bytes() and kept_bytes and _os.can_be_thrifty():
+        return replace(estimate, thrifty=True)
+    return replace(estimate, memory_bytes=total)
 
 
 def memory_budget_bytes() -> int:
@@ -392,29 +411,19 @@ def _water_share(bundle: RunBundle, camera: Camera) -> float:
     return float(outline.evaluate(top + down * (bottom - top)).mean())
 
 
-def _water_memory(
-    bundle: RunBundle, camera: Camera, samples: int, bases: int, nodes: int, workers: int
-) -> int:
-    """What water adds to the tiles in flight, bytes: every tile taken to see water in every
-    pixel, and no more of them at once than the renderer's memory budget holds."""
-    side = tile_px(samples)
-    pixels = min(side, camera.rows) * min(side, camera.columns)
-    spectra = len(set(bottom_materials(bundle.expanded_scene)))
-    one = water_tile_bytes(pixels, bases, spectra, nodes, scatters=True)
-    tiles = math.ceil(camera.rows / side) * math.ceil(camera.columns / side)
-    return min(min(workers, tiles) * one, max(one, memory_budget(RenderSettings())))
-
-
 def estimate_run(
     bundle: RunBundle,
     *,
     preview: bool = False,
     settings: PreviewSettings | None = None,
     scene_dir: Path | None = None,
+    restarts: bool = False,
 ) -> RunEstimate:
     """The needs of a loaded run. With ``scene_dir``, where the scene's mesh paths start, the
     memory of large meshes is counted too (:func:`mesh_memory_bytes`): every check made before
-    a run gives it, so that such a scene is refused before the meshes are loaded."""
+    a run gives it, so that such a scene is refused before the meshes are loaded. ``restarts``:
+    the caller starts its process again where the run needs that (:func:`in_memory_mode`);
+    every other caller is planned with kept blocks."""
     settings = settings or PreviewSettings()
     run = bundle.run
     camera = run_camera(bundle, preview, settings)
@@ -542,11 +551,51 @@ def estimate_run(
         unfinished = _unfinished_chunk_bytes(arrays, camera.rows, camera.columns, height)
         beside = 4 * STRIP_BYTES + work + unfinished + pixels * _STREAM_PIXEL_BYTES
         beside += first_pass_bytes
-    memory = _PROCESS_BYTES + workers * _TILE_BYTES + beside
+    # the tiles in flight, as when the run is planned: the budget of this machine. What the
+    # scene is made of says which loop will trace it, and what its rays can leave
+    made_of = bundle.expanded_scene.materials.values()
+    glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
+    wet = bundle.scene.water
+    core_traces = rust_loop.chosen() and not (
+        # what the core leaves to the Python tracer; a layered surface may hold a gloss or a
+        # ramp, which only the compiled scene would show, so it is counted the dearer way
+        glass_or_metal
+        or surfaces
+        or wet is not None
+        or isinstance(bundle.expanded_scene.ground, TerrainGround)
+    )
+    bed = 0 if wet is None else len(set(bottom_materials(bundle.expanded_scene)))
+    split = 2 * materials if surfaces else 0
+    rays = Rays.of(
+        glass_or_metal=glass_or_metal,
+        gloss=bool(surfaces),  # which only layered surfaces have
+        water_spectra=bed,
+        scatters=True,
+        bed_spectra=bed,
+        spectra_per_hit=split,
+        waiting=not core_traces,
+    )
+    n_wavelengths = int((grid[-1] - grid[0]) // step) + 2  # of the transfer
+    figures = tile_figures(
+        RenderSettings(
+            samples_per_pixel=samples,
+            tile_size=tile_px(samples),
+            shadow_splits=run.shadow_splits,
+            noise_wavelength_nm=(noise_wavelengths(grid, samples) if run.noise_estimate else ()),
+        ),
+        camera.rows,
+        camera.columns,
+        bases,
+        n_wavelengths,
+        split,
+        glass_or_metal,
+        0 if wet is None else water_tile_bytes(bed, n_wavelengths, scatters=True, walled=True),
+        rays=rays,
+    )
+    if water_solves:  # the columns solved while the run is prepared, and kept
+        beside += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
+    memory = PROCESS_BYTES + figures.total_bytes + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
-    if water_solves:
-        memory += _water_memory(bundle, traced, samples, bases, nodes, workers)
-        memory += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
     if surfaces:  # the shapes kept, and those being built
         memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
     ground, terrain_bytes = bundle.expanded_scene.ground, 0
@@ -560,7 +609,7 @@ def estimate_run(
     memory += follow_bytes
     if scene_dir is not None:
         memory += mesh_memory_bytes(bundle, scene_dir)
-    return RunEstimate(
+    estimate = RunEstimate(
         camera.rows,
         camera.columns,
         samples,
@@ -575,3 +624,4 @@ def estimate_run(
         streamed=streamed,
         beside_bytes=beside,
     )
+    return in_memory_mode(estimate, figures.kept_bytes, restarts)

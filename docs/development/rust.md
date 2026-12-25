@@ -63,16 +63,16 @@ about one value in eight. Where another platform's NumPy differs, the promise is
 histories equal for at least 99.9 % of paths, weights within 1e-5 relative plus 1e-7 absolute, and
 images within noise (`tests/render/test_rust_loop.py`).
 
-The loop counts what a tile reserves, and what taking it back will copy, against the tile's share of
-the memory budget (at least 4 GiB among the tiles in flight). A tile that would hold more is given
-up and traced by the Python tracer, which merges its records as it goes and so needs less: a run
-that renders in Python is not refused because the faster loop was chosen. A tile for whose layers
-Python has no memory is given up the same way. The log says so, and the provenance counts such
-tiles (`tiles_left_to_python_for_memory`). For layered surfaces the count includes what Python
-holds while it answers: the area fractions, which are wider the more materials a surface has.
+The loop counts what a tile reserves, and what taking it back will copy, against a total budget
+(at least 4 GiB), and the merged table of its histories against the limit of WP-1.16h. Past either
+it reports the limit passed, and the renderer traces the block as four quarters. A tile for whose
+layers Python has no memory is an error: the machine's memory never changes the bytes.
 
 The core's own copy of the geometry and the texture images is held for the whole run and is not
 part of a tile: `rust_loop.scene_copy_bytes` gives its size.
+
+Between two answers Python counts the table as it may be after the next one in the budget all
+tiles share, and waits there; the core itself never waits.
 
 ## Setting up
 

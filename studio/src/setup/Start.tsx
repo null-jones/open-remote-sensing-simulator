@@ -2,9 +2,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { api, unwrap, type Kind } from '../api/client';
+import { type Kind } from '../api/client';
 import { projectHref } from '../components/ui';
+import { allDocuments } from '../lib/documents';
 import { copyExample, EXAMPLES, writeCarPark } from '../lib/example';
+import { PlaceCard } from '../place/PlaceCard';
 import { navigate } from '../lib/router';
 import { toasts } from '../ui';
 import { SCENES } from './choices';
@@ -40,11 +42,7 @@ export function Start({ slug }: { slug: string }) {
   const choose = async (start: Start) => {
     setBusy(true);
     try {
-      const has = await unwrap(
-        api.GET('/api/v1/projects/{slug}/documents', {
-          params: { path: { slug }, query: { limit: 1000 } },
-        }),
-      );
+      const has = await allDocuments(slug);
       if (!start.documents.length && !has.documents.some((d) => d.kind === 'run'))
         await writeCarPark(slug);
       for (const [kind, name] of start.documents)
@@ -73,6 +71,7 @@ export function Start({ slug }: { slug: string }) {
             <span>{scene.label}</span>
           </button>
         ))}
+        <PlaceCard slug={slug} />
       </div>
     </section>
   );

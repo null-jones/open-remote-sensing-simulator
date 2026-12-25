@@ -15,7 +15,7 @@ use crate::tracing::{CameraRow, camera_of};
 use crate::{copy_in, detached, input_error, zeros};
 
 /// samples per pixel, max depth, roulette from, roulette survival, stratify, samples per batch,
-/// noise sub-nets, surface shares, shadow splits, sun, byte budget.
+/// noise sub-nets, surface shares, shadow splits, sun, byte budget, history limit.
 type SettingsRow = (
     usize,
     usize,
@@ -27,6 +27,7 @@ type SettingsRow = (
     bool,
     usize,
     [f64; 3],
+    usize,
     usize,
 );
 
@@ -107,7 +108,15 @@ impl Tile {
         let camera = camera_of(camera)?;
         let (spp, max_depth, roulette_from, roulette_survival, stratify_pixels, batch, ..) =
             settings;
-        let (.., noise_sub_nets, surface_shares, shadow_splits, sun, budget_bytes) = settings;
+        let (
+            ..,
+            noise_sub_nets,
+            surface_shares,
+            shadow_splits,
+            sun,
+            budget_bytes,
+            history_limit_bytes,
+        ) = settings;
         let settings = Settings {
             samples_per_pixel: spp,
             max_depth,
@@ -120,6 +129,7 @@ impl Tile {
             shadow_splits,
             sun,
             budget_bytes,
+            history_limit_bytes,
         };
         let (row, col, rows, cols) = block;
         let block = Block {
@@ -150,6 +160,11 @@ impl Tile {
             Wanted::Occlusion => (2, tile.rays().len()),
             Wanted::Layers => (3, tile.request().points_m.len()),
         })
+    }
+
+    /// Size of the merged histories so far (`Histories::table_size`), bytes.
+    fn table_bytes(&mut self) -> PyResult<usize> {
+        Ok(self.running()?.table_size())
     }
 
     /// How many picks the layer request asks for.

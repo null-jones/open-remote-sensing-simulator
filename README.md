@@ -44,7 +44,7 @@ Higher up:
 
 Pictures are simulated from published 3D models ([credits](docs/images/CREDITS.md)) only stretched: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2 ([script](scripts/pictures.py)).
 
-**Pre-alpha.** No image has been compared with field or satellite measurements. Do not use the results as measurements.
+**Pre-alpha.** Compared with a satellite measurement only once: one flat desert site on one day. Do not use the results as measurements.
 
 ## What you can do
 
@@ -91,7 +91,7 @@ If something is missing, `mise run doctor` says what; `mise run check` runs the 
 
 ## Can I trust it?
 
-Each part is tested against published numbers, exact solutions or a second program. The whole chain is not: no simulated image has been compared with a real one. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
+Each part is tested against published numbers, exact solutions or a second program. The whole chain has been compared with a satellite only once, at one flat desert site on one day. No scene with objects has been compared with a real picture. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
 
 ## Use it from a language model
 

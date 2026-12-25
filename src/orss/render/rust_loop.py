@@ -7,6 +7,7 @@ tested against it (tests/render/test_rust_loop.py).
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from types import ModuleType
@@ -21,7 +22,7 @@ from orss.atmosphere.sky import SKY_AZIMUTH_BINS, SKY_ZENITH_EDGES_DEG, Tabulate
 from orss.errors import RenderError
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
-from orss.render.histories import SYMBOL, Histories, symbol_keys
+from orss.render.histories import SYMBOL, Histories, HistoryLimitError, symbol_keys
 from orss.render.intersect import Hits
 from orss.render.layered import LayeredSurfaces, Part
 from orss.render.materials import GLOSS, LAMBERT, LEAF, SPECULAR, MaterialTable, Texture
@@ -32,7 +33,6 @@ __all__ = [
     "LOOP_CHOICES",
     "UNSUPPORTED_FEATURES",
     "LayerHits",
-    "OverBudgetError",
     "answer_layers",
     "camera_row",
     "compile_scene",
@@ -76,19 +76,41 @@ def unsupported_features(
     scene: TraceScene, sky: Sequence[SkyBasis], settings: TraceSettings
 ) -> list[str]:
     """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
-    table = scene.materials
-    needed = (
-        any(e.surface.has_ramp for e in getattr(scene.layered, "entries", ())),
+    needed = _needed(
+        scene.materials,
+        _has_ramp(scene.layered),
         scene.terrain is not None,
-        bool((table.kind == GLOSS).any()),
-        table.has_specular,
-        not supported_sky(sky),
-        settings.samples_per_pixel > 1 << 16,
-        # what is not named here or above is left to the Python tracer
-        bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
+        supported_sky(sky),
+        settings.samples_per_pixel,
         scene.water is not None,
     )
     return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
+
+
+def _has_ramp(layered: object) -> bool:
+    return any(e.surface.has_ramp for e in getattr(layered, "entries", ()))
+
+
+def _needed(
+    table: MaterialTable,
+    has_ramp: bool,
+    has_terrain: bool,
+    sky_supported: bool,
+    samples_per_pixel: int,
+    has_water: bool,
+) -> tuple[bool, ...]:
+    """Which of :data:`UNSUPPORTED_FEATURES`, in their order."""
+    return (
+        has_ramp,
+        has_terrain,
+        bool((table.kind == GLOSS).any()),
+        table.has_specular,
+        not sky_supported,
+        samples_per_pixel > 1 << 16,
+        # what is not named here or above is left to the Python tracer
+        bool((~np.isin(table.kind, (LAMBERT, LEAF, GLOSS, SPECULAR))).any()),
+        has_water,
+    )
 
 
 def supported_sky(bases: Sequence[SkyBasis]) -> bool:
@@ -214,16 +236,46 @@ def texture_rows(textures: Sequence[Texture]) -> tuple[list[np.ndarray], list[tu
     return images, rows
 
 
+def would_trace(
+    table: MaterialTable,
+    layered: object,
+    has_terrain: bool,
+    samples_per_pixel: int,
+    has_water: bool,
+) -> bool:
+    """Whether a render of such a scene, under a sky of isotropic and tabulated bases, is traced
+    by the core's loop: for the memory estimate, before there is a renderer."""
+    return chosen() and not any(
+        _needed(table, _has_ramp(layered), has_terrain, True, samples_per_pixel, has_water)
+    )
+
+
+def chosen() -> bool:
+    """Whether the core's loop traces what it can: ``ORSS_CORE`` asks for it and it is there."""
+    return rust_core.module() is not None and rust_core.choice() in LOOP_CHOICES
+
+
 def scene_copy_bytes(geometry: Geometry, textures: Sequence[Texture]) -> int:
     """Bytes of the core's own copy of the geometry and the texture images of a scene
     (:func:`compile_scene`), held for the whole run beside Python's; the other tables are
     small. For the memory estimate of a render."""
-    faces, instances = len(geometry.v0), len(geometry.mesh_of)
+    return scene_copy_bytes_of(
+        len(geometry.v0),
+        len(geometry.face_offset),
+        len(geometry.mesh_of),
+        len(geometry.material_table),
+        textures,
+    )
+
+
+def scene_copy_bytes_of(
+    faces: int, meshes: int, instances: int, slots: int, textures: Sequence[Texture]
+) -> int:
+    """:func:`scene_copy_bytes` from the counts alone."""
     # per face: three points (72), three normals (72), smooth (1), uvs (48) and slot (4);
     # per mesh: its first face; per instance: two 3 x 3 matrices (144), translation (24), id
     # (8), mesh, slot offset and class (4 each); per instance and slot: the material
-    total = 197 * faces + 4 * len(geometry.face_offset) + 188 * instances
-    total += 4 * len(geometry.material_table)
+    total = 197 * faces + 4 * meshes + 188 * instances + 4 * slots
     images = {id(t.values): t.values.size * (4 if t.table is None else 1) for t in textures}
     # and each texture's values of the 256 levels
     return total + sum(images.values()) + sum(1024 for t in textures if t.table is not None)
@@ -328,12 +380,6 @@ def compile_scene(
         )
 
 
-class OverBudgetError(RenderError):
-    """The tile would hold more than its byte budget in the core, or there is no memory for the
-    layered surfaces' answer. The Python tracer, which has no such budget, can still trace it
-    (the renderer lets it)."""
-
-
 def trace_block(
     core: ModuleType,
     compiled: Any,
@@ -347,9 +393,14 @@ def trace_block(
     noise_spectra: np.ndarray | None = None,
     check: Callable[[], None] | None = None,
     budget_bytes: int = DEFAULT_BUDGET_BYTES,
+    history_limit_bytes: int | None = None,
+    hold: Callable[..., None] | None = None,
 ) -> TraceResult:
     """:func:`orss.render.tracer.trace_block` with the loop in the core, for a scene that
     :func:`unsupported_features` finds nothing in; ``compiled`` is :func:`compile_scene`'s.
+
+    :class:`~orss.render.histories.HistoryLimitError` where the tile passes
+    ``history_limit_bytes`` of histories or ``budget_bytes`` of all it holds.
 
     The rays are answered here by the scene's intersector; ``check`` is called before every
     bounce. The same result, within the last bits of the arithmetic.
@@ -374,6 +425,7 @@ def trace_block(
         settings.shadow_splits,
         np.asarray(sun, np.float64).tolist(),
         budget_bytes,
+        sys.maxsize if history_limit_bytes is None else history_limit_bytes,
     )
     intersector = scene.intersector
     with rust_core.translated_errors(core):
@@ -396,7 +448,7 @@ def trace_block(
                     try:
                         _layers(tile, scene, count)
                     except MemoryError as error:
-                        raise OverBudgetError(
+                        raise RenderError(
                             f"no memory for the layered surfaces of a tile of {rows} by {cols} "
                             "pixels in the Rust loop: use smaller tiles or fewer samples per pixel"
                         ) from error
@@ -404,6 +456,9 @@ def trace_block(
                 origin = np.empty((count, 3), np.float32)
                 direction = np.empty((count, 3), np.float32)
                 tile.rays(origin.ravel(), direction.ravel())
+                if hold is not None:  # the core's table as it may be after this answer
+                    pair = 24 + 8 * n_channels
+                    hold(tile.table_bytes(), 0, count * pair)
                 if wanted == _HITS:
                     if check is not None:
                         check()
@@ -411,11 +466,13 @@ def trace_block(
                 else:
                     blocked = intersector.occluded(origin, direction)
                     tile.occluded(np.ascontiguousarray(blocked, np.uint8))
+            if hold is not None:
+                hold(tile.table_bytes(), 0)
             return _result(tile, tile.finish(), n_pix, n_channels, scene, settings, n_wavelengths)
         except core.BudgetError as error:
-            raise OverBudgetError(
-                f"a tile of {rows} by {cols} pixels needs more than {budget_bytes / 2**20:.0f} MiB "
-                "in the Rust loop: use smaller tiles or fewer samples per pixel"
+            raise HistoryLimitError(
+                f"a tile of {rows} by {cols} pixels passed its limit of memory in the Rust loop: "
+                "use smaller tiles or fewer samples per pixel"
             ) from error
 
 

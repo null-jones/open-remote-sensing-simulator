@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -23,6 +24,7 @@ from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.jobs.context import JobContext
 from orss.services.jobs.models import JobInput
 from orss.services.projects import Workspace, get_document, save_document, snapshot_run
+from orss.services.run.estimate import estimate_run
 from orss.services.run.job import (
     RENDER_RUN_SPEC,
     RenderRunFileParameters,
@@ -31,6 +33,7 @@ from orss.services.run.job import (
     register_run_operation,
     render_run,
 )
+from orss.services.specs.crosscheck import load_run_bundle
 
 
 class _Progress:
@@ -154,6 +157,26 @@ def test_a_submitted_job_runs_and_returns_its_files(
     assert all(names and set(names) <= typed for names in made_with["typed_classes"].values())
     assert not list(output.glob(".partial-*"))
     assert runner.status(job.job_id).progress.fraction == 1.0
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS keeps freed blocks")
+def test_a_job_that_needs_less_memory_starts_again_and_succeeds(
+    workspace: Workspace, run_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job's process starts itself again before it takes anything, keeps its lock and
+    runs to the end."""
+    bundle = load_run_bundle(run_path)
+    lean = estimate_run(bundle).memory_bytes  # the test process keeps no blocks
+    monkeypatch.delenv("MallocLargeCache")
+    full = estimate_run(bundle).memory_bytes
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", str((lean + full) / 2e9))
+    registry = OperationRegistry()
+    register_run_operation(registry)
+    runner = JobRunner.for_workspace(workspace, registry=registry)
+    job = runner.submit("render.run", {}, project="yard", run_name="main")
+    assert _finish(runner, job.job_id) == "succeeded"
+    logs = [p.read_text() for p in workspace.path("yard").parent.rglob("worker.log")]
+    assert [log.count("orss: less memory, up to a third slower") for log in logs] == [1]
 
 
 def test_a_cancelled_job_leaves_no_product(runner: JobRunner, workspace: Workspace) -> None:

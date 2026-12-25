@@ -38,6 +38,7 @@ message: codes do not change once released.
 | `place_map` | `PlaceMapError` | A map file that a scene of a place was to be made from cannot be used: not there, not a regular file, too large or changed since it was kept. |
 | `polygon_invalid` | `PolygonError` | A ring that does not make a solid. `ring` is 0 for the outline and `k + 1` for hole `k`; `point` is the index of the point (or of the edge starting there), or `None`. |
 | `schema_export_error` | `SchemaExportError` | JSON Schema files could not be written or checked (for example an unusable directory). |
+| `site_changed` | `SiteChangedError` | A file of a site's scene changed while chips were being made from it. |
 | `studio_unavailable` | `StudioError` | `orss studio` can neither open a running ORSS nor start one; the message says why. |
 | `unknown_data` | `UnknownDataError` | There is no data set of that name that ORSS can fetch. |
 | `unknown_example` | `UnknownExampleError` | There is no example document of that kind and name; the message lists the ones there are. |
@@ -45,6 +46,9 @@ message: codes do not change once released.
 | `unknown_preset` | `UnknownPresetError` | There is no preset of that kind and id; the message lists the ones there are. |
 | `unknown_schema` | `UnknownSchemaError` | There is no JSON Schema of that name; the message lists the ones there are. |
 | `unsupported_file_system` | `UnsupportedFileSystemError` | A directory is on a file system that lacks a feature ORSS needs (hard links, which give race-free exclusive creation of revision records). Move the project to a local file system such as ext4, APFS or NTFS. |
+| `upload_not_found` | `UploadNotFoundError` | There is no such upload: it was finished, cancelled, refused or left too long. |
+| `upload_refused` | `UploadRefusedError` | A file sent in pieces is not taken: too large, not as large as said, or a piece that is not the size of a piece. What had arrived is removed. |
+| `upload_state` | `UploadStateError` | A piece or a finish that does not fit what has arrived, or too many uploads at once. |
 | `view_too_large` | `ViewTooLargeError` | A scene is too large to draw in the 3D view; the message says what to change. The simulation is not affected. |
 
 ## Projects

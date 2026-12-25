@@ -175,8 +175,9 @@ class RenderBackend(Protocol):
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
-    ) -> int:
-        """Peak bytes of tracing, without what the caller keeps of finished tiles."""
+    ) -> tuple[int, int]:
+        """Peak bytes of tracing, without what the caller keeps of finished tiles, and what
+        comes on top in a process whose allocator keeps freed blocks."""
         ...
 
 
@@ -218,14 +219,15 @@ class PathHistoryBackend:
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
-    ) -> int:
-        return estimate_render(
+    ) -> tuple[int, int]:
+        found = estimate_render(
             scene,
             render_camera(camera),
             _settings(samples_per_pixel, 0, noise_wavelength_nm, shadow_splits=shadow_splits),
             n_sky_bases,
             n_wavelengths,
-        ).peak_bytes
+        )
+        return found.peak_bytes - found.kept_bytes, found.kept_bytes
 
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
         return _PathHistories(scene, request)
@@ -244,6 +246,7 @@ def render_camera(camera: Camera) -> RenderCamera:
         heading_deg=camera.image_top_azimuth_deg,
         target_m=(camera.target_m[0], camera.target_m[1], height),
         projection="perspective",
+        level=camera.level,
     )
 
 
@@ -290,6 +293,8 @@ class _PathHistories:
         )
         self.renderer.check = request.check_cancelled
         self.workers = self.renderer.tiles_in_flight(request.wavelength_nm.size)
+        # also the budget of a preview's tiles, which run beside these
+        self.renderer.history_figures = self.renderer.tile_figures(request.wavelength_nm.size)
 
     def variant(
         self, camera: Camera, samples_per_pixel: int, seed: int, wavelength_nm: FloatArray
@@ -325,7 +330,8 @@ class _PathHistories:
         return record
 
     def render(self, window: Window) -> RenderTile:
-        tile = self.renderer.trace_tile((window.row, window.column, window.rows, window.columns))
+        block = (window.row, window.column, window.rows, window.columns)
+        tile = self.renderer.trace_tile(block, self.request.wavelength_nm)
         t = tile.truth
         truth: dict[str, NDArray[np.generic]] = {
             "instance_id": t.instance_id,

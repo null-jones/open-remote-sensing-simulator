@@ -394,6 +394,8 @@ def build_app(
 
         def estimated(estimate: "RunEstimate") -> None:
             line.clear()
+            if estimate.thrifty:
+                _os.restart_thrifty()  # nothing has been written yet
             _print_plain(console, f"Expect: {estimate.describe()}")
 
         _take_data(run_file_path, say_spectra=pack is None, say=not quiet, verbose=verbose)
@@ -1151,6 +1153,22 @@ def _add_osm_command(new_app: typer.Typer) -> None:
             bool,
             typer.Option("--verbose", "-v", help="Every line of what was assumed and left out."),
         ] = False,
+        buildings: Annotated[
+            str,
+            typer.Option(
+                "--buildings",
+                help="detailed: houses with pitched roofs, windows, doors and chimneys. plain: "
+                "flat or gabled boxes.",
+            ),
+        ] = "detailed",
+        glass_windows: Annotated[
+            bool,
+            typer.Option(
+                "--glass-windows",
+                help="Panes of glass that mirror sun and sky: needs more samples (rare bright "
+                "specks at 64) and renders in Python, which is slower.",
+            ),
+        ] = False,
         assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
@@ -1180,6 +1198,8 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 overwrite=overwrite,
                 allow_empty=allow_empty,
                 library=asset_library(assets),
+                buildings=buildings,
+                glass_windows=glass_windows,
             )
         except OsmFileError as exc:
             typer.echo(f"error: {exc}", err=True)
@@ -1576,6 +1596,8 @@ def _open_standard_streams() -> None:
 
 def main() -> None:
     """Console-script entry point."""
+    if not getattr(sys, "frozen", False):
+        _os.allow_restart()  # a run that needs less memory starts the program again
     _open_standard_streams()
     _os.utf8_output()
     app()

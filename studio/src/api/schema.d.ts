@@ -58,6 +58,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dataset-kinds/{kind}/needs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Needs
+         * @description What a new set of this kind lacks: what getting its data would download.
+         */
+        get: operations["listDatasetKindNeeds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/examples": {
         parameters: {
             query?: never;
@@ -867,6 +887,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/maps/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start */
+        post: operations["startMapUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Cancel */
+        delete: operations["cancelMapUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish */
+        post: operations["finishMapUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/uploads/{upload_id}/pieces/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Piece */
+        put: operations["sendMapPiece"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/{name}/box": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Box */
+        post: operations["summariseMapBox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/{name}/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plan */
+        get: operations["getMapPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/maps/{name}/streets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Streets */
+        get: operations["getMapStreets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/products": {
         parameters: {
             query?: never;
@@ -1351,6 +1490,83 @@ export interface components {
             /** Widest Fwhm Nm */
             widest_fwhm_nm: number;
         };
+        /**
+         * BoxRequest
+         * @description A box on the plan: its middle and size, metres.
+         */
+        BoxRequest: {
+            /**
+             * East M
+             * @default 0
+             */
+            east_m: number;
+            /**
+             * Height M
+             * @default 300
+             */
+            height_m: number;
+            /**
+             * North M
+             * @default 0
+             */
+            north_m: number;
+            /**
+             * Width M
+             * @default 300
+             */
+            width_m: number;
+        };
+        /**
+         * BoxSummary
+         * @description What a box of the plan holds, and the box to give ``scene.from_map``.
+         */
+        BoxSummary: {
+            box: components["schemas"]["PlaceBox"];
+            /** Buildings */
+            buildings: number;
+            /** Credit */
+            credit: string;
+            /**
+             * Empty
+             * @description Nothing that can be built is mapped in the box.
+             */
+            empty: boolean;
+            /** Heights Guessed */
+            heights_guessed: number;
+            /** Road Km */
+            road_km: number;
+            /**
+             * Smaller
+             * @description Width and height to try when there is too much in the box.
+             */
+            smaller: [
+                number,
+                number
+            ] | null;
+            time: components["schemas"]["BoxTime"];
+            /** Too Much */
+            too_much: string | null;
+            /**
+             * Trees
+             * @description Mapped trees.
+             */
+            trees: number;
+        };
+        /**
+         * BoxTime
+         * @description How long building the scene of a box may take.
+         */
+        BoxTime: {
+            /** High S */
+            high_s: number;
+            /** Low S */
+            low_s: number;
+            /**
+             * Warning
+             * @description Said when it may pass a minute, with a box that would be quick.
+             */
+            warning: string | null;
+        };
         /** CameraSummary */
         CameraSummary: {
             /** Image Centre Ground M */
@@ -1760,6 +1976,21 @@ export interface components {
              * @description The class whose objects the set is mainly for.
              */
             main_class?: string | null;
+            /**
+             * @default {
+             *       "full": {
+             *         "car_park": 192,
+             *         "lawn": 32,
+             *         "terminal": 32
+             *       },
+             *       "quick": {
+             *         "car_park": 32,
+             *         "lawn": 8,
+             *         "terminal": 8
+             *       }
+             *     }
+             */
+            quality: components["schemas"]["orss__services__dataset_kinds__Qualities"];
             /** Sensors */
             sensors: components["schemas"]["SensorChoice"][];
             /** Title */
@@ -1941,6 +2172,11 @@ export interface components {
              * @default 0
              */
             finishable: number;
+            /**
+             * Folder
+             * @description Where a finished set is on this computer.
+             */
+            folder?: string | null;
             /** Job Id */
             job_id?: string | null;
             /** Kind */
@@ -1959,7 +2195,17 @@ export interface components {
             preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
+            /**
+             * Preview Left S
+             * @description About the seconds a preview at work still needs; None when none is.
+             */
+            preview_left_s?: number | null;
             problem?: components["schemas"]["DatasetProblem"] | null;
+            /**
+             * Quality
+             * @description Quick or full, by the samples of the build shown, else of the document; None for other numbers.
+             */
+            quality?: ("quick" | "full") | null;
             /**
              * State
              * @enum {string}
@@ -2963,6 +3209,37 @@ export interface components {
             run_name?: string | null;
         };
         JsonValue: unknown;
+        /**
+         * KeptMap
+         * @description A map file a project keeps.
+         */
+        KeptMap: {
+            /** East Deg */
+            east_deg: number | null;
+            /**
+             * Map Time
+             * @description Time of the data, ISO 8601, if the file says.
+             */
+            map_time: string | null;
+            /**
+             * Name
+             * @description File name under documents/scenes/maps.
+             */
+            name: string;
+            /** North Deg */
+            north_deg: number | null;
+            /** Sha256 */
+            sha256: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /**
+             * South Deg
+             * @description The data's extent; null for a file with none.
+             */
+            south_deg: number | null;
+            /** West Deg */
+            west_deg: number | null;
+        };
         /** KindClass */
         KindClass: {
             /**
@@ -3179,6 +3456,78 @@ export interface components {
             objects: components["schemas"]["ObjectSource"][];
         };
         /**
+         * MapPlan
+         * @description What a window of a map holds, drawn from above. Positions are metres east and north of
+         *     the middle of the map's data.
+         */
+        MapPlan: {
+            /**
+             * Data M
+             * @description West, south, east, north of the data; a box's middle stays within it.
+             */
+            data_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /**
+             * Max Side M
+             * @default 600
+             */
+            max_side_m: number;
+            /**
+             * Min Side M
+             * @default 100
+             */
+            min_side_m: number;
+            /** Outlines */
+            outlines: components["schemas"]["PlanOutline"][];
+            /** Outlines Cut */
+            outlines_cut: boolean;
+            /**
+             * Overview
+             * @description Only water and the larger streets are drawn.
+             * @default false
+             */
+            overview: boolean;
+            /**
+             * Start East M
+             * @description Middle of the box a map starts with: where most buildings are.
+             * @default 0
+             */
+            start_east_m: number;
+            /**
+             * Start North M
+             * @default 0
+             */
+            start_north_m: number;
+            /**
+             * Start Side M
+             * @description Side of the box a map starts with.
+             * @default 300
+             */
+            start_side_m: number;
+            /**
+             * Window M
+             * @description West, south, east, north.
+             */
+            window_m: [
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        /**
+         * MapStreets
+         * @description The names of the roads and paths of a map, in order.
+         */
+        MapStreets: {
+            /** Streets */
+            streets: components["schemas"]["Street"][];
+        };
+        /**
          * MaterialLibraryState
          * @description What the server is doing about the material library.
          */
@@ -3299,6 +3648,11 @@ export interface components {
              * @description Else a free one.
              */
             name?: string | null;
+            /**
+             * Quality
+             * @description Samples of a set of this kind; without it, a document's default.
+             */
+            quality?: ("quick" | "full") | null;
         };
         /** NoiseEstimate */
         NoiseEstimate: {
@@ -3495,6 +3849,59 @@ export interface components {
             /** Nadir Gsd M */
             nadir_gsd_m: number;
             smallest: components["schemas"]["PixelSize"] | null;
+        };
+        /**
+         * PlaceBox
+         * @description The box of a place, given by its corners (``south_deg``, ``west_deg``, ``north_deg``,
+         *     ``east_deg``) or by its centre (``latitude_deg``, ``longitude_deg``) with a size
+         *     (``width_m`` east to west and ``height_m`` north to south, 300 m each if not given).
+         *
+         *     Each side is from 100 to 600 m.
+         */
+        PlaceBox: {
+            /** East Deg */
+            east_deg?: number | null;
+            /**
+             * Height M
+             * @description North to south, with a centre.
+             */
+            height_m?: number | null;
+            /**
+             * Latitude Deg
+             * @description Latitude of the centre.
+             */
+            latitude_deg?: number | null;
+            /**
+             * Longitude Deg
+             * @description Longitude of the centre.
+             */
+            longitude_deg?: number | null;
+            /** North Deg */
+            north_deg?: number | null;
+            /** South Deg */
+            south_deg?: number | null;
+            /** West Deg */
+            west_deg?: number | null;
+            /**
+             * Width M
+             * @description East to west, with a centre.
+             */
+            width_m?: number | null;
+        };
+        /**
+         * PlanOutline
+         * @description An outline of a plan; a street that the map names has its name.
+         */
+        PlanOutline: {
+            /** Kind */
+            kind: string;
+            /** Name */
+            name?: string | null;
+            /** Points M */
+            points_m: [
+                number,
+                number
+            ][];
         };
         /** PresetInfo */
         PresetInfo: {
@@ -4002,14 +4409,6 @@ export interface components {
             proof: string;
         };
         /**
-         * Qualities
-         * @description A run at each quality it can be asked for.
-         */
-        Qualities: {
-            full: components["schemas"]["QualityCheck"];
-            preview: components["schemas"]["QualityCheck"];
-        };
-        /**
          * QualityCheck
          * @description Whether a run can be simulated at one quality.
          */
@@ -4209,7 +4608,7 @@ export interface components {
              * @default []
              */
             problems: components["schemas"]["LocatedProblem"][];
-            qualities: components["schemas"]["Qualities"];
+            qualities: components["schemas"]["orss__services__geometry__models__Qualities"];
             /** Revision */
             revision: number;
             /** Run */
@@ -4260,6 +4659,18 @@ export interface components {
             preview: components["schemas"]["TimeRange"];
             /** Preview Gsd M */
             preview_gsd_m: number;
+        };
+        /**
+         * Samples
+         * @description ``samples_per_pixel`` of a dataset document.
+         */
+        Samples: {
+            /** Car Park */
+            car_park: number;
+            /** Lawn */
+            lawn: number;
+            /** Terminal */
+            terminal: number;
         };
         /**
          * SaveResult
@@ -4495,6 +4906,18 @@ export interface components {
             /** Vehicles */
             vehicles: number;
         };
+        /**
+         * Street
+         * @description A named road or path and a point on it, to go to.
+         */
+        Street: {
+            /** East M */
+            east_m: number;
+            /** Name */
+            name: string;
+            /** North M */
+            north_m: number;
+        };
         /** SunPath */
         SunPath: {
             /**
@@ -4649,6 +5072,41 @@ export interface components {
              * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
              */
             share: number | null;
+        };
+        /** UploadPiece */
+        UploadPiece: {
+            /**
+             * Data
+             * @description The piece's bytes, base64.
+             */
+            data: string;
+        };
+        /** UploadStart */
+        UploadStart: {
+            /**
+             * Size Bytes
+             * @description Size of the whole file.
+             */
+            size_bytes: number;
+        };
+        /**
+         * UploadStatus
+         * @description Where an upload is.
+         */
+        UploadStatus: {
+            /**
+             * Next Piece
+             * @description Number of the piece that is wanted now, from 0.
+             */
+            next_piece: number;
+            /** Piece Bytes */
+            piece_bytes: number;
+            /** Received Bytes */
+            received_bytes: number;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Upload Id */
+            upload_id: string;
         };
         /** UseSimpleShapes */
         UseSimpleShapes: {
@@ -5075,6 +5533,23 @@ export interface components {
             /** Message */
             message: string;
         };
+        /**
+         * Qualities
+         * @description The samples of the two choices of quality. ``full`` meets the noise rule of a release in
+         *     most images; ``quick`` takes about a quarter of the time and is for trying.
+         */
+        orss__services__dataset_kinds__Qualities: {
+            full: components["schemas"]["Samples"];
+            quick: components["schemas"]["Samples"];
+        };
+        /**
+         * Qualities
+         * @description A run at each quality it can be asked for.
+         */
+        orss__services__geometry__models__Qualities: {
+            full: components["schemas"]["QualityCheck"];
+            preview: components["schemas"]["QualityCheck"];
+        };
     };
     responses: never;
     parameters: never;
@@ -5180,6 +5655,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatasetKind"][];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listDatasetKindNeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Need"][];
                 };
             };
             /** @description The request was refused. */
@@ -7353,6 +7868,307 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    startMapUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadStart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    cancelMapUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    finishMapUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptMap"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    sendMapPiece: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                upload_id: string;
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadPiece"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    summariseMapBox: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BoxRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoxSummary"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getMapPlan: {
+        parameters: {
+            query?: {
+                east_m?: number;
+                north_m?: number;
+                span_m?: number;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapPlan"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getMapStreets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MapStreets"];
+                };
             };
             /** @description The request was refused. */
             "4XX": {

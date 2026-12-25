@@ -452,8 +452,8 @@ def test_criterion_2_the_check_fails_a_set_whose_splits_share_ground(tmp_path: P
 
 
 def test_criterion_8_a_preview_renders_few_samples(tmp_path: Path) -> None:
-    from orss.services.dataset_jobs import _PREVIEW_SAMPLES, _preview_spec
+    from orss.services.dataset_jobs import _PREVIEW_SAMPLES, preview_spec
 
-    preview = _preview_spec(site_spec(site={"samples_per_pixel": 64}), 4)
+    preview = preview_spec(site_spec(site={"samples_per_pixel": 64}), 4)
     assert preview.site is not None
     assert preview.site.samples_per_pixel == _PREVIEW_SAMPLES < 64

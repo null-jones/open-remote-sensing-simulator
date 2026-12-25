@@ -30,6 +30,7 @@ _NOT_FOUND = (
     "unknown_preset",
     "unknown_example",
     "draft_not_found",
+    "upload_not_found",
 )
 _CONFLICT = (
     "revision_conflict",
@@ -46,6 +47,8 @@ _CONFLICT = (
     "hand_edit_not_discardable",
     "run_output",
     "run_resources",
+    "upload_state",
+    "site_changed",
 )
 _INVALID = (
     "render_error",
@@ -94,6 +97,7 @@ _INVALID = (
     "osm_scene_empty",
     "osm_scene_invalid",
     "place_map",
+    "upload_refused",
 )
 _STORED_DATA = (
     # What is on disk is damaged or from a newer ORSS: the message says what, and it is not a
