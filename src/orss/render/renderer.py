@@ -7,7 +7,7 @@
         truth = tile.truth                        # labels from the same camera samples
 
 Every random number belongs to its pixel and sample, so results do not depend on the tiles, the
-order or number of workers (tiles move the last bit at most). A block whose path histories pass
+order or number of workers, to the last bit. A block whose path histories pass
 :data:`TABLE_LIMIT_BYTES` is traced as quarters (:meth:`Renderer.trace_tile`), and the histories of
 the tiles in flight share one budget (:mod:`orss.render.ledger`).
 A tile traced without wavelengths keeps its histories, so new spectra need only shading.
@@ -422,9 +422,11 @@ def history_bytes(settings: RenderSettings, pixels: int, n_sky_bases: int, rays:
     # Histories.table_bytes, with a history of its own for every pair
     width = (settings.max_depth + 1) * rays.symbols_per_term
     table = pairs * (36 + 8 * (1 + n_sky_bases) + 2 * width)
-    waiting = 0
     if rays.waiting:  # each vertex records the sun and the sky apart
         waiting = _RECORD_BYTES * min(settings.buffer_limit, 2 * pairs)
+    else:  # what the answer to one batch of rays may add to the core's table
+        batch = pixels * min(settings.samples_per_pixel, settings.samples_per_batch)
+        waiting = (24 + 8 * (1 + n_sky_bases)) * min(pairs, batch * settings.shadow_splits)
     return _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, table) + waiting
 
 
@@ -1216,7 +1218,14 @@ class Renderer:
                 _RECORD_BYTES * min(waiting_records, self.settings.buffer_limit) + coming_bytes
             )
             # no more than a tile may take: a table past its limit is given up at once
-            share.hold(min(copies * table_bytes + waiting, share.limit_bytes))
+            counted = copies * table_bytes + waiting
+            if counted > share.limit_bytes:  # it should not: the plan is then too low
+                _LOG.warning(
+                    "orss: a tile holds %d bytes of path histories, more than the %d planned",
+                    counted,
+                    share.limit_bytes,
+                )
+            share.hold(min(counted, share.limit_bytes))
 
         if self._core is None or self._compiled is None:
             return trace_block(

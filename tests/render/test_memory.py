@@ -4,6 +4,7 @@ limit is traced as quarters, to the same picture on every machine."""
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -428,6 +429,23 @@ def test_c4_a_tile_that_raises_leaves_nothing_counted(
         made.trace_tile((0, 0, 48, 48), WL)
     assert LEDGER.total_bytes == 0
     assert not LEDGER._shares
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c1_a_count_past_the_plan_is_cut_and_said(
+    loop: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A tile split many times counts within its plan and says nothing; a plan too low by force
+    is kept to, with both numbers in the log."""
+    _loop(loop, monkeypatch)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
+    renderer = _renderer(_leaves(), noise_wavelength_nm=())
+    assert _leaf_count(renderer) >= 4
+    assert "more than the" not in caplog.text
+    with LEDGER.share(10**9, 1000) as share:
+        renderer._traced((0, 0, 8, 8), None, None, share)
+        assert 0 < share.held_bytes <= 1000
+    assert re.search(r"holds \d+ bytes of path histories, more than the 1000 planned", caplog.text)
 
 
 def test_c3_a_tile_of_a_plain_scene_is_traced_whole() -> None:
