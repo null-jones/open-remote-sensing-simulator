@@ -36,6 +36,7 @@ Owner's decision, 2026-12-22: the rendering core may move to Rust, because very 
 | WP-1.16e Native ray hits | **Only if** ray hits take over a quarter of the CPU time after d **and** a prototype is at least 1.5 times faster than Embree on the grove's rays (ADR-0006, decision 1). Same hits as Embree within stated tolerances on hostile and real meshes, several levels of instances, no slower than Embree through Python | d2 | B |
 | WP-1.16f Switch | Rust is the default; all validation reports repeated; a target scene of ADR-0006 meets its time and memory; Python tracer kept as the reference for tests | d3, 1.17 | A |
 | WP-1.16h Counted memory | A tile's memory is bounded by counting its path histories, not by estimating them (rule in `docs/science/physics/rendering.md`). **Open:** the truth arrays kept for each material are not counted; `Renderer.tiles` with 0 wavelengths keeps histories that are not counted | d, 1.17 | A |
+| WP-1.16i An outdated Rust core says so | After a pull that changes the core's interface, a core built earlier fails with "expected tuple of length 11". Compare a version of the interface at import; when it differs, say to run `python scripts/rust.py build` and, under `auto`, use the Python loop | 1.16h | C |
 
 Design and reasons: [ADR-0006](adr/0006-rust-rendering-core.md) (accepted); measurements: [spikes/rust-core/RESULT.md](../../spikes/rust-core/RESULT.md).
 
