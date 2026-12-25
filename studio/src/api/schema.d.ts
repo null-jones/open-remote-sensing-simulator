@@ -1449,6 +1449,11 @@ export interface components {
             objects_list: components["schemas"]["ImageObject"][];
             /** Recipe */
             recipe: string;
+            /**
+             * Samples Needed
+             * @description Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.
+             */
+            samples_needed?: number | null;
             /** Seconds */
             seconds?: number | null;
             /** Split */
@@ -1494,6 +1499,11 @@ export interface components {
             };
             /** Recipe */
             recipe: string;
+            /**
+             * Samples Needed
+             * @description Where the noise is over the rule: about the samples per pixel at which it would not be, from this image's own noise.
+             */
+            samples_needed?: number | null;
             /** Seconds */
             seconds?: number | null;
             /** Split */
@@ -1781,6 +1791,27 @@ export interface components {
             drawn: number;
         };
         /**
+         * DatasetProblem
+         * @description Why a set's build ended before every image was made.
+         */
+        DatasetProblem: {
+            /**
+             * Cause
+             * @enum {string}
+             */
+            cause: "disk_full" | "images_failed" | "other";
+            /**
+             * Detail
+             * @description One line: the most frequent cause, or what was said.
+             */
+            detail: string;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+        };
+        /**
          * DatasetReport
          * @description A summary of bounded size. The first four fields are the answer.
          */
@@ -1904,6 +1935,12 @@ export interface components {
              * @default []
              */
             cover: string[];
+            /**
+             * Finishable
+             * @description The images a set finished now would have: those made from the first on.
+             * @default 0
+             */
+            finishable: number;
             /** Job Id */
             job_id?: string | null;
             /** Kind */
@@ -1922,6 +1959,7 @@ export interface components {
             preview_changed: boolean;
             /** Preview Job Id */
             preview_job_id?: string | null;
+            problem?: components["schemas"]["DatasetProblem"] | null;
             /**
              * State
              * @enum {string}
@@ -4559,6 +4597,13 @@ export interface components {
         };
         /** TimeEstimate */
         TimeEstimate: {
+            /**
+             * Basis
+             * @description What the figures rest on: no timing, preview images, or images of builds.
+             * @default guess
+             * @enum {string}
+             */
+            basis: "guess" | "preview" | "images";
             /** High S */
             high_s: number;
             /** Low S */

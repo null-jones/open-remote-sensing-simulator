@@ -243,3 +243,20 @@ def test_downloads_from_elsewhere_are_refused_in_tests() -> None:
 def test_wp24g3_m2_estimate_of_nothing_left() -> None:
     said = estimate_time(car_parks(), [], [Timing("car_park", 256, 96, 50.0)] * 3)
     assert (said.low_s, said.central_s, said.high_s) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("px", [64, 256])
+def test_wp24g6_previews_bound_the_time_of_the_build_and_say_so(px: int) -> None:
+    spec = car_parks(px)
+    spp = spec.samples_per_pixel.car_park
+    for machine in MACHINES:
+        one = seconds(machine, px, 16)
+        previews = [Timing("car_park", px, 16, one, preview=True) for _ in range(4)]
+        said = estimate_time(spec, range(12), previews)
+        assert said.basis == "preview"
+        assert said.low_s <= 12 * seconds(machine, px, spp) <= said.high_s
+        # no image is slower than in proportion to its samples, with a quarter to spare
+        assert said.high_s <= max(said.central_s, 1.25 * 12 * one * spp / 16) * (1 + 1e-9)
+        built = previews + [Timing("car_park", px, spp, seconds(machine, px, spp))] * 2
+        assert estimate_time(spec, range(12), built).basis == "images"
+    assert estimate_time(spec, range(12), []).basis == "guess"

@@ -11,7 +11,7 @@ No version has been released yet. This is what ORSS does so far.
 - Scenes of shapes and models with worn and patched surfaces, glass and metal, on flat ground or real terrain; car park and lawn recipes; scenes from OpenStreetMap extracts.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
-- Datasets of labelled image chips from one command.
+- Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 
 Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.

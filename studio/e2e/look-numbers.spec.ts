@@ -35,6 +35,8 @@ for (const [width, height] of [
       await expect(labels).toHaveCount(2);
       for (let layer = 0; layer < (await labels.count()); layer += 1) {
         await labels.nth(layer).check({ force: true });
+        // The columns are fitted to the frame once its size is known: measured at rest.
+        await expect.poll(async () => (await alignment(page)).cut).toBe(0);
         const found = await alignment(page);
         expect(found.columns).toBe(bands);
         expect(found.worst).toBeLessThanOrEqual(1);
