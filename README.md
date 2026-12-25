@@ -17,13 +17,30 @@
 
 <p align="center"><b>There is no release yet.</b> Today ORSS <a href="#run-it-from-source">runs from source</a>. The buttons lead to a page that holds only data files so far.</p>
 
-![A car park seen from above, simulated by ORSS: parked box-shaped cars, worn asphalt, grass, trees and shadows](docs/images/car-park-simulated.png)
+<img src="docs/images/terminal-hero.webp" alt="A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows">
 
-*Simulated by ORSS from a car park that it generates. The cars are simple shapes.*
+*Made-up container terminal, simulated, 12 cm pixels.*
 
-<!-- Showcase picture: change only the file name, alt text and caption above. If it shows CC BY models, add one credit line here:
-<sub>3D models: TITLE by AUTHOR, CC BY 4.0.</sub>
--->
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/terminal-nir.webp" alt="The same terminal and ship in near infrared false colour, with the grass corner in red"><br><em>Near infrared, simulated.</em></td>
+    <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey"><br><em>Class labels.</em></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/terminal-aerial.webp" alt="The quay and ship seen at a slight slant, with sharp containers, cranes and lorries"><br><em>Aerial, 28 cm, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-legion.webp" alt="The same ground with softer detail: the ship, the stacks and the cranes are still told apart"><br><em>WorldView Legion, 1.36 m colour, simulated.</em></td>
+    <td width="33%"><img src="docs/images/terminal-sentinel2.webp" alt="The same ground as a few large blocks of colour: water dark, quay and stacks mottled"><br><em>Sentinel-2A, 10 m, simulated.</em></td>
+  </tr>
+</table>
+
+<img src="docs/images/terminal-spectra.svg" alt="Mean spectra of red and blue containers, the quay and the water in eight WorldView Legion bands; red rises above 600 nm">
+
+*Spectra in Legion's bands, simulated.*
+
+Published 3D models, display stretch only ([how, credits](docs/images/CREDITS.md)).
 
 **Pre-alpha.** Compared with a satellite measurement only once: one flat desert site on one day. Do not use the results as measurements.
 

@@ -5,7 +5,7 @@
 
 It does what the Studio does: writes the example, simulates it at Quick and takes the first of the
 pixels the Studio chooses. It needs the data and the 3D models (`orss data get`), so CI does not
-run it. The picture on that page is made by hand.
+run it. ``scripts/pictures.py`` takes the picture on that page from the running Studio.
 """
 
 from __future__ import annotations

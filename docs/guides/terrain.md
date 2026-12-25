@@ -2,7 +2,9 @@
 
 **At the end:** you have a scene whose ground follows an elevation file of a place.
 
-![A simulated view from above of a made-up grassy hill with a low sun from the west-south-west: its far side in shadow, and a small white building with its shadow](../images/terrain-hill.png)
+![Pine woods climbing steep slopes with a long shadowed gully, and houses with cars at the foot of the hills](../images/foothills.webp)
+
+*Real relief (USGS 3DEP, near Boulder, Colorado) with made-up woods and houses, simulated: about 40 cm pixels ([credits](../images/CREDITS.md)).*
 
 You bring the elevation file. The hills shade and slope in the picture as they do there.
 

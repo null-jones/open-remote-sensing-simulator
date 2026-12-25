@@ -13,6 +13,10 @@ The second command simulates the shipped example, "Pool over sand": a 12 m squar
 sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera. Its walls show
 in a slanted view.
 
+![A wooden jetty with cabin cruisers, a yacht and small boats moored off a sandy beach over shallows that darken with depth](../images/marina.webp)
+
+*Boats over a sandy bed that falls to 4.5 m, simulated from straight above: 5 cm pixels ([credits](../images/CREDITS.md)).*
+
 ## A green pool, 2 m deep
 
 `--deep-m` is the depth of the deepest third, from 2 to 40 m. `--set water=green_lake` puts a lake

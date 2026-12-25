@@ -2,7 +2,9 @@
 
 **At the end:** a model, such as Claude, makes a picture for you and shows it.
 
-![A simulated car park seen from above: cars on asphalt with painted bays, a long building, grass around](../images/first-run-car-park.png)
+![A street seen at a slant in evening sun: parked cars in bays and a row of houses with pitched roofs, porches and paths](../images/car-park-street.webp)
+
+*The car park recipe's `roadside` layout, simulated: 7 cm pixels ([credits](../images/CREDITS.md)).*
 
 ORSS has an **[MCP](../learn/glossary.md#mcp) server**. MCP (Model Context Protocol) is how a language model (an LLM) uses a program on your computer. Once connected, type a sentence like this:
 

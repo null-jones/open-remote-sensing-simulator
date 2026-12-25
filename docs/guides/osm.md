@@ -2,7 +2,9 @@
 
 **At the end:** you have the roads and buildings of a real place as a scene, with the credit the map asks for.
 
-![A simulated view from above of a made-up hamlet: two small houses with gardens, a large flat building with parked cars, a road, a patch of grass and a pond](../images/osm-hamlet.png)
+![A village seen from above: brick houses with pitched roofs along two streets, parked cars and trees](../images/village.webp)
+
+*A made-up village in OpenStreetMap's format, simulated, 17 cm pixels ([credits](../images/CREDITS.md)).*
 
 You bring an extract of OpenStreetMap, a file cut from the free world map. ORSS builds its ground, roads, buildings, trees and car parks.
 

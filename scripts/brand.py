@@ -76,13 +76,13 @@ def outlines(text: str, size: float, weight: int, x: float, y: float, fill: str)
 
 
 def social() -> str:
-    picture = base64.b64encode((ROOT / "docs" / "images" / "car-park-simulated.png").read_bytes())
+    picture = base64.b64encode((ROOT / "docs" / "images" / "terminal-hero.webp").read_bytes())
     ink, muted = DARK["ink"], DARK["muted"]
     body = (
         f'<rect width="1280" height="640" fill="{DARK["bg"]}"/>'
         '<svg x="700" width="580" height="640" viewBox="0 0 580 640">'
         '<image width="580" height="640" preserveAspectRatio="xMidYMid slice" '
-        f'href="data:image/png;base64,{picture.decode()}"/></svg>'
+        f'href="data:image/webp;base64,{picture.decode()}"/></svg>'
         f'<g transform="translate(80 120) scale(7)">{mark(ink, DARK["accent"])}</g>'
         f'<path fill="{ink}" transform="translate(228 210) scale(0.135)" d="{word()}"/>'
         + outlines("Open Remote Sensing Simulator", 40, 600, 86, 348, ink)

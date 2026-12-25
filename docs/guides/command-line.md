@@ -2,7 +2,9 @@
 
 **At the end:** you make a picture with one command, and know what the files are.
 
-![The simulated car park example: cars on asphalt with painted bays, a long building, grass around](../images/first-run-car-park.png)
+![The Studio showing the simulated car park from above, with a chart and table of three marked pixels under it](../images/first-run-car-park.webp)
+
+*The same run in the Studio: the car park example, simulated ([credits](../images/CREDITS.md)).*
 
 The command line makes the same picture as the Studio's **Simulate** button. It suits scripts and repeated runs.
 
