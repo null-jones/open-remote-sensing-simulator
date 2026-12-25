@@ -40,7 +40,28 @@ image". The code is `validation/l5/utrecht.py` and the `utrecht_*.py` beside it.
 | B7, edges | sides of map ways tagged `landuse` farmland, meadow or grass (not relations), pieces turning under 2 degrees joined; at least 100 m, 10 pixels inside the picture, at least 4 degrees off the grid's axes, one of any pair on the same line; at most the 200 longest | the map only; an edge along the grid cannot be sampled between pixels |
 | B7, fit | pixels within 4 of the line, 1 pixel off each end; a step blurred by a Gaussian and integrated over the square pixel, with offset (at most 2 pixels, for map error) and width free; MTF at Nyquist = `exp(-pi^2 sigma^2 / 2) * sinc(0.5)` | a parametric fit works with few pixels and takes the map's small error up in the offset |
 | B7, usable | step at least 5 times the residual and at least 0.01; offset under 1.9, sigma under 2.9 pixels; in B04 or B08, and in the synthetic **and** the real picture | the same rule for both, and the same edges compared |
-| B7, judged | medians over all usable edge and band pairs; difference within 0.10; under 5 distinct edges: "not computed" | |
+| B7, judged | medians over all usable edge and band pairs; difference within 0.10; under 5 distinct edges: "not computed". The results give the count and lengths of the map's edges and their MTF values, no coordinates | the map is ODbL |
+
+## Not computed
+
+A third outcome, neither passed nor failed, and shown as such in the table of limits. It is
+decided by these rules alone:
+
+| | Not computed when |
+|---|---|
+| B1 | over 10 % of the compared pixels lack data in one of the ten bands, or a difference is not finite |
+| B2 | no class has 50 pure pixels with data |
+| B3 | no class that has a limit (grass, trees, asphalt, roofs) has 50 pure pixels with data |
+| B4 | over 10 % lack data in B04, B08 or B11, or a ratio is not finite (a real picture of one value) |
+| B5 | over 10 % lack data in B04 or B08, or a slope is not finite |
+| B6 | over 10 % lack data in B04 or B08, or a correlation is not finite (a picture of one value) |
+| B7 | fewer than 5 distinct edges are usable in both pictures |
+
+## The reader on another product
+
+Before the opening the whole path was tried on the Gobabeb product (not sealed) with a made-up
+picture, masks and map (`--window`, `--epsg`): formats only, no number of it means anything.
+After the opening only faults of reading are mended, each written down here.
 
 ## Uncertainties
 

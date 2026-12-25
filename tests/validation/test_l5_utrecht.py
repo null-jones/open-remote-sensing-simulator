@@ -446,7 +446,7 @@ def test_without_unseal_nothing_of_the_real_folder_is_opened(
     monkeypatch.setattr(u, "read_real", lambda _: pytest.fail("the real folder was read"))
     code = u.main(
         ["--synthetic", str(tmp_path / "s.npz"), "--abundance", str(tmp_path),
-         "--real", str(tmp_path / "none"), "--out", str(tmp_path / "out")]
+         "--real", str(tmp_path / "sentinel2" / "utrecht"), "--out", str(tmp_path / "out")]
     )  # fmt: skip
     assert code == 2
     assert "--unseal" in capsys.readouterr().out
@@ -506,6 +506,11 @@ def test_the_whole_path_on_a_stand_in_gives_the_same_bytes(
     assert results["headline"] == "second"
     one, two = (results["pictures"][k] for k in ("first", "second"))
     assert one["masks"] == two["masks"]
+    assert results["field_edges"]["count"] == 12
+    assert results["field_edges"]["lengths_m"] == pytest.approx([360.0] * 12, abs=0.1)
+    text = (tmp_path / "a" / "results.json").read_text("utf-8")
+    for word in ("field_edges_px", "offset_px", "sigma_px", '"lat', '"lon'):
+        assert word not in text
     assert one["masks"]["pure_pixels"]["grass"] > r.MIN_PURE
     # the digital numbers round to 0.0001, so the first is very nearly the real one
     assert one["limits"] == ALL_PASS
@@ -524,10 +529,12 @@ def test_a_real_folder_is_read_exactly_and_a_missing_band_refused(
     picture, _ = base
     stand_in(tmp_path / "real", picture)
     # half a digital number
-    np.testing.assert_allclose(u.read_real(tmp_path / "real")[..., 0], picture[..., 0], atol=6e-5)
+    np.testing.assert_allclose(
+        u.read_real(tmp_path / "real", unsealed=True)[..., 0], picture[..., 0], atol=6e-5
+    )
     (tmp_path / "real" / "T31UFT_20250612T103701_B08.jp2").unlink()
     with pytest.raises(crops.CropError, match="B08"):
-        u.read_real(tmp_path / "real")
+        u.read_real(tmp_path / "real", unsealed=True)
 
 
 def test_a_run_without_its_tiles_says_what_is_missing(tmp_path: Path) -> None:
@@ -546,3 +553,40 @@ def test_the_command_writes_the_masks(
     record = json.loads((tmp_path / u.MASKS).read_text("utf-8"))
     assert record["pure_pixels_before_shift"]["grass"] > r.MIN_PURE
     assert (tmp_path / "o" / "utrecht_masks.npz").is_file()
+
+
+@pytest.mark.parametrize("way", ["folder", "link_to_folder", "link_to_file", "tile_name"])
+def test_the_sealed_product_is_known_however_it_is_reached(tmp_path: Path, way: str) -> None:
+    """WP-2.16d seal: by the resolved path of the folder or of a file in it, or by its tile's
+    names; no window or projection changes it."""
+    sealed = tmp_path / "data" / "Sentinel2" / "utrecht"
+    sealed.mkdir(parents=True)
+    (sealed / "MTD_TL.xml").write_text("made up", "utf-8")
+    other = tmp_path / "other"
+    if way == "folder":
+        other = sealed
+    elif way == "link_to_folder":
+        other.symlink_to(sealed)
+    else:
+        other.mkdir()
+        if way == "link_to_file":
+            (other / "MTD_TL.xml").symlink_to(sealed / "MTD_TL.xml")
+        else:
+            (other / "t31uft_x_B04.jp2").write_text("made up", "utf-8")
+    assert u.is_sealed(other)
+    with pytest.raises(jp2.SealedImageError):
+        u.read_real(other, u.Area(600000.0, 7400000.0, 32733))
+    assert not u.is_sealed(tmp_path / "data")
+
+
+def test_missing_data_is_not_computed_not_failed(
+    base: tuple[FloatArray, dict[str, FloatArray]],
+) -> None:
+    """WP-2.16d: a fifth of the real picture without data."""
+    picture, shares = base
+    holed = picture.copy()
+    holed[:, : SIZE // 5] = np.nan
+    results = run_compare(picture, holed, shares)
+    for name in ("B1", "B4", "B5", "B6"):
+        assert results[name]["status"] == "not_computed"
+        assert all(v["pass"] is None for v in results[name]["bands"].values())

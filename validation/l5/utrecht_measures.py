@@ -23,6 +23,7 @@ from validation.l5.utrecht_register import (
     CONTRAST_BANDS,
     EDGE_PX,
     LONG_M,
+    MAX_MISSING,
     MAX_SHIFT_PX,
     MIN_PURE,
     NULL_SHIFT_PX,
@@ -418,6 +419,25 @@ def largest_patches(difference: FloatArray, count: int = 3, side: int = 10) -> l
     return [{"row": r, "column": c, "mean_difference": v} for v, r, c in found[:count]]
 
 
+def decide(
+    measure: dict[str, Any],
+    synthetic: FloatArray,
+    real: FloatArray,
+    used: Sequence[str],
+    numbers: Sequence[float],
+) -> None:
+    """B1, B4, B5 and B6 are "not computed", neither passed nor failed, if over 10 % of the
+    compared pixels lack data in a band the measure uses, or one of its numbers is not finite."""
+    layers = [band(b) for b in used]
+    good = np.isfinite(synthetic[..., layers]).all(-1) & np.isfinite(real[..., layers]).all(-1)
+    missing = 1.0 - float(good.mean())
+    measure["without_data"] = missing
+    if missing > MAX_MISSING or not np.isfinite(numbers).all():
+        measure["status"] = "not_computed"
+        for entry in measure["bands"].values():
+            entry["pass"] = None
+
+
 def compare(
     synthetic: FloatArray,
     real: FloatArray,
@@ -462,6 +482,13 @@ def compare(
     matching = b6(moved, fixed, blocks)
     note("B7")
     sharpness = b7(moved, fixed, local, replicates)
+    for measure, used, numbers in (
+        (means, BANDS, [v["difference"] for v in means["bands"].values()]),
+        (contrasts, CONTRAST_BANDS, [v["ratio"] for v in contrasts["bands"].values()]),
+        (slopes, SPECTRUM_BANDS, [v["difference"] for v in slopes["bands"].values()]),
+        (matching, ("B04", "B08"), [v["r"] for v in matching["bands"].values()]),
+    ):
+        decide(measure, moved, fixed, used, numbers)
     results = {
         "masks": {
             "moved_east_px": classes_east,

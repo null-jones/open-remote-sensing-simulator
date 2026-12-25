@@ -14,8 +14,11 @@ Then the comparison:
 ``<npz>`` is ``synthetic_utrecht.npz`` of :mod:`validation.l5.synthetic`; ``<folder>`` of
 ``--real`` is the product's own: its band files and two metadata files.
 
-**The seal.** The real folder is not opened, not even listed, without ``--unseal`` and with the
+**The seal.** The sealed product, known by its resolved path (the data's ``sentinel2/utrecht``)
+and by its tile's file names, is not opened, not even listed, without ``--unseal`` and with the
 synthetic numbers, the masks' checksum and the choices of the measures committed and unchanged.
+No other parameter changes that. ``--window`` and ``--epsg`` try the reader on a product that is
+not sealed.
 
 Every number goes to ``results.json`` in ``--out``; the figures of the design's page go beside
 it (:mod:`validation.l5.utrecht_figures`). The choices are in ``stored/utrecht_measures.md``.
@@ -25,10 +28,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import math
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -37,7 +42,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from orss.osm import read_osm
-from validation.l5 import crops, jp2, metadata, synthetic, utrecht_figures
+from validation.l5 import crops, desert, jp2, metadata, synthetic, utrecht_figures
 from validation.l5 import utrecht_measures as m
 from validation.l5 import utrecht_register as r
 from validation.l5.utrecht_edges import field_edges
@@ -50,6 +55,41 @@ CREDIT_REAL = "contains modified Copernicus Sentinel data 2025"
 CREDIT_SYNTHETIC = "© OpenStreetMap contributors"
 SIZE_PX = synthetic.TILES * synthetic.TILE_PX
 FloatArray = NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class Area:
+    """The window of 252 x 252 pixels of 10 m: its upper left corner and UTM projection. The
+    default is the study area; another is for trying the reader on a product that is not sealed.
+    """
+
+    west_m: float = synthetic.WEST_M
+    north_m: float = synthetic.NORTH_M
+    epsg: int = synthetic.EPSG
+
+
+STUDY = Area()
+
+
+def _under_seal(path: Path) -> bool:
+    """Whether a resolved path lies in the Utrecht folder of the data (in any checkout)."""
+    real = path.resolve()
+    parts = [p.casefold() for p in real.parts]  # the disk may not tell the cases apart
+    if ("sentinel2", "utrecht") in itertools.pairwise(parts):
+        return True
+    sealed = desert.derived_dir().parent / "utrecht"
+    return sealed.is_dir() and any(p.is_dir() and p.samefile(sealed) for p in (real, *real.parents))
+
+
+def is_sealed(folder: Path) -> bool:
+    """Whether reading ``folder`` would read the sealed product: the folder itself (which is
+    then not even listed), a file of it that leads there, or a band file of its tile."""
+    if _under_seal(folder):
+        return True
+    return folder.is_dir() and any(
+        f.name.casefold().startswith(jp2.SEALED_NAME.casefold()) or _under_seal(f)
+        for f in folder.iterdir()
+    )
 
 
 def check_unsealed(unseal: bool, stored: Path = STORED) -> dict[str, str]:
@@ -76,18 +116,23 @@ def check_unsealed(unseal: bool, stored: Path = STORED) -> dict[str, str]:
     return commits
 
 
-def read_real(folder: Path) -> FloatArray:
-    """``(252, 252, 10)`` top-of-atmosphere reflectance of the study area from the product's
-    folder; 20 m bands repeated over their four 10 m pixels; DN 0 is NaN.
+def read_real(folder: Path, area: Area = STUDY, *, unsealed: bool = False) -> FloatArray:
+    """``(252, 252, 10)`` top-of-atmosphere reflectance of ``area`` from a product's folder;
+    20 m bands repeated over their four 10 m pixels; DN 0 is NaN.
 
-    Only :func:`run` calls this, after :func:`check_unsealed`.
+    ``unsealed`` says that :func:`check_unsealed` has passed; only :func:`run` sets it.
+
+    Raises:
+        SealedImageError: the sealed product (:func:`is_sealed`) without ``unsealed``.
     """
+    if not unsealed and is_sealed(folder):
+        raise jp2.SealedImageError(f"{folder} is sealed")
     tile = metadata.read_tile(folder / "MTD_TL.xml")
     product = metadata.read_product(folder / "MTD_MSIL1C.xml")
-    if tile.epsg != synthetic.EPSG:
-        raise crops.CropError(f"EPSG {tile.epsg}, not {synthetic.EPSG}")
+    if tile.epsg != area.epsg:
+        raise crops.CropError(f"EPSG {tile.epsg}, not {area.epsg}")
     side = int(SIZE_PX * synthetic.PIXEL_M / 60)
-    window = crops.Window(synthetic.WEST_M, synthetic.NORTH_M, side, side)
+    window = crops.Window(area.west_m, area.north_m, side, side)
     out = np.empty((SIZE_PX, SIZE_PX, len(r.BANDS)))
     for k, name in enumerate(r.BANDS):
         resolution = product.responses[name].resolution_m
@@ -231,27 +276,37 @@ def run(
     unseal: bool,
     stored: Path = STORED,
     replicates: int = 500,
+    area: Area = STUDY,
 ) -> dict[str, Any]:
     """The whole comparison: results file and figures in ``out``.
 
     Raises:
         SealedImageError: before anything of ``real`` is touched (:func:`check_unsealed`).
     """
-    commits = check_unsealed(unseal, stored)
+    sealed = is_sealed(real)
+    commits = check_unsealed(unseal, stored) if sealed else {}
+    if sealed and area != STUDY:
+        raise ValueError("the sealed product is read at the study area only")
     # everything synthetic is read before the real folder is, so that a fault in it shows first
-    edges = field_edges(read_osm(osm))
-    shares = checked_shares(abundance, stored)
+    edges = field_edges(read_osm(osm), area.west_m, area.north_m, area.epsg)
+    # a trial on another product has made-up masks, with no checksum to hold them to
+    shares = checked_shares(abundance, stored) if sealed else read_shares(abundance)
     inputs = {"first": first} | ({} if second is None else {"second": second})
     loaded = {k: read_synthetic(p) for k, p in inputs.items()}
     headline = "second" if second is not None else "first"
-    truth = read_real(real)
+    truth = read_real(real, area, unsealed=sealed)
     results: dict[str, Any] = {
         "credit": [CREDIT_REAL, CREDIT_SYNTHETIC + " (ODbL 1.0)"],
         "note": "the synthetic pictures are simulated, not satellite images",
         "committed_before": commits,
         "masks_sha256": masks_checksum(shares),
+        "sealed_product": sealed,
+        "area": {"west_m": area.west_m, "north_m": area.north_m, "epsg": area.epsg},
         "bands": list(r.BANDS),
-        "field_edges_px": edges,
+        "field_edges": {
+            "count": len(edges),
+            "lengths_m": [synthetic.PIXEL_M * math.dist(*edge) for edge in edges],
+        },
         "headline": headline,
         "pictures": {},
     }
@@ -300,6 +355,11 @@ def main(arguments: Sequence[str]) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--osm", type=Path, help="default: ../osm/utrecht_20250612.osm of --real")
     parser.add_argument("--unseal", action="store_true")
+    parser.add_argument(
+        "--window", type=float, nargs=2, metavar=("WEST_M", "NORTH_M"),
+        help="another window, for a trial on a product that is not sealed",
+    )  # fmt: skip
+    parser.add_argument("--epsg", type=int, default=STUDY.epsg)
     options = parser.parse_args(arguments)
     if options.write_masks:
         record = write_masks(options.abundance, options.out, STORED)
@@ -308,6 +368,9 @@ def main(arguments: Sequence[str]) -> int:
     if options.synthetic is None or options.real is None:
         parser.error("--synthetic and --real are required")
     osm = options.osm or options.real.parent / "osm" / "utrecht_20250612.osm"
+    area = STUDY
+    if options.window is not None:
+        area = Area(options.window[0], options.window[1], options.epsg)
     try:
         results = run(
             options.synthetic,
@@ -318,6 +381,7 @@ def main(arguments: Sequence[str]) -> int:
             osm=osm,
             unseal=options.unseal,
             stored=STORED,
+            area=area,
         )
     except jp2.SealedImageError as error:
         say(f"refused: {error}")

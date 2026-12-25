@@ -33,7 +33,12 @@ MAX_EDGES = 200
 # -------------------------------------------------------------------------------- the map
 
 
-def field_edges(extract: OsmExtract) -> list[Edge]:
+def field_edges(
+    extract: OsmExtract,
+    west_m: float = synthetic.WEST_M,
+    north_m: float = synthetic.NORTH_M,
+    epsg: int = synthetic.EPSG,
+) -> list[Edge]:
     """The straight field edges of the map, in pixels of the picture, longest first.
 
     Sides of the ways tagged as fields (:data:`FIELD_LANDUSE`); consecutive pieces that turn by
@@ -50,11 +55,13 @@ def field_edges(extract: OsmExtract) -> list[Edge]:
         for node in (extract.nodes.get(i) for i in way.node_ids):
             if node is None:
                 continue
-            east, north, _, _ = to_utm(node.lat_deg, node.lon_deg, zone=synthetic.EPSG % 100)
+            east, north, _, _ = to_utm(
+                node.lat_deg, node.lon_deg, zone=epsg % 100, south=epsg > 32700
+            )
             points.append(
                 (
-                    (float(east) - synthetic.WEST_M) / synthetic.PIXEL_M,
-                    (synthetic.NORTH_M - float(north)) / synthetic.PIXEL_M,
+                    (float(east) - west_m) / synthetic.PIXEL_M,
+                    (north_m - float(north)) / synthetic.PIXEL_M,
                 )
             )
         for start, end in _sides(points):
@@ -183,7 +190,15 @@ def b7(
             a = fit_edge(synthetic[..., band(name)], edge)
             b = fit_edge(real[..., band(name)], edge) if a is not None else None
             if a is not None and b is not None:
-                found.append({"edge": number, "band": name, "synthetic": a, "real": b})
+                # MTF only: nothing here places an edge of the map
+                found.append(
+                    {
+                        "edge": number,
+                        "band": name,
+                        "mtf_synthetic": a["mtf"],
+                        "mtf_real": b["mtf"],
+                    }
+                )
     numbers: list[int] = sorted({int(str(f["edge"])) for f in found})
     out: dict[str, Any] = {
         "edges_from_map": len(edges),
@@ -193,7 +208,7 @@ def b7(
     }
     if len(numbers) < MIN_EDGES:
         return out | {"status": "not_computed"}
-    table = np.array([[f["synthetic"]["mtf"], f["real"]["mtf"]] for f in found])
+    table = np.array([[f["mtf_synthetic"], f["mtf_real"]] for f in found])
     owner = np.array([f["edge"] for f in found])
     per_edge = [table[owner == k] for k in numbers]
     draws = rng_for(3).integers(0, len(numbers), (replicates, len(numbers)))

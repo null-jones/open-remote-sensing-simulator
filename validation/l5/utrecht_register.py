@@ -28,6 +28,8 @@ PURE_SHARE = 0.9
 MIN_PURE = 50
 CONTRAST_BANDS = ("B04", "B08", "B11")
 SPECTRUM_BANDS = ("B04", "B08")
+#: the most of the pixels that may lack data for B1, B4, B5 and B6
+MAX_MISSING = 0.1
 #: wavelengths of the fitted slope, m
 SHORT_M, LONG_M = 40.0, 800.0
 SPECTRUM_BINS = 12
