@@ -18,6 +18,7 @@ The short answer: the parts are tested, the whole only once. **ORSS was compared
 | The whole chain, one flat place | [Sentinel-2B over a desert](#one-real-place-seen-by-a-satellite) | 4 % too bright in the ten bands judged |
 | Water | A second simulation, made by a reviewer | Mid-pool sunlight: 1 to 14 % too bright. Next to walls and hulls: up to twice the true value |
 | Water | A [separate light tracer](physics/water-reference.md), kept with the code | A dark patch on a bright bottom, as wide as the water is deep: 6 to 28 % too dark |
+| Sky light on shaded walls, and the sky mirrored by water and glass, in the gases' absorption bands | The solver's own sky | Shaded walls mostly within 8 % of their light, up to 50 % in deep bands; the mirrored sky up to 60 % off with a low sun |
 | Algae in water | [Measured lakes and rivers](../guides/water.md#how-it-compares-with-measured-water) (GLORIA) | A colour ratio of blooms: about 10 % below the measured middle value |
 | Mud in water | The same | Near-infrared brightness: up to 27 % below the measured middle value |
 

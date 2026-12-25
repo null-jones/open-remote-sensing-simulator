@@ -49,9 +49,8 @@ PROFILE_SPLIT_M = 2000.0
 #: a well-mixed gas with Doppler lines (0.22), with pressure-broadened lines (0.38) and water
 #: vapour (0.76). A point's own share is interpolated between them.
 ANCHOR_SCALE_HEIGHTS_M: tuple[float, ...] = (8000.0, 4200.0, 1400.0)
-#: Anchors whose skies the sky shapes are chosen from: ``(wavelength, depth, profile)``.
-#: The anchors whose skies are the tabulated shapes, as indices into
-#: :data:`ANCHOR_WAVELENGTHS_NM`, :data:`ANCHOR_DEPTHS` and :data:`ANCHOR_SCALE_HEIGHTS_M`; a
+#: The anchors whose skies are the tabulated shapes, as ``(wavelength, depth, profile)`` indices
+#: into :data:`ANCHOR_WAVELENGTHS_NM`, :data:`ANCHOR_DEPTHS` and :data:`ANCHOR_SCALE_HEIGHTS_M`; a
 #: backend takes the first ``sky_shapes`` of them. The first eight (1858, 518, 746, 432, 2229
 #: and 1075 nm, then weak absorption) were chosen by how well they fit independent solves
 #: (the atmosphere physics note), so that what is asked for has no say. The ninth and tenth

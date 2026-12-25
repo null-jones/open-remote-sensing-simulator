@@ -10,6 +10,7 @@ import importlib.util
 import math
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -82,17 +83,17 @@ def directions(count: int = 120) -> tuple[np.ndarray, np.ndarray]:
     return zenith, np.concatenate([[0.0], rng.uniform(0.0, 360.0, count - 1)])
 
 
-def solved_sky(
+def solved_function(
     backend: do.DiscreteOrdinatesBackend,
     air: AtmosphereState,
     sun: SunViewGeometry,
     wavelength_nm: float,
     absorption: np.ndarray | None,
-    zenith_deg: np.ndarray,
-    azimuth_deg: np.ndarray,
-) -> np.ndarray:
-    """The radiance of one solve towards each direction, per unit extraterrestrial."""
-    fine = replace(backend, streams=64, gas_table=None)
+    streams: int = 64,
+) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    """The radiance of one solve, per unit extraterrestrial, at ``(zenith.size, azimuth.size)``
+    directions given as zenith angles and azimuths from the sun, degrees."""
+    fine = replace(backend, streams=streams, gas_table=None)
     profile, altitude = fine._case(air, sun)
     solver = do._Solver(fine, air, sun, profile, altitude, None)
     kept: list[tuple[object, float]] = []
@@ -108,10 +109,28 @@ def solved_sky(
         patch.setattr(do, "pydisort", spy)
         solver.solve(wavelength_nm, absorption, sky=False)
     radiance, bottom = kept[0]
-    values = radiance(  # type: ignore[operator]
-        -np.cos(np.radians(zenith_deg)), bottom, np.radians(azimuth_deg)
-    )
-    values = np.reshape(values, (zenith_deg.size, azimuth_deg.size))
+
+    def function(zenith_deg: np.ndarray, azimuth_deg: np.ndarray) -> np.ndarray:
+        values = radiance(  # type: ignore[operator]
+            -np.cos(np.radians(zenith_deg)), bottom, np.radians(azimuth_deg)
+        )
+        return np.asarray(np.reshape(values, (zenith_deg.size, azimuth_deg.size)))
+
+    return function
+
+
+def solved_sky(
+    backend: do.DiscreteOrdinatesBackend,
+    air: AtmosphereState,
+    sun: SunViewGeometry,
+    wavelength_nm: float,
+    absorption: np.ndarray | None,
+    zenith_deg: np.ndarray,
+    azimuth_deg: np.ndarray,
+) -> np.ndarray:
+    """The radiance of one solve towards each direction, per unit extraterrestrial."""
+    function = solved_function(backend, air, sun, wavelength_nm, absorption)
+    values = function(zenith_deg, azimuth_deg)
     return np.asarray(values[np.arange(zenith_deg.size), np.arange(zenith_deg.size)])
 
 
@@ -223,6 +242,46 @@ def made_up_table(wavelength_nm: float, strength: float = 1.0) -> GasTable:
 
 # -- against the solver --------------------------------------------------------------------------
 
+#: Bounds loosened for the wall rows of the fit, each for one test state and wavelength, as
+#: ``(bound, today)``. The walls gain far more there than the mirrored sky loses; ``today`` is
+#: the same test's error with the sky of integrate/sixth (fef33cd1) before this work, and the
+#: new sky has to stay nearer to the solver than that. A bound comes from cases other than the
+#: test's own, the worst mirrored error over an independent reviewer's random states and sun
+#: sweep and a third comparison of the branch, in the wavelength range and transmittance,
+#: rounded up:
+#: 1500 to 1750 nm outside bands: 6.1 %, so 7 %;
+#: 900 to 1000 nm (transmittance over 0.6): 8.1 %, so 9 %;
+#: 2050 to 2450 nm outside bands: 11.5 % (the sweep, sun 70, AOD 0.05), so 12 %.
+#: Below 1000 nm two states only: 560 nm was 2.87 % before the rows, 3.47 % with them and
+#: 3.77 % today; 412 nm was 4.22 %, 4.56 % and 19.9 %.
+#: A state is (kind, sun zenith, AOD, nm).
+LOOSENED: dict[tuple[str, float, float, float], tuple[float, float]] = {
+    ("made", 35.0, 0.1, 1640.0): (0.07, 0.3779),
+    ("made", 35.0, 0.1, 2200.0): (0.12, 0.4766),
+    ("real", 20.0, 0.1, 2200.0): (0.12, 0.2189),
+    ("real", 35.0, 0.1, 2200.0): (0.12, 0.5235),
+    ("real", 60.0, 0.1, 1640.0): (0.07, 0.8725),
+    ("real", 60.0, 0.1, 2200.0): (0.12, 1.1227),
+    ("real", 60.0, 0.6, 2200.0): (0.12, 0.6806),
+    ("real", 70.0, 0.1, 560.0): (0.04, 0.0377),
+    ("real", 70.0, 0.1, 1640.0): (0.07, 1.0480),
+    ("real", 70.0, 0.1, 2200.0): (0.12, 1.3835),
+    ("real", 70.0, 0.6, 2200.0): (0.12, 0.8415),
+    ("seen", 45.0, 0.3, 2350.0): (0.12, 0.4503),
+    ("seen", 70.0, 0.3, 412.0): (0.05, 0.1988),
+    ("seen", 70.0, 0.3, 940.0): (0.09, 0.1350),
+    ("seen", 70.0, 0.3, 2350.0): (0.12, 0.8702),
+}
+
+
+def check_sky(key: tuple[str, float, float, float], error: float, bound: float) -> None:
+    """``error`` is within ``bound``, or within the loosened one of :data:`LOOSENED` and then
+    nearer than today's sky as well."""
+    if key in LOOSENED:
+        bound, today = LOOSENED[key]
+        assert error < today, (key, error, today)
+    assert error < bound, (key, error)
+
 
 @pytest.mark.parametrize(("sza", "aod"), [(35.0, 0.1), (70.0, 0.6)])
 def test_wp14o_sky_without_a_gas_table_matches_an_independent_solve(sza: float, aod: float) -> None:
@@ -254,11 +313,12 @@ def test_wp14o_sky_with_a_made_up_gas_table_matches_an_independent_solve(
     wavelength: float,
 ) -> None:
     """Criterion 1 with gas, in the default run. Lines that take a tenth of the light at every
-    point cost more than a real band does: up to 4.9 % at 450 nm and 3.1 % at 560, under 3 %
-    at the other five."""
+    point cost more than a real band does: 5.0 % at 450 nm, 3.6 % at 1640 and 4.1 % at 2200,
+    under 3 % at the other four."""
     error, through = _made_up_errors(wavelength, 1.0)
     assert 0.7 < through < 0.97, through
-    assert error < {450.0: 0.055, 560.0: 0.035}.get(wavelength, 0.03)
+    bound = {450.0: 0.055, 560.0: 0.035}.get(wavelength, 0.03)
+    check_sky(("made", 35.0, 0.1, wavelength), error, bound)
 
 
 @pytest.mark.parametrize("wavelength", [450.0, 1640.0])
@@ -266,7 +326,7 @@ def test_wp14o_where_every_point_absorbs_alike_the_error_stays_within_13_percent
     wavelength: float,
 ) -> None:
     """A hard case: about half the light absorbed, at every point to a like degree, which no
-    band of a real table does. Measured: 11 % at 450 nm, 6 % at 1640."""
+    band of a real table does. Measured: 10 % at 450 nm, 6 % at 1640."""
     error, through = _made_up_errors(wavelength, 6.0)
     assert through < 0.6
     assert error < 0.13
@@ -274,24 +334,24 @@ def test_wp14o_where_every_point_absorbs_alike_the_error_stays_within_13_percent
 
 @pytest.mark.external
 @pytest.mark.skipif(not REAL_TABLE.is_file(), reason="no gas table built here")
+@pytest.mark.parametrize("wavelength", WAVELENGTHS_NM)
 @pytest.mark.parametrize("aod", [0.1, 0.6])
 @pytest.mark.parametrize("sza", [20.0, 35.0, 60.0, 70.0])
 def test_wp14o_sky_with_the_real_gas_table_matches_an_independent_solve(
-    sza: float, aod: float
+    sza: float, aod: float, wavelength: float
 ) -> None:
-    """Criterion 1 with the real table. Every wavelength of the criterion is outside the deep
-    bands (transmittance above 5 %)."""
+    """Criterion 1 with the real table: within 3 % to 60 degrees, but for the states of
+    :data:`LOOSENED` (up to 10 % at 2200 nm with a low sun). Every wavelength of the criterion
+    is outside the deep bands (transmittance above 5 %)."""
     backend = replace(BACKEND, gas_table=load_gas_table(REAL_TABLE))
     zenith, azimuth = directions()
-    worst = {}
-    for wavelength in WAVELENGTHS_NM:
-        grid = SpectralGrid([wavelength - 1.0, wavelength, wavelength + 1.0])
-        tables = backend.compute(state(aod), view(sza), grid)
-        truth, through = gas_truth(backend, state(aod), view(sza), grid, zenith, azimuth)
-        assert through[1] > 0.05
-        found = mirrored(tables, 1, zenith, azimuth)
-        worst[wavelength] = float(np.abs(found / truth[:, 1] - 1.0).max())
-    assert max(worst.values()) < 0.03, worst
+    grid = SpectralGrid([wavelength - 1.0, wavelength, wavelength + 1.0])
+    tables = backend.compute(state(aod), view(sza), grid)
+    truth, through = gas_truth(backend, state(aod), view(sza), grid, zenith, azimuth)
+    assert through[1] > 0.05
+    found = mirrored(tables, 1, zenith, azimuth)
+    error = float(np.abs(found / truth[:, 1] - 1.0).max())
+    check_sky(("real", sza, aod, wavelength), error, 0.03)
 
 
 #: The first cases that had no say in the choice of the eight shapes, nm. The two shapes of
@@ -320,35 +380,183 @@ def test_wp14o_seen_wavelengths_without_a_gas_table(sza: float, aod: float) -> N
 
 @pytest.mark.external
 @pytest.mark.skipif(not REAL_TABLE.is_file(), reason="no gas table built here")
+@pytest.mark.parametrize("wavelength", HELD_OUT_NM + HELD_OUT_INFRARED_NM)
 @pytest.mark.parametrize(("sza", "aod"), [(0.0, 0.02), (45.0, 0.3), (70.0, 0.3)])
 def test_wp14o_seen_wavelengths_and_the_1130_nm_band_with_the_real_table(
-    sza: float, aod: float
+    sza: float, aod: float, wavelength: float
 ) -> None:
-    """Measured to 60 degrees: at most 5.5 %, and 8 % at 1130 nm, where the gases pass a
-    fifth of the light, but for one case: with the sun at 70 degrees it is 28 %.
+    """Measured to 60 degrees: at most 4.5 %, and 8 % at 1130 nm, where the gases pass a
+    fifth of the light, but for the states of :data:`LOOSENED` (up to 9.5 % at 2350 nm) and
+    one case: with the sun at 70 degrees 1130 nm is 29 %.
 
     That one is a known limit, accepted: the two shapes of deep absorption, without which
     walls inside gas bands are lit up to half wrong, fit the sky of this band at a low sun
-    badly (eight shapes: 10 %). No one list of shapes does both. At that one state, sun 70 and
-    AOD 0.3, the same limit shows at two more wavelengths, where eight shapes met 4.5 %:
-    940 nm (measured 5.4 %) and 2350 nm (5.7 %)."""
+    badly (eight shapes: 10 %). No one list of shapes does both."""
+    if wavelength == 2350.0 and aod < 0.1:
+        pytest.skip("the sky is under a hundredth of its near-infrared brightness")
     backend = replace(BACKEND, gas_table=load_gas_table(REAL_TABLE))
     zenith, azimuth = directions()
-    worst = {}
-    for wavelength in HELD_OUT_NM + HELD_OUT_INFRARED_NM:
-        grid = SpectralGrid([wavelength - 1.0, wavelength, wavelength + 1.0])
-        tables = backend.compute(state(aod), view(sza), grid)
-        truth, through = gas_truth(backend, state(aod), view(sza), grid, zenith, azimuth)
-        if wavelength == 2350.0 and aod < 0.1:
-            continue  # the sky is under a hundredth of its near-infrared brightness
-        found = mirrored(tables, 1, zenith, azimuth)
-        worst[wavelength] = float(np.abs(found / truth[:, 1] - 1.0).max())
-        assert through[1] > 0.05
-    assert worst.pop(1130.0) < (0.35 if sza == 70.0 else 0.15)
-    if (sza, aod) == (70.0, 0.3):  # the known limit of the docstring
-        assert worst.pop(940.0) < 0.06, worst
-        assert worst.pop(2350.0) < 0.06, worst
-    assert max(worst.values()) < 0.045, worst
+    grid = SpectralGrid([wavelength - 1.0, wavelength, wavelength + 1.0])
+    tables = backend.compute(state(aod), view(sza), grid)
+    truth, through = gas_truth(backend, state(aod), view(sza), grid, zenith, azimuth)
+    assert through[1] > 0.05
+    found = mirrored(tables, 1, zenith, azimuth)
+    error = float(np.abs(found / truth[:, 1] - 1.0).max())
+    bound = 0.045
+    if wavelength == 1130.0:
+        bound = 0.35 if sza == 70.0 else 0.15
+    check_sky(("seen", sza, aod, wavelength), error, bound)
+
+
+# -- the light on walls --------------------------------------------------------------------------
+
+#: the azimuths from the sun that the walls of the check face, degrees: the last two are turned
+#: away from it and get no direct sun
+WALL_FACING_DEG = (0.0, 135.0, 180.0)
+
+
+def wall_quadrature() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(zenith, azimuth, weights)``: Gauss points over the upper hemisphere and the weights
+    ``(walls, zenith, azimuth)`` giving the irradiance of each wall from a sky that is
+    symmetric about the sun's vertical plane, so that azimuth runs from 0 to 180 degrees."""
+
+    def composite(edges: np.ndarray, points: int) -> tuple[np.ndarray, np.ndarray]:
+        x, w = np.polynomial.legendre.leggauss(points)
+        half = 0.5 * np.diff(edges)
+        middle = edges[:-1] + half
+        return (middle[:, None] + half[:, None] * x).ravel(), (half[:, None] * w).ravel()
+
+    zenith, zenith_w = composite(np.radians([0, 15, 30, 45, 60, 75, 85, 90.0]), 7)
+    azimuth, azimuth_w = composite(np.radians(np.arange(0.0, 181.0, 22.5)), 5)
+    facing = np.stack(
+        [
+            (np.clip(np.cos(azimuth - a), 0.0, None) + np.clip(np.cos(-azimuth - a), 0.0, None))
+            * azimuth_w
+            for a in np.radians(WALL_FACING_DEG)
+        ]
+    )
+    weights = np.einsum("t,ap->atp", zenith_w * np.sin(zenith) ** 2, facing)
+    return np.degrees(zenith), np.degrees(azimuth), weights
+
+
+def wall_bin_weights() -> np.ndarray:
+    """``(walls, 13 * 19)``: the same irradiance from the folded bins of a matt sky."""
+    edges = np.radians(_sky_fit.SKY_ZENITH_EDGES_DEG)
+    up = np.diff(edges / 2.0 - np.sin(2.0 * edges) / 4.0)  # integral of sin^2
+    fine = (np.arange(3600) + 0.5) / 10.0 - 5.0  # bin 0 is centred on azimuth 0
+    rows = []
+    for a in WALL_FACING_DEG:
+        clipped = np.clip(np.cos(np.radians(fine - a)), 0.0, None) * math.radians(0.1)
+        full = np.outer(up, clipped.reshape(36, 100).sum(axis=1))
+        rows.append(_sky_fit._fold(full).ravel())
+    return np.stack(rows)
+
+
+def wall_errors(
+    backend: do.DiscreteOrdinatesBackend,
+    air: AtmosphereState,
+    sun: SunViewGeometry,
+    wavelength_nm: float,
+) -> tuple[np.ndarray, float]:
+    """The signed error of the sky light on each wall of :data:`WALL_FACING_DEG`, as a share
+    of the sky and direct sun it receives, against the solver with 32 streams at every point
+    of the table, and the transmittance of the gases straight down."""
+    assert backend.gas_table is not None
+    grid = SpectralGrid([wavelength_nm - 1.0, wavelength_nm, wavelength_nm + 1.0])
+    tables = backend.compute(air, sun, grid)
+    zenith, azimuth, weights = wall_quadrature()
+    optical = gas_optical_depth(backend, air, sun, grid)
+    table = covering(backend.gas_table, grid)
+    centres = 0.5 * (table.cell_edges_nm[:-1] + table.cell_edges_nm[1:])
+    solar = cell_solar_irradiance(table, backend.solar_1au)[optical.point_cell]
+    points = np.array(
+        [
+            np.einsum(
+                "atp,tp->a",
+                weights,
+                solved_function(backend, air, sun, float(centre), depth, streams=32)(
+                    zenith, azimuth
+                ),
+            )
+            for centre, depth in zip(
+                centres[optical.point_cell], optical.optical_depth.T, strict=True
+            )
+        ]
+    )
+
+    def to_grid(values: np.ndarray) -> np.ndarray:
+        means = cell_mean(optical, values)
+        full = np.zeros((means.shape[0], table.n_cells))
+        full[:, np.unique(optical.point_cell)] = means
+        return np.asarray(cells_to_grid(table, full, grid))[:, 1]
+
+    truth = to_grid((solar[:, None] * points).T)
+    through = np.exp(-optical.optical_depth.sum(axis=0))[None, :]
+    fitted = tables.sky_radiance_coeff_w_m2_sr_nm[:, 1] @ np.stack(
+        [
+            np.broadcast_to(getattr(b, "table", 1.0), (13, 36))[:, :19].ravel()
+            for b in tables.sky_bases
+        ]
+    )
+    towards = np.cos(np.radians(WALL_FACING_DEG)) * math.sin(math.radians(sun.solar_zenith_deg))
+    total = truth + np.clip(towards, 0.0, None) * tables.direct_irradiance_normal_w_m2_nm[1]
+    error = (wall_bin_weights() @ fitted - truth) / total
+    return error, float(to_grid(through)[0] / to_grid(np.ones_like(through))[0])
+
+
+def _check_walls(table: GasTable, sza: float, wavelength: float, shaded_bound: float) -> None:
+    error, through = wall_errors(
+        replace(BACKEND, gas_table=table), state(0.05), view(sza), wavelength
+    )
+    assert 0.6 < through < 0.85, through  # partly absorbed, which is what the rows are for
+    assert abs(error[0]) < 0.005, error  # the wall facing the sun
+    assert np.abs(error[1:]).max() < shaded_bound, error
+
+
+@pytest.mark.parametrize("sza", [35.0, 60.0])
+@pytest.mark.parametrize("wavelength", [720.0, 940.0])
+def test_wp14o_light_on_walls_in_clear_air_matches_the_solver(
+    wavelength: float, sza: float
+) -> None:
+    """Walls facing the sun and turned from it, in clear air (AOD 0.05), where a made-up table
+    lets two thirds of the light through. Without the wall rows of the fit the walls turned
+    away are 16 to 22 % too bright; with them they are within 5.1 % and the sunlit wall within
+    0.1 %. The bounds leave room for other linear algebra libraries."""
+    _check_walls(made_up_table(wavelength, 3.0), sza, wavelength, 0.07)
+
+
+@pytest.mark.external
+@pytest.mark.skipif(not REAL_TABLE.is_file(), reason="no gas table built here")
+@pytest.mark.parametrize("sza", [35.0, 60.0])
+@pytest.mark.parametrize("wavelength", [720.0, 940.0])
+def test_wp14o_light_on_walls_in_clear_air_with_the_real_table(
+    wavelength: float, sza: float
+) -> None:
+    """The same with the real table, which passes 80 % at 720 nm and 68 % at 940. Measured:
+    turned from the sun within 4.4 %, without the wall rows 11 to 18 %."""
+    _check_walls(load_gas_table(REAL_TABLE), sza, wavelength, 0.06)
+
+
+def test_wp14o_walls_in_deep_absorption_are_held_by_the_deep_shapes() -> None:
+    """Made-up lines that pass 3 % at 2200 nm, sun 20 degrees: the walls turned from the sun are
+    within 4.1 % of all their light. With the two deepest shapes of the list one absorption
+    depth shallower they are 15 to 19 % out."""
+    backend = replace(BACKEND, gas_table=made_up_table(2200.0, 30.0))
+    error, through = wall_errors(backend, state(0.05), view(20.0), 2200.0)
+    assert through < 0.1
+    assert np.abs(error[1:]).max() < 0.08, error
+
+
+def test_wp14o_the_first_shape_alone_is_the_clear_near_infrared_sky() -> None:
+    """With one shape, the first of the list, 2200 nm is 4.0 % out to 60 degrees; with a first
+    anchor one step to shorter wavelengths, which the whole list hides, it is 10 %."""
+    backend = replace(BACKEND, sky_shapes=1)
+    zenith, azimuth = directions()
+    grid = SpectralGrid([2199.0, 2200.0, 2201.0])
+    tables = backend.compute(state(), view(), grid)
+    truth = solved_sky(backend, state(), view(), 2200.0, None, zenith, azimuth)
+    found = mirrored(tables, 1, zenith, azimuth) / tables.solar_irradiance_toa_w_m2_nm[1]
+    assert np.abs(found / truth - 1.0).max() < 0.065
 
 
 # -- cases drawn before they were run ----------------------------------------------------------
@@ -380,6 +588,25 @@ MEASURED_WITH_GAS = {
     ("clear", 1453.0): 0.282,
     ("desert", 1453.0): 0.461,
     ("hazy", 1453.0): 0.225,
+}
+
+
+#: (state, wavelength): the worst error of the light on walls and canyons, a fraction of all
+#: they receive; measured, pinned like the sky's
+MEASURED_WALLS = {
+    ("hazy", 951.0): 0.0184,
+    ("desert", 951.0): 0.0609,
+    ("clear", 1453.0): 0.0946,
+    ("desert", 1453.0): 0.1716,
+    ("hazy", 1453.0): 0.0749,
+}
+#: the sky's error of the same states with the sky of integrate/sixth (fef33cd1) before this work
+DRAWN_TODAY = {
+    ("hazy", 951.0): 0.0566,
+    ("desert", 951.0): 0.1515,
+    ("clear", 1453.0): 0.9698,
+    ("desert", 1453.0): 0.9074,
+    ("hazy", 1453.0): 0.1948,
 }
 
 
@@ -455,8 +682,12 @@ def drawn_gas_errors(name: str, wavelength: float, table: GasTable) -> tuple[flo
             for b in tables.sky_bases
         ]
     )
-    mu = math.cos(math.radians(sun.solar_zenith_deg))
-    total = receivers @ bins + mu * tables.direct_irradiance_normal_w_m2_nm[1]
+    # direct sun: walls by the cosine to the sun, which is none for a wall turned from it, and
+    # floors by the sun's height
+    zen = math.radians(sun.solar_zenith_deg)
+    towards = np.cos(np.radians([0.0, 45.0, 90.0, 135.0, 180.0])) * math.sin(zen)
+    direct = np.concatenate([np.repeat(np.clip(towards, 0.0, None), 2), np.full(6, math.cos(zen))])
+    total = receivers @ bins + direct * tables.direct_irradiance_normal_w_m2_nm[1]
     wall = float(np.abs(receivers @ (fitted - bins) / total).max())
     return error, wall, float(through[1])
 
@@ -472,13 +703,15 @@ HOLE_NM = 1453.0
 def test_wp14o_drawn_cases_with_the_real_table_and_the_hole_at_1453_nm(
     name: str, wavelength: float
 ) -> None:
-    measured, wall_bound = MEASURED_WITH_GAS[name, wavelength], 0.006
+    measured = MEASURED_WITH_GAS[name, wavelength]
     error, wall, through = drawn_gas_errors(name, wavelength, load_gas_table(REAL_TABLE))
     if wavelength == HOLE_NM:
         assert through < 0.2
-        wall_bound = 0.022  # measured: at most 1.8 %
     assert error == pytest.approx(measured, rel=0.15, abs=0)
-    assert wall < wall_bound
+    assert wall == pytest.approx(MEASURED_WALLS[name, wavelength], rel=0.15, abs=0)
+    # in the hole the hazy state is farther from the solver than today's sky (23 against 19 %)
+    if (name, wavelength) != ("hazy", HOLE_NM):
+        assert error < DRAWN_TODAY[name, wavelength]
 
 
 # -- nothing depends on what is asked for --------------------------------------------------------
