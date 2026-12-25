@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -149,12 +150,16 @@ def test_the_memory_estimate_holds_the_wetness_grid(tmp_path: Path, side: int) -
     (tmp_path / "dem.tif").write_bytes(data)
     sha = hashlib.sha256(data).hexdigest()
     root = Path(__file__).resolve().parents[2]
+    # as a program of a user starts: macOS keeps large freed blocks there, which the estimate
+    # holds; the tests' own processes keep none (tests/conftest.py)
+    env = {k: v for k, v in os.environ.items() if k != "MallocLargeCache"}
     done = subprocess.run(
         [sys.executable, "-c", MEASURE, str(tmp_path / "dem.tif"), sha],
         capture_output=True,
         text=True,
         check=True,
         cwd=root,
+        env=env,
     )
     measured = int(done.stdout.split()[-1])
     estimate = follow_memory_bytes(scene(sha, "wetness"), tmp_path)
