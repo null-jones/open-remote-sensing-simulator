@@ -660,7 +660,8 @@ def _visibility(
             lines=() if larger else _each([names[k] for k in chosen], "is outside the image"),
         )
     biggest = np.full(len(names), -np.inf)
-    np.maximum.at(biggest, code, view.pixels)  # NaN: partly behind
+    with np.errstate(invalid="ignore"):  # numpy warns of the NaN on Linux, not on macOS
+        np.maximum.at(biggest, code, view.pixels)  # NaN: partly behind
     small = np.flatnonzero(~out & (biggest < MIN_PIXELS))
     if len(small):
         small = small[np.argsort(biggest[small], kind="stable")]
