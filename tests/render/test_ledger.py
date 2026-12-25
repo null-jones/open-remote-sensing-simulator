@@ -142,3 +142,16 @@ def test_c4_a_tile_that_fails_or_is_cancelled_gives_its_bytes_back(cancelled: bo
     oldest.end()
     assert ledger.total_bytes == 0
     assert ledger.waiting == 0
+
+
+def test_c1_asking_again_for_what_a_tile_holds_never_waits() -> None:
+    ledger = Ledger()
+    oldest, second = (_Tile(ledger, 1000, 600) for _ in range(2))
+    second.ask(300)
+    second.granted()
+    oldest.ask(600)
+    oldest.granted()  # together 900, past the budget less a limit
+    second.ask(300)
+    second.granted()
+    oldest.end()
+    second.end()

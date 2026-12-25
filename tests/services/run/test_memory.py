@@ -3,11 +3,14 @@ machines."""
 
 from __future__ import annotations
 
+import inspect
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
+from tests.services.run.test_live import layered_scene
 from tests.services.run.test_water_run import pool as water_pool
 
 from orss.errors import RunResourceError
@@ -126,3 +129,45 @@ def test_c1_check_states_the_memory_that_the_start_of_the_run_states(
     check = estimate_run(bundle).memory_bytes
     run = plan_run(bundle, path.parent).estimate.memory_bytes
     assert check == pytest.approx(run, rel=0.02, abs=0)
+
+
+def _rays_taken(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, scene: dict[str, Any]
+) -> tuple[renderer.Rays, renderer.Rays]:
+    """What `orss check` and the start of the run take one way of a sample to leave."""
+    taken: list[renderer.Rays] = []
+    figures = renderer.tile_figures
+
+    def spy(*args: Any, **kw: Any) -> Any:
+        rays = inspect.signature(figures).bind(*args, **kw).arguments.get("rays")
+        if rays is not None:
+            taken.append(rays)
+        return figures(*args, **kw)
+
+    monkeypatch.setattr(renderer, "tile_figures", spy)
+    monkeypatch.setattr(estimate_module, "tile_figures", spy)
+    path = write_run(scene, sensor_document(pixels=64), samples_per_pixel=8)
+    bundle = load_run_bundle(path)
+    estimate_run(bundle)
+    check = taken[-1]
+    plan_run(bundle, path.parent)
+    return check, taken[-1]
+
+
+def test_c1_check_takes_a_pool_for_what_it_is(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    check, run = _rays_taken(write_run, monkeypatch, water_pool())
+    assert check == run
+    assert check.per_pixel > 0
+
+
+def test_c1_check_counts_the_spectra_of_a_split_camera_hit(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without compiling it cannot know the split: twice the materials of the scene."""
+    scene = layered_scene()
+    check, run = _rays_taken(write_run, monkeypatch, scene)
+    # five of the scene's materials are in use: two bases, two layers and the panel's mix
+    assert check.spectra_per_hit == 10
+    assert check.spectra_per_hit >= run.spectra_per_hit > 0

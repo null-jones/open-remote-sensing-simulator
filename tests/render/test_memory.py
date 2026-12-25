@@ -620,3 +620,118 @@ def test_c5_the_count_of_a_table_has_its_pairs_and_its_histories() -> None:
     table.add(np.array([2]), key[:1], symbols[:1], np.array([1]), 0, np.ones(1, np.float32))
     table.compact()
     assert table.table_bytes == 3 * (24 + 8 * 4) + 2 * (12 + 2 * 3)
+
+
+_SURFACES: dict[str, dict[str, Any]] = {
+    "dry": {"glass_or_metal": False, "gloss": False, "two_spectra": False},
+    "split": {"glass_or_metal": False, "gloss": True, "spectra_per_hit": 3},
+    "water": {
+        "glass_or_metal": False,
+        "gloss": False,
+        "water_spectra": 2,
+        "scatters": True,
+        "bed_spectra": 2,
+    },
+    "glass": {"glass_or_metal": True, "gloss": False},
+    "ramp": {"glass_or_metal": False, "gloss": True},
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "rays", "pairs", "one"),
+    [
+        # 200 camera samples by 4 ways, 4 vertices: terms a vertex, the leaving, the split
+        ("dry", Rays(1, 0, 0, 1), 800 * 5, 36 + 8 * 3 + 2 * 4),
+        ("split", Rays(4, 3, 0, 1), 800 * 20, 36 + 8 * 3 + 2 * 4),
+        # 6 + 5 x 2 + 2 terms under water; (2 + 6 x 2) x 16 x 2 + 2 + 4 x 20 records, twice
+        ("water", Rays(18, 0, 2 * 530, 3), 800 * 73 + 100 * 1060, 36 + 8 * 3 + 2 * 12),
+        ("glass", Rays(9, 0, 0, 3), 800 * 37, 36 + 8 * 3 + 2 * 12),
+        ("ramp", Rays(4, 0, 0, 1), 800 * 17, 36 + 8 * 3 + 2 * 4),
+    ],
+)
+def test_c1_the_bound_of_a_tile_counted_by_hand(
+    name: str, rays: Rays, pairs: int, one: int
+) -> None:
+    """100 pixels of 2 samples, 4 shadow splits, depth 3, two sky bases; three copies of the
+    table, and 270 B a waiting record (Python) or one batch's answer of 48 B a ray (Rust)."""
+    given = settings(samples_per_pixel=2, shadow_splits=4, max_depth=3)
+    assert Rays.of(**_SURFACES[name]) == rays
+    assert history_bytes(given, 100, 2, rays) == 3 * pairs * one + 270 * 2 * pairs
+    core = replace(rays, waiting=False)
+    assert history_bytes(given, 100, 2, core) == 3 * pairs * one + 48 * 800
+
+
+def test_c1_the_answer_that_is_coming_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Rust loop: before a batch is answered, what its answer may add to the table, 8 x 8
+    pixels x 16 samples x (24 + 8 x 3 channels) B."""
+    _loop("rust", monkeypatch)
+    coming: list[int] = []
+    trace = rust_loop.trace_block
+
+    def spy(*args: Any, **kw: Any) -> Any:
+        hold = kw["hold"]
+
+        def seen(table_bytes: int, records: int, more: int = 0) -> None:
+            coming.append(more)
+            hold(table_bytes, records, more)
+
+        return trace(*args, **{**kw, "hold": seen})
+
+    monkeypatch.setattr(rust_loop, "trace_block", spy)
+    renderer = _renderer(_leaves(), 8, 8, shadow_splits=1, noise_wavelength_nm=())
+    assert renderer.tracer_name == "rust"
+    renderer.trace_tile((0, 0, 8, 8))
+    assert max(coming) == 8 * 8 * 16 * 48
+
+
+def test_c1_a_merge_is_counted() -> None:
+    held: list[tuple[int, int]] = []
+    merged = Histories(2, 1, hold=lambda table, records: held.append((table, records)))
+    merged.add(
+        np.array([0, 1]),
+        np.array([5, 5], np.uint64),
+        np.array([[1], [1]], np.uint16),
+        np.array([1, 1], np.int32),
+        0,
+        np.ones(2),
+    )
+    merged.compact()
+    # two pairs of 32 B and one history of one symbol, 14 B
+    assert held == [(0, 2), (2 * 32 + 14, 0)]
+
+
+@pytest.mark.parametrize("loop", LOOPS)
+def test_c1_memory_given_up_is_counted_as_free(
+    loop: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A tile's share goes to nothing after each block stopped and after each part is done."""
+    _loop(loop, monkeypatch)
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
+    asked: list[int] = []
+    hold = Share.hold
+
+    def spy(share: Share, n_bytes: int) -> None:
+        if sys._getframe(1).f_code.co_name in ("_leaves", "trace_tile"):  # not a loop's
+            asked.append(n_bytes)
+        hold(share, n_bytes)
+
+    monkeypatch.setattr(Share, "hold", spy)
+    renderer = _renderer(_leaves())
+    with caplog.at_level("DEBUG", logger="orss.render.renderer"):
+        parts = len(renderer.trace_tile((0, 0, 48, 48)).parts)
+    stopped = caplog.text.count("splitting the block")
+    assert parts >= 4
+    assert asked.count(0) == parts + stopped
+
+
+def test_c1_the_shared_budget_is_within_its_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A sixth of the machine, at least 2 GiB or a quarter of a small one, at most 4 GiB; for
+    one tile at least, and for every tile in flight where it can."""
+    for gib, expected in ((2, 0.5), (6, 1.5), (18, 3.0), (64, 4.0)):
+        _pretend(monkeypatch, gib)
+        assert history_budget(settings()) == int(expected * 2**30)
+    for budget, shares in ((1, 1), (2**40, 2)):
+        made = _renderer(_leaves(), workers=2, history_budget_bytes=budget)
+        figures = made.tile_figures()
+        assert figures.in_flight == 2
+        assert figures.history_bytes == shares * figures.most_bytes
