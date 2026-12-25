@@ -79,3 +79,21 @@ The seam tests had missed it, using constant reflectances; a test with a mapped 
 it. What one seed does not mend: spectra drawn per object are keyed on the object's position in
 its scene's list, so an object cut by a tile border can differ on the two sides. Noise patterns
 may also repeat from tile to tile. Neither is corrected.
+
+## The history was rebuilt, 2026-12-24
+
+The branch this one stands on was given a new history, for a licence reason that has nothing to do
+with Utrecht. The commits of this work were replayed on the new one, in the same order and with
+the same content, after the numbers were committed and before the real image was opened. Their
+first hashes, which date them:
+
+| first | now | what |
+|---|---|---|
+| a4bd3ded | 14f29ed4 | choices, before any rendering |
+| a8e024cb | 63b2f01d | what step A had shown |
+| 16f584a2 | 3d05bbaa | when that note was added |
+| 31e3e169 | 646b47ca | the finer grid, before the 36 tiles |
+| 5026d456 | 29e981d8 | test of the whole run |
+| a8ec5c61 | 44823b40 | state of the first render |
+| 2071a6d2 | 8de61d61 | one render seed |
+| 468677ef | cdea9ffe | the numbers |
