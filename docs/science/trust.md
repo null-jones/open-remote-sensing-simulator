@@ -2,7 +2,7 @@
 
 **At the end:** you know what was tested, how close it came, and what was never tested.
 
-The short answer: the parts are tested, the whole only once. **ORSS was compared with a satellite at one flat desert site, on one day. No scene with objects and shadows has ever been compared with a real picture.** Do not use ORSS output as a measurement.
+The short answer: the parts are tested, the whole hardly. **ORSS agreed with a satellite at one flat desert site, on one day. That says nothing about scenes with buildings, plants and shadows.** Do not use ORSS output as a measurement.
 
 ## What was compared with what
 
@@ -71,9 +71,9 @@ At 940, 1130, 1380 and 1900 nm, and in all humid air, one thing is missing: the 
 
 The details of each comparison are in the physics pages: [atmosphere](physics/atmosphere.md), [gas table](physics/gas-table-build.md), [instrument](physics/instrument.md), [water](physics/water.md).
 
-## What was never tested
+## What was never tested, or not shown
 
-- A picture of a place with buildings, trees and shadows against a real picture. A comparison with Sentinel-2 over a town is being made.
+- No agreement has been shown for a place with buildings, trees and shadows. A comparison with Sentinel-2 over a town is being worked on.
 - The whole chain, from scene to file, as one. A hand check of radiance against reflectance on one car park agreed within 0.45 %. No test repeats it.
 - A complex scene against another renderer.
 - Whether the invented surfaces (wear, cracks, stains) have the statistics of real ones.
