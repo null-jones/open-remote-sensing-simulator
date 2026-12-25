@@ -1,0 +1,63 @@
+# How the synthetic Utrecht is compared (WP-2.16d), written before the image is opened
+
+The limits B1 to B7 are those of `docs/development/design/sentinel2-comparison.md`. This file
+says what the design left open, each with its reason. Written and tested on made-up pictures
+only: no pixel of the Sentinel-2 image was read. A later change is marked "after seeing the
+image". The code is `validation/l5/utrecht.py` and the `utrecht_*.py` beside it.
+
+## Both pictures
+
+| Choice | What | Reason |
+|---|---|---|
+| Real picture | top-of-atmosphere reflectance `(DN + offset) / quantification` of the product's ten band files; 20 m bands repeated over 2 x 2 pixels of 10 m | the synthetic picture repeats its 20 m pixels the same way |
+| Which pixels | the 252 x 252 pixels less 4 on every side (244 x 244) | the shift is at most 3 pixels, and the synthetic picture has nothing beyond its edge |
+| No data | DN 0 is NaN and left out of every statistic; in the power spectrum it is filled with the fitted plane | simplest; the count is reported |
+| Registration | one shift of the synthetic picture, at most 3 pixels on each axis, that gives the largest mean Pearson correlation of B04 and B08; applied by a phase ramp on the mirrored picture. The real picture is never resampled. Reported; flagged above 15 m or at the limit | **differs from the design**, which says phase correlation and a second render. Phase correlation whitens the spectrum and so weighs the noise; a phase ramp shifts without blurring and needs no render |
+
+## Classes (B2, B3): one set of masks for all three pictures
+
+| Choice | What | Reason |
+|---|---|---|
+| Source | the abundance of the **second** synthetic picture's run, for the first picture, the second and the real one. Walls and roofs differ a little between the two versions; the masks follow the second | the first run's tiles were not kept, and nothing is rendered again for it. Same place, map and choices, so the pixels mean the same. Never the real picture |
+| Fixed before | the shares' SHA-256 in `utrecht_masks.json`, committed before the image is opened; the comparison refuses other shares | |
+| Moved with | the shift of the headline (second) picture, linear between pixels, the same for both | the masks lie on the simulated grid |
+| Pure | share at least 0.9 in the pixel and in its eight neighbours | "one pixel away from any border" |
+| grass, trees, water | the covers of `synthetic.cover_of` (dry grass is grass; bark and leaves are trees) | the same grouping as the committed land-cover shares |
+| asphalt | materials with "asphalt" in the name | the class of the design, not all paving |
+| roofs | the cover "buildings" | walls are hardly seen from above |
+| Too few | a class with under 50 pure pixels is reported, not judged; B2 and B3 pass if every judged class passes, and are "not computed" if none is | a class that is absent is no evidence |
+| Water, B3 | angle reported, no limit | the design gives limits for plants and built surfaces |
+
+## The measures
+
+| | Choice | Reason |
+|---|---|---|
+| B1 | `abs(synthetic - real) <= max(0.15 real, 0.015)` in each of the ten bands; all must pass | as written |
+| B2 | medians over the pure pixels; the range is the real 5th to 95th percentile of the same pixels | |
+| B4 | standard deviations over all compared pixels, in B04, B08 and B11; all three must pass | as written |
+| B5 | bands B04 and B08 (10 m; a 20 m band has nothing at 40 m). The picture less its least-squares plane, Hann window, `abs(FFT)^2`, mean in 12 annuli of equal width in log frequency from 1/800 to 1/40 cycle/m, straight line through log power against log frequency; both bands within 0.3 | a plane removes what no window can; equal annuli in the logarithm stop the many short wavelengths from setting the slope alone |
+| B6 | Pearson's r in B04, B08 and NDVI `(B08 - B04) / (B08 + B04)` of the reflectances. The values it must beat are r after **every** circular shift of 200 m or more (20 pixels, wrapping round); it must be at least 0.5 and above their 99th percentile, in all three | nothing is drawn at random, so nothing depends on a seed |
+| B7, edges | sides of map ways tagged `landuse` farmland, meadow or grass (not relations), pieces turning under 2 degrees joined; at least 100 m, 10 pixels inside the picture, at least 4 degrees off the grid's axes, one of any pair on the same line; at most the 200 longest | the map only; an edge along the grid cannot be sampled between pixels |
+| B7, fit | pixels within 4 of the line, 1 pixel off each end; a step blurred by a Gaussian and integrated over the square pixel, with offset (at most 2 pixels, for map error) and width free; MTF at Nyquist = `exp(-pi^2 sigma^2 / 2) * sinc(0.5)` | a parametric fit works with few pixels and takes the map's small error up in the offset |
+| B7, usable | step at least 5 times the residual and at least 0.01; offset under 1.9, sigma under 2.9 pixels; in B04 or B08, and in the synthetic **and** the real picture | the same rule for both, and the same edges compared |
+| B7, judged | medians over all usable edge and band pairs; difference within 0.10; under 5 distinct edges: "not computed" | |
+
+## Uncertainties
+
+Standard deviations of 500 bootstrap draws, generators from
+`SeedSequence([20250612, 2164, k])`: `k` = 1 draws the 36 blocks of 6 x 6 (B1 to B4, B6, band
+ratios), 2 the spectra of 3 x 3 parts of the picture (B5), 3 the edges (B7). The shift's is the
+standard deviation of the shifts of 3 x 3 parts, divided by 3. The 99th percentile of B6, the
+histograms and the difference percentiles carry none. An uncertainty never changes a verdict.
+These are the spread over the area, not the error of the simulation or of the satellite.
+
+## Shown without a limit
+
+Histograms (0 to 0.6 in 60 bins), the ratios B08/B04, B11/B08 and B03/B04, the two power
+spectra (no variogram: it says the same), percentiles of the differences, and a map of the
+differences (mean of the ten bands) with the three squares of 100 m that differ most.
+
+## Two synthetic pictures
+
+Each gets its own shift and is judged by the same limits through the same masks. The headline is
+the second (`utrecht_choices.md`).
