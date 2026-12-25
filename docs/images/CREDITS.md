@@ -56,7 +56,7 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 ## Which picture shows which
 
 - `car-park-classes.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, estate_midsize, hatchback_city, hatchback_compact, hatchback_supermini, mpv_large, offroad_short, saloon_compact, saloon_midsize, shrub_searsia, shrub_willowleaf, sports_car_mid_engine, street_lamp_two_arm, suv_compact, suv_large, van_panel_large
-- `car-park-street.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, hatchback_compact, hatchback_supermini, mpv_large, pickup_extended_cab, rural_stilt_house, shrub_willowleaf, suv_large, van_panel_large
+- `car-park-street.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, farmhouse_american, hatchback_compact, hatchback_supermini, mobile_home_gable, mpv_large, pickup_extended_cab, rural_stilt_house, shrub_willowleaf, suv_large, van_panel_large
 - `dataset-chips.webp`: brick_apartment_block, broadleaf_tree_island, broadleaf_tree_small, conifer_fir_young, coupe_fastback, estate_midsize, farmhouse_american, hatchback_city, hatchback_compact, mobile_home_gable, mpv_large, pickup_extended_cab, rural_bungalow, rural_two_storey_house, saloon_midsize, shrub_searsia, shrub_willowleaf, street_lamp_two_arm, suv_compact, suv_large, van_panel_large, warehouse_metal_roof
 - `foothills.webp`: farmhouse_american, hatchback_compact, pickup_extended_cab, rural_bungalow, rural_two_storey_house, suv_compact, suv_large, wooden_hall_porch
 - `marina.webp`: boat_cabin_cruiser, boat_fishing_small, boat_motor_yacht, boat_runabout_wooden, broadleaf_tree_island, broadleaf_tree_small, conifer_fir_young, grass_tuft
