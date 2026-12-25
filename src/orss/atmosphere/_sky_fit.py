@@ -5,7 +5,9 @@ symmetric about the sun's vertical plane, so only azimuth bins 0 to 18 are compu
 at the mirror nodes. The shapes are the skies of solves named by the caller, which do not
 depend on what is asked for. A fit minimises, with non-negative coefficients, the relative
 misfit (solid-angle weighted) in the radiance at a thinned set of mirror nodes, and then
-imposes the diffuse horizontal irradiance exactly.
+imposes the diffuse horizontal irradiance exactly. The same fit also looks at the light on
+walls and street floors (:func:`_receivers`), most of which the mirror nodes, ending at 75
+degrees from the zenith, say nothing about.
 """
 
 from __future__ import annotations
@@ -40,6 +42,9 @@ FIT_ZENITH = tuple(i for i in range(1, len(MIRROR_ZENITH_DEG), 3) if MIRROR_ZENI
 FIT_AZIMUTH = tuple(range(0, len(MIRROR_AZIMUTH_DEG), 4))
 #: A target below this share of its largest value is weighted as if it had it.
 _TARGET_FLOOR = 1e-6
+#: The weight in the fit of each irradiance of :func:`_receivers`, relative misfit like a node's.
+#: Taken as first tried; it has not been tuned.
+_RECEIVER_WEIGHT = math.sqrt(5.0)
 
 
 @functools.cache
@@ -158,8 +163,9 @@ class SkyFit:
         chosen: the node index of each shape, in the order given.
         shapes: ``(len(chosen), 13, 36)``, each with horizontal irradiance factor pi.
         mirror_shapes: the mirror samples of each shape, scaled by the same factor as the shape.
-        targets: ``(n_nodes, m)``: each node's sky at the nodes of the fit, per unit diffuse
-            irradiance. Linear in the sky, so it can be interpolated.
+        targets: ``(n_nodes, m)``: each node's sky at the nodes of the fit, then its
+            :func:`_receivers` irradiances, per unit diffuse irradiance. Linear in the sky, so
+            it can be interpolated.
     """
 
     def __init__(
@@ -174,7 +180,12 @@ class SkyFit:
         weights = _horizontal()
         integral = np.array([row @ weights for row in flat])
         usable = (integral > 0.0) & (diffuse > 0.0)
-        self.targets: FloatArray = _fit_nodes(samples) / np.where(usable, diffuse, 1.0)[:, None]
+        receivers = _receivers()
+        lit = np.array([[r @ row for r in receivers] for row in flat])
+        self.targets: FloatArray = (
+            np.concatenate([_fit_nodes(samples), lit], axis=1)
+            / np.where(usable, diffuse, 1.0)[:, None]
+        )
         self.targets[~usable] = 0.0
         self.chosen: tuple[int, ...] = tuple(int(i) for i in shape_nodes if usable[i])
         scale = [math.pi / integral[i] for i in self.chosen]
@@ -188,19 +199,27 @@ class SkyFit:
             samples[i] * factor for i, factor in zip(self.chosen, scale, strict=True)
         )
         columns = [np.ones(_fit_weights().size), *(_fit_nodes(m) for m in self.mirror_shapes)]
-        self._columns: FloatArray = np.stack(columns, axis=1)
+        binned = [np.ones(receivers.shape[1])]
+        binned += [flat[i] * factor for i, factor in zip(self.chosen, scale, strict=True)]
+        walls = [np.array([r @ sky for r in receivers]) for sky in binned]
+        self._columns: FloatArray = np.concatenate(
+            [np.stack(columns, axis=1), np.stack(walls, axis=1)]
+        )
 
     def coefficients(self, targets: FloatArray, diffuse: FloatArray) -> FloatArray:
         """Coefficients of the isotropic sky and the shapes, ``(1 + n_shapes, n)``, for ``n``
         targets ``(n, m)`` and their diffuse irradiances ``(n,)``. Each column times pi sums to
         its diffuse irradiance."""
-        weights = _fit_weights()
+        nodes = _fit_weights()
+        weights = np.concatenate(
+            [nodes, np.full(self._columns.shape[0] - nodes.size, _RECEIVER_WEIGHT)]
+        )
         result = np.zeros((self._columns.shape[1], diffuse.size))
         for index, (target, total) in enumerate(zip(targets, diffuse, strict=True)):
             if total <= 0.0:
                 continue
             coeff = np.zeros(self._columns.shape[1])
-            largest = target.max()
+            largest = target[: nodes.size].max()
             if largest > 0.0:
                 relative = weights / np.maximum(target, _TARGET_FLOOR * largest)
                 coeff, _ = nnls(self._columns * relative[:, None], weights, maxiter=500)

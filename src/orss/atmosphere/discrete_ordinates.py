@@ -394,7 +394,7 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         base = (
-            f"6+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"7+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
