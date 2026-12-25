@@ -1,6 +1,6 @@
 # Credits of the pictures
 
-Every picture here is simulated by ORSS: none is a photograph or a measurement. Written by `scripts/pictures.py`.
+Every picture here is simulated by ORSS: none is a photograph or a measurement. Each is only stretched for display (white at the 99th percentile of apparent reflectance, at least 0.4; gamma 2.2), not retouched. Written by `scripts/pictures.py`.
 
 ## Data
 
