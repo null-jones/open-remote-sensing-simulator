@@ -97,3 +97,14 @@ first hashes, which date them:
 | a8ec5c61 | 44823b40 | state of the first render |
 | 2071a6d2 | 8de61d61 | one render seed |
 | 468677ef | cdea9ffe | the numbers |
+
+## Two versions, decided on 2026-12-25 before anyone saw the real image
+
+The picture above was made with ORSS as it was before realistic walls and roofs (WP-2.10e) and
+before the sky's light was fitted to walls (WP-1.4o). It stays as it is. A second picture is made
+with the same choices and the ORSS that is published with the result, after an independent review
+of these choices and of the script, and its numbers are committed before the real image is opened.
+A fault the review finds is mended in the second picture only, and named here.
+
+Both are judged by the same limits (`docs/development/design/sentinel2-comparison.md`, B1 to B7)
+and both stand in the result. The headline is the second, whichever does better.
