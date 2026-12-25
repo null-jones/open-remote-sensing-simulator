@@ -3,6 +3,7 @@ and says how far off that can have left the radiance."""
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from collections.abc import Sequence
@@ -14,8 +15,8 @@ import pytest
 
 from orss.io import read_zarr, zarr_io
 from orss.services.run import estimate as estimate_module
+from orss.services.run import first_pass, streamed
 from orss.services.run import renderer as run_renderer
-from orss.services.run import streamed
 from orss.services.run.api import run_file, run_simulation
 from orss.services.run.estimate import estimate_run, first_pass_size
 from orss.services.specs.crosscheck import load_run_bundle
@@ -274,3 +275,51 @@ def test_progress_is_told_during_the_first_pass(
     assert min(f for f, stage in told if stage.startswith("rendering")) == pytest.approx(
         0.1 + 0.85 / 3, rel=1e-6, abs=0
     )
+
+
+def test_c5_the_first_pass_draws_from_a_seed_of_its_own(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16h (fault s06 of the review of WP-1.16g)."""
+    seeds: list[int] = []
+    inner = run_renderer._PathHistories.variant
+
+    def spy(self: Any, camera: Any, spp: int, seed: int, wavelength_nm: Any) -> Any:
+        seeds.append(seed)
+        return inner(self, camera, spp, seed, wavelength_nm)
+
+    monkeypatch.setattr(run_renderer._PathHistories, "variant", spy)
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    path = write_run(_contrasted(), sensor_document(pixels=32), seed=5)
+    run_file(path, tmp_path / "out")
+    wanted = np.random.SeedSequence([5, first_pass.SEED_TAG]).generate_state(1, np.uint64)
+    assert seeds == [int(wanted[0])]
+
+
+def test_c5_the_error_bound_is_taken_at_the_largest_sky_transfer(
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16h (fault s03). No plain scene returns more isotropic sky than it gets, so every
+    tile's is tripled here."""
+    largest: list[float] = []
+    taken: list[float] = []
+    render = run_renderer._PathHistories.render
+    bound = streamed.error_bound
+
+    def brighter(self: Any, window: Any) -> Any:
+        tile = render(self, window)
+        k_sky = tile.transfer.k_sky * 3.0
+        largest.append(float(np.nanmax(k_sky[0])))
+        return dataclasses.replace(tile, transfer=dataclasses.replace(tile.transfer, k_sky=k_sky))
+
+    def spy(*args: Any) -> Any:
+        taken.append(args[-1])
+        return bound(*args)
+
+    monkeypatch.setattr(run_renderer._PathHistories, "render", brighter)
+    monkeypatch.setattr(streamed, "error_bound", spy)
+    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
+    path = write_run(_contrasted(), sensor_document(pixels=32))
+    run_file(path, tmp_path / "out")
+    assert max(largest) > 1.5
+    assert taken == [pytest.approx(max(largest), rel=1e-12, abs=0)]

@@ -8,7 +8,7 @@ import yaml
 
 from orss.errors import RenderError
 from orss.render.camera import Camera
-from orss.render.renderer import Renderer, RenderSettings, estimate_render, tile_bytes
+from orss.render.renderer import Renderer, RenderSettings, estimate_render, scene_rays
 from orss.render.scene import RenderScene, compile_scene
 from orss.render.water_trace import water_tile_bytes
 from orss.render.water_truth import water_depths
@@ -83,23 +83,22 @@ def test_wp89a_beside_an_outline_stands_its_wall(past_m: float) -> None:
 
 
 def test_review_m3_water_counts_in_the_estimate_and_in_the_tiles_at_once() -> None:
+    """A tile of water holds its table of water spectra beside what a dry one holds, and its
+    records among its histories."""
     wet, dry = compiled(document(shelf())), compiled(document(None))
     camera = Camera(960, 1280, 0.02)
-    each = tile_bytes(RenderSettings(tile_size=128), 960, 1280, 9, 95)
-    more = water_tile_bytes(128 * 128, 9, 1, 95, scatters=True, walled=True)
-    assert more > 4e8
-    settings = RenderSettings(tile_size=128, workers=8, memory_budget_bytes=3 * (each + more))
-    one = estimate_render(wet, camera, settings, 9, 95)
-    none = estimate_render(dry, camera, settings, 9, 95)
-    assert one.tiles_in_flight == 3 < none.tiles_in_flight
-    # per tile in flight, what water takes (the scenes are otherwise the same)
-    assert one.peak_bytes - 3 * (each + more) == pytest.approx(
-        none.peak_bytes - none.tiles_in_flight * each, abs=10_000
-    )
-    found = Renderer(wet, camera, 30.0, 180.0, settings=settings)
-    assert found.tiles_in_flight(95) < Renderer(
-        dry, camera, 30.0, 180.0, settings=settings
-    ).tiles_in_flight(95)
+    settings = RenderSettings(tile_size=128, workers=4, history_budget_bytes=1)
+    found = [Renderer(s, camera, 30.0, 180.0, settings=settings) for s in (wet, dry)]
+    with_water, without = (r.tile_figures(95) for r in found)
+    table = water_tile_bytes(1, 95, scatters=True)
+    # the table, and a little for the sampler's points: nothing for each record
+    assert with_water.fixed_bytes - without.fixed_bytes == pytest.approx(table, rel=0.1, abs=0)
+    rays = [scene_rays(r.scene, waiting=True) for r in found]
+    assert rays[0].per_pixel > 0 == rays[1].per_pixel
+    assert rays[0].terms > rays[1].terms
+    one = estimate_render(wet, camera, settings, 1, 95)
+    assert one.tiles_in_flight == with_water.in_flight
+    assert one.peak_bytes > with_water.total_bytes
 
 
 def test_review_m5_a_camera_under_the_water_is_said_to_be_so() -> None:

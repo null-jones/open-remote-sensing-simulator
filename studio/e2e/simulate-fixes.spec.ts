@@ -99,11 +99,12 @@ test('full quality: beside a quick picture, main once it was looked at, and it r
 test('full quality that cannot run is off, and says why', async ({ page }) => {
   test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
   test.setTimeout(900_000);
-  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE, ORSS_MEMORY_BUDGET_GB: '4' });
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE, ORSS_MEMORY_BUDGET_GB: '9' });
   try {
     const slug = await createExample(page.request, server.url);
     const job_id = await quickRun(page, server.url, slug);
-    // The camera is made far larger afterwards: a quick run of it still fits, a full one does not.
+    // The camera is made far larger afterwards: a quick run of it still fits (6 to 8 GB, by the
+    // machine's memory), a full one does not (10 GB or more).
     const url = `${server.url}/api/v1/projects/${slug}/documents/sensor/uav_multispectral`;
     const sensor = (await (await page.request.get(url)).json()) as {
       text: string;
@@ -111,7 +112,7 @@ test('full quality that cannot run is off, and says why', async ({ page }) => {
     };
     const content = sensor.text
       .replace('columns: 1280', 'columns: 16000')
-      .replace('rows: 960', 'rows: 12000');
+      .replace('rows: 960', 'rows: 16000');
     expect(content).not.toBe(sensor.text);
     const saved = await page.request.put(url, {
       data: { content, author: 'test', base_revision: sensor.revision.revision_id },

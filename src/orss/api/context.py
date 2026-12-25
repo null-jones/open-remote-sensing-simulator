@@ -11,6 +11,8 @@ from orss.api.gate import Gate
 from orss.services.find_data import refresh_data
 from orss.services.jobs import JobRunner
 from orss.services.material_library import warm_material_library
+from orss.services.place_plan import MapReader
+from orss.services.place_upload import MapUploads
 from orss.services.projects import Workspace
 from orss.services.scene3d import SceneView
 from orss.services.studio import StudioSession
@@ -77,6 +79,10 @@ class Context:
     runner: JobRunner
     heavy: Gate = field(default_factory=Gate)
     """Whole-layer reads (images, region statistics) use memory and every core."""
+    maps: Gate = field(default_factory=lambda: Gate(slots=1))
+    """Map files are large to read: one at a time."""
+    uploads: MapUploads = field(default_factory=MapUploads)
+    places: MapReader = field(default_factory=MapReader)
     images: ImageCache = field(default_factory=ImageCache)
     views: ViewCache = field(default_factory=ViewCache)
     event_streams: int = 0

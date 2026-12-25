@@ -33,20 +33,21 @@ but no person has tried it there yet.</p>
 </div>
 
 <figure class="home-picture" markdown>
-![A car park seen from above, simulated: box-shaped cars, worn asphalt, grass, trees and shadows](images/car-park-simulated.png)
-<figcaption>Simulated by ORSS. Pre-alpha: no scene like this has been compared with a real picture.</figcaption>
+![A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows](images/terminal-hero.webp)
+<figcaption markdown="1">A made-up container terminal, simulated by ORSS. Pre-alpha: no image has been compared
+with field or satellite measurements. [Credits](images/CREDITS.md).</figcaption>
 </figure>
 
 <div class="home-gallery" markdown>
 
 <figure markdown>
-![The same simulated car park in evening light, with long shadows](images/first-run-evening.png)
-<figcaption>The same scene with a low sun.</figcaption>
+![The same terminal and ship in near infrared false colour, with the grass corner in red](images/terminal-nir.webp)
+<figcaption>Near infrared false colour, simulated.</figcaption>
 </figure>
 
 <figure markdown>
-![Spectra of four simulated pixels: grass, concrete, asphalt and a blue car](images/car-park-spectra.svg)
-<figcaption>Spectra of four pixels, 450 to 900 nm.</figcaption>
+![The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey](images/terminal-classes.webp)
+<figcaption>The class label of each pixel.</figcaption>
 </figure>
 
 </div>

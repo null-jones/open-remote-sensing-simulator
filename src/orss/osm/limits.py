@@ -9,14 +9,16 @@ size. Cut a larger file into smaller areas.
 MAX_FILE_BYTES = 256 * 2**20
 """Largest file. A dense city square kilometre is some tens of MiB of OSM XML."""
 
-MAX_ELEMENTS = 2_000_000
-"""Most nodes, ways and relations together. At under 1 KiB each this is under 2 GiB."""
+MAX_ELEMENTS = 1_000_000
+"""Most nodes, ways and relations together. This, :data:`MAX_REFERENCES`,
+:data:`MAX_TOTAL_TAGS` and :data:`MAX_TOTAL_TEXT_CHARS` together keep what reading any file
+takes to about 1.2 GiB. A town of 14 000 buildings has 300 000."""
 
-MAX_REFERENCES = 8_000_000
+MAX_REFERENCES = 2_000_000
 """Most way node references, relation members and geometry points together: each costs
 memory without being an element."""
 
-MAX_TOTAL_TAGS = 4_000_000
+MAX_TOTAL_TAGS = 1_500_000
 """Most tags in the file."""
 
 MAX_TAGS_PER_ELEMENT = 1_000
@@ -79,8 +81,8 @@ a block 32. Packed numbers are not counted; the element and reference limits bou
 of real data at :data:`MAX_ELEMENTS` needs about 5 million, and about 32 million if every
 element were written plainly; the costliest crafted files reach the limit in under a minute."""
 
-MAX_TOTAL_TEXT_CHARS = 32 * 2**20
-"""Most characters of the distinct strings of one file together (at most 128 MiB as Python
+MAX_TOTAL_TEXT_CHARS = 8 * 2**20
+"""Most characters of the distinct strings of one file together (at most 32 MiB as Python
 holds them). Repeats are held once and count once."""
 
 MAX_PBF_UNUSED_FIELDS = 1_000_000
@@ -120,6 +122,6 @@ MAX_AREA_EDGES = 1_000_000
 """Most edges of all the areas of one extract together (a way listed by many relations counts
 each time). Joining them takes about a minute at most."""
 
-MAX_FEATURE_POSITIONS = 2_000_000
-"""Most positions of all features together, about 1 GB of memory. A relation can list one long
+MAX_FEATURE_POSITIONS = 1_000_000
+"""Most positions of all features together, about 0.5 GB of memory. A relation can list one long
 way many times, so this is not bounded by the size of the file."""

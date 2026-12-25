@@ -158,13 +158,11 @@ def test_wp82b_the_samples_are_scaled_as_their_shape() -> None:
     samples = np.stack([table, 2.0 * table])
     factors = _sky_fit._fold(_sky_fit.sky_bin_irradiance_factors()).ravel()
     diffuse = skies.reshape(2, -1) @ factors
-    fit = _sky_fit.SkyFit(skies, diffuse, 1, samples=samples)
+    fit = _sky_fit.SkyFit(skies, diffuse, [0], samples)
     (shape,), (mirror,) = fit.shapes, fit.mirror_shapes
-    assert mirror is not None
     assert shape[5, 0] / _sky_fit.bin_sky(radiance)[5, 0] == pytest.approx(
         mirror[20, 7] / table[20, 7], rel=1e-12, abs=0
     )
-    assert _sky_fit.SkyFit(skies, diffuse, 1).mirror_shapes == (None,)
 
 
 # -- against the solver -------------------------------------------------------------------------
@@ -227,8 +225,6 @@ def test_wp82b_mirrored_radiance_matches_the_solver_between_the_nodes(tables) ->
         i = int(np.argmin(np.abs(GRID.wavelength_nm - wavelength)))
         error = np.abs(found[:, i] / _solver_sky(zenith, azimuth, 0.0, wavelength) - 1.0)
         worst[wavelength] = (error[low].max(), error[~low].max())
-    # 1240 nm is the worst: the eight shapes themselves are 2.8 % off there, in matt light too
-    assert worst.pop(1240.0)[0] < 0.035, worst
     assert max(near for near, _ in worst.values()) < 0.03, worst
     # beyond 60 degrees: stated in docs/science/physics/water.md
     assert max(far for _, far in worst.values()) < 0.05, worst
@@ -250,7 +246,7 @@ def test_wp82b_old_cached_tables_are_not_served(tables, tmp_path) -> None:
     """The backend's version says that the tables hold mirror samples, and a cache entry
     round-trips them."""
     backend = do.default_backend(SUN)
-    assert backend.version.startswith("4+")
+    assert backend.version.startswith("7+")
     cache = TableCache(tmp_path)
     cache.put(tables, backend)
     again = cache.get(backend, state(), view(), GRID)
@@ -285,9 +281,8 @@ def test_wp82b_several_bases_looked_up_at_once_give_what_each_gives_alone() -> N
 
 def test_wp82b_points_solved_for_a_gas_run_carry_the_samples_of_their_own_anchors() -> None:
     """``solve_points``, the path of a run with a gas table. Without absorption, at the two
-    wavelengths the shapes are taken from (250 * 1.2^4 and 1.2^7 nm), the mirrored sky is the
-    solver's; elsewhere it need not be (docs/science/physics/atmosphere.md). 3 % as for the
-    grid path."""
+    wavelengths of two anchors (250 * 1.2^4 and 1.2^7 nm), the mirrored sky is the solver's.
+    3 % as for the grid path."""
     backend = do.default_backend(SUN)
     layers = backend.layer_boundaries_m(state(), view()).size - 1
     wavelengths = np.array([250.0 * 1.2**4, 250.0 * 1.2**7])

@@ -13,6 +13,10 @@ The second command simulates the shipped example, "Pool over sand": a 12 m squar
 sand, 1 m, 3 m and 10 m deep, with a deck round it, seen by the drone camera. Its walls show
 in a slanted view.
 
+![A wooden jetty with cabin cruisers, a yacht and small boats moored off a sandy beach over shallows that darken with depth](../images/marina.webp)
+
+*Boats over a sandy bed that falls to 4.5 m, simulated from straight above: 5 cm pixels ([credits](../images/CREDITS.md)).*
+
 ## A green pool, 2 m deep
 
 `--deep-m` is the depth of the deepest third, from 2 to 40 m. `--set water=green_lake` puts a lake
@@ -62,11 +66,13 @@ water: it is solved as level layers without end, so:
   affected.
 - **The sky lights the water as an even sky would.** At most about 5 % of the light from below
   off nadir and 1.5 % at nadir, if the sky gives 40 % of the light (a blue band under a low sun).
-- **The sky's reflection** can be well off the sky it mirrors in some colours. With a gas
-  table, which a run uses unless told otherwise, the error to 60° from straight up is about 2 to
-  10 % from 450 to 900 nm and 25 to 50 % from 1240 to 2200 nm, where the sky is faint (measured
-  with the sun 35° from straight up in clear air). Without a gas table it is within about 3 %
-  for a sun up to 65°, but it was 20 % at 450 nm with the sun at 70°.
+- **The sky's reflection** is mostly within 3 % of the sky it mirrors to 60° from straight up
+  outside the gases' absorption bands, up to 14 % at 2200 to 2400 nm with a low sun, where the sky
+  is faint (before this version, up to 140 % at 2200 nm). Inside the water vapour bands near 940, 1130, 1400
+  and 1900 nm its pattern can be off by 60 % (more where the sky is all but black), worst with a
+  low sun.
+  Light the ground around throws back into the sky is spread evenly, so over bright ground the
+  reflection can be off by much more: about 30 % over soil and 40 % over vegetation at 865 nm.
 - **Shadows** on the light scattered in the water are tested at the surface only: all of it or
   none. In truth a narrow shadow dims turbid water less.
 

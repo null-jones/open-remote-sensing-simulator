@@ -59,6 +59,7 @@ from orss.services.run.estimate import (
     PreviewSettings,
     RunEstimate,
     estimate_run,
+    in_memory_mode,
     run_blur,
     run_camera,
     traced_camera,
@@ -888,11 +889,11 @@ def plan_run(
     )
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
-    traced = backend.memory_bytes(
+    traced, kept = backend.memory_bytes(
         compiled,
         traced_image,
         samples,
-        SKY_BASES,
+        1 if bundle.atmosphere.model.type == "none" else SKY_BASES,
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,
@@ -904,6 +905,7 @@ def plan_run(
         + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         heaviest=_heaviest(compiled, bundle.scene),
+        thrifty=False,  # until the plan is whole
         terrain_bytes=0
         if ground is None
         else ground.surface.triangle_count * 200 + (SEATING_BYTES if compiled.instances else 0),
@@ -947,10 +949,8 @@ def plan_run(
         ground,
         None if ground is None else seen,
     )
-    if atmosphere.gas_table_sha256 is None:
-        return plan
-    views, _ = frame_views(plan)
-    count = 0 if views is None else len(views.nodes)
-    return replace(
-        plan, estimate=with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm, count)
-    )
+    if atmosphere.gas_table_sha256 is not None:
+        views, _ = frame_views(plan)
+        count = 0 if views is None else len(views.nodes)
+        estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm, count)
+    return replace(plan, estimate=in_memory_mode(estimate, kept))

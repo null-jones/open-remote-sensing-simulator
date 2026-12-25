@@ -4,6 +4,10 @@
 person would write by hand, to be read and edited afterwards. The same seed and parameters give
 the same bytes.
 
+![A street seen at a slant in evening sun: parked cars in bays and a row of houses with pitched roofs, porches and paths](../images/car-park-street.webp)
+
+*The car park recipe's `roadside` layout, simulated: 7 cm pixels ([credits](../images/CREDITS.md)).*
+
 The recipes place real 3D models, from the [published set](#published-models) that ORSS knows of.
 With `ORSS_PUBLISHED_MODELS=off` everything on this page works with simple shapes instead: cars are
 boxes and trees are spheres.

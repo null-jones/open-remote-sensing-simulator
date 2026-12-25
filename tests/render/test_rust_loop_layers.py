@@ -256,19 +256,17 @@ def test_the_fractions_are_counted_in_the_tile_budget(
     assert more - base >= 1.8 * (wider - array)
 
 
-def test_no_memory_for_the_layers_leaves_the_tile_to_python(
+def test_no_memory_for_the_layers_is_an_error(
     core: types.ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    built = scene("noise")
-    _, python = trace(monkeypatch, "python", scene=built, surface_reflectance=True)
+    """Not a reason to split: how much memory a machine has must not change the bytes."""
 
     def none_left(*args: Any) -> Any:
         raise MemoryError("no memory")
 
     monkeypatch.setattr(rust_loop, "answer_layers", none_left)
-    made, found = trace(monkeypatch, "rust", scene=built, surface_reflectance=True)
-    assert made.provenance()["tracer"]["tiles_left_to_python_for_memory"] == 1
-    assert found[0].transfer(WL).k_sky.tobytes() == python[0].transfer(WL).k_sky.tobytes()
+    with pytest.raises(RenderError, match="no memory for the layered surfaces"):
+        trace(monkeypatch, "rust", scene=scene("noise"))
 
 
 def test_the_size_of_the_scene_copy(core: types.ModuleType) -> None:

@@ -7,8 +7,8 @@ full-stream solution to that one, computed at a few *anchors*: the wavelengths
 vertical distributions of the absorber from well mixed to low-lying. The ratio is
 interpolated linearly in ``ln(wavelength)``, ``log10(depth)`` and the point's own share of
 absorption below :data:`PROFILE_SPLIT_M`, and each point's sky between the anchors' skies in the
-same way. The sky shapes are chosen from the skies of a fixed set of anchors, so no result at a
-point depends on the other points asked for.
+same way. The sky shapes are the skies of a fixed list of anchors (:data:`SKY_SHAPE_ANCHORS`),
+so no result at a point depends on the other points asked for.
 """
 
 from __future__ import annotations
@@ -49,10 +49,29 @@ PROFILE_SPLIT_M = 2000.0
 #: a well-mixed gas with Doppler lines (0.22), with pressure-broadened lines (0.38) and water
 #: vapour (0.76). A point's own share is interpolated between them.
 ANCHOR_SCALE_HEIGHTS_M: tuple[float, ...] = (8000.0, 4200.0, 1400.0)
-#: Anchors whose skies the sky shapes are chosen from: ``(wavelength, depth, profile)``.
-_SKY_REFERENCES: tuple[tuple[int, int, int], ...] = tuple(
-    (p, q, r) for p in (4, 7) for q, r in ((0, 0), (3, 0), (3, 1), (3, 2), (5, 0), (5, 1), (5, 2))
+#: The anchors whose skies are the tabulated shapes, as ``(wavelength, depth, profile)`` indices
+#: into :data:`ANCHOR_WAVELENGTHS_NM`, :data:`ANCHOR_DEPTHS` and :data:`ANCHOR_SCALE_HEIGHTS_M`; a
+#: backend takes the first ``sky_shapes`` of them. The first eight (1858, 518, 746, 432, 2229
+#: and 1075 nm, then weak absorption) were chosen by how well they fit independent solves
+#: (the atmosphere physics note), so that what is asked for has no say. The ninth and tenth
+#: are deep absorption, without which matt walls inside gas bands were lit up to half wrong.
+SKY_SHAPE_ANCHORS: tuple[tuple[int, int, int], ...] = (
+    (11, 0, 0),
+    (4, 0, 0),
+    (6, 0, 0),
+    (3, 0, 0),
+    (12, 0, 0),
+    (7, 3, 2),
+    (8, 0, 0),
+    (12, 3, 0),
+    (7, 5, 2),
+    (12, 5, 0),
+    (5, 0, 0),
+    (12, 3, 1),
 )
+#: The number of shapes without gases: the ones beyond are for absorption, which a sky
+#: without gases has none of.
+SKY_SHAPES_WITHOUT_GASES = 8
 _DEPTH_FLOOR = 0.01
 #: Below this a quantity (per unit extraterrestrial irradiance) is not worth correcting.
 _TINY = 1e-9
@@ -272,25 +291,36 @@ def solve_points(
             if v > 0.0
         }
     )
-    # The shapes of the sky come from a fixed set of anchors, whatever is asked for.
-    references = [key for key in _SKY_REFERENCES if key not in keys]
-    keys = references + keys
+    # The shapes of the sky are fixed anchors, whatever is asked for; one that no point needs
+    # is solved for its sky alone.
+    wanted = SKY_SHAPE_ANCHORS[:sky_shapes]
+    extra = [key for key in wanted if key not in keys]
+
+    def task(
+        solver: Solver, key: tuple[int, int, int], sky: bool
+    ) -> tuple[Solver, float, FloatArray, bool]:
+        p, q, r = key
+        return (solver, ANCHOR_WAVELENGTHS_NM[p], ANCHOR_DEPTHS[q] * shapes[r], sky)
 
     tasks = [
-        (solver, ANCHOR_WAVELENGTHS_NM[p], ANCHOR_DEPTHS[q] * shapes[r], sky)
-        for p, q, r in keys
-        for solver, sky in ((fine, True), (coarse, False))
+        task(solver, key, sky) for key in keys for solver, sky in ((fine, True), (coarse, False))
     ]
+    tasks += [task(fine, key, True) for key in extra]
     with _pool(workers) as pool:
         nodes = _map(_anchor, tasks, pool)
         solved = _solve_all(coarse, wavelength_nm, absorption, pool)
-    anchors = np.stack([_quantities(n) for n in nodes])
+    paired = nodes[: 2 * len(keys)]
+    anchors = np.stack([_quantities(n) for n in paired])
     anchors = anchors.reshape(len(keys), 2, *anchors.shape[1:])  # (keys, fine/coarse, 4, views)
-    skies = [n.sky_bins for n in nodes[::2]]
     ratio = np.where(anchors[:, 1] > _TINY, anchors[:, 0] / np.maximum(anchors[:, 1], _TINY), 1.0)
-    candidates = [a for a, key in enumerate(keys) if key in _SKY_REFERENCES]
-    samples = np.stack([n.sky_mirror for n in nodes[::2]])
-    fit = SkyFit(np.stack(skies), anchors[:, 0, 1, 0], sky_shapes, candidates, samples)
+    skies = [*paired[::2], *nodes[2 * len(keys) :]]
+    every = [*keys, *extra]
+    fit = SkyFit(
+        np.stack([n.sky_bins for n in skies]),
+        np.array([n.diffuse_irradiance for n in skies]),
+        [every.index(key) for key in wanted],
+        np.stack([n.sky_mirror for n in skies]),
+    )
 
     where = {key: a for a, key in enumerate(keys)}
     correction = np.zeros((n, *ratio.shape[1:]))

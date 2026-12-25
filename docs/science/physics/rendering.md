@@ -166,20 +166,59 @@ fewest used.
 
 ## Memory
 
-`settings.memory_budget_bytes` (default: a quarter of the machine's memory, at most 2 GiB) limits
-the tiles in flight: `renderer.tiles_in_flight(n_wavelengths)`. A tile costs about
-`pixels * (3 kB + 20 B * (1 + sky bases) * wavelengths)` on top of about 0.8 GiB for the process and is never split, so one tile can
-exceed a small budget. `estimate_render(...)` gives peak bytes and an order of magnitude for the
-time before tracing. The image does not depend on the budget.
-It counts 550 bytes for each triangle of an ordinary mesh, instances expanded: 526 measured as
-the peak of building the geometry and Embree's scene for 1 002 528 triangles (macOS arm64,
-2026-12-22).
+A tile's memory has two parts. The fixed part follows from the settings (`tile_bytes`,
+`scene_water_bytes`): `settings.memory_budget_bytes` (default: a third of the machine's memory,
+at most 2.5 GiB) limits it, and with the processors it gives the tiles in flight
+(`renderer.tiles_in_flight`). The path histories depend on the scene, so they are counted as they
+grow: the bytes of the merged table, from the numbers of (pixel, history) pairs and histories,
+and of the records waiting to be merged.
+
+**One tile.** A table past `TABLE_LIMIT_BYTES` (288 MiB; from 256 samples a pixel, where the
+working copies are larger, 123 MiB in the Python tracer and 216 MiB in the Rust loop) stops the block, which is traced as four
+quarters under the same rule, down to one pixel; a pixel alone over the limit is traced whole and
+`renderer.issues` says so. The limit is a constant (in the provenance, `table_limit_bytes`), so
+which tiles are split depends on the scene, the view, the seed and the settings alone.
+
+**Freed memory.** macOS keeps large blocks that a process has freed, so its memory can pass the
+histories by up to 0.6 of them. A run is planned with that on top, and runs as it is if it fits
+so. Only where it does not, and fits without, `orss run` and a job's process start themselves
+again with `MallocLargeCache=0` ("less memory, up to a third slower" in processor time); library
+use never does. A run that fits neither way is refused. Linux and Windows keep the plain figure.
+
+**All tiles.** The histories of the tiles in flight share a budget B
+(`settings.history_budget_bytes`, default a sixth of the machine's memory, 2 to 4 GiB; a quarter
+on a machine of less than 8 GiB). Before a tile's histories grow it counts them
+(`orss.render.ledger`). The tile longest in work may always take L, the most one tile may; any
+other only while the sum stays at or below B - L, and waits otherwise, looking for cancellation
+between bounces. So the sum stays at or below B (or L), one tile can always go on, and waiting
+changes only the time. Histories that a caller keeps (`trace_tile` without wavelengths) are no
+longer counted.
+
+L is the limit's working copies, or less where the tile's rays cannot fill them: a way of a
+sample (`shadow_splits` of them) begins at most one history for each term of a surface at each of
+`max_depth + 1` vertices (`history_bytes`). The records waiting to be merged are counted for the
+Python tracer only; the plan asks which loop will run (`ORSS_CORE`, the core present), and takes
+the Python tracer where the scene's documents do not show what the core can trace. The planned
+figure is the fixed parts and, at most, B; less for a small run, by its samples (`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
+all of an image (macOS arm64; not checked on Linux).
+
+Every random number belongs to its pixel and sample, so a split tile follows the same paths:
+truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
+(1.2e-7 relative seen) and the noise estimate within 2e-5, since a history's spectra are
+multiplied in the order of the first path that met them. The Python tracer and the Rust loop
+count the same table, but each decides on its own tables.
+
+`estimate_render` gives the peak and the tiles in flight; `orss run` and `orss check` add the
+run's own arrays, and with the Rust loop its copy of the scene (`rust_loop.scene_copy_bytes`).
+The figure counts 550 bytes for each triangle of an ordinary mesh, instances expanded: 526
+measured as the peak of building the geometry and Embree's scene for 1 002 528 triangles (macOS
+arm64, 2026-12-22).
 
 ## Noise
 
 Every random number belongs to its pixel, sample and bounce ([below](#random-numbers-and-nets-specification)),
 so results depend on the seed, not on the tiles, the batches, the threads or the memory budget
-(records may be added up in another order, which can move the last bit). Three scrambled Sobol
+(the spectra of a history are multiplied in the order of their symbols). Three scrambled Sobol
 nets per pixel (position in the pixel, first scattering direction, sky direction) each have their
 own random permutation of the sample index and their own Owen scramble of the values. The sky
 direction takes one number for the zenith and one for the azimuth, so both are stratified. Use a

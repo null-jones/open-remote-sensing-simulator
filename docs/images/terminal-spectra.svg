@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 340" width="640" height="340" font-family="sans-serif" font-size="12" fill="#222">
+<title>Mean spectra in a simulated container terminal</title><rect width="640" height="340" fill="#fff"/>
+<path d="M52 296.0H520" stroke="#ddd"/><text x="46" y="300.0" text-anchor="end">0.0</text>
+<path d="M52 202.7H520" stroke="#ddd"/><text x="46" y="206.7" text-anchor="end">0.1</text>
+<path d="M52 109.3H520" stroke="#ddd"/><text x="46" y="113.3" text-anchor="end">0.2</text>
+<path d="M52 16.0H520" stroke="#ddd"/><text x="46" y="20.0" text-anchor="end">0.3</text>
+<text x="138.1" y="312" text-anchor="middle">500</text>
+<text x="253.0" y="312" text-anchor="middle">600</text>
+<text x="367.8" y="312" text-anchor="middle">700</text>
+<text x="482.7" y="312" text-anchor="middle">800</text>
+<text x="286" y="332" text-anchor="middle">Wavelength (nm)</text>
+<text transform="translate(14 156) rotate(-90)" text-anchor="middle">Apparent reflectance at the sensor</text>
+<polyline points="52.0,105.3 115.2,159.2 189.8,194.7 258.7,155.7 321.9,86.0 373.6,70.4 413.8,52.5 520.0,18.0" fill="none" stroke="#c0392b" stroke-width="2"/>
+<polyline points="52.0,88.7 115.2,136.8 189.8,184.9 258.7,214.5 321.9,222.7 373.6,223.5 413.8,220.2 520.0,212.1" fill="none" stroke="#2456c9" stroke-width="2"/>
+<polyline points="52.0,74.7 115.2,116.1 189.8,147.4 258.7,162.9 321.9,156.3 373.6,160.3 413.8,158.6 520.0,157.9" fill="none" stroke="#8a6d3b" stroke-width="2"/>
+<polyline points="52.0,103.5 115.2,156.5 189.8,201.6 258.7,229.3 321.9,240.7 373.6,249.9 413.8,254.9 520.0,265.9" fill="none" stroke="#444444" stroke-width="2"/>
+<text x="528" y="22.0" fill="#c0392b" font-weight="bold">red containers</text>
+<text x="528" y="161.9" fill="#8a6d3b" font-weight="bold">quay</text>
+<text x="528" y="216.1" fill="#2456c9" font-weight="bold">blue containers</text>
+<text x="528" y="269.9" fill="#444444" font-weight="bold">water</text>
+</svg>

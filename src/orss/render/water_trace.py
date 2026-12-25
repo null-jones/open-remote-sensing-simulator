@@ -138,45 +138,55 @@ def water_records_per_pixel(
     return bed * 4 * 4 * spectra_per_pixel + 2 + (4 * (16 + 4) if scatters else 0)
 
 
-#: bytes a pair takes apart from its channels, and for each of them; fitted, see
-#: :func:`water_tile_bytes`
-_PAIR_BYTES = 100
-_PAIR_CHANNEL_BYTES = 110
-
-
 def water_tile_bytes(
-    pixels: int,
-    n_sky_bases: int,
-    spectra_per_pixel: int,
-    n_wavelengths: int,
-    scatters: bool = False,
-    walled: bool = False,
-    sloping: bool = False,
+    spectra_per_pixel: int, n_wavelengths: int, scatters: bool = False, walled: bool = False
 ) -> int:
-    """What water adds to the peak memory of a tile, bytes: ``pixels`` (those that see water)
-    times :func:`water_records_per_pixel` times
-    ``_PAIR_BYTES + _PAIR_CHANNEL_BYTES * (1 + n_sky_bases)``, and the table of water spectra
-    over ``n_wavelengths``. To be added to :func:`~orss.render.renderer.tile_bytes`.
+    """What water adds to the fixed memory of a tile, bytes: its table of water spectra over
+    ``n_wavelengths``. To be added to :func:`~orss.render.renderer.tile_bytes`.
 
-    Fitted to the peak resident memory, water less none, of 128 x 128 pixels of level water,
-    64 samples, 421 wavelengths, on macOS: 175 MB with 1 sky basis and 595 MB with 8.
+    Its records are path histories, counted with all others
+    (:func:`~orss.render.renderer.history_bytes`, with :func:`water_records_per_pixel`).
     """
-    records = pixels * water_records_per_pixel(spectra_per_pixel, scatters, sloping)
-    pairs = records * (_PAIR_BYTES + _PAIR_CHANNEL_BYTES * (1 + n_sky_bases))
     rows = ANGLE_NODES + (len(TERMS) * _N_DIRECTIONS + spectra_per_pixel) * _N_DEPTHS
     if scatters:
         rows += _N_GRID * _N_DEPTHS
     if walled:
         rows += (_N_DIRECTIONS + 3 * spectra_per_pixel) * _N_DEPTHS
-    return pairs + rows * n_wavelengths * 8
+    return rows * n_wavelengths * 8
 
 
-def scene_water_bytes(scene: RenderScene, pixels: int, n_sky_bases: int, n_wavelengths: int) -> int:
-    """:func:`water_tile_bytes` of a tile of ``pixels`` of ``scene``, taken to see water in
-    every pixel; 0 without water. The bottom's materials say how many spectra a pixel sees."""
+def scene_water_bytes(scene: RenderScene, n_wavelengths: int) -> int:
+    """:func:`water_tile_bytes` of a tile of ``scene``; 0 without water."""
     water = scene.water
     if water is None:
         return 0
+    return water_tile_bytes(
+        bottom_spectra(scene), n_wavelengths, water.optics.scatters, water.bed.walled
+    )
+
+
+def bed_spectra(scene: RenderScene) -> int:
+    """The bottom spectra of a water with walls or a sloping bed, over which a bounce under it
+    writes; 0 for a level bed without walls, and without water."""
+    water = scene.water
+    if water is None or not (water.bed.walled or water.bed.slope is not None):
+        return 0
+    found: set[int] = set()
+    for material in _bed_materials(water):
+        rows = [material]
+        layered = scene.layered
+        if layered is not None and layered.entry_of[material] >= 0:
+            entry = layered.entries[layered.entry_of[material]]
+            rows = [material] if entry.mixed else [int(r) for r in entry.materials]
+        found |= {int(scene.materials.first[r]) for r in rows}
+        found |= {int(scene.materials.second[r]) for r in rows if scene.materials.mix[r] > 0}
+    return len(found)
+
+
+def bottom_spectra(scene: RenderScene) -> int:
+    """The most spectra a pixel of the scene's water can see on its bottom."""
+    water = scene.water
+    assert water is not None  # noqa: S101
     spectra = 1
     for material in _bed_materials(water):
         rows = [material]
@@ -187,16 +197,7 @@ def scene_water_bytes(scene: RenderScene, pixels: int, n_sky_bases: int, n_wavel
         symbols = {int(scene.materials.first[r]) for r in rows}
         symbols |= {int(scene.materials.second[r]) for r in rows if scene.materials.mix[r] > 0}
         spectra = max(spectra, len(symbols))
-    sloping = water.bed.slope is not None
-    return water_tile_bytes(
-        pixels,
-        n_sky_bases,
-        spectra,
-        n_wavelengths,
-        water.optics.scatters,
-        water.bed.walled,
-        sloping,
-    )
+    return spectra
 
 
 @dataclass(frozen=True, eq=False)

@@ -157,12 +157,17 @@ copy; a message that exceeds it says to use fewer different meshes, a coarser le
 size; the time figure does not look at meshes, so dense vegetation takes longer than it says.
 `summary.json` says `"intersector": "embree-instanced"` for such a run.
 
-The command first prints what to expect. The time is a range, measured on an eight-core machine
-with Embree; treat it as rough. The memory figure is a guard, "at most about": the car park demo
-(1280 x 960 at 64 samples, expected at most 2.8 GB) peaked at 2.7 GB and the orchard preview
-(expected at most 2.7 GB) at 1.3 GB (macOS peak memory footprint; the resident size some tools
-show is higher, as it counts pages of the scratch files, which the system can drop). On that
-machine, loaded with other work, the demo took under 5 minutes and the preview 13 seconds. A run
+A tile of a scene with many leaves can need gigabytes for its light paths, so a tile whose paths
+pass a fixed limit is traced as smaller ones, on every machine alike. The tiles traced at once
+share a budget for those paths (a sixth of the machine's memory, 2 to 4 GiB); one that would pass
+it waits for another to finish. How many tiles are traced at once, how large that budget is, and
+whether a run is refused, goes by the machine's total memory; what other programs use
+is not looked at. A run that is split this way gives the same values.
+
+The command first prints what to expect. On a Mac, a run that fits only if freed memory is
+returned at once says "less memory, up to a third slower" and runs that way. The time is a range, measured on an eight-core machine
+with Embree; treat it as rough. The memory figure is a guard, "at most about": it takes the light paths of the tiles
+in flight at the most they may take, so a run can peak well below it. A run
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
 more disk than is free is refused before anything is loaded or rendered.
 

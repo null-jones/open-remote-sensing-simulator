@@ -2,7 +2,9 @@
 
 **At the end:** you have a scene of your own, made from a few numbers.
 
-![A simulated car park seen from above: cars on asphalt with painted bays, a long building, grass around](../images/first-run-car-park.png)
+![A street seen at a slant in evening sun: parked cars in bays and a row of houses with pitched roofs, porches and paths](../images/car-park-street.webp)
+
+*The car park recipe's `roadside` layout, simulated: 7 cm pixels ([credits](../images/CREDITS.md)).*
 
 A **recipe** is a generator: you give it a few numbers, and it writes a scene file that you can read and change. The same numbers give the same file.
 

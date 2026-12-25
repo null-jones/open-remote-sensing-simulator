@@ -45,7 +45,7 @@ from orss.render.water_column import (
 )
 from orss.render.water_document import compile_water, document_optics
 from orss.render.water_phase import FournierForandPhase
-from orss.render.water_trace import _PATH, WaterTrace, water_tile_bytes
+from orss.render.water_trace import _PATH, WaterTrace, water_records_per_pixel, water_tile_bytes
 from orss.render.water_truth import SUBRAYS, water_depths
 from orss.scene.spec.water import WaterBody
 from orss.scene.surface.areas import InsideAreas
@@ -483,9 +483,10 @@ def test_wp89a_a_run_says_how_many_pixels_show_a_wall() -> None:
 
 
 def test_wp89a_the_estimate_counts_walls_and_slopes() -> None:
-    base = water_tile_bytes(100, 1, 1, 10)
-    assert water_tile_bytes(100, 1, 1, 10, walled=True) > base
-    assert water_tile_bytes(100, 1, 1, 10, walled=True, sloping=True) > 1.5 * base
+    base = water_tile_bytes(1, 10)
+    assert water_tile_bytes(1, 10, walled=True) > base
+    # their records are histories: walls and a slope write more of them
+    assert water_records_per_pixel(1, sloping=True) > water_records_per_pixel(1)
 
 
 # -- walls and slopes with something in the water (WP-8.5a) ----------------------------------------

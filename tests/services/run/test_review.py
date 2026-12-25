@@ -586,6 +586,7 @@ KEPT = {
     "backend",
     "workers",
     "memory_budget_bytes",
+    "history_budget_bytes",  # like the memory budget, the machine's: it changes no byte of output
 }
 
 

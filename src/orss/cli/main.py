@@ -394,6 +394,8 @@ def build_app(
 
         def estimated(estimate: "RunEstimate") -> None:
             line.clear()
+            if estimate.thrifty:
+                _os.restart_thrifty()  # nothing has been written yet
             _print_plain(console, f"Expect: {estimate.describe()}")
 
         _take_data(run_file_path, say_spectra=pack is None, say=not quiet, verbose=verbose)
@@ -1594,6 +1596,8 @@ def _open_standard_streams() -> None:
 
 def main() -> None:
     """Console-script entry point."""
+    if not getattr(sys, "frozen", False):
+        _os.allow_restart()  # a run that needs less memory starts the program again
     _open_standard_streams()
     _os.utf8_output()
     app()

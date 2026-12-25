@@ -50,6 +50,8 @@ __all__ = [
     "O_NOFOLLOW",
     "ProcessGroup",
     "adopt_lock",
+    "allow_restart",
+    "can_be_thrifty",
     "clone_or_copy",
     "close",
     "command_line",
@@ -62,7 +64,9 @@ __all__ = [
     "is_group_leader",
     "is_link",
     "is_link_path",
+    "is_thrifty",
     "kill_self",
+    "large_blocks_are_kept",
     "listdir",
     "lock",
     "lock_argument",
@@ -87,6 +91,7 @@ __all__ = [
     "rename_at",
     "replace",
     "replace_path",
+    "restart_thrifty",
     "run_apart",
     "shown",
     "signal_group_leader",
@@ -1085,6 +1090,59 @@ else:  # pragma: no cover - measured by the Windows CI job only
             return path.resolve().is_relative_to(Path.home().resolve())
         except (OSError, RuntimeError):
             return False
+
+
+#: macOS's allocator keeps large freed blocks for later unless this is "0" when a process starts
+_LARGE_CACHE = "MallocLargeCache"
+#: set, with it, in a program that ORSS started again to have it
+_THRIFTY = "ORSS_THRIFTY"
+#: set by the entry points of programs of ORSS's own, which may be started again
+_may_restart: list[bool] = []
+
+
+def large_blocks_are_kept() -> bool:
+    """Whether this process's allocator may keep the large blocks it has freed, so that its
+    memory passes what it holds (macOS, unless started with ``MallocLargeCache=0``). Linux and
+    Windows: False, and nothing changes there; the excess was seen on macOS only, and none was
+    measured elsewhere."""
+    return sys.platform == "darwin" and os.environ.get(_LARGE_CACHE) != "0"
+
+
+def allow_restart() -> None:
+    """Say that this process is a program of ORSS's own (``orss`` or a job), which may be
+    started again. Never called for library use."""
+    _may_restart.append(True)
+
+
+def can_be_thrifty() -> bool:
+    """Whether a run that does not fit with kept blocks may be run without them, by starting this
+    program, or a job it starts, again. Not where the user has set ``MallocLargeCache``, under a
+    debugger or under pytest."""
+    debugged = sys.gettrace() is not None or sys.monitoring.get_tool(0) is not None
+    return (
+        bool(_may_restart)
+        and large_blocks_are_kept()
+        and _LARGE_CACHE not in os.environ  # which also keeps a restarted program from another
+        and not debugged
+        and "pytest" not in sys.modules
+    )
+
+
+def is_thrifty() -> bool:
+    """Whether this program was started again to keep no large blocks."""
+    return os.environ.get(_THRIFTY) == "1" and os.environ.get(_LARGE_CACHE) == "0"
+
+
+def restart_thrifty() -> None:
+    """Start this program again, in the same process, so that it keeps no large blocks (macOS
+    reads the setting as a process starts). Does not return if it does."""
+    if not can_be_thrifty():
+        return
+    os.environ[_LARGE_CACHE] = "0"
+    os.environ[_THRIFTY] = "1"
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os.execv(sys.executable, sys.orig_argv)  # noqa: S606 - the program that is running
 
 
 @contextlib.contextmanager

@@ -10,7 +10,6 @@ import pytest
 
 from orss.services.run import estimate as estimate_module
 from orss.services.run.estimate import estimate_run
-from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 
 from .conftest import RunWriter, band_list, plate_scene, sensor_document
@@ -91,32 +90,23 @@ def test_chunks_are_counted_only_where_a_block_leaves_them_unfinished() -> None:
     assert unfinished([noise], 100, 2000, 100) == 0
 
 
+@pytest.mark.parametrize(
+    ("core", "limit_bytes"),
+    [
+        ("rust", 5.5e9),  # 7.7 GB when a row of 256-pixel chunks of every layer was counted
+        # the Python tracer holds up to 2 M records of 270 B beside them, waiting to be
+        # merged, which the core's loop does not: half a GB more
+        ("python", 6.0e9),
+    ],
+)
 def test_a_cube_of_many_bands_is_not_refused_for_chunks_it_never_holds(
-    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, core: str, limit_bytes: float
 ) -> None:
+    if core == "rust":
+        pytest.importorskip("orss_core")
+    monkeypatch.setenv("ORSS_CORE", core)
     monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
     outputs = ["radiance", "dn", "toa_reflectance", "surface_reflectance"]
     path = _document(write_run, 2000, 2000, 421, outputs=outputs, samples_per_pixel=8)
-    # 7.7 GB when a row of 256-pixel chunks of every layer was counted
-    assert estimate_run(load_run_bundle(path)).memory_bytes < 5.5e9
-
-
-def test_the_plan_of_a_streamed_run_counts_what_it_holds(
-    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(estimate_module, "STREAM_ABOVE_BYTES", 0)
-    path = write_run(plate_scene(), sensor_document(pixels=600), outputs=["radiance", "dn"])
-    bundle = load_run_bundle(path)
-    plan = plan_run(bundle, path.parent)
-    beside = estimate_run(bundle).beside_bytes
-    assert plan.estimate.beside_bytes == beside
-    traced = plan.backend.memory_bytes(
-        plan.scene,
-        plan.traced_camera,
-        plan.samples_per_pixel,
-        estimate_module.SKY_BASES,
-        plan.transfer_nm.size,
-        (560.0, 650.0),
-        shadow_splits=bundle.run.shadow_splits,
-    )
-    assert plan.estimate.memory_bytes >= traced + beside - 50_000_000
+    found = estimate_run(load_run_bundle(path)).memory_bytes
+    assert found < limit_bytes

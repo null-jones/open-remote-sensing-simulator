@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Failure, Link, Loading, projectHref, when } from '../components/ui';
 import { Examples } from '../frame/Examples';
 import { NewDataset } from '../frame/NewDataset';
+import { NewPlace } from '../frame/NewPlace';
 import { NewProject } from '../frame/NewProject';
 import { useProjects } from '../frame/useProjects';
 import { StartData } from '../getdata/GetData';
@@ -42,6 +43,7 @@ export function Projects() {
       <StartData />
       <div className="start-actions">
         {projects.data && <Examples taken={taken} main={empty} />}
+        {projects.data && <NewPlace taken={taken} />}
         <Button onClick={() => setCreating(true)}>New project</Button>
         <NewDataset taken={taken} />
       </div>
