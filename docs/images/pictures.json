@@ -349,7 +349,7 @@
     "shows": "the class label of each pixel",
     "size": [
       1920,
-      1080
+      1144
     ],
     "scene": "orss scene new container-terminal --seed 1 --set pixel_m=0.15 --set surroundings_m=250 --set sea_m=300 --out scene.yaml",
     "sensor": {
