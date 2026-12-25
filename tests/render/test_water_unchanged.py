@@ -3,6 +3,9 @@
 The hashes were made by the code before water (commit 2301b9be, which has the column only). Like
 :mod:`tests.render.test_flat_unchanged`, the exact hash holds on macOS arm64 with the locked
 packages; elsewhere the sums are compared within a tolerance.
+
+The hash of ``materials`` is of WP-1.16h, which multiplies a history's spectra in the order of
+their symbols: it moved in the last bit of the transfer.
 """
 
 from __future__ import annotations
@@ -116,7 +119,7 @@ SCENES: dict[str, tuple[Callable[[], Renderer], str, tuple[tuple[float, ...], ..
     ),
     "materials": (
         _materials,
-        "8c23fc5e4338648d3dcc02a9b64b6851fb1fc9c9d5e63e29c10cbd7ec518be38",
+        "e1e4027f97dd862936392dc2da14f2687819df19edaa88356d27a502f99de460",
         (
             (13.887285394645005, 14.955327620817116, 18.194182654697215),
             (130.02142008394003, 139.3257593214512, 164.96405437588692),

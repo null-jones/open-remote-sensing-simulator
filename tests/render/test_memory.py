@@ -531,7 +531,17 @@ def test_the_estimate_counts_the_cores_copy_of_the_scene(
     """With the Rust loop chosen the estimate is larger by :func:`rust_loop.scene_copy_bytes`."""
     if rust_core.module() is None:
         pytest.skip("the Rust core is not built")
-    monkeypatch.setattr(renderer_module, "_RECORD_BYTES", 0)  # only the Python loop's records
+    # the histories as the Python loop's without its records, so that the loops differ only by
+    # the copy (tests of their own have what each counts beside the table)
+    monkeypatch.setattr(renderer_module, "_RECORD_BYTES", 0)
+    counted = renderer_module.history_bytes
+    monkeypatch.setattr(
+        renderer_module,
+        "history_bytes",
+        lambda given, pixels, bases, rays: counted(
+            given, pixels, bases, replace(rays, waiting=True)
+        ),
+    )
     scene, camera = _leaves(), Camera(32, 32, 0.2)
     monkeypatch.setenv("ORSS_CORE", "python")
     without = estimate_render(scene, camera, settings(), 1, 3).peak_bytes
