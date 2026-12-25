@@ -138,3 +138,15 @@ and both stand in the result. The headline is the second, whichever does better.
 - The ground of a wood is half dry litter between the crowns.
 - Industrial buildings get light metal by rule.
 - Most building heights are guessed.
+
+## Checksums of the second picture (SHA-256; the files stay outside git)
+
+| file | sha256 |
+|---|---|
+| synthetic_utrecht.npz | fec29449e0bd5872c59067018680d52dc7131078f2b9bf270614777e31f35fa9 |
+| synthetic_utrecht_true_colour.png | 07f5cf4b61fdb4ea6520d0a978dc3f79dcff3f4320473f5ec3ae79a34514d35f |
+| synthetic_utrecht_near_infrared.png | baf3f7abae60d6e0e2d974900ff9a6c8cc56b1f7f3e9b89640a990814d46bfe6 |
+
+Two tiles of the south row (5,0 and 5,1) went over the importer's limits with detailed houses:
+outlines and lines are simplified by up to 0.3 m there and built land uses under the assumed ground
+are not painted. Left as it came out.

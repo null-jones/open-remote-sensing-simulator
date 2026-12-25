@@ -1,0 +1,215 @@
+{
+ "angles": {
+  "earth_sun_distance_au": 1.015045,
+  "solar_azimuth_deg": 155.807,
+  "solar_zenith_deg": 30.641,
+  "view_azimuth_deg": 111.307,
+  "view_zenith_deg": 10.031
+ },
+ "credit": "© OpenStreetMap contributors (ODbL 1.0); contains modified Copernicus Sentinel metadata 2025",
+ "fine_pixels_per_pixel": 9,
+ "grid": {
+  "epsg": 32631,
+  "north_m": 5777520.0,
+  "pixel_m": 10.0,
+  "size_px": 252,
+  "west_m": 644760.0
+ },
+ "land_cover_share": {
+  "buildings": 0.08599,
+  "grass": 0.44027,
+  "other": 0.016643,
+  "paved": 0.26706,
+  "soil": 0.079062,
+  "trees": 0.038189,
+  "vehicles": 0.0010438,
+  "water": 0.071735
+ },
+ "material_share": {
+  "aggregate": 0.05828,
+  "asphalt": 0.08811,
+  "bitumen": 0.02509,
+  "brick_dark": 0.0003354,
+  "brick_red": 0.0006921,
+  "brick_wall": 0.005751,
+  "brick_yellow": 0.0004623,
+  "clay_tile": 0.01527,
+  "clay_tile_r002": 0.005941,
+  "clay_tile_r007": 0.003902,
+  "clay_tile_r010": 0.006481,
+  "clay_tile_r012": 0.004784,
+  "cobble": 0.0007721,
+  "concrete": 0.0008306,
+  "concrete_paver": 0.1018,
+  "concrete_tile": 0.0104,
+  "concrete_tile_r006": 0.003387,
+  "concrete_wall": 0.0001831,
+  "door_green": 2.853e-05,
+  "door_grey": 2.911e-05,
+  "dry_grass": 0.0007311,
+  "illustrative_aluminium": 6.675e-06,
+  "illustrative_bark": 0.002016,
+  "illustrative_car_black": 0.0002447,
+  "illustrative_car_blue": 7.586e-05,
+  "illustrative_car_brown": 5.77e-06,
+  "illustrative_car_dirt": 6.018e-05,
+  "illustrative_car_green": 3.883e-06,
+  "illustrative_car_grey": 0.0001665,
+  "illustrative_car_red": 3.177e-05,
+  "illustrative_car_silver": 6.526e-05,
+  "illustrative_car_white": 0.0001601,
+  "illustrative_car_yellow": 8.644e-06,
+  "illustrative_crack": 0.004474,
+  "illustrative_fabric": 7.369e-08,
+  "illustrative_galvanised": 5.456e-07,
+  "illustrative_glass": 0.0002034,
+  "illustrative_gravel": 0.01711,
+  "illustrative_grime": 0.006621,
+  "illustrative_moss": 0.0007131,
+  "illustrative_oil": 1.284e-05,
+  "illustrative_paint": 0.0001494,
+  "illustrative_plastic": 6.903e-06,
+  "illustrative_render": 0.001394,
+  "illustrative_rubber": 4.088e-06,
+  "illustrative_water": 0.07173,
+  "lawn": 0.2878,
+  "leaves": 0.02336,
+  "litter": 0.03469,
+  "loam": 0.001178,
+  "metal_light": 0.004794,
+  "pasture": 0.1517,
+  "plant_leaves": 0.01282,
+  "plant_needles": 6.943e-05,
+  "sand": 0.001139,
+  "soil": 0.04324,
+  "timber": 0.0002961,
+  "trim": 5.357e-05,
+  "window_pane": 0.0002967
+ },
+ "noise_median_relative_before_blur": {
+  "560": 0.00336,
+  "840": 0.00484
+ },
+ "orss": "0.1.0.dev0+34d40d7215fc829e",
+ "published_models": false,
+ "render_seed": 6915024812264756,
+ "samples_per_pixel": 1026,
+ "scene_seed": 20250612,
+ "surroundings": {
+  "type": "tabulated",
+  "values": [
+   0.06825,
+   0.06825,
+   0.08239,
+   0.11241,
+   0.1207,
+   0.14947,
+   0.20955,
+   0.22816,
+   0.23752,
+   0.24308,
+   0.25483,
+   0.24341,
+   0.23241,
+   0.17291,
+   0.17291
+  ],
+  "wavelength_nm": [
+   380.0,
+   442.5,
+   492.0,
+   560.0,
+   664.5,
+   704.5,
+   740.5,
+   783.0,
+   835.0,
+   864.5,
+   945.0,
+   1373.5,
+   1613.5,
+   2199.5,
+   2500.0
+  ]
+ },
+ "toa_reflectance": {
+  "B01": {
+   "mean": 0.1501,
+   "p05": 0.133423,
+   "p95": 0.168315,
+   "std": 0.0135102
+  },
+  "B02": {
+   "mean": 0.130134,
+   "p05": 0.108814,
+   "p95": 0.165976,
+   "std": 0.0223548
+  },
+  "B03": {
+   "mean": 0.122975,
+   "p05": 0.0935066,
+   "p95": 0.157914,
+   "std": 0.0238513
+  },
+  "B04": {
+   "mean": 0.121181,
+   "p05": 0.0803705,
+   "p95": 0.173659,
+   "std": 0.0335123
+  },
+  "B05": {
+   "mean": 0.140799,
+   "p05": 0.0992865,
+   "p95": 0.178577,
+   "std": 0.0268773
+  },
+  "B06": {
+   "mean": 0.194605,
+   "p05": 0.129081,
+   "p95": 0.246457,
+   "std": 0.0363834
+  },
+  "B07": {
+   "mean": 0.215331,
+   "p05": 0.138408,
+   "p95": 0.276281,
+   "std": 0.044051
+  },
+  "B08": {
+   "mean": 0.211949,
+   "p05": 0.112812,
+   "p95": 0.278978,
+   "std": 0.0511312
+  },
+  "B09": {
+   "mean": 0.0850341,
+   "p05": 0.0648506,
+   "p95": 0.104617,
+   "std": 0.0137864
+  },
+  "B10": {
+   "mean": 0.000581267,
+   "p05": 0.000558271,
+   "p95": 0.000597554,
+   "std": 1.21726e-05
+  },
+  "B11": {
+   "mean": 0.208346,
+   "p05": 0.136848,
+   "p95": 0.256881,
+   "std": 0.0390765
+  },
+  "B12": {
+   "mean": 0.147768,
+   "p05": 0.0800368,
+   "p95": 0.217342,
+   "std": 0.0458183
+  },
+  "B8A": {
+   "mean": 0.231486,
+   "p05": 0.145613,
+   "p95": 0.299808,
+   "std": 0.0509319
+  }
+ }
+}
