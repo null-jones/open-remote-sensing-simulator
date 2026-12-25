@@ -19,7 +19,7 @@
 
 <img src="docs/images/terminal-hero.webp" alt="A container ship loading at a quay in low sun: two mobile cranes, lorries, rows of coloured containers and their long shadows">
 
-*A made-up container terminal, simulated, 12 cm pixels.*
+*Made-up container terminal, simulated, 12 cm pixels.*
 
 <table>
   <tr>
@@ -27,8 +27,6 @@
     <td width="50%"><img src="docs/images/terminal-classes.webp" alt="The same view as class labels with a legend: containers orange, ship navy, cranes pink, vehicles yellow, water blue, ground grey"><br><em>Class labels.</em></td>
   </tr>
 </table>
-
-Higher up:
 
 <table>
   <tr>
@@ -42,7 +40,7 @@ Higher up:
 
 *Spectra in Legion's bands, simulated.*
 
-Pictures are simulated from published 3D models ([credits](docs/images/CREDITS.md)) only stretched: white is the 99th percentile of apparent reflectance (at least 0.4), gamma 2.2 ([script](scripts/pictures.py)).
+Published 3D models, display stretch only ([how, credits](docs/images/CREDITS.md)).
 
 **Pre-alpha.** Compared with a satellite measurement only once: one flat desert site on one day. Do not use the results as measurements.
 
