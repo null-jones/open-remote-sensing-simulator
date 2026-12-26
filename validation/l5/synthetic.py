@@ -32,9 +32,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import orss_core
 import yaml
 from numpy.typing import NDArray
 
+import orss
 from orss.geo.frames import LocalFrame, from_utm, to_utm
 from orss.instrument import blur_from_sensor
 from orss.instrument.spec.models import SensorSpec
@@ -45,12 +47,15 @@ from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.services.osm_scene import BuilderOptions, build_scene
 from orss.services.osm_scene.builder import _MARGIN_M, _reaching
 from orss.services.osm_scene.buildings import rows_of, terraces_of
+from orss.services.recipes import asset_library
 from orss.services.run.execute import execute_run
 from orss.services.run.plan import load_run, open_leaves, open_materials, plan_run
 from orss.services.run.renderer import render_camera
 from validation.l5 import desert, metadata
 
 STORED = Path(__file__).with_name("stored")
+#: the numbers this script writes. The first picture's are ``utrecht_synthetic.json``
+RESULT = "utrecht_synthetic_2.json"
 CREDIT = "© OpenStreetMap contributors"
 #: the study area of the design, UTM 31N: west, north corner of the picture, m
 WEST_M, NORTH_M = 644760.0, 5777520.0
@@ -465,9 +470,35 @@ def cached(path: Path, key: str, make: Callable[[], Arrays]) -> tuple[Arrays, bo
     return arrays, True
 
 
-def settings_key(document: Mapping[str, Any], scene_bytes: bytes) -> str:
-    text = json.dumps([document, FINE, RIM], sort_keys=True).encode() + scene_bytes
-    return hashlib.sha256(text).hexdigest()
+def orss_digest() -> str:
+    """ORSS's version and a digest of its installed code, Python and compiled core: the version
+    alone does not change from commit to commit."""
+    digest = hashlib.sha256(orss.__version__.encode())
+    for package in (orss, orss_core):
+        folder = Path(str(package.__file__)).parent
+        for path in sorted(folder.rglob("*")):
+            if path.suffix in (".py", ".so", ".pyd", ".yaml", ".json"):
+                digest.update(path.relative_to(folder).as_posix().encode() + path.read_bytes())
+    return f"{orss.__version__}+{digest.hexdigest()[:16]}"
+
+
+def settings_key(
+    document: Mapping[str, Any], scene_bytes: bytes, others: Sequence[bytes], version: str
+) -> str:
+    """What a stored tile depends on: the run document, the scene, the files the run names
+    (sensor and atmosphere) and ORSS itself."""
+    digest = hashlib.sha256(json.dumps([document, FINE, RIM, version], sort_keys=True).encode())
+    for part in (scene_bytes, *others):
+        digest.update(hashlib.sha256(part).digest())
+    return digest.hexdigest()
+
+
+def the_library() -> AssetLibrary | None:
+    """The user's model library without any published model; stops if there is none."""
+    library = asset_library(published=False)
+    if library is None:
+        raise SystemExit("set ORSS_ASSET_LIBRARY: the study's scenes need the model library")
+    return library
 
 
 # --------------------------------------------------------------------------------- join
@@ -600,6 +631,7 @@ class Study:
             yaml.safe_dump(atmosphere_document(records)), "utf-8"
         )
         self.data = data
+        self.version = orss_digest()
         self._extract: tuple[OsmExtract, Any, Any] | None = None
         self._spectra: tuple[Any, Any] | None = None
 
@@ -619,10 +651,8 @@ class Study:
         path = self.out / "scenes" / f"scene_{row}_{column}.json"
         if path.is_file():
             return path
-        from orss.services.recipes import asset_library
-
         extract, terraces, rows = self.extract()
-        library = asset_library()
+        library = the_library()
         started = time.perf_counter()
         document, given_up = build_tile(
             extract, self.layout, row, column, library=library, terraces=terraces, rows=rows
@@ -649,7 +679,8 @@ class Study:
         """A tile of the pass ``name``, rendered if not stored; ``(layers, rendered now)``."""
         scene = self.scene(row, column)
         document = run_document(scene.name, self.layout.grid(row, column), **options)
-        key = settings_key(document, scene.read_bytes())
+        others = [(scene.parent / f).read_bytes() for f in ("sensor.yaml", "atmosphere.yaml")]
+        key = settings_key(document, scene.read_bytes(), others, self.version)
         path = self.out / name / f"tile_{row}_{column}.npz"
 
         def make() -> Arrays:
@@ -680,7 +711,7 @@ class Study:
                 row,
                 column,
                 spp=SPP_FIRST // FINE**2,
-                seed=seed_for(1),
+                seed=seed_for(2),  # the main pass's: it then draws the same spectra
                 outputs=("surface_reflectance",),
                 noise=False,
                 surroundings=None,
@@ -749,8 +780,7 @@ class Study:
             )
         for key in sorted(k for k in arrays if k.startswith("radiance_noise_")):
             nm = int(key.removeprefix("radiance_noise_").removesuffix("nm"))
-            band = int(np.argmin([abs(b["center_nm"] - nm) for b in self.bands]))
-            relative = arrays[key] / arrays["radiance"][..., band]
+            relative = arrays[key]  # already a fraction of the radiance
             say(
                 f"noise at {nm} nm: median {np.median(relative):.4f}, "
                 f"95th percentile {np.percentile(relative, 95):.4f}"
@@ -758,6 +788,9 @@ class Study:
         say("materials: " + str(arrays["_materials"]))
 
     def join_all(self) -> dict[str, Any]:
+        stored_numbers = STORED / RESULT
+        if stored_numbers.exists():
+            raise SystemExit(f"{RESULT} is stored already; committed numbers are not overwritten")
         loaded = {}
         for row, column in self.layout.names():
             path = self.out / "main" / f"tile_{row}_{column}.npz"
@@ -778,10 +811,8 @@ class Study:
                 (key,) = [k for k in layers if k.startswith(f"radiance_noise_{nm}")] or [None]
                 if key is None:
                     continue
-                band = int(np.argmin([abs(b["center_nm"] - nm) for b in self.bands]))
-                radiance = self.picture_part(row, column, layers["radiance"])[..., band]
-                relative = self.picture_part(row, column, layers[key]) / radiance
-                noise[nm].append(float(np.median(relative)))
+                # a fraction of the radiance already (the fine pixels' combined in quadrature)
+                noise[nm].append(float(np.median(self.picture_part(row, column, layers[key]))))
         np.savez_compressed(
             self.out / "synthetic_utrecht.npz",
             toa_reflectance=picture.astype(np.float32),
@@ -805,6 +836,8 @@ class Study:
             "fine_pixels_per_pixel": FINE**2,
             # one for all tiles: ORSS draws each material's spectrum from the run's seed
             "render_seed": seed_for(2),
+            "orss": self.version,
+            "published_models": False,
             "noise_median_relative_before_blur": {
                 str(k): float(f"{np.median(v):.3g}") for k, v in noise.items() if v
             },
@@ -813,7 +846,7 @@ class Study:
             "material_share": {k: float(f"{v:.4g}") for k, v in sorted(abundance.items())},
         }
         text = json.dumps(result, indent=1, sort_keys=True, ensure_ascii=False) + "\n"
-        (STORED / "utrecht_synthetic.json").write_text(text, "utf-8")
+        stored_numbers.write_text(text, "utf-8")
         return result
 
 

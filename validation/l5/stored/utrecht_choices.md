@@ -29,8 +29,9 @@ with a ninth of the samples per fine pixel, the same rays in all, and each fine 
 onto the product's pixels by where its centre meets the flat ground, a fine pixel across a border
 shared by area. Each product pixel is covered whole by the render of the one tile it belongs to,
 so no pixel is pieced together from two tiles. The fine pixel adds a box of 3.3 m to the pixel's
-own of 10 m before the blur (MTF 0.955 at Nyquist): accepted and not corrected, so the picture is
-that much softer than the sensor's.
+own of 10 m before the blur (MTF 0.955 at Nyquist): accepted and not corrected. (This said the picture
+is therefore softer than the sensor's; the review found its 10 m bands about 0.04 sharper at
+Nyquist than the sensor's.)
 
 ## Scene
 
@@ -51,7 +52,7 @@ that much softer than the sensor's.
 |---|---|---|
 | Sun | from the metadata's angle grid at the middle of the picture (zenith 30.64, azimuth 155.81) and the product's Earth-Sun distance | measured |
 | View | mean of the ten compared bands at the middle of the picture, detector 1 | the detector masks are part of the sealed image and were not read; the lake's window 4 km away, read by the step-A work, is all detector 1. Detector 2 would differ by 0.4 degrees in zenith and 10 in azimuth, at 10 degrees off nadir: negligible. One view for all bands (they differ by under 1 degree on the ground) |
-| Azimuths | taken as clockwise from true north | the grid's north is 1.7 degrees off; not verified which the product means |
+| Azimuths | taken as clockwise from true north | the grid's north is 1.7 degrees off; the review has since verified that the product means true north |
 | Aerosol | AERONET Cabauw 2025-06-12, mean of 10:43 and 10:53, all eight depths | measured, 22 km away |
 | Aerosol kind | single-scattering albedo 0.925, asymmetry 0.70 (ORSS's continental values) | Cabauw's file has neither; a rural-to-suburban inland site |
 | Water vapour, ozone | the same records (1.39 cm, 357.8 DU) | measured |
@@ -59,7 +60,7 @@ that much softer than the sensor's.
 | Bands | all 13, with the product's measured responses at 1 nm | the ten compared and three cheap ones |
 | Surroundings | one spectrum for all tiles: the mean surface reflectance over the 36 simulated tiles, from a first pass at 18 samples, linear between the band centres | the design's "seams" |
 | Blur | the preset's in-flight MTF and native pixel sizes, once, on the joined picture; a margin is rendered beyond the outer sides | the design's "blur" |
-| Samples | 1026 per product pixel (114 on each of its 9 fine pixels) | the design's 1024; the timing tile: median noise 2.3 % at 560 nm and 3.1 % at 840 nm per pixel before the blur |
+| Samples | 1026 per product pixel (114 on each of its 9 fine pixels) | the design's 1024; the timing tile's noise per pixel before the blur was given as 2.3 % at 560 nm and 3.1 % at 840 nm: about 16 times too high (see the last section) |
 | Render seeds | `SeedSequence([20250612, pass, row, column])` | independent tiles |
 | Registration | none: the picture is made on the nominal grid | the shift is step d's |
 
@@ -98,7 +99,7 @@ first hashes, which date them:
 | 2071a6d2 | 8de61d61 | one render seed |
 | 468677ef | cdea9ffe | the numbers |
 
-## Two versions, decided on 2026-12-25 before anyone saw the real image
+## Two versions, decided on 2026-12-24 before anyone saw the real image
 
 The picture above was made with ORSS as it was before realistic walls and roofs (WP-2.10e) and
 before the sky's light was fitted to walls (WP-1.4o). It stays as it is. A second picture is made
@@ -108,3 +109,44 @@ A fault the review finds is mended in the second picture only, and named here.
 
 Both are judged by the same limits (`docs/development/design/sentinel2-comparison.md`, B1 to B7)
 and both stand in the result. The headline is the second, whichever does better.
+
+### What the review changed for the second picture, before anyone saw the real image
+
+- The noise figures of the first picture (and of the timing tile) were about 16 times too high:
+  ORSS's `radiance_noise_*` is already a fraction of the radiance and the script divided it by the
+  radiance again. `utrecht_synthetic_noise_note.md` stands beside the first numbers, which are
+  otherwise unchanged.
+- The first pass, which gives the surroundings, now uses the main pass's render seed; it drew
+  other material spectra before.
+- A stored tile is now kept under a key that includes the sensor, the atmosphere and a digest of
+  ORSS's code, and the script takes the model library with published models off itself, and stops
+  without it. The second picture starts from an empty output folder.
+- Published models in the first picture: the script itself did not turn them off (ORSS's default
+  is on). The first render was started from a shell that set `ORSS_PUBLISHED_MODELS=off` and
+  `ORSS_ASSET_LIBRARY` to the owner's library, so it read that library and no published model:
+  no difference. This rests on the launch script, which is not in the repository.
+- The numbers go to `utrecht_synthetic_2.json`; a stored file is never overwritten.
+- The lake 4 km away, from the same product, had been opened (by the step-A work) before these
+  choices were committed.
+- ORSS is newer: detailed houses (the importer's default: pitched roofs, eaves, windows), the
+  sky's light fitted to walls, counted memory. The choices above are otherwise the same.
+
+### Assumptions, stated before the opening and not changed
+
+- One lawn and one pasture spectrum cover 44 % of the picture, and the drawn ones are dark: a
+  median draw would raise the mean of B08 by about 11 % (the reviewer's estimate).
+- The ground of a wood is half dry litter between the crowns.
+- Industrial buildings get light metal by rule.
+- Most building heights are guessed.
+
+## Checksums of the second picture (SHA-256; the files stay outside git)
+
+| file | sha256 |
+|---|---|
+| synthetic_utrecht.npz | fec29449e0bd5872c59067018680d52dc7131078f2b9bf270614777e31f35fa9 |
+| synthetic_utrecht_true_colour.png | 07f5cf4b61fdb4ea6520d0a978dc3f79dcff3f4320473f5ec3ae79a34514d35f |
+| synthetic_utrecht_near_infrared.png | baf3f7abae60d6e0e2d974900ff9a6c8cc56b1f7f3e9b89640a990814d46bfe6 |
+
+Two tiles of the south row (5,0 and 5,1) went over the importer's limits with detailed houses:
+outlines and lines are simplified by up to 0.3 m there and built land uses under the assumed ground
+are not painted. Left as it came out.

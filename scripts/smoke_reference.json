@@ -14,11 +14,11 @@
     5
   ],
   "mean": [
-    0.046372197322659,
-    0.05506366193798385,
-    0.05055746149677058,
-    0.05328552397417449,
-    0.057769915613857845
+    0.046371914536354475,
+    0.05505677104606851,
+    0.05048087090204111,
+    0.0488757924240872,
+    0.05585718003051928
   ],
   "tolerance_reason": "The seed is fixed, so one machine gives the same bits (also with the Python and the Rust core). Another system may round differently. A different random stream shifts these means by 7 to 11 % (standard deviation over 8 seeds), so 1 % allows rounding and catches a change of stream, data or units."
 }

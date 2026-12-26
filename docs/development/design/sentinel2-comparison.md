@@ -1,7 +1,8 @@
 # Comparing ORSS with a real Sentinel-2 image (WP-2.16)
 
-Design, 2026-12-23, not yet carried out. ORSS has never been compared with a satellite
-measurement. This study does it in two steps that separate causes, with limits fixed before anyone
+Design, 2026-12-23, written before any comparison. Carried out on 2026-12-24: see
+[the desert](../../science/trust.md#one-real-place-seen-by-a-satellite) and
+[Utrecht](../../science/validation/sentinel2.md). This study does it in two steps that separate causes, with limits fixed before anyone
 looks at a result. It is the first case of level L5 of the
 [plan](../DEVELOPMENT_PLAN.md#8-verification-and-validation).
 

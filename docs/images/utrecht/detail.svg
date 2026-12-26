@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 620" width="480" height="620" role="img" font-family="'Source Sans 3', 'Segoe UI', system-ui, -apple-system, sans-serif">
+<title>Is there as much detail at each size?</title>
+<desc>Real Sentinel-2 against the simulated picture.</desc>
+<rect width="480" height="620" rx="8" fill="#f6f6f6"/>
+<path d="M50 17L76 17" fill="none" stroke="#0672b0" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="83" y="22" font-size="16" fill="#1a1a1a">Real</text>
+<path d="M134.9 17L160.9 17" fill="none" stroke="#9a6500" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="167.9" y="22" font-size="16" fill="#1a1a1a">Simulated</text>
+<text x="60" y="58" font-size="16" fill="#1a1a1a" font-weight="600">Red (B04)</text>
+<text x="148.9" y="58" font-size="15" fill="#595959">log10 of power</text>
+<path d="M60 250L460 250" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="255" font-size="15" fill="#595959" text-anchor="end">-4</text>
+<path d="M60 205L460 205" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="210" font-size="15" fill="#595959" text-anchor="end">-3</text>
+<path d="M60 160L460 160" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="165" font-size="15" fill="#595959" text-anchor="end">-2</text>
+<path d="M60 115L460 115" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="120" font-size="15" fill="#595959" text-anchor="end">-1</text>
+<path d="M60 70L460 70" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="75" font-size="15" fill="#595959" text-anchor="end">0</text>
+<text x="60" y="270" font-size="13" fill="#595959" text-anchor="middle">40</text>
+<text x="152.6" y="270" font-size="13" fill="#595959" text-anchor="middle">80</text>
+<text x="274.9" y="270" font-size="13" fill="#595959" text-anchor="middle">200</text>
+<text x="367.4" y="270" font-size="13" fill="#595959" text-anchor="middle">400</text>
+<text x="460" y="270" font-size="13" fill="#595959" text-anchor="middle">800</text>
+<path d="M446.1 107.1L408.3 102.5L373 106.4L339.3 118.6L308.3 124.5L274.8 138.4L240.8 148.3L207.7 163.2L174.8 179.5L141.6 190.5L108.2 200.2L74.9 216.5" fill="none" stroke="#0672b0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M446.1 125.6L408.3 123.8L373 119.7L339.3 127.4L308.3 131.6L274.8 148.7L240.8 158.7L207.7 168.6L174.8 178.8L141.6 184.8L108.2 201.3L74.9 213.6" fill="none" stroke="#9a6500" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="60" y="318" font-size="16" fill="#1a1a1a" font-weight="600">Near infrared (B08)</text>
+<text x="238.8" y="318" font-size="15" fill="#595959">log10 of power</text>
+<path d="M60 510L460 510" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="515" font-size="15" fill="#595959" text-anchor="end">-3</text>
+<path d="M60 450L460 450" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="455" font-size="15" fill="#595959" text-anchor="end">-2</text>
+<path d="M60 390L460 390" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="395" font-size="15" fill="#595959" text-anchor="end">-1</text>
+<path d="M60 330L460 330" fill="none" stroke="#d2d2d2" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="52" y="335" font-size="15" fill="#595959" text-anchor="end">0</text>
+<text x="60" y="530" font-size="13" fill="#595959" text-anchor="middle">40</text>
+<text x="152.6" y="530" font-size="13" fill="#595959" text-anchor="middle">80</text>
+<text x="274.9" y="530" font-size="13" fill="#595959" text-anchor="middle">200</text>
+<text x="367.4" y="530" font-size="13" fill="#595959" text-anchor="middle">400</text>
+<text x="460" y="530" font-size="13" fill="#595959" text-anchor="middle">800</text>
+<path d="M446.1 333.6L408.3 348.8L373 361.8L339.3 378.9L308.3 389.8L274.8 387.6L240.8 401.2L207.7 404.3L174.8 415.6L141.6 434.9L108.2 450.3L74.9 470" fill="none" stroke="#0672b0" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M446.1 372.3L408.3 378.7L373 386.9L339.3 390.4L308.3 401.3L274.8 411L240.8 417.3L207.7 425.9L174.8 436.4L141.6 447.7L108.2 464.8L74.9 487.8" fill="none" stroke="#9a6500" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="260" y="570" font-size="15" fill="#595959" text-anchor="middle">size of detail, m</text>
+<text x="240" y="594" font-size="12" fill="#595959" text-anchor="middle">Contains modified Copernicus Sentinel data 2025.</text>
+<text x="240" y="608" font-size="12" fill="#595959" text-anchor="middle">Simulated: © OpenStreetMap contributors.</text>
+</svg>

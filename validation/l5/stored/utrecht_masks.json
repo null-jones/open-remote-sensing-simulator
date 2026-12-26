@@ -1,0 +1,16 @@
+{
+ "credit": "© OpenStreetMap contributors (ODbL 1.0)",
+ "from": "abundance of the second synthetic picture",
+ "pictures_sha256": {
+  "first": "c43a7f469057378a5573228889eb96e5383164e8106ff77f8f973d460eef3343",
+  "second": "fec29449e0bd5872c59067018680d52dc7131078f2b9bf270614777e31f35fa9"
+ },
+ "pure_pixels_before_shift": {
+  "asphalt": 9,
+  "grass": 3098,
+  "roofs": 37,
+  "water": 227,
+  "woods": 324
+ },
+ "sha256": "947dca547cb6b8a6eb4dc082fcc64ef7e838b1334fce71912a46ba94e7a5b01b"
+}

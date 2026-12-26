@@ -1,6 +1,6 @@
 # Credits of the pictures
 
-Every picture here is simulated by ORSS: none is a photograph or a measurement. Each is only stretched for display (white at the 99th percentile of apparent reflectance, at least 0.4; gamma 2.2), not retouched. Written by `scripts/pictures.py`.
+Every picture here, except where the last section says otherwise, is simulated by ORSS: none of those is a photograph or a measurement. Each is only stretched for display (white at the 99th percentile of apparent reflectance, at least 0.4; gamma 2.2), not retouched. Written by `scripts/pictures.py`.
 
 ## Data
 
@@ -69,3 +69,10 @@ Every picture here is simulated by ORSS: none is a photograph or a measurement. 
 - `village.webp`: broadleaf_tree_island, broadleaf_tree_small, coupe_fastback, estate_large_1980s, estate_midsize, hatchback_city, hatchback_compact, hatchback_supermini, saloon_compact, saloon_midsize, street_lamp_two_arm, suv_compact, suv_large
 - `first-run-car-park.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, estate_midsize, hatchback_city, hatchback_compact, hatchback_supermini, mpv_large, offroad_short, rural_bungalow, saloon_compact, saloon_midsize, shrub_searsia, shrub_willowleaf, sports_car_mid_engine, street_lamp_two_arm, suv_compact, suv_large, van_panel_large
 - `studio-look.webp`: broadleaf_tree_island, broadleaf_tree_small, estate_large_1980s, estate_midsize, hatchback_city, hatchback_compact, hatchback_supermini, mpv_large, offroad_short, rural_bungalow, saloon_compact, saloon_midsize, shrub_searsia, shrub_willowleaf, sports_car_mid_engine, street_lamp_two_arm, suv_compact, suv_large, van_panel_large
+
+## The comparison with Sentinel-2 (`utrecht/`)
+
+Made by `validation/l5/utrecht.py`. They hold real satellite pictures beside simulated ones.
+
+- `true-colour.png`, `near-infrared.png` (real and simulated side by side), `differences.png`, `spectra.svg`, `detail.svg`: contains modified Copernicus Sentinel data 2025.
+- The same five, for what is simulated or compared with the simulation: © OpenStreetMap contributors (ODbL 1.0).

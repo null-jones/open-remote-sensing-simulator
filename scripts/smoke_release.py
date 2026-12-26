@@ -486,7 +486,8 @@ def simulate(folder: Path, env: dict[str, str], cwd: Path) -> dict[str, object]:
     """A preview of the car park; the mean radiance of each band."""
     (example,) = folder.glob(f"**/orss/examples/{EXAMPLE}")
     out = cwd / "car park"
-    words = ["run", str(example), "--preview", "-o", str(out)]
+    # --verbose names where each kind of data came from; without it one short line does not.
+    words = ["run", str(example), "--preview", "--verbose", "-o", str(out)]
     said = run("orss run (car park preview)", command_line(folder, *words), env, cwd)
     if said.count("included with the application") < 3:
         raise SmokeError(f"the run did not use the data of the folder:\n{said}")

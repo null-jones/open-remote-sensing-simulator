@@ -2,7 +2,7 @@
 
 **At the end:** you know what was tested, how close it came, and what was never tested.
 
-The short answer: the parts are tested, the whole hardly. **ORSS agreed with a satellite at one flat desert site, on one day. That says nothing about scenes with buildings, plants and shadows.** Do not use ORSS output as a measurement.
+The short answer: the parts are tested, the whole hardly. **ORSS agreed with a satellite at one flat desert site, on one day. Over a town it did not: six of seven limits failed, and one could not be computed.** Do not use ORSS output as a measurement.
 
 ## What was compared with what
 
@@ -16,6 +16,7 @@ The short answer: the parts are tested, the whole hardly. **ORSS agreed with a s
 | Camera noise | The design figure of the HYPSO-1 satellite | 1 %. A design figure, not a measurement in orbit |
 | Camera blur | An exact calculation | About 2 % of the contrast on average, 8 % in the worst pixel |
 | The whole chain, one flat place | [Sentinel-2B over a desert](#one-real-place-seen-by-a-satellite) | 4 % too bright in the ten bands judged |
+| The whole chain, a town | [Sentinel-2A over the edge of Utrecht](validation/sentinel2.md) | 56 % too bright in red; six of seven limits failed, one not computed |
 | Water | A second simulation, made by a reviewer | Mid-pool sunlight: 1 to 14 % too bright. Next to walls and hulls: up to twice the true value |
 | Water | A [separate light tracer](physics/water-reference.md), kept with the code | A dark patch on a bright bottom, as wide as the water is deep: 6 to 28 % too dark |
 | Sky light on shaded walls, and the sky mirrored by water and glass, in the gases' absorption bands | The solver's own sky | Shaded walls mostly within 8 % of their light, up to 50 % in deep bands; the mirrored sky up to 60 % off with a low sun |
@@ -53,6 +54,10 @@ What this does not show:
 
 [How it was done, and how to repeat it](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/validation/README.md#level-l5-a-real-sentinel-2-image).
 
+## One town, seen by a satellite
+
+ORSS built a square of 2.44 km at the edge of Utrecht from OpenStreetMap, before anyone looked at Sentinel-2A's image of it. **Six of the seven limits set beforehand failed, and the seventh could not be computed.** Red light came out 56 % too bright and near infrared 21 % too dark: A later estimate blames mainly grass drawn too dry, paving, roofs and soil too bright, and greenery missing in town. [The pictures, every limit and the causes](validation/sentinel2.md).
+
 ## Which wavelengths can I trust?
 
 Gases absorb some colours of light. A band there is less exact. The *air mass* is how much air the light crosses, 1 straight down.
@@ -73,7 +78,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 
 ## What was never tested, or not shown
 
-- No agreement has been shown for a place with buildings, trees and shadows. A comparison with Sentinel-2 over a town is being worked on.
+- No agreement has been shown for a place with buildings, trees and shadows. The [one comparison over a town](validation/sentinel2.md) failed.
 - The whole chain, from scene to file, as one. A hand check of radiance against reflectance on one car park agreed within 0.45 %. No test repeats it.
 - A complex scene against another renderer.
 - Whether the invented surfaces (wear, cracks, stains) have the statistics of real ones.

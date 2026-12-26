@@ -460,6 +460,24 @@ def test_wp216c_a_killed_run_goes_on_tile_by_tile(tmp_path: Path) -> None:
     assert s.cached(path, "other settings", make)[1]
 
 
+def test_wp216c_a_tile_is_made_again_for_another_sensor_air_or_orss() -> None:
+    def key(sensor: bytes = b"s", air: bytes = b"a", version: str = "1") -> str:
+        return s.settings_key({"seed": 1}, b"scene", [sensor, air], version)
+
+    assert key() == key()
+    assert len({key(), key(sensor=b"t"), key(air=b"b"), key(version="2")}) == 4
+    assert s.orss_digest() == s.orss_digest()
+
+
+def test_wp216c_the_program_stops_without_the_model_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    monkeypatch.setenv("ORSS_PUBLISHED_MODELS", "on")  # published models are never taken
+    with pytest.raises(SystemExit, match="ORSS_ASSET_LIBRARY"):
+        s.the_library()
+
+
 @pytest.mark.slow
 @pytest.mark.external
 def test_wp216c_the_whole_run_on_a_made_up_study(
@@ -478,7 +496,7 @@ def test_wp216c_the_whole_run_on_a_made_up_study(
         "view_zenith_deg": ZENITH,
         "view_azimuth_deg": AZIMUTH,
     }
-    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    monkeypatch.setattr(s, "the_library", lambda: None)  # a made-up map needs no models
     # the tests' conftest says "no release"; this one is to find it, and ``main`` sets variables
     monkeypatch.setattr(os, "environ", dict(os.environ))
     del os.environ["ORSS_OPENSPECLIB_DIR"], os.environ["ORSS_MATERIAL_PACK"]
@@ -493,7 +511,7 @@ def test_wp216c_the_whole_run_on_a_made_up_study(
     for step in ("build", "first", "main", "join"):
         assert s.main([*common, step]) == 0
     assert s.main([*common, "--tiles", "0,0", "probe"]) == 0
-    found = json.loads((tmp_path / "utrecht_synthetic.json").read_text("utf-8"))
+    found = json.loads((tmp_path / s.RESULT).read_text("utf-8"))
     assert found["credit"].startswith(s.CREDIT)
     assert set(found["toa_reflectance"]) == set(s.BANDS)
     assert sum(found["land_cover_share"].values()) == pytest.approx(1.0, abs=0.02)
@@ -501,6 +519,15 @@ def test_wp216c_the_whole_run_on_a_made_up_study(
     assert set(found["noise_median_relative_before_blur"]) == {"560", "840"}
     assert np.load(out / "synthetic_utrecht.npz")["toa_reflectance"].shape == (16, 16, len(s.BANDS))
     assert (out / "synthetic_utrecht_true_colour.png").is_file()
+    # the noise is stored as ORSS gives it, a fraction of the radiance, not divided again
+    layers = []
+    for row, column in layout(2, 8, 0).names():
+        with np.load(out / "main" / f"tile_{row}_{column}.npz") as tile:
+            layers.append(float(np.median(tile["radiance_noise_560nm"])))
+    noise = found["noise_median_relative_before_blur"]["560"]
+    assert noise == pytest.approx(np.median(layers), rel=0.5, abs=0)
+    with pytest.raises(SystemExit, match="not overwritten"):
+        s.main([*common, "join"])
     capsys.readouterr()
     assert s.main([*common, "main"]) == 0
     assert "rendered" not in capsys.readouterr().out
@@ -539,7 +566,7 @@ def test_wp216c_grass_is_the_same_grass_in_every_tile(
         "view_zenith_deg": ZENITH,
         "view_azimuth_deg": AZIMUTH,
     }
-    monkeypatch.delenv("ORSS_ASSET_LIBRARY", raising=False)
+    monkeypatch.setattr(s, "the_library", lambda: None)  # a made-up map needs no models
     monkeypatch.setattr(os, "environ", dict(os.environ))
     del os.environ["ORSS_OPENSPECLIB_DIR"], os.environ["ORSS_MATERIAL_PACK"]
     monkeypatch.setattr(s, "view_and_sun", lambda folder, point_m: angles)
@@ -567,9 +594,10 @@ def test_wp216c_numbers_of_a_made_up_picture() -> None:
     )  # fmt: skip
 
 
-def test_wp216c_the_committed_numbers_of_utrecht() -> None:
-    """The synthetic image's numbers and the statement of choices are committed with it."""
-    result = json.loads((s.STORED / "utrecht_synthetic.json").read_text("utf-8"))
+@pytest.mark.parametrize("name", ["utrecht_synthetic.json", s.RESULT])
+def test_wp216c_the_committed_numbers_of_utrecht(name: str) -> None:
+    """The synthetic images' numbers and the statement of choices are committed with them."""
+    result = json.loads((s.STORED / name).read_text("utf-8"))
     assert s.CREDIT in result["credit"]
     assert set(result["toa_reflectance"]) == set(s.BANDS)
     for values in result["toa_reflectance"].values():

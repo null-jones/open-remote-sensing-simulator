@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for users of ORSS. ORSS is pre-alpha. It has been compared with a satellite measurement only once, at one flat desert site on one day.
+What changed for users of ORSS. ORSS is pre-alpha. It agreed with a satellite at one flat desert site on one day, and failed the comparison over a town.
 
 ## Unreleased
 
@@ -12,6 +12,7 @@ No version has been released yet. This is what ORSS does so far.
 - On terrain, ground cover can follow wetness, slope or height from the elevation file: lusher hollows, barer ridges, scree on steep faces, and scattered trees can keep to such layers. Level water is left out of the ranking.
 - Scattered copies can be kept to named layers of the ground, such as trees on grass and not on paths (judged by what stands on the ground, so a crown may reach over a path; soft-edged layers show where they cover at least half); placing them among thousands of buildings is much faster.
 - A first comparison with a satellite: at one flat desert site on one day, ORSS was 0 to 4 % brighter than Sentinel-2B in the ten bands that were judged ([how, and what it does not show](docs/science/trust.md#one-real-place-seen-by-a-satellite)).
+- A second comparison, over the edge of a town, failed: six of seven limits set beforehand were missed and one could not be computed; in red light the simulated picture was 56 % too bright ([pictures, limits and causes](docs/science/validation/sentinel2.md)).
 - Scenes with up to 250,000 scattered copies (20,000 before); checking them takes less than half the time and memory.
 - The memory a run needs is counted, not guessed: the estimate before the run and the plan of the run agree, and a run that fits stays within its plan. On a Mac with little memory, a run that would not fit otherwise uses less memory and is up to a third slower; it says so.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.

@@ -402,7 +402,8 @@ def test_a_fresh_folder_without_network_simulates_the_car_park(
     before = _snapshot(moved)
     (example,) = moved.glob("python/lib/python*/site-packages/orss/examples/car_park_demo.run.yaml")
     out = tmp_path / "car park"
-    command = [str(moved / "orss"), "run", str(example), "--preview", "-o", str(out)]
+    command = [str(moved / "orss"), "run", str(example), "--preview", "--verbose"]
+    command += ["-o", str(out)]
     done = _run(command, {**empty, **offline}, tmp_path)
     said = done.stdout + done.stderr
     assert said.count("included with the application") >= 3, said

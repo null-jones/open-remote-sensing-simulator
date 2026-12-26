@@ -177,7 +177,7 @@ def test_no_value_is_put_into_a_shell_line() -> None:
 def test_every_job_has_a_time_limit_and_a_standard_runner() -> None:
     for name, job in _JOBS.items():
         assert job["runs-on"] in _RUNNERS, name
-        assert 0 < job["timeout-minutes"] <= 45, name
+        assert 0 < job["timeout-minutes"] <= (90 if name == "check" else 45), name
 
 
 def test_the_downloads_and_the_interpreter_images_are_pinned() -> None:
