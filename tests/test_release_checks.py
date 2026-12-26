@@ -339,7 +339,8 @@ elif args[0] == "run":
     out = Path(args[args.index("-o") + 1])
     (out / "one" / "product.zarr").mkdir(parents=True)
     (out / "one" / "product.zarr" / "zarr.json").write_text("x")
-    print("included with the application\\n" * 3)
+    # As the real one: the places are named only with --verbose.
+    print("included with the application\\n" * 3 if "--verbose" in args else "Data: spectra")
     (out / "one" / "ATTRIBUTION.md").write_text(" ".join({credits!r}))
 """
 
