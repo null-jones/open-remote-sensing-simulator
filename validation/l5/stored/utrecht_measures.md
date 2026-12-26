@@ -129,3 +129,16 @@ was changed afterwards.
 linear between fixed limits per colour (red 0.035 to 0.20, green 0.06 to 0.20, blue 0.085 to
 0.20) in place of the one stretch of the real picture, which ran much of the synthetic half to
 white; figure 5 has a water panel; figures 5 and 7 have plainer labels. No number changed.
+
+## Hashes of the replayed commits
+
+`utrecht_results.json` and the texts above name commits of the branch the work was done on. It was
+replayed onto `main` for publication, in the same order. Every file that the results name is the
+same in both commits of its pair.
+
+| In the results | On `main` | What |
+|---|---|---|
+| `eb4d2c4d` | `44a27309` | the measures, after their review |
+| `b1092245` | `99d13a34` | the code of the second picture |
+| `2407aeb7` | `8fc0424a` | the numbers of the second picture |
+| `6f63a0cc` | `8a9d9eec` | the masks, the last commit before the image was opened |
