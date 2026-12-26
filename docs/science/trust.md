@@ -56,7 +56,7 @@ What this does not show:
 
 ## One town, seen by a satellite
 
-ORSS built a square of 2.44 km at the edge of Utrecht from OpenStreetMap, before anyone looked at Sentinel-2A's image of it. **Six of the seven limits set beforehand failed, and the seventh could not be computed.** Red light came out 56 % too bright and near infrared 21 % too dark: mostly grass drawn too dry, paving, roofs and soil too bright, and greenery missing in town. These shares are estimates made after the result. [The pictures, every limit and the causes](validation/sentinel2.md).
+ORSS built a square of 2.44 km at the edge of Utrecht from OpenStreetMap, before anyone looked at Sentinel-2A's image of it. **Six of the seven limits set beforehand failed, and the seventh could not be computed.** Red light came out 56 % too bright and near infrared 21 % too dark: A later estimate blames mainly grass drawn too dry, paving, roofs and soil too bright, and greenery missing in town. [The pictures, every limit and the causes](validation/sentinel2.md).
 
 ## Which wavelengths can I trust?
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from validation.l5 import utrecht_figures
 
 ROOT = Path(__file__).resolve().parents[2]
 STORED = ROOT / "validation" / "l5" / "stored"
@@ -74,9 +75,12 @@ def _measured(picture: dict[str, Any]) -> dict[str, list[float]]:
     b1_cell += [round(b1["B08"]["synthetic"], 3), round(b1["B08"]["real"], 3)]
     b1_cell += [_relative(b1["B08"])]
     b2_cell: list[float] = [judged2, len(b2)]
+    near_infrared = BANDS.index("B08")
+    low = b2["grass"]["median_synthetic"][near_infrared] / b2["grass"]["median_real"][near_infrared]
     for name in ("grass", "water", "woods"):
         b2_cell += [b2[name]["bands_inside"], len(BANDS)]
-    b2_cell += [b2["asphalt"]["pure_pixels"], b2["roofs"]["pure_pixels"]]
+        b2_cell += [round(100 * (1 - low))] if name == "grass" else []
+    b2_cell += [b2["asphalt"]["pure_pixels"], b2["roofs"]["pure_pixels"], 50]
     b5_cell: list[float] = []
     for name in ("B04", "B08"):
         band = b5[name]
@@ -85,7 +89,8 @@ def _measured(picture: dict[str, Any]) -> dict[str, list[float]]:
         "B1": b1_cell,
         "B2": b2_cell,
         "B3": [judged3, len(b3)]
-        + [round(b3[n]["angle_rad"], 3) for n in ("grass", "woods", "water")],
+        + [round(b3[n]["angle_rad"], 3) for n in ("grass", "woods", "water")]
+        + [50],
         "B4": [
             round(b4["B04"]["ratio"], 2),
             round(b4["B08"]["ratio"], 2),
@@ -224,3 +229,25 @@ def test_wp216e_every_picture_of_the_page_carries_its_credits() -> None:
         assert (PAGE.parent / path[1]).is_file()
         assert "contains modified copernicus sentinel data 2025" in blocks[i + 1].lower()
         assert "© OpenStreetMap contributors" in blocks[i + 1]
+
+
+def test_wp216e_the_notes_under_the_table_are_those_of_the_results() -> None:
+    headline = _results()["pictures"]["second"]
+    page = _page()
+    slope = headline["B5"]["bands"]["B04"]
+    match = headline["B6"]["bands"]["B04"]
+    assert f"{slope['difference']:.2f} ± {slope['u_difference']:.2f}" in page
+    assert f"{match['r']:.3f} ± {match['u_r']:.3f}" in page
+    edges = headline["B7"]["measurements"]
+    assert len(edges) == 4
+    assert sum(e["mtf_synthetic"] > e["mtf_real"] for e in edges) == 3
+    assert "On three of these the simulation was sharper, on one blunter" in page
+
+
+def test_wp216e_the_caption_gives_the_limits_the_figure_was_made_with() -> None:
+    red, green, blue = utrecht_figures.TRUE_COLOUR.values()
+    wanted = ", ".join(
+        f"{name} {low:g}\u2013{high:.2f}"
+        for name, (low, high) in (("red", red), ("green", green), ("blue", blue))
+    )
+    assert f"({wanted})" in _page()
