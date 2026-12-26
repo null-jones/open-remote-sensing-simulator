@@ -94,7 +94,7 @@ This account was made **after** the result was known, by an independent review. 
 - Which pixels count as grass, woods, water, asphalt and roofs: from the simulation, never from the real image.
 - That asphalt and roofs had too few pure pixels to be judged. Roofs were expected to fail.
 - Two departures from the design: the pictures are aligned by the shift that correlates them best, not by phase correlation and a second render; and "woods" and "asphalt" include litter and road wear.
-- The image was then opened once, on 24 December 2026. Nothing was changed afterwards, and [the results file](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/validation/l5/stored/utrecht_results.json) is that run's output.
+- The image was then opened and measured in one run, on 24 December 2026. It was read again only to check the reading, to find the causes and to redraw a figure. No limit or measure was changed afterwards, and [the results file](https://github.com/null-jones/open-remote-sensing-simulator/blob/main/validation/l5/stored/utrecht_results.json) is that run's output.
 
 One thing had been seen before: the desert work had already opened a small part of the same satellite image, a lake 4 km away, as a check on dark water. It showed water brighter than ORSS predicted. That prediction was for black water, so it was a floor. Nothing was corrected for it.
 
