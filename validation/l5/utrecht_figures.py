@@ -24,7 +24,10 @@ _ZOOM = 3
 _GAP = 12
 _REAL = "Real (Sentinel-2): contains modified Copernicus Sentinel data 2025"
 _SIMULATED = "Simulated, not a satellite image. © OpenStreetMap contributors"
-_CLASSES = ("grass", "woods", "asphalt", "roofs")
+_CLASSES = ("grass", "woods", "water", "asphalt", "roofs")
+#: figure 1: the reflectance that is black and white in each colour, the same for both halves, no
+#: gamma. Chosen for display after the result was known; it also hides most of the haze.
+TRUE_COLOUR = {"B04": (0.035, 0.20), "B03": (0.06, 0.20), "B02": (0.085, 0.20)}
 
 
 def _image(rgb: FloatArray) -> Image.Image:
@@ -61,6 +64,17 @@ def side_by_side(synthetic: FloatArray, real: FloatArray, bands: tuple[str, str,
     return _page(panels)
 
 
+def true_colour(synthetic: FloatArray, real: FloatArray) -> Any:
+    """Red, green and blue side by side, linear between the limits of :data:`TRUE_COLOUR`."""
+    order = [r.band(b) for b in TRUE_COLOUR]
+    black, white = np.array(list(TRUE_COLOUR.values())).T
+    panels = [
+        (_image((picture[..., order] - black) / (white - black)), label)
+        for picture, label in ((real, _REAL), (synthetic, _SIMULATED))
+    ]
+    return _page(panels)
+
+
 def difference_map(synthetic: FloatArray, real: FloatArray, patches: list[Any]) -> Any:
     """Simulated less real, mean of the ten bands: red brighter, blue darker, white equal."""
     difference = m.mean_difference(synthetic, real)
@@ -86,10 +100,11 @@ def difference_map(synthetic: FloatArray, real: FloatArray, patches: list[Any]) 
 
 def spectra(measured: Mapping[str, Any]) -> Canvas:
     """Figure 5: median spectra of the classes, with the real 5 to 95 % range."""
-    canvas = Canvas(LIGHT, height=690)
+    canvas = Canvas(LIGHT, height=960)
     real, ours = LIGHT.series[1], LIGHT.series[0]
     after = canvas.key(50, 22, "Real", real)
     canvas.key(after, 22, "Simulated", ours)
+    canvas.text(430, 22, "up: reflectance", anchor="end", muted=True)
     for i, name in enumerate(_CLASSES):
         entry = measured["B2"]["classes"][name]
         left, top = 50 + 215 * (i % 2), 70 + 270 * (i // 2)
@@ -112,10 +127,10 @@ def spectra(measured: Mapping[str, Any]) -> Canvas:
             )
             canvas.dot(x, panel.y(entry["median_real"][k]), real, radius=3.5)
             canvas.dot(x, panel.y(entry["median_synthetic"][k]), ours, radius=3.0)
-    canvas.text(240, 606, "Band; bars: real 5 to 95 %", size=15, anchor="middle", muted=True)
-    for y, name in ((624, "B2"), (640, "B3")):
+    canvas.text(240, 876, "Band; bars: real 5 to 95 %", size=15, anchor="middle", muted=True)
+    for y, name in ((894, "B2"), (910, "B3")):
         canvas.text(240, y, f"{name}: {measured['limits'][name]}", size=12, anchor="middle")
-    _credit(canvas, 662)
+    _credit(canvas, 932)
     return canvas
 
 
@@ -142,7 +157,7 @@ def power_spectra(measured: Mapping[str, Any]) -> Canvas:
         top = 70 + 260 * i
         x_range = (math.log10(r.SHORT_M), math.log10(r.LONG_M))
         panel = Panel(canvas, 60, top, 460, top + 180, x_range, (low, high))
-        panel.heading(f"{name}: power of detail by size", "log10")
+        panel.heading({"B04": "Red (B04)", "B08": "Near infrared (B08)"}[name], "log10 of power")
         panel.axes([], [(v, str(v)) for v in range(low, high + 1)])
         for size in (40, 80, 200, 400, 800):
             canvas.text(panel.x(math.log10(size)), top + 200, str(size), size=13,
@@ -156,7 +171,7 @@ def power_spectra(measured: Mapping[str, Any]) -> Canvas:
                 ),
                 colour,
             )
-    canvas.text(260, 570, "wavelength, m", size=15, anchor="middle", muted=True)
+    canvas.text(260, 570, "size of detail, m", size=15, anchor="middle", muted=True)
     _credit(canvas, 594)
     return canvas
 
@@ -172,7 +187,7 @@ def write(
     for name, picture in registered.items():
         suffix = "" if name == headline else f"_{name}"
         measured = results["pictures"][name]
-        side_by_side(picture, real, ("B04", "B03", "B02")).save(out / f"figure1{suffix}.png")
+        true_colour(picture, real).save(out / f"figure1{suffix}.png")
         side_by_side(picture, real, ("B08", "B04", "B03")).save(out / f"figure2{suffix}.png")
         difference_map(picture, real, measured["largest_differences"]).save(
             out / f"figure6{suffix}.png"

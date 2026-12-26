@@ -124,3 +124,8 @@ counts and without a verdict, and a pass of B2 or B3 says nothing about roofs or
 The real image was opened on 2026-12-24 at 23:32 (UTC-6), after commit 6f63a0cc, by one run of the
 command above; `utrecht_results.json` is its output, unchanged. No measure, limit, mask or picture
 was changed afterwards.
+
+**Changed after seeing the image, display only** (2026-12-26): the true-colour figure (1) is
+linear between fixed limits per colour (red 0.035 to 0.20, green 0.06 to 0.20, blue 0.085 to
+0.20) in place of the one stretch of the real picture, which ran much of the synthetic half to
+white; figure 5 has a water panel; figures 5 and 7 have plainer labels. No number changed.
