@@ -190,8 +190,8 @@ def notes(
     """The text of the release page: a warning, how to verify, then the changelog entry if
     there is one."""
     head = (
-        "Pre-alpha. Compared with a satellite measurement only once: one flat desert site on one "
-        "day. "
+        "Pre-alpha. Agreed with a satellite at one flat desert site on one day; over a town it "
+        "failed six of seven limits, and one was not computed. "
         f"{_unsigned(windows, mac_signed)} Check a download against SHA256SUMS."
     )
     if not windows:

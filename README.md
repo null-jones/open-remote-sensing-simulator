@@ -42,7 +42,7 @@
 
 Published 3D models, display stretch only ([how, credits](docs/images/CREDITS.md)).
 
-**Pre-alpha.** Compared with a satellite measurement only once: one flat desert site on one day. Do not use the results as measurements.
+**Pre-alpha.** Compared with satellite images twice: a flat desert passed, a town failed. Do not use the results as measurements.
 
 ## What you can do
 
@@ -89,7 +89,7 @@ If something is missing, `mise run doctor` says what; `mise run check` runs the 
 
 ## Can I trust it?
 
-Each part is tested against published numbers, exact solutions or a second program. The whole chain agreed with a satellite at one flat desert site on one day, which says nothing about scenes with objects. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
+Each part is tested against published numbers, exact solutions or a second program. The whole chain agreed with a satellite at one flat desert site on one day. [Over a town](docs/science/validation/sentinel2.md) it failed six of seven limits, one not computed; red came out 56 % too bright. Every run lists its own doubts and records its inputs. [What was compared with what, and what was not](docs/science/trust.md). [How an image is computed](docs/science/README.md).
 
 ## Use it from a language model
 

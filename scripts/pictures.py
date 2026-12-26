@@ -800,7 +800,8 @@ def credits_page(record: dict[str, Any]) -> str:
     lines = [
         "# Credits of the pictures",
         "",
-        "Every picture here is simulated by ORSS: none is a photograph or a measurement. "
+        "Every picture here, except where the last section says otherwise, is simulated by "
+        "ORSS: none of those is a photograph or a measurement. "
         "Each is only stretched for display (white at the 99th percentile of apparent reflectance, "
         "at least 0.4; gamma 2.2), not retouched. Written by `scripts/pictures.py`.",
         "",
@@ -816,8 +817,20 @@ def credits_page(record: dict[str, Any]) -> str:
     for file, entry in record.items():
         if entry.get("models"):
             lines.append(f"- `{file}`: {', '.join(entry['models'])}")
+    lines += ["", "## The comparison with Sentinel-2 (`utrecht/`)", "", *UTRECHT_CREDITS]
     return "\n".join(lines) + "\n"
 
+
+#: the figures of docs/science/validation/sentinel2.md, which this script does not make
+UTRECHT_CREDITS = [
+    "Made by `validation/l5/utrecht.py`. They hold real satellite pictures beside simulated ones.",
+    "",
+    "- `true-colour.png`, `near-infrared.png` (real and simulated side by side), "
+    "`differences.png`, `spectra.svg`, `detail.svg`: contains modified Copernicus Sentinel "
+    "data 2025.",
+    "- The same five, for what is simulated or compared with the simulation: "
+    "© OpenStreetMap contributors (ODbL 1.0).",
+]
 
 #: scene name -> the credit lines of the data it is made from
 DATA_CREDITS: dict[str, list[str]] = {

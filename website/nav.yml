@@ -56,6 +56,7 @@
     - Error codes: error-codes.md
 - Science:
     - Can I trust the numbers?: "?science/trust.md"
+    - "Utrecht: simulated against a satellite": sentinel2.md
     - How an image is computed: science/README.md
     - Rendering: rendering.md
     - Radiance assembly: assembly.md

@@ -158,11 +158,13 @@ mise exec -- uv run python -m validation.l5.figure                        # the 
 mise exec -- uv run python -m validation.l5.lake --data data/sentinel2    # the dark water
 ```
 
-The mast's values are not committed, because the two licences of the HYPERNETS files disagree (credits: `l5/stored/NOTICE.md`), so `compare` and `figure` need the local file that `prepare` writes (`ORSS_L5_DERIVED` names another folder). The tests of the arithmetic run without it; the real result is tested by the `external` tests. The Utrecht study window stays sealed until the synthetic image is committed.
+The mast's values are not committed, because the two licences of the HYPERNETS files disagree (credits: `l5/stored/NOTICE.md`), so `compare` and `figure` need the local file that `prepare` writes (`ORSS_L5_DERIVED` names another folder). The tests of the arithmetic run without it; the real result is tested by the `external` tests. Step B, a town, is below.
 
 **How the air is given to ORSS.** An atmosphere document takes measured depths (`aod_measured`, [specs](../docs/guides/specs.md#air-that-was-measured)). The script uses the Python interface to the same fields: every AERONET depth of the hour, the Ångström exponent fitted to them, the AERONET water vapour and ozone, and ORSS's desert single-scattering albedo and asymmetry, which are assumed, not measured.
 
 **The result, and only this strong.** At one bright, flat desert site on one day, ORSS's top-of-atmosphere reflectance was 0 to 4 % above Sentinel-2B's in ten bands, within the stated uncertainty. Water-vapour, cirrus and 2.2 um bands were not judged. Twice the uncertainty per band cannot see an error that all bands share. `stored/desert_results.json` holds only the verdicts, and the mean and range in whole percent.
+
+**Step B, the edge of Utrecht** (opened once, on 2026-12-24): six of the seven limits failed and one could not be computed. The [page](../docs/science/validation/sentinel2.md) has the pictures, the limits and how to repeat it; `l5/stored/utrecht_*` holds the choices, the measures, the results and the causes.
 
 **The mast's azimuth was corrected after the result had been seen.** The HYPERNETS files were made with hypernets_processor v1.0, whose viewing azimuth is the direction the instrument looks, 180 degrees from the satellite convention ([version notes](https://hypernets-processor.readthedocs.io/en/latest/content/developers/version_note.html)); the files' own attribute says otherwise. The mast's data agree with the notes: at 60 degrees the gravel is brightest where that reading puts the view on the sun's side. The first reading is still computed, as `stated`.
 

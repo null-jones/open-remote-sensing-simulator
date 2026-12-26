@@ -207,8 +207,9 @@ from an extract they saved. Its credit to OpenStreetMap must stay with what is p
 start_run(project, run) simulates a run: at-sensor spectral cube, true-colour picture and
 labels. It returns a job_id and an estimate at once. watch_job shows progress (wait_s waits up
 to 30 s: call it again until the job has ended) and, when done, the picture and the warnings.
-Use preview=true first. Tell the user the warnings: they
-agreed with a satellite at one flat desert site only, and are not measurements.
+Use preview=true first. Tell the user the warnings, and that the images are not measurements:
+ORSS agreed with a satellite at one flat desert site, and over a town failed 6 of 7 limits set
+beforehand, the seventh not computed (red 56 % too bright).
 
 ## Datasets (training images)
 write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the

@@ -90,7 +90,7 @@ Small images that each come with the truth per pixel: object, material, shadow a
 
 ### Can I trust it?
 
-What has been tested and against what. Compared with a satellite measurement only once: one flat desert site on one day.
+What has been tested and against what. A flat desert passed against a satellite; a town failed six of seven limits, and one was not computed.
 
 [What is checked](science/trust.md)
 
