@@ -53,7 +53,7 @@ In the workflow this needs a step that imports the certificate into a temporary 
 
 | | |
 |---|---|
-| Systems | macOS on Apple silicon (14 or later, as an application), Linux x86_64 (glibc 2.28 or later), Windows x64. It is built for the system the command runs on. On Windows the launchers are `orss.cmd` and `orss-studio.cmd`; **no Windows folder has been built yet** |
+| Systems | macOS on Apple silicon (14 or later, as an application), Linux x86_64 (glibc 2.28 or later), Windows x64. It is built for the system the command runs on. On Windows the launchers are `orss.cmd` and `orss-studio.cmd`. A Windows and a Linux folder were built on GitHub and passed the smoke test on 2026-12-26 |
 | Needs | the pinned [Rust toolchain](rust.md), a network for the first build |
 | Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
 | Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
@@ -75,7 +75,7 @@ mise exec -- uv run pytest -m external --no-cov tests/test_release_folder.py
 
 With `ORSS_RELEASE_ARCHIVE` set to the path of an archive, it tests that file and builds nothing.
 
-**Linux.** `orss-core` is built for `manylinux_2_28`, which the build of a wheel refuses on a system with a newer C library: build in a `manylinux_2_28` container, as the workflow does. No Linux build has been run yet.
+**Linux.** `orss-core` is built for `manylinux_2_28`, which the build of a wheel refuses on a system with a newer C library: build in a `manylinux_2_28` container, as the workflow does. 
 
 ## The release workflow
 
@@ -93,13 +93,13 @@ A release that is drafted also needs a version without `.dev`, an entry `## 0.1.
 | Job | What it does | Limit (min) | Guess (min) |
 |---|---|---|---|
 | version | the input against the code, and the rules above | 5 | 1 |
-| check | `mise run check`, as CI | 45 | 25 to 31 |
+| check | `mise run check`, as CI | 90 | 21 to 60, depending on the machine |
 | build, one each for macOS arm64, Linux x64 (in `manylinux_2_28`), Windows x64 | the Studio, `orss-core`, the folder, the archive and its `.sha256` | 30, 30, 40 | 8 to 12, 8 to 12, 12 to 18 |
 | smoke, one for each | [the smoke test](#the-smoke-test) on a machine that built nothing (`macos-15`, `ubuntu-22.04`, `windows-2025`) | 15 | 3 to 6 |
 | assemble | a CycloneDX list of the Python packages; each archive against the sum its build stated; `SHA256SUMS` of the archives and the list; the text of the page | 10 | 2 |
 | draft release | only with `dry_run` off, from main, in the environment `release`: sums compared again, the version still free, attestation, draft | 10 | 1 |
 
-A rehearsal is about **30 to 40 minutes** from start to end (the check and the builds run side by side; runners may queue) and **about 75 runner minutes**. These are guesses from the steps; no run has been made. On a public repository GitHub's standard runners cost nothing. In a private one Windows minutes count twice and macOS minutes ten times.
+A rehearsal is about **30 to 40 minutes** from start to end (the check and the builds run side by side; runners may queue) and **about 75 runner minutes**. On 2026-12-26 a Linux or Windows build took 2 minutes and its smoke test 1 to 2; the Mac runner may queue for much longer than it works. On a public repository GitHub's standard runners cost nothing. In a private one Windows minutes count twice and macOS minutes ten times.
 
 **What it may do.** It reads the repository; only the draft job may write (contents, and the two permissions an attestation needs), and that job checks out nothing and runs none of the repository's code. No secrets. Each build states the SHA-256 of its archive as a job output, and the smoke test, the assembling and the draft compare with it, so a file exchanged between jobs is noticed. The uploaded files are kept for one day. No cache is read or written, so a pull request cannot put anything into a download. The inputs reach shell lines only as environment variables. Actions are pinned by commit, the Linux image by digest, `rustup-init` and the private Python by SHA-256.
 

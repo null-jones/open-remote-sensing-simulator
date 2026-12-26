@@ -35,7 +35,7 @@ jobs:
   check-ubuntu:
     name: check (ubuntu)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45  # 22 to 31 minutes on two cores, depending on the machine
+    timeout-minutes: 90  # 21 to 37 minutes; a slow machine was at 75 % after 45
     env:
       ORSS_REQUIRE_RUST: "1"  # a missing toolchain or core is a failure here, never a skip
     steps:
