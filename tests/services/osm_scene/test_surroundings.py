@@ -281,6 +281,7 @@ def test_woods_hold_trees_clear_of_the_water_and_the_shed_in_them() -> None:
         assert not (19 < x < 31 and 19 < y < 31)
     record = scene.document["provenance"]["objects"]["wood_closed_broad_0"]
     assert record["assumed"] == ["position", "size", "species", "trees"]
+    assert record["elements"]
     places = list(trees.values())
     assert min(math.dist(a, b) for a, b in itertools.combinations(places, 2)) > 2.19
 

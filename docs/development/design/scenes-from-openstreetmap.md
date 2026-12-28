@@ -71,10 +71,12 @@ WP-1.13h.
 
 - Mapped trees and tree rows use `broadleaf_tree_small`, `broadleaf_tree_island` and
   `conifer_fir_young` (by `leaf_type`). Woods, scrub, heath, orchards and gardens are planted
-  at a density set by the cover wanted ([urban greenery](../../research/urban-greenery.md),
-  WP-2.10p), as objects placed by the builder; woods and orchards that do not fit in 5,000 objects
-  are scatter entries `on` their ground layer. Street trees and front hedges are objects, row by
-  row. More than five sorts of wood are drawn as at most four mixed ones, so ground layers stay
+  at a density set by the cover wanted ([urban greenery](../../science/research/urban-greenery.md),
+  WP-2.10p), as objects placed by the builder, at most 5,000 and 200,000 values a document.
+  Room is given to woods, then street trees, gardens, whole front hedges and last the shrubs
+  under woods, each thinned evenly; woods alone too many for objects are scatter entries `on`
+  their ground layer, or thinned objects where that costs too much. Street trees and front
+  hedges are placed row by row. More than five sorts of wood are drawn as at most four mixed ones, so ground layers stay
   few.
 - Hedges are solid clipped volumes of the mapped or a 0.8 m width and the mapped or a 1.2 m
   height, in pieces of up to 2 m with ragged sides and a slowly varying top, leaves with dry

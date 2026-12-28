@@ -32,6 +32,7 @@ from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.parking import CarPark
 from orss.services.osm_scene.report import BuildReport
+from orss.services.specs import serialization
 
 Point = tuple[float, float]
 Rectangle = tuple[float, float, float, float]
@@ -65,6 +66,28 @@ def meshes(library: AssetLibrary | None) -> dict[str, Asset]:
     if library is None:
         return {}
     return {a.mesh_path(level): a for a in library.assets.values() for level in a.levels}
+
+
+class _Near:
+    """Points, to ask quickly whether any is within a distance."""
+
+    def __init__(self, points: Sequence[Point], reach_m: float) -> None:
+        self.reach_m = reach_m
+        self._cells: dict[tuple[int, int], list[Point]] = {}
+        for p in points:
+            self._cells.setdefault(self._key(p), []).append(p)
+
+    def _key(self, at: Point) -> tuple[int, int]:
+        return math.floor(at[0] / self.reach_m), math.floor(at[1] / self.reach_m)
+
+    def any(self, at: Point) -> bool:
+        """Whether a point is nearer than ``reach_m``."""
+        i, j = self._key(at)
+        return any(
+            math.dist(at, p) < self.reach_m
+            for di, dj in itertools.product((-1, 0, 1), repeat=2)
+            for p in self._cells.get((i + di, j + dj), ())
+        )
 
 
 class Taken:
@@ -415,16 +438,21 @@ def _dot(
     models: _Models,
     taken: Taken,
     rows: bool = False,
+    limit: int | None = None,
+    radii: dict[str, float] | None = None,
 ) -> tuple[list[_Invented], float]:
     """Like :func:`_strew`, but each plant an object of its own, at a place the builder picks
     (in rows ``spacing_m`` apart with ``rows``): looking for ground is slow among many layers.
-    Returns the plants and the cover expected."""
+    At most ``limit`` of them, spread evenly; their crown radii go into ``radii``. Returns the
+    plants and the cover expected."""
     density, allowed = _density(ground, on, kinds, cover, spacing_m)
     wanted = round(1.5 * density * allowed)
     if rows:
         allowed = ground.area_m2(on)
         wanted = 0 if allowed < _LEAST_M2 else round(2 * allowed / spacing_m**2) + 1
-    if not wanted:
+    if limit is not None:
+        wanted = min(wanted, limit)
+    if wanted <= 0:
         return [], 0.0
     rng = np.random.default_rng(np.random.SeedSequence([seed, 13, _seed(seed, name)]))
     free = ground.cells(on) & (ground.to_wall >= _reach_m(kinds))
@@ -437,7 +465,11 @@ def _dot(
     under = _Crowns(ground, on)
     # crowns that keep apart overlap less than strewn ones: stop at the cover, not the number
     goal = 1 - math.exp(-density * _mean_cover(kinds))
-    for x, y in _places(free, x0, y0, cell, spacing_m if rows else None, rng):
+    places = _places(free, x0, y0, cell, spacing_m if rows else None, rng)
+    if rows and limit is not None:  # a part of the rows, from all of them
+        listed = list(places)
+        places = iter([listed[i] for i in rng.permutation(len(listed))])
+    for x, y in places:
         if len(found) >= wanted or (not rows and under.share() >= goal):
             break
         key = (math.floor(x / spacing_m), math.floor(y / spacing_m))
@@ -458,8 +490,11 @@ def _dot(
         kind = kinds[int(rng.choice(len(kinds), p=weights))]
         entry, radius = _plant_at(kind, models, (x, y), rng)
         under.add((x, y), radius)
+        taken.stem((x, y), _TRUNK_M)
         assumed = {"planting", "species", "size", "position"}
         found.append((f"{name}_{len(found)}", entry, None, assumed))
+        if radii is not None:
+            radii[found[-1][0]] = radius
     return found, under.share()
 
 
@@ -571,6 +606,7 @@ def _strew(
     return 1 - math.exp(-density * _mean_cover(kinds))
 
 
+_WOODED = frozenset(["wood", "forest", "scrub", "heath", "orchard"])
 _WOOD_SCALE = (1.6, 2.4)
 _SHRUB_M2 = {"scrub": 0.60, "heath": 0.20}
 _UNDERSTOREY = 0.15
@@ -634,27 +670,78 @@ def _wanted(ground: _Ground, stand: _Stand) -> int:
     return round(density * allowed)
 
 
+def _shares(wanted: Sequence[int], room: int) -> list[int | None]:
+    """A limit for each of several plantings, in proportion, when all do not fit in ``room``."""
+    total = sum(wanted)
+    if total <= room:
+        return [None] * len(wanted)
+    return [max(room, 0) * n // total for n in wanted]
+
+
+class _Woods(NamedTuple):
+    """Who the plants of woods and orchards stand in."""
+
+    areas: list[tuple[Source, list[tuple[Any, list[Any]]]]]
+
+    @classmethod
+    def of(cls, features: Features) -> "_Woods":
+        found = []
+        for area in features.areas:
+            if area.value in _WOODED:
+                rings = [
+                    (
+                        geometry.clean_ring(p.outer),
+                        [geometry.clean_ring(h) for h in p.holes],
+                    )
+                    for p in area.polygons
+                ]
+                found.append((area.source, [r for r in rings if len(r[0]) >= 3]))
+        return cls(found)
+
+    def source(self, at: Point) -> Source | None:
+        for source, rings in self.areas:
+            for outer, holes in rings:
+                if geometry.inside(at, outer) and not any(
+                    len(h) >= 3 and geometry.inside(at, h) for h in holes
+                ):
+                    return source
+        return None
+
+
 def _plant_stands(
-    out: Planted,
     ground: _Ground,
     stands: Sequence[_Stand],
     models: _Models,
     seed: int,
     taken: Taken,
     room: int,
+    woods: _Woods,
+) -> list[_Invented]:
+    """The plants of ``stands``, each an object, at most ``room`` of them: thinned evenly where
+    all do not fit."""
+    wanted = [_wanted(ground, s) for s in stands]
+    found: list[_Invented] = []
+    for stand, limit in zip(stands, _shares(wanted, room), strict=True):
+        plants, _ = _dot(
+            ground, stand.name, stand.on, stand.kinds, stand.cover, stand.spacing_m, seed,
+            models, taken, rows=stand.rows, limit=limit,
+        )  # fmt: skip
+        found += [
+            (name, entry, woods.source((entry["transform"]["translation_m"][0],
+                                        entry["transform"]["translation_m"][1])),
+             {stand.assumed, "species", "size", "position"})
+            for name, entry, _, _ in plants
+        ]  # fmt: skip
+    return found
+
+
+def _strew_stands(
+    out: Planted, ground: _Ground, stands: Sequence[_Stand], models: _Models, seed: int
 ) -> None:
-    """Woods and orchards: each plant an object where the scene has room for all of them, and
-    scatter entries, which are many copies but slow to place among many layers, where not."""
-    as_objects = sum(_wanted(ground, s) for s in stands) <= room
+    """Woods and orchards as scatter entries: many copies, but slow to place among many
+    layers."""
     for stand in stands:
-        if as_objects:
-            plants, _ = _dot(
-                ground, stand.name, stand.on, stand.kinds, stand.cover, stand.spacing_m, seed,
-                models, taken, rows=stand.rows,
-            )  # fmt: skip
-            for name, entry, source, _ in plants:
-                out.add(name, entry, source, {stand.assumed, "species", "size", "position"})
-        elif stand.rows:
+        if stand.rows:
             _strew_rows(out, ground, stand, models, seed)
         else:
             _strew(out, stand.name, ground, stand.on, stand.kinds, stand.cover, stand.spacing_m,
@@ -685,12 +772,22 @@ def _garden_kinds(models: _Models) -> list[_Kind]:
 
 
 def _gardens(
-    ground: _Ground, plan: greenery.Plan, models: _Models, seed: int, taken: Taken
-) -> tuple[list[_Invented], dict[str, float]]:
-    """Shrubs and small trees in the gardens of each zone, to the cover still lacking there.
-    Returns them and the share of vegetation expected by zone kind."""
-    found: list[_Invented] = []
-    built = {}
+    ground: _Ground,
+    plan: greenery.Plan,
+    models: _Models,
+    seed: int,
+    taken: Taken,
+    room: int,
+    radii: dict[str, float],
+) -> tuple[list[_Invented], int]:
+    """Shrubs and small trees in mapped gardens and in the gardens of each zone, to the cover
+    still lacking there; at most ``room`` of them, thinned evenly. Returns them and about how
+    many did not fit."""
+    kinds = _garden_kinds(models)
+    wants: list[tuple[str, list[str], float]] = []
+    mapped = ground.layers("leisure_garden")
+    if mapped:
+        wants.append(("garden_plant_mapped", mapped, 0.25))  # some of it under shrubs
     for kind in plan.lawn:
         on = ground.layers(f"garden_ground_{kind}")
         allowed = ground.area_m2(on)
@@ -699,21 +796,18 @@ def _gardens(
         if allowed and lacking:
             # over lawn a crown adds less than over paving
             cover = min(lacking / (allowed * (1 - plan.lawn[kind] * 0.9)), 0.6)
-        cells = int(plan.cells(kind).sum()) * plan.raster.cell_m**2
-        name = f"garden_plant_{kind}"
-        kinds = _garden_kinds(models)
-        plants, added = _dot(ground, name, on, kinds, cover, 1.5, seed, models, taken)
+        wants.append((f"garden_plant_{kind}", on, cover))
+    wanted = []
+    for _, on, cover in wants:
+        density, allowed = _density(ground, on, kinds, cover, 1.5)
+        wanted.append(round(density * allowed))
+    found: list[_Invented] = []
+    for (name, on, cover), limit in zip(wants, _shares(wanted, room), strict=True):
+        plants, _ = _dot(
+            ground, name, on, kinds, cover, 1.5, seed, models, taken, limit=limit, radii=radii
+        )
         found += plants
-        added *= allowed * (1 - plan.lawn[kind] * 0.9)
-        built[kind] = min(plan.share(kind) + added / max(cells, 1.0), 1.0)
-    return found, built
-
-
-def _mapped_gardens(ground: _Ground, models: _Models, seed: int, taken: Taken) -> list[_Invented]:
-    """A mapped garden is green ground; some of it is under shrubs and small trees."""
-    on = ground.layers("leisure_garden")
-    kinds = _garden_kinds(models)
-    return _dot(ground, "garden_plant_mapped", on, kinds, 0.25, 1.5, seed, models, taken)[0]
+    return found, max(sum(wanted) - max(room, 0), 0)
 
 
 _STREETS = frozenset(
@@ -754,6 +848,7 @@ def _street_trees(
     taken: Taken,
     models: _Models,
     doors: Sequence[Point],
+    radii: dict[str, float],
 ) -> list[tuple[str, dict[str, Any], Source | None, set[str]]]:
     """Rows of trees beside streets, where verge or pavement leaves room, added row by row in a
     seeded order until each zone has its share."""
@@ -769,13 +864,16 @@ def _street_trees(
     crown = math.sqrt(_mean_cover(_trees(models, False, _STREET_SCALE)) / math.pi)
     clearance = max(2.0, crown)
 
+    near_door = _Near(doors, _FROM_DOOR_M)
+    near_mapped = _Near(mapped, ROW_SPACING_M)
+
     def free(at: Point) -> bool:
         return (
             _within(at, rect_m)
             and taken.clear(at, _TRUNK_M, _ON_PAVEMENTS)
             and taken.drawn.clear(at, clearance, _NOT_BUILDINGS)
-            and all(math.dist(at, d) >= _FROM_DOOR_M for d in doors)
-            and all(math.dist(at, m) >= ROW_SPACING_M for m in mapped)
+            and not near_door.any(at)
+            and not near_mapped.any(at)
             and not any(geometry.inside(at, ring) for ring in closed)
         )
 
@@ -813,7 +911,9 @@ def _street_trees(
                 if name in gained:
                     gained[name] += area
             name = f"street_tree_{element_key(road.source)}_{side + 1}_{number}"
-            found.append((name.replace("-", "m"), entry, road.source, assumed | {"position"}))
+            name = name.replace("-", "m")
+            radii[name] = math.sqrt(asset_cover / math.pi)
+            found.append((name, entry, road.source, assumed | {"planting", "position"}))
             number += 1
     return found
 
@@ -843,6 +943,8 @@ def _front_hedges(
     own = frozenset(["hedge", "car", "pavement"])
     found: list[tuple[str, dict[str, Any], Source | None, set[str]]] = []
 
+    near_door = _Near(doors, _FROM_DOOR_M / 2)
+
     def free(at: Point) -> bool:
         i = math.floor((at[1] - plan.raster.y0) / plan.raster.cell_m)
         j = math.floor((at[0] - plan.raster.x0) / plan.raster.cell_m)
@@ -851,8 +953,8 @@ def _front_hedges(
             and 0 <= i < plan.raster.rows
             and 0 <= j < plan.raster.columns
             and bool(plan.garden[i, j])
-            and taken.drawn.clear(at, width / 2 + HEDGE_RAGGED_M, own)
-            and all(math.dist(at, d) >= _FROM_DOOR_M / 2 for d in doors)
+            and taken.clear(at, width / 2 + HEDGE_RAGGED_M, own)
+            and not near_door.any(at)
         )
 
     for road in _streets(features):
@@ -874,7 +976,9 @@ def _front_hedges(
                 name = f"front_hedge_{element_key(road.source)}_{side + 1}_{k}".replace("-", "m")
                 group = group or name
                 entry = _hedge(ring, [], top, use, group)
-                found.append((name, entry, road.source, {"hedge", "species", "height"}))
+                assumed = {"planting", "hedge", "species", "height"}
+                found.append((name, entry, road.source, assumed))
+                taken.drawn.area("hedge", ring)
                 x = sum(p[0] for p in ring) / len(ring)
                 y = sum(p[1] for p in ring) / len(ring)
                 plan.paint_disc(x, y, 0.6)
@@ -920,6 +1024,7 @@ def plant(
     scatter: bool,
     understorey: bool,
     assumed_share: float,
+    scattered_woods: bool,
     assume_planting: bool,
     report: BuildReport,
     drawn: Footprints,
@@ -931,7 +1036,9 @@ def plant(
     ``objects`` the buildings.
 
     ``built`` is how many objects the scene has without this and the cars; ``scatter`` false
-    leaves the assumed trees out, and ``assumed_share`` below 1 places that part of them."""
+    leaves the assumed trees out, and ``assumed_share`` below 1 places that part of them.
+    Woods too many for objects are strewn by scatter entries if ``scattered_woods``, else
+    thinned."""
     bare = greenery.leaf_off(options.month, features.origin_latitude_deg)
     models = _Models(library, pixel_m, recipe, bare)
     assets = meshes(library)
@@ -1008,47 +1115,124 @@ def plant(
         for ring in (o["geometry"].get("outer_m") for o in objects.values() if "geometry" in o)
         if ring
     ]
-    doors = door_points(objects)
-    invented: list[tuple[str, dict[str, Any], Source | None, set[str]]] = []
-    if plan is not None:
-        invented += _street_trees(
-            features, plan, options, rect_m, seed, taken, models, [d for d, _ in doors]
-        )
-        invented += _front_hedges(
-            features, plan, options, rect_m, seed, taken, [d for d, _ in doors], use
-        )
+    doors = [d for d, _ in door_points(objects)]
+    radii: dict[str, float] = {}
+    before = None if plan is None else plan.green.copy()
+    if plan is not None:  # the paths from the doors are painted: nothing is planted on them
+        for (x, y), (u, v) in door_points(objects):
+            end = (x + 4.0 * u, y + 4.0 * v)
+            corners = [
+                (x - 0.6 * v, y + 0.6 * u),
+                (end[0] - 0.6 * v, end[1] + 0.6 * u),
+                (end[0] + 0.6 * v, end[1] - 0.6 * u),
+                (x + 0.6 * v, y - 0.6 * u),
+            ]
+            taken.drawn.area("path", corners)
     ground = _Ground(layers, rect_m, walls)
-    room = max(MAX_OBJECTS - built - len(cars) - len(out.objects) - len(invented), 0)
-    _plant_stands(out, ground, _wood_stands(ground, models, understorey), models, seed, taken, room)
-    said: list[str] = []
+    room = _Room(
+        MAX_OBJECTS - built - len(cars) - len(out.objects),
+        serialization.MAX_NODES
+        - min(_SPARE_VALUES, serialization.MAX_NODES // 20)
+        - sum(map(_values, (layers, objects, cars, out.objects, use.table, recipe.table)))
+        - _values(recipe.details)
+        - 10 * (len(objects) + len(cars) + len(out.objects) + len(layers)),
+    )
+    stands = _wood_stands(ground, models, understorey)
+    under = [s for s in stands if s.name.startswith("understorey")]
+    canopy = [s for s in stands if s not in under]
+    woods = _Woods.of(features)
+    wanted_wood = sum(_wanted(ground, s) for s in canopy)
+    streets: list[_Invented] = []
+    hedged: list[_Invented] = []
+    crowded = False  # no room for hedges, which come after all the rest
     if plan is not None:
-        invented += _mapped_gardens(ground, models, seed, taken)
-        plants, shares = _gardens(ground, plan, models, seed, taken)
-        invented += plants
-        said = [
-            f"{kind} ground ({greenery.ZONES[plan.kinds[kind]].label}) aimed at "
-            f"{plan.target[kind]:.0%}, about {share:.0%} built"
-            for kind, share in shares.items()
-        ]
-    room = max(MAX_OBJECTS - built - len(cars) - len(out.objects), 0)
-    if assumed_share < 1.0:  # of what would have been placed, which the object limit may cap
-        room = int(min(room, len(invented)) * assumed_share)
-    if len(invented) > room:
-        hedged = any(name.startswith("front_hedge") for name, *_ in invented)
-        pieces = " (hedge pieces among them)" if hedged else ""
-        line = (
-            f"{len(invented) - room} of {len(invented)} assumed tree(s) and shrub(s) left out"
-            f"{pieces}, evenly: a scene holds only so many objects and values"
+        streets = _street_trees(features, plan, options, rect_m, seed, taken, models, doors, radii)
+        crowded = wanted_wood + len(streets) >= room.plants()
+        if options.greenery != 0 and not crowded:
+            hedged = _front_hedges(features, plan, options, rect_m, seed, taken, doors, use)
+    # in this order: woods, street trees, gardens, whole hedges, then what grows under woods
+    strewn = scattered_woods and wanted_wood > room.plants()
+    found: list[_Invented] = []
+    wanted = wanted_wood + len(streets) + len(hedged)
+    if strewn:
+        _strew_stands(out, ground, stands, models, seed)
+    else:
+        found += room.take(
+            _plant_stands(ground, canopy, models, seed, taken, room.plants(), woods),
+            assumed_share,
         )
-        report.note(line)
-        out.given_up = (line,)
-        invented = [invented[i * len(invented) // room] for i in range(room)]
-    for name, entry, source_, assumed in invented:
+    found += room.take(streets, assumed_share)
+    gardens: list[_Invented] = []
+    crowded_out = 0
+    if plan is not None:
+        limit = int(room.plants() * assumed_share)
+        gardens, crowded_out = _gardens(ground, plan, models, seed, taken, limit, radii)
+    found += room.take(gardens)
+    found += room.take(hedged, assumed_share)
+    if not strewn:
+        found += room.take(
+            _plant_stands(ground, under, models, seed, taken, room.plants(), woods),
+            assumed_share,
+        )
+    for name, entry, source_, assumed in found:
         out.add(name, entry, source_, assumed)
+    _note_left_out(out, report, wanted, found, assumed_share, crowded, crowded_out)
+    said: list[str] = []
+    if plan is not None and before is not None:
+        said = _built_shares(plan, before, found, radii)
     if said:
         report.note(f"vegetation seen from above, mapped and invented: {'; '.join(said)}")
     _note_assumed(out, report)
     return out, dropped
+
+
+_PLANT_VALUES = 36
+"""About the values of one planted object and its provenance in a document."""
+_SPARE_VALUES = 10_000
+"""Kept back for what is added after the planting."""
+
+
+def _values(value: object) -> int:
+    """The values of a document as its limit counts them: scalars, lists and mappings."""
+    if isinstance(value, Mapping):
+        return 1 + sum(_values(v) for v in value.values())
+    if isinstance(value, list | tuple):
+        return 1 + sum(_values(v) for v in value)
+    return 1
+
+
+class _Room:
+    """What a scene still has room for, in objects and in the values of its document."""
+
+    def __init__(self, objects: int, values: int) -> None:
+        self.objects, self.values = max(objects, 0), max(values, 0)
+
+    def plants(self) -> int:
+        return min(self.objects, self.values // _PLANT_VALUES)
+
+    def take(self, plants: list[_Invented], share: float = 1.0) -> list[_Invented]:
+        """All of ``plants`` that fit, else an even choice of them. Pieces of one hedge stay
+        or go together."""
+        units: dict[str, list[_Invented]] = {}
+        for plant_ in plants:
+            units.setdefault(plant_[1].get("group", plant_[0]), []).append(plant_)
+        listed = list(units.values())
+        costs = [sum(_values(p[1]) + 10 for p in unit) for unit in listed]
+        number = sum(map(len, listed))
+        fit = min(
+            1.0,
+            self.objects / max(number, 1),
+            self.values / max(sum(costs), 1),
+        )
+        keep = int(len(listed) * min(fit, share))
+        chosen = [i * len(listed) // keep for i in range(keep)]
+        found = []
+        for i in chosen:
+            if len(listed[i]) <= self.objects and costs[i] <= self.values:
+                found += listed[i]
+                self.objects -= len(listed[i])
+                self.values -= costs[i]
+        return found
 
 
 def door_points(objects: Mapping[str, Mapping[str, Any]]) -> list[tuple[Point, Point]]:
@@ -1072,6 +1256,56 @@ def door_points(objects: Mapping[str, Mapping[str, Any]]) -> list[tuple[Point, P
                 out = (-uy, ux)
             found.append((middle, out))
     return found
+
+
+def _note_left_out(
+    out: Planted,
+    report: BuildReport,
+    wanted: int,
+    found: Sequence[_Invented],
+    assumed_share: float,
+    hedges_dropped: bool,
+    gardens: int,
+) -> None:
+    """Say how much of the woods, rows and hedges did not fit."""
+    kept = sum(not name.startswith(("garden_plant", "understorey")) for name, *_ in found)
+    # wood estimates are about, so a few short of them is not a thinning
+    thinned = not out.scatter and (assumed_share < 1.0 or kept <= 0.9 * wanted)
+    if not (thinned or hedges_dropped or gardens):
+        return
+    line = (
+        f"about {wanted - kept} of {wanted} assumed tree(s) and shrub(s) left out of woods, "
+        "rows and hedges, evenly: a scene holds only so many objects and values"
+    )
+    if hedges_dropped:
+        line += "; no front hedges are planted"
+    if gardens:
+        line += f"; about {gardens} garden plant(s) are left out too"
+    report.note(line)
+    out.given_up = (line,)
+
+
+def _built_shares(
+    plan: greenery.Plan,
+    before: npt.NDArray[np.float64],
+    found: Sequence[_Invented],
+    radii: Mapping[str, float],
+) -> list[str]:
+    """The share of vegetation of each zone with what really stands in it."""
+    plan.green[:] = before
+    for name, entry, _, _ in found:
+        if ring := entry["geometry"].get("outer_m"):
+            x = sum(p[0] for p in ring) / len(ring)
+            y = sum(p[1] for p in ring) / len(ring)
+            plan.paint_disc(x, y, 0.6)
+        elif name in radii:
+            x, y = entry["transform"]["translation_m"][:2]
+            plan.paint_disc(x, y, radii[name])
+    return [
+        f"{kind} ground ({greenery.ZONES[plan.kinds[kind]].label}) aimed at "
+        f"{plan.target[kind]:.0%}, about {plan.share(kind):.0%} built"
+        for kind in plan.lawn
+    ]
 
 
 def _note_assumed(out: Planted, report: BuildReport) -> None:

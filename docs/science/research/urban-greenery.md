@@ -68,18 +68,16 @@ Of the builder (`BuilderOptions`):
 - `month`: 1 to 12. In a winter month deciduous trees are bare trunks; branches are not modelled.
 
 The invented plants are objects of the scene, and the build report gives the shares per kind of
-area. A scene holds 5,000 objects: in a large box, woods and orchards become scatter entries, and
-street, garden and hedge plants are thinned evenly (the report says how many). A scene still
-too large for a document gets half, then a quarter, of them before they are dropped.
+area from what is really built. A scene holds 5,000 objects and a document 200,000 values (a
+planted object with its provenance takes about 36), safety limits for untrusted text
+([large scenes](../../development/design/large-scenes.md)). Room is given to woods, then street
+trees, gardens, whole front hedges, and last the shrubs under woods; each is thinned evenly. In
+a box of 800 m that is mostly houses, woods and street trees use the room and gardens and hedges
+get none (the report says how many are left out). Placing assumed plants from a table beside the
+document would lift the limit without loosening it.
 
-At 800 m of the local test extract (10,992 objects would be needed) about 6,000 of 6,910 assumed
-garden shrubs, trees and hedge pieces are left out. The 5,000 limit is not what binds: an object
-takes about 24 values and its provenance 7, so 5,000 of them already fill the 200,000 values (and
-about half of the 4 MiB) a document may have, which are safety limits for untrusted text
-([large scenes](../../development/design/large-scenes.md)). Checking is cheap (2.5 s and 0.2 GB
-at 5,000 objects, 5 s and 0.5 GB at 50,000), and the 3D view draws what is beyond its budget as
-boxes (16 s, 30 s and 72 s for 5,000, 20,000 and 50,000). Placing assumed plants from a table
-beside the document would lift the limit without loosening it. On an invented town of 800 m that is wholly residential, under 3 % of the assumed plants fit.
+A closed wood of the library's trees reflects about 0.28 at 840 nm (its leaves 0.46 to 0.49),
+which looks low for a closed canopy; no published stand value was checked against it.
 
 ## References
 

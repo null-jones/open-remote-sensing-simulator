@@ -8,6 +8,7 @@ marked ``external`` count the same on the library's meshes.
 import itertools
 import math
 import os
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,10 @@ from orss.services.osm_scene import (
     BuiltScene,
     geometry,
     greenery,
+    planting,
     scene_from_extract,
 )
+from orss.services.osm_scene.planting import door_points
 from orss.services.osm_scene.unmapped import Raster
 from orss.services.specs import serialization
 
@@ -201,6 +204,15 @@ def test_nothing_invented_stands_on_a_road_in_a_house_or_before_a_door(seed: int
         for n, o in found.items()
         if o.semantic_class in ("tree", "shrub") and o.geometry.type == "sphere"
     }
+    for middle, (u, v) in door_points(objects):  # not before a door, nor on the path from it
+        path = (middle[0] + 4.0 * u, middle[1] + 4.0 * v)
+        for name, at in stems.items():
+            assert geometry.distance_to_segment(at, middle, path) > 0.55, name
+            assert not name.startswith("street_tree") or math.dist(at, middle) >= 2.9, name
+        for name, entry in objects.items():
+            if name.startswith("front_hedge"):
+                ring = np.array(entry["geometry"]["outer_m"])
+                assert math.dist(ring.mean(axis=0), middle) > 1.0, name
     assert any(n.startswith("street_tree") for n in stems)
     assert any(n.startswith("garden_plant_") for n in stems)
     for name, at in stems.items():
@@ -371,9 +383,150 @@ def test_a_document_that_is_too_large_gets_fewer_assumed_plants_and_not_none(
     bare = build(town(), 50, greenery="off")
     planted = len(full.document["objects"]) - len(bare.document["objects"])
     values, without = _values(full.document), _values(bare.document)
-    # room for about four fifths of what planting adds: the first step down (50 %) fits
+    # room for about four fifths of what planting adds
     monkeypatch.setattr(serialization, "MAX_NODES", without + (values - without) * 4 // 5)
     built = build(town(), 50)
     kept = len(built.document["objects"]) - len(bare.document["objects"])
-    assert 0.4 * planted < kept < 0.6 * planted
-    assert any("of the assumed trees and shrubs" in line for line in built.given_up)
+    assert 0.4 * planted < kept < 0.9 * planted
+    assert any("left out" in line for line in built.given_up)
+
+
+# ----------------------------------------------------------------- the review of WP-2.10p
+
+
+def test_the_cover_and_sizes_are_the_stated_ones() -> None:
+    assert greenery.WOOD_COVER == {"closed": 0.90, "open": 0.30, "scrub": 0.60, "heath": 0.20}
+    assert greenery.ORCHARD_COVER == 0.40
+    assert (planting._STREET_SHARE, planting._STREET_SCALE) == (0.5, (1.0, 1.4))
+    assert (planting._GARDEN_TREE_SCALE, planting._WOOD_SCALE) == ((0.7, 1.1), (1.6, 2.4))
+    assert planting._HEDGED == 0.35
+
+
+def test_street_trees_keep_out_of_playgrounds_car_parks_and_buildings() -> None:
+    made = Map()
+    made.way([(-110, 0), (110, 0)], highway="residential", sidewalk="both")
+    made.box(-90, 2.5, -40, 20, leisure="playground")
+    made.box(-20, 2.5, 30, 20, amenity="parking", surface="asphalt")
+    made.box(45, 3.0, 90, 12, building="yes")
+    made.box(-150, -150, 150, 150, landuse="residential")
+    built = build(made, 100.0, greenery=0.6, car_parks=False)
+    trees = [
+        e["transform"]["translation_m"][:2]
+        for n, e in built.document["objects"].items()
+        if n.startswith("street_tree")
+    ]
+    assert any(y > 0 for _, y in trees)
+    assert any(y < 0 for _, y in trees)
+    for x, y in trees:
+        assert not (y > 2.5 and (-90 < x < -40 or -20 < x < 30))
+        assert not (y > 1.0 and 43 < x < 92)
+
+
+def test_no_greenery_plants_no_hedges_and_a_hedge_is_not_on_every_street() -> None:
+    assert not [n for n in build(town(), 100.0, greenery=0.0).document["objects"]
+                if n.startswith("front_hedge")]  # fmt: skip
+    objects = build(town(), 100.0).document["objects"]
+    sides = {n.rsplit("_", 1)[0] for n in objects if n.startswith("front_hedge")}
+    assert 0 < len(sides) < 9  # about a third of the twelve sides of the six streets
+
+
+def test_no_plant_stands_on_another_or_in_a_hedge() -> None:
+    made = town()
+    made.box(62, -18, 100, 28, natural="wood")
+    objects = build(made, 100.0).document["objects"]
+    stems = [
+        e["transform"]["translation_m"][:2]
+        for e in objects.values()
+        if e["semantic_class"] in ("tree", "shrub") and "translation_m" in e.get("transform", {})
+    ]
+    assert len(stems) > 200
+    raster = np.array(sorted(stems))
+    for k, at in enumerate(raster):
+        near = raster[k + 1 : k + 60]
+        near = near[near[:, 0] - at[0] < 0.7]
+        assert not len(near) or np.hypot(*(near - at).T).min() >= 0.69, at
+    rings = [e["geometry"]["outer_m"] for n, e in objects.items() if n.startswith("front_hedge")]
+    assert rings
+    assert not any(geometry.inside(tuple(at), ring) for ring in rings for at in stems)
+
+
+def test_planted_things_say_they_are_assumed_and_wood_trees_name_their_wood() -> None:
+    made = town()
+    made.box(62, -18, 100, 28, natural="wood")
+    built = build(made, 100.0)
+    records = built.document["provenance"]["objects"]
+    for kind in ("street_tree", "garden_plant", "front_hedge"):
+        found = [r for n, r in records.items() if n.startswith(kind)]
+        assert found, kind
+        assert all("planting" in r["assumed"] for r in found), kind
+    wooded = [r for n, r in records.items() if n.startswith("wood_")]
+    assert wooded
+    assert all(r["elements"] for r in wooded)
+
+
+def test_another_seed_places_the_garden_plants_elsewhere() -> None:
+    def gardens(seed: int) -> set[tuple[float, float]]:
+        objects = build(town(), 50.0, seed).document["objects"]
+        return {
+            tuple(e["transform"]["translation_m"][:2])
+            for n, e in objects.items()
+            if n.startswith("garden_plant")
+        }
+
+    assert len(gardens(1) & gardens(2)) < 0.05 * len(gardens(1))
+
+
+def test_a_thinned_planting_keeps_whole_hedges_and_reports_what_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def pieces(built: BuiltScene) -> Counter[str]:
+        return Counter(
+            e["group"] for n, e in built.document["objects"].items() if n.startswith("front_hedge")
+        )
+
+    def built_share(built: BuiltScene) -> int:
+        line = next(x for x in built.report if "aimed at" in x)
+        return int(line.split("about ")[1].split("%")[0])
+
+    full = build(town(), 100.0)
+    bare = build(town(), 100.0, greenery="off")
+    least = len(bare.document["objects"])
+    total = least + (len(full.document["objects"]) - least) * 2 // 5
+    monkeypatch.setattr(planting, "MAX_OBJECTS", total)
+    thinned = build(town(), 100.0)
+    assert len(thinned.document["objects"]) <= total
+    assert any("left out" in x for x in thinned.given_up)
+    assert built_share(thinned) < built_share(full)
+    assert all(count == pieces(full)[group] for group, count in pieces(thinned).items())
+
+
+def test_a_large_town_with_woods_keeps_as_many_trees_as_before_the_planting() -> None:
+    """800 m, about one block in eleven a wood. The code before WP-2.10p placed 1 527 trees
+    here; the planting of streets and gardens must not take the woods' room."""
+    made = Map()
+    ys, xs = range(-370, 400, 60), range(-360, 400, 120)
+    for y in ys:
+        made.way([(-410, y), (410, y)], highway="residential", sidewalk="both")
+    for x in xs:
+        made.way([(x, -410), (x, 410)], highway="residential")
+    for i, y in enumerate(ys):
+        for j, x0 in enumerate(range(-440, 400, 120)):
+            block = (i * 7 + j * 3) % 11
+            if block == 4:
+                made.box(x0 + 90, y + 8, x0 + 180, y + 52, leisure="park")
+            elif block == 7:
+                made.box(x0 + 92, y + 8, x0 + 140, y + 52, natural="wood")
+                made.box(x0 + 145, y + 10, x0 + 180, y + 50, landuse="grass")
+            elif block == 9:
+                made.box(x0 + 90, y + 8, x0 + 150, y + 45, amenity="parking", surface="asphalt")
+            else:
+                for k in range(9):
+                    x = x0 + 88 + k * 9.5
+                    if x > 400:
+                        break
+                    made.box(x, y + 8, x + 8, y + 17, building="house")
+                    made.box(x, y + 43, x + 8, y + 52, building="house")
+    made.box(-420, -420, 420, 420, landuse="residential")
+    objects = build(made, 400.0, wear=0.3).document["objects"]
+    assert sum(e["semantic_class"] == "tree" for e in objects.values()) >= 1527
+    assert any(n.startswith("wood_") for n in objects)

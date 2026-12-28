@@ -166,7 +166,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Invented**
 
 - Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
-- [Trees, shrubs and gardens](../research/urban-greenery.md).
+- [Trees, shrubs and gardens](../science/research/urban-greenery.md). The library's trees are small (street trees 4.7 to 7 m). Deciduous trees are bare from November to March north of 35° N, and from May to September south of 35° S.
 - Roof shapes, windows, doors, chimneys and wall colours of houses.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
 - [Surface spectra](../science/paving-survey.md).
@@ -191,7 +191,7 @@ Each mapped area of grass draws its own state, green, mixed or dry, from the lat
 
 A car, stem or hedge does not stand on a building, water, a road, a path or a pavement (mapped trees and lamps may stand on a pavement). What the map places there is left out and reported. A car across the edge of the box stays whole, like a building.
 
-**Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then all the assumed trees, shrubs and hedges at once, the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
+**Size.** The practical limit is about 0.5 km across for a dense place. A larger box gives up detail and says so, or is refused: first fine detail of the ground, then assumed plants in steps (the shrubs under woods, front hedges, garden plants and street trees before the woods themselves), the pitched roofs, element ids and building outlines. About 3 500 plain houses fit one scene.
 
 <details markdown="1">
 <summary>Reading extracts</summary>

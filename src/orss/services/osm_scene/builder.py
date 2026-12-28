@@ -88,15 +88,22 @@ class _Detail:
     kerbs: bool = True
     scatter: bool = True
     understorey: bool = True
+    scattered_woods: bool = True
     assumed_share: float = 1.0
     """Part of the assumed trees and shrubs that are placed."""
     pitched: bool = True
     parts: bool = True
     openings: bool = True
 
-    def less(self, costly: bool, worn: bool) -> "tuple[_Detail, str] | None":
+    def less(
+        self, costly: bool, worn: bool, strewing: bool = False
+    ) -> "tuple[_Detail, str] | None":
         """The next step down, with what it gives up; ``None`` at the end."""
         finer = [t for t in _TOLERANCES_M if t > self.tolerance_m]
+        if strewing and self.scattered_woods:  # placing strewn woods is what costs too much
+            return dataclasses.replace(
+                self, scattered_woods=False
+            ), "woods are planted as thinned objects"
         if costly:  # plants and ids cost the ground nothing; simpler edges are hardly seen
             if finer:
                 return self._simpler(finer[0])
@@ -279,6 +286,7 @@ def _build(
         features, rect_m, seed, library, options.pixel_m, recipe, parks, plan, ground["layers"],
         objects, options, added.objects, len(objects), detail.scatter, detail.understorey,
         detail.assumed_share,
+        detail.scattered_woods,
         options.assume_planting, report, drawn, use,
     )  # fmt: skip
     if dropped:
@@ -538,7 +546,9 @@ def build_scene(
                 f"the built scene has an error at {other.path}: {other.message[:300]}"
                 f"{_culprit(other, built)}"
             )
-        coarser = detail.less(_costly(errors[0]), options.wear > 0)
+        coarser = detail.less(
+            _costly(errors[0]), options.wear > 0, errors[0].path.startswith("/scatter/")
+        )
         if coarser is None:
             raise SceneTooLargeError(
                 "the scene of this rectangle is beyond the limits even without detail: use a "
