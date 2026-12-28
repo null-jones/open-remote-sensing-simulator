@@ -88,6 +88,8 @@ _MOLECULAR_TERMS = ((0.930, 0.080), (0.070, 1.100))
 _AEROSOL_TERMS = ((0.448, 0.270), (0.552, 2.83))
 # Below this share of the neighbour light from inside the image, its own mean is warned about.
 _ENOUGH_SHARE = 0.9
+# What ``largest_bounced`` puts on the tables' grid at once, at most (one row of pixels at least).
+_BOUND_BYTES = 32 * 2**20
 
 # Backends known to hold no gas absorption. For any other the provenance says it is not stated.
 _GAS_FREE_BACKENDS = frozenset(
@@ -377,11 +379,28 @@ def _bounced(k_sky: Sequence[FloatArray] | FloatArray, tables: AtmosphereTables)
 def largest_bounced(block: TransferBlock, tables: AtmosphereTables) -> float:
     """The largest ``K`` of the light thrown back by the surroundings (``K_bounce``,
     :attr:`AtmosphereTables.sky_bounce_weights`) over the pixels of ``block`` and the tables'
-    wavelengths; 0 if every value is missing."""
-    if tables.sky_bounce_weights is None:
+    wavelengths; 0 if every value is missing.
+
+    The block is put on the tables' grid a few rows at a time, and only the bases the weights
+    use: all of a tile at once would take gigabytes.
+    """
+    weights = tables.sky_bounce_weights
+    if weights is None:
         return float(np.fmax.reduce(block.k_sky[0], axis=None, initial=0.0))
-    _, *k_sky = _to_tables_grid(block, tables)
-    return float(np.fmax.reduce(_bounced(k_sky, tables), axis=None, initial=0.0))
+    _check_bases(block.k_sky.shape[0], tables)
+    used = np.flatnonzero(weights.any(axis=1))
+    rows, columns = block.shape
+    # the used bases on the tables' grid, their sum and what resampling holds meanwhile
+    step = max(1, _BOUND_BYTES // (columns * tables.grid.size * 8 * (used.size + 3)))
+    largest = 0.0
+    for start in range(0, rows, step):
+        part = slice(start, start + step)
+        k_sky = _resample(block.wavelength_nm, [block.k_sky[j][part] for j in used], tables.grid)
+        bounced = k_sky[0] * weights[used[0]]
+        for j, k in zip(used[1:], k_sky[1:], strict=True):
+            bounced += k * weights[j]
+        largest = float(np.fmax.reduce(bounced, axis=None, initial=largest))
+    return largest
 
 
 def _surface(

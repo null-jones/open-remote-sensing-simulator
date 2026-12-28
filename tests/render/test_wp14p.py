@@ -9,6 +9,7 @@ own direction.
 from __future__ import annotations
 
 import math
+import tracemalloc
 
 import numpy as np
 import pytest
@@ -17,11 +18,19 @@ from tests.render.render_helpers import WL, curve, parts_scene, plane, renders, 
 
 from orss import rust_core
 from orss.atmosphere._ground_lit import GROUND_SHAPE_OFFSETS, ground_lit_skies
-from orss.atmosphere.model import IsotropicSky
+from orss.atmosphere.model import (
+    AtmosphereState,
+    AtmosphereTables,
+    IsotropicSky,
+    SunViewGeometry,
+)
+from orss.core import SpectralGrid
+from orss.render import assembly
 from orss.render.camera import Camera
 from orss.render.materials import ANGLE_NODES, Lambertian, Specular
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import RenderScene
+from orss.render.transfer import TransferBlock
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -125,3 +134,75 @@ def test_wp14p_4_the_rust_loop_gives_the_same_bytes(scene, monkeypatch: pytest.M
         blocks = list(renderer.transfer_blocks(WL))
         results[choice] = [(b.k_dir.tobytes(), b.k_sky.tobytes()) for b in blocks]
     assert results["rust"] == results["python"]
+
+
+def _weighted(n_grid: int) -> tuple[AtmosphereTables, TransferBlock]:
+    """Tables whose bounce is made of five of fifteen bases, weights of either sign, and a
+    block of random transfer for them."""
+    grid = SpectralGrid.regular(400.0, 2400.0, 2000.0 / (n_grid - 1))
+    rng = np.random.default_rng(1411)
+    weights = np.zeros((15, grid.size))
+    used = [0, 11, 12, 13, 14]
+    weights[used[1:]] = rng.uniform(-0.3, 0.6, (4, grid.size))
+    weights[0] = 1.0 - weights[1:].sum(axis=0)
+    zero = np.zeros(grid.size)
+    tables = AtmosphereTables.from_simple_products(
+        grid=grid,
+        solar_irradiance_toa_w_m2_nm=zero + 1.5,
+        direct_irradiance_normal_w_m2_nm=zero + 1.0,
+        sky_radiance_coeff_w_m2_sr_nm=np.zeros((15, grid.size)),
+        sky_bases=(IsotropicSky(),) * 15,
+        path_radiance_w_m2_sr_nm=zero,
+        transmittance_up=zero + 0.9,
+        transmittance_up_diffuse=zero + 0.05,
+        spherical_albedo=zero + 0.1,
+        sky_bounce_weights=weights,
+        state=AtmosphereState(
+            surface_pressure_hpa=1013.25,
+            aod_550nm=0.1,
+            angstrom_exponent=1.4,
+            aerosol_single_scattering_albedo=0.925,
+            aerosol_asymmetry=0.7,
+        ),
+        geometry=SunViewGeometry(
+            solar_zenith_deg=35.0,
+            solar_azimuth_deg=0.0,
+            view_zenith_deg=0.0,
+            view_azimuth_deg=0.0,
+            earth_sun_distance_au=1.0,
+        ),
+        backend_name="test",
+        backend_version="1",
+        solar_label="flat",
+        solar_is_synthetic=True,
+        approximation="made up",
+    )
+    nodes = np.linspace(400.0, 2400.0, 40)
+    k_sky = rng.uniform(0.0, 1.0, (15, 32, 32, nodes.size))
+    k_sky[12, 3, 5, 7] = np.nan
+    block = TransferBlock(
+        wavelength_nm=nodes, k_dir=rng.uniform(0.0, 0.3, (32, 32, nodes.size)), k_sky=k_sky
+    )
+    return tables, block
+
+
+def test_wp14p_largest_bounced_holds_a_few_rows_at_a_time() -> None:
+    """The bound of a tile is that of the whole tile on the tables' grid, without ever holding
+    it: 32 x 32 pixels, 15 bases and 1001 wavelengths are 123 MB in float64."""
+    tables, block = _weighted(1001)
+    k_sky = np.array(
+        [
+            [np.interp(tables.grid.wavelength_nm, block.wavelength_nm, pixel) for pixel in basis]
+            for basis in block.k_sky.reshape(15, -1, block.wavelength_nm.size)
+        ]
+    )
+    wanted = np.nanmax(np.einsum("jpn,jn->pn", k_sky, tables.sky_bounce_weights))
+    tracemalloc.start()
+    try:
+        found = assembly.largest_bounced(block, tables)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert found == pytest.approx(wanted, rel=1e-12, abs=0)
+    # 32 MB at a time and the interpolation's own working arrays
+    assert peak < 48 * 2**20
