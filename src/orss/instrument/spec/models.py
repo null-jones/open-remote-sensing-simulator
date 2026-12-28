@@ -861,7 +861,9 @@ class ReflectanceDn(SpecModel):
     the day). This is the product's scale, not the detector's converter.
     """
 
-    type: Literal["toa_reflectance"] = Field(description="Selects a reflectance scale.")
+    type: Literal["toa_reflectance"] = Field(
+        default="toa_reflectance", description="Selects a reflectance scale."
+    )
     bit_depth: StrictInt = Field(ge=2, le=32, description="Bits per digital number of the product.")
     dn_per_unit_reflectance: FiniteFloat = Field(
         gt=0, le=1.0e9, description="DN per unit of reflectance."
@@ -880,7 +882,9 @@ class SignalToNoise(SpecModel):
     Gaussian noise that does not depend on the signal.
     """
 
-    type: Literal["signal_to_noise"] = Field(description="Selects noise by its ratio.")
+    type: Literal["signal_to_noise"] = Field(
+        default="signal_to_noise", description="Selects noise by its ratio."
+    )
     fixed_share: FiniteFloat = Field(
         ge=0,
         le=1,

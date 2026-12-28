@@ -30,7 +30,7 @@ metadata:
     aperture; noise comes from the signal-to-noise ratios measured in 2025 and DN are those
     of the Level-1C product (see noise). The detector values are not used.
   references:
-    - "ESA, Sentinel-2 L1C MSI Data Quality Report, October 2026, OMPC.CS.DQR.01.09-2026, issue 128.0, Table 8 (SNR at reference radiance measured in 2025) (accessed 2026-12-28)"
+    - "ESA, Sentinel-2 L1C MSI Data Quality Report, October 2026, OMPC.CS.DQR.01.09-2026, issue 128.0, Table 8 (SNR at reference radiance measured in 2025), https://sentiwiki.copernicus.eu/__attachments/a_67acc35e81cca6b7f0489e5f5cf0afa94f1f0ba1d81b843ba3b3418a33887767/S2-OMPC.CS.DQR.001.09-2026-i128r0-MSI-L1C-DQR-October-2026.pdf (accessed 2026-12-28)"
     - "ESA, Sentinel-2 L1C MSI Data Quality Report, October 2026, OMPC.CS.DQR.01.09-2026, issue 128.0, Table 9 (MTF at Nyquist measured in 2025), https://sentiwiki.copernicus.eu/__attachments/a_67acc35e81cca6b7f0489e5f5cf0afa94f1f0ba1d81b843ba3b3418a33887767/S2-OMPC.CS.DQR.001.09-2026-i128r0-MSI-L1C-DQR-October-2026.pdf (accessed 2026-12-22)"
     - "ESA SentiWiki, S2 Mission: Spectral Resolution, Table 4 (equivalent wavelength and bandwidth per band), https://sentiwiki.copernicus.eu/web/s2-mission (accessed 2026-12-20)"
     - "ESA, Sentinel-2 Spectral Response Functions, COPE-GSEG-EOPG-TN-15-0007, issue 4.0 (2024), linked from https://sentiwiki.copernicus.eu/web/s2-mission"

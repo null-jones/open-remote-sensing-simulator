@@ -25,7 +25,7 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
-- The Sentinel-2A, 2B, 2C and Landsat 8 presets now have noise, from published signal-to-noise ratios, and give digital numbers as their data products do (Level-1C, Level-1; before, a run could not ask them for `dn`). No run that could be made before changes: radiance, reflectance, labels and input hashes are the same. A sensor document may state its noise the same way (`noise`, instead of an aperture).
+- The Sentinel-2A, 2B, 2C and Landsat 8 presets now have noise, from published signal-to-noise ratios, and give digital numbers as their data products do (Level-1C, Level-1; before, a run could not ask them for `dn`). Radiance, reflectance and labels of runs you could make before are the same; the input hash of a run with one of these presets changes, because the preset's document does, so cached results are not reused. A sensor document may state its noise the same way (`noise`, instead of an aperture).
 
 - Radiance and the noise estimate may differ from before in the last bit (about 1e-7): the spectra a light path met are now multiplied in a fixed order. With it, the size of the tiles, how a tile is split to keep its memory, and the number of workers give the same bytes.
 - A scene built from a map again, without options, is a new scene: houses now have gabled or hipped roofs, eaves, chimneys, roof windows, windows (dark matt panes; `glass_windows` makes them glass), doors and several wall colours. `buildings: plain` (`--buildings plain`) builds what was built before. Scene documents you already have keep their hashes and pictures.

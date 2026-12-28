@@ -791,6 +791,7 @@
       "properties": {
         "type": {
           "const": "toa_reflectance",
+          "default": "toa_reflectance",
           "description": "Selects a reflectance scale.",
           "title": "Type",
           "type": "string"
@@ -824,7 +825,6 @@
         }
       },
       "required": [
-        "type",
         "bit_depth",
         "dn_per_unit_reflectance"
       ],
@@ -908,6 +908,7 @@
       "properties": {
         "type": {
           "const": "signal_to_noise",
+          "default": "signal_to_noise",
           "description": "Selects noise by its ratio.",
           "title": "Type",
           "type": "string"
@@ -942,7 +943,6 @@
         }
       },
       "required": [
-        "type",
         "fixed_share",
         "bands",
         "digital_numbers"

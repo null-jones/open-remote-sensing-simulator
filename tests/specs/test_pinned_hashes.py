@@ -10,6 +10,9 @@ scene), with::
 
 WP-1.4n changed the input hashes of the runs and recipes with a midlatitude_summer atmosphere:
 their surface pressure is now that profile's 1013 hPa, not 1013.25, which changes the image.
+
+CR-7 changed the input hashes of the runs and recipes with the sentinel2a_msi preset: its document
+now states noise and its description says so. Runs without 'dn' give the same image.
 """
 
 import json
