@@ -18,9 +18,9 @@ Real sites differ from the minimum: the types draw bay sizes and aisle widths ar
 """
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Any, Literal
 
 from orss.scene.recipes.parking.geometry import (
     PLACED_M,
@@ -121,6 +121,17 @@ class Island:
 
 
 @dataclass(frozen=True)
+class Zone:
+    """A section of a large lot and how it differs from the rest: how full it is (a weight on
+    its bays), its paint (a factor on the share left) and its surface."""
+
+    polygon: Polygon
+    occupancy: float
+    paint: float
+    surface: Literal["new", "old", "as the rest"]
+
+
+@dataclass(frozen=True)
 class Site:
     standard: str
     outline: Polygon
@@ -140,6 +151,19 @@ class Site:
     drives: tuple[Polygon, ...] = ()
     paths: tuple[Polygon, ...] = ()
     """Paved footpaths from the lot to a building's door."""
+    walkways: tuple[Polygon, ...] = ()
+    """Paved strips on the lot, between rows."""
+    shelters: tuple[Polygon, ...] = ()
+    """Trolley shelters, each in the place of a bay."""
+    chargers: tuple[Point, ...] = ()
+    """Charging posts for cars, beyond the far end of a bay."""
+    marked: tuple[Polygon, ...] = ()
+    """Bays near the door marked in yellow, for parents with children."""
+    crossings: tuple[Polygon, ...] = ()
+    """The stripes of the pedestrian crossings."""
+    zones: tuple[Zone, ...] = ()
+    bay_zones: tuple[int, ...] = ()
+    """The zone of each bay, -1 for none; empty for a site without zones."""
 
 
 def _past_the_door(aisles: Sequence[Aisle], runs: Sequence[Run], door: Point) -> list[Run]:
@@ -327,7 +351,23 @@ def moved(site: Site, dx: float, dy: float) -> Site:
         None if site.street is None else aisle(site.street),
         tuple(poly(d) for d in site.drives),
         tuple(poly(q) for q in site.paths),
+        **_more(site, p, poly),
     )
+
+
+def _more(
+    site: Site, point: Callable[[Point], Point], polygon: Callable[[Polygon], Polygon]
+) -> dict[str, Any]:
+    """The fields of a large lot, moved by ``point`` and ``polygon``."""
+    return {
+        "walkways": tuple(polygon(q) for q in site.walkways),
+        "shelters": tuple(polygon(q) for q in site.shelters),
+        "chargers": tuple(point(q) for q in site.chargers),
+        "marked": tuple(polygon(q) for q in site.marked),
+        "crossings": tuple(polygon(q) for q in site.crossings),
+        "zones": tuple(replace(z, polygon=polygon(z.polygon)) for z in site.zones),
+        "bay_zones": site.bay_zones,
+    }
 
 
 def turned(site: Site, degrees: float) -> Site:
@@ -361,6 +401,7 @@ def turned(site: Site, degrees: float) -> Site:
         None if site.street is None else aisle(site.street),
         tuple(poly(d) for d in site.drives),
         tuple(poly(q) for q in site.paths),
+        **_more(site, p, poly),
     )
 
 

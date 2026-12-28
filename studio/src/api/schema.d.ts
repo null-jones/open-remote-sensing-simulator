@@ -1937,7 +1937,8 @@ export interface components {
          * @description One control over what varies, at ``path`` (a JSON Pointer) of the dataset document.
          *
          *     ``range`` and ``int_range`` set ``{"min": a, "max": b}`` there; ``share`` (a fraction) and
-         *     ``number`` set one value. Any value or pair from ``min`` to ``max`` gives a valid document.
+         *     ``number`` set one value; ``switch`` sets true or false. Any value or pair from ``min`` to
+         *     ``max`` gives a valid document.
          */
         Control: {
             /** About */
@@ -1971,7 +1972,7 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "range" | "int_range" | "share" | "number";
+            type: "range" | "int_range" | "share" | "number" | "switch";
             /** Unit */
             unit?: string | null;
         };
@@ -2986,7 +2987,7 @@ export interface components {
              * @description Where each control of the kind stands, by its id.
              */
             values?: {
-                [key: string]: number | components["schemas"]["NumberRange"];
+                [key: string]: boolean | number | components["schemas"]["NumberRange"];
             };
         };
         /**

@@ -4,7 +4,7 @@ import type { Kind } from './queries';
 
 export type Control = Kind['controls'][number];
 export type Range = { min: number; max: number };
-export type Value = number | Range;
+export type Value = boolean | number | Range;
 
 /** A share is shown in per cent; every other figure as it is kept. */
 export const scaleOf = (control: Control) => (control.unit === 'fraction' ? 100 : 1);
@@ -13,6 +13,7 @@ export const unitOf = (control: Control) =>
 
 /** Where a control stands, in a few characters: the words of its ends where it spans them all. */
 export function said(control: Control, value: Value): string {
+  if (typeof value === 'boolean') return value ? 'on' : 'off';
   const scale = scaleOf(control);
   // as few digits as say it
   const n = (v: number) => String(Number((v * scale).toFixed(2)));

@@ -12,11 +12,14 @@ They have no georeference.
 import csv
 import hashlib
 import importlib
+import io
 import json
 import math
 import shutil
 import tempfile
+import zipfile
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +45,7 @@ from orss.factory.labels import (
 )
 from orss.factory.noise import MEDIAN_OF_TRUE, REGIONS
 from orss.instrument import (
+    RatioNoise,
     analytic_snr,
     band_set_from_spec,
     calibration,
@@ -59,7 +63,9 @@ from orss.truth.names import instance_name
 __all__ = [
     "CHIP_FORMAT_VERSION",
     "INSTANCES_NAME",
+    "OPAQUE_GROUND_SHARE",
     "RGB_WHITE",
+    "BandFacts",
     "draw_overlay",
     "export_chip",
     "value_digest",
@@ -81,13 +87,15 @@ _CITED_SOURCES = ("Sun spectrum", "Gas absorption table")
 
 RGB_WHITE = 0.45
 """The apparent reflectance shown as white in ``rgb.png``; the same for every chip."""
+OPAQUE_GROUND_SHARE = 0.05
+"""A band in which a white ground adds less than this apparent reflectance at the sensor shows
+air, not ground (chosen)."""
 _GAMMA = 2.2
 _RGB_NM = (670.0, 560.0, 475.0)
 _SUNLIT, _SHADOWED = 0.05, 0.95  # shadow_fraction, as the run's own noise summary
+_DN_LAYERS = ("dn", "saturated")
 _LAYERS = (
     "radiance",
-    "dn",
-    "saturated",
     "toa_reflectance",
     "surface_reflectance",
     "abundance",
@@ -97,11 +105,27 @@ _LAYERS = (
 )
 
 
+@dataclass(frozen=True)
+class BandFacts:
+    """What a set with a named sensor records about its bands, from the run's atmosphere."""
+
+    ground_share: NDArray[np.float64]
+    """Per band, the apparent reflectance that a white ground adds at the sensor: the share of
+    the ground's light that arrives, direct and diffuse, both ways."""
+    reflectance_per_radiance: NDArray[np.float64]
+    """``pi / (E_toa cos(sun zenith))`` per band, (W m^-2 sr^-1 nm^-1)^-1."""
+    ratio: RatioNoise | None = None
+    """The noise by ratio at the drawn pixel size, as the run used it."""
+    dn_reflectance_per_radiance: NDArray[np.float64] | None = None
+    """The same, as the product's digital numbers take reflectance (with noise by ratio)."""
+
+
 def _load(
-    run_dir: Path,
+    run_dir: Path, digital: bool = True
 ) -> tuple[dict[str, NDArray[Any]], dict[str, Any], list[float], dict[str, Any]]:
     with read_zarr(run_dir / "product.zarr") as product:
-        if missing := [name for name in _LAYERS if name not in product.names]:
+        wanted = (*_LAYERS, *(_DN_LAYERS if digital else ()))
+        if missing := [name for name in wanted if name not in product.names]:
             raise OrssError(f"the run lacks the layers {', '.join(missing)}; add them to outputs")
         layers = {name: np.asarray(product[name][...]) for name in product.names}
         provenance = product.provenance
@@ -159,12 +183,15 @@ def _refuse_other_documents(
         wrong.append("the input hash")
     labels = extra["labels"]
     names = {int(k): v for k, v in labels["instance_mask"].items() if int(k)}
-    named = {o.instance_id: o.group or k for k, o in scene.objects.items()}
+    # the parts of one group share an id, and a run names it after one of them or the group
+    named: dict[int, set[str]] = {}
+    for key, obj in scene.objects.items():
+        named.setdefault(obj.instance_id, set()).update({key, obj.group or key})
     # a saved scene's product names its scattered copies by ranges, and only those of a
     # table that the image shows
     if not scene.scatter and (
-        any(named.get(i) != n for i, n in names.items())
-        or any(instance_name(labels, i) not in (None, n) for i, n in named.items())
+        any(n not in named.get(i, ()) for i, n in names.items())
+        or any(instance_name(labels, i) not in (None, *n) for i, n in named.items())
         or (not partial and names.keys() != named.keys())
     ):
         wrong.append("the object names")
@@ -199,18 +226,40 @@ def _rms(values: NDArray[Any], chosen: NDArray[np.bool_]) -> float | None:
     return round(float(np.sqrt(np.mean(picked**2))), 5) if picked.size else None
 
 
+def _noise_layer(
+    layers: Mapping[str, NDArray[Any]], centre: float, fwhm: float | None
+) -> NDArray[Any] | None:
+    """The run's noise layer of a band: at its wavelength, or with ``fwhm`` within half of it."""
+    found = layers.get(f"radiance_noise_{centre:.0f}nm")
+    if found is not None or fwhm is None:
+        return found
+    near = {
+        float(name.removeprefix("radiance_noise_").removesuffix("nm")): name
+        for name in layers
+        if name.startswith("radiance_noise_")
+    }
+    close = [w for w in near if abs(w - centre) <= fwhm / 2]
+    return layers[near[min(close, key=lambda w: abs(w - centre))]] if close else None
+
+
 def _noise(
     layers: Mapping[str, NDArray[Any]],
-    signal_e: NDArray[np.float64],
+    signal_e: NDArray[np.float64] | None,
     params: Any,
     centres: list[float],
     vehicle_ids: list[int],
     classes: NDArray[np.uint8],
+    *,
+    own: NDArray[np.float64] | None = None,
+    fwhms: Sequence[float | None] | None = None,
 ) -> dict[str, Any]:
     """Median noise of a pixel of each region (:mod:`orss.factory.noise`), as a fraction of
     its signal: the sensor's own (from the noise budget) and the renderer's (the run's
-    measurement, corrected for the median)."""
-    sensor = 1.0 / np.asarray(analytic_snr(signal_e, params).snr)
+    measurement, corrected for the median). ``signal_e``: electrons, None without a detector,
+    and ``params`` the detector's; ``own``: else the sensor's noise over the signal, if it
+    states one; ``fwhms``: of a named sensor, whose noise layers are near its bands."""
+    if own is None and params is not None and signal_e is not None:
+        own = 1.0 / np.asarray(analytic_snr(signal_e, params).snr)
     shadow = layers["shadow_fraction"]
     instance = layers["instance_mask"]
     ground, vehicle = instance == 0, np.isin(instance, vehicle_ids)
@@ -230,16 +279,41 @@ def _noise(
         chosen = where[name]
         record: dict[str, Any] = {"pixels": int(chosen.sum()), "bands": {}}
         for i, centre in enumerate(centres):
-            layer = layers.get(f"radiance_noise_{centre:.0f}nm")
+            layer = _noise_layer(layers, centre, None if fwhms is None else fwhms[i])
             render = None if layer is None else _median(layer, chosen)
             record["bands"][f"{centre:g}"] = {
-                "electrons": _median(signal_e[:, :, i], chosen),
-                "sensor": _median(sensor[:, :, i], chosen),
+                "electrons": None if signal_e is None else _median(signal_e[:, :, i], chosen),
+                "sensor": None if own is None else _median(own[:, :, i], chosen),
                 "render": None if render is None else round(render / MEDIAN_OF_TRUE, 5),
                 "render_rms": None if layer is None else _rms(layer, chosen),
             }
         out[name] = record
     return out
+
+
+def _block_px(extra: Mapping[str, Any], bands: int) -> NDArray[np.float64]:
+    """Side of each band's own pixel in image pixels, as the run records it; 1 without blur."""
+    return np.asarray(extra.get("blur", {}).get("block_px", [1] * bands), np.float64)
+
+
+def _band_gsd_m(extra: Mapping[str, Any], bands: int) -> list[float]:
+    """Ground pixel each band is recorded at, m: a coarse band's values repeat over blocks."""
+    native = extra.get("blur", {}).get("native_gsd_m")
+    nadir = extra["camera"]["nadir_gsd_m"]
+    return [round(float(v), 3) for v in (native or [nadir] * bands)]
+
+
+def _calibration_grid(table: Sequence[Any], *, named: bool) -> SpectralGrid:
+    """A grid that resolves every band; for a set of ``bands`` as it has always been."""
+    if named:
+        supports = [b.support_nm() for b in table]
+        step = min(1.0, min(b.fwhm_nm for b in table) / 3)
+        low = math.floor(min(s[0] for s in supports))
+        count = math.ceil((max(s[1] for s in supports) - low) / step)
+        return SpectralGrid.regular(low, low + count * step, step)
+    lows = [b.center_nm - 3 * b.fwhm_nm for b in table if b.fwhm_nm]
+    highs = [b.center_nm + 3 * b.fwhm_nm for b in table if b.fwhm_nm]
+    return SpectralGrid.regular(math.floor(min(lows)), math.ceil(max(highs)), 1.0)
 
 
 def _rgb(image: NDArray[np.float32], centres: list[float]) -> NDArray[np.uint8]:
@@ -256,6 +330,8 @@ def _tiff(
     unit: str,
     bands: list[str],
     centres_nm: list[float],
+    fwhm_nm: list[float] | None = None,
+    missing: float | str = "NaN",
 ) -> None:
     """A float32 TIFF whose ImageDescription says, as JSON, what it holds: the quantity, its
     unit, the names and centres of the bands (in the order of the last axis), ``scale`` (values
@@ -265,10 +341,12 @@ def _tiff(
         "unit": unit,
         "bands": bands,
         "scale": 1,
-        "nodata": "NaN",
+        "nodata": missing,
     }
     if bands:
         description["wavelength_nm"] = centres_nm
+        if fwhm_nm is not None:
+            description["fwhm_nm"] = fwhm_nm
     tifffile.imwrite(
         path,
         data,
@@ -278,6 +356,19 @@ def _tiff(
         metadata=None,
         description=json.dumps(description, separators=(",", ":")),
     )
+
+
+def _npz(path: Path, arrays: Mapping[str, NDArray[Any]]) -> None:
+    """A compressed NumPy archive with no time of writing in it, so that the same values give
+    the same bytes."""
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in arrays.items():
+            buffer = io.BytesIO()
+            np.lib.format.write_array(buffer, np.asarray(data), allow_pickle=False)
+            entry = zipfile.ZipInfo(f"{name}.npy", date_time=(1980, 1, 1, 0, 0, 0))
+            entry.compress_type = zipfile.ZIP_DEFLATED
+            entry.external_attr = 0o644 << 16
+            archive.writestr(entry, buffer.getvalue())
 
 
 def _json(path: Path, value: Any) -> None:
@@ -356,6 +447,7 @@ def export_chip(
     sources: Mapping[str, str] | None = None,
     extent: Sequence[tuple[float, float, float, float]] | None = None,
     other_surfaces: bool = False,
+    bands: BandFacts | None = None,
 ) -> dict[str, Any]:
     """Write the chip of the run in ``run_dir`` into the new folder ``out``.
 
@@ -382,6 +474,8 @@ def export_chip(
             metres; ground seen outside them has no class and no surface
             (:data:`~orss.factory.labels.NO_LABEL`, zero abundance).
         other_surfaces: a material without a surface group is ``other``, not refused.
+        bands: for a set with a named sensor: the chip then also holds ``image.npz``, the
+            product's digital numbers (``dn.tif``), band widths and the bands the air closes.
 
     Returns:
         The content of ``chip.json``: among others the calibration (W m^-2 sr^-1 nm^-1 per DN
@@ -396,7 +490,8 @@ def export_chip(
     exists = OrssError(f"{out} already exists; a chip is written into a new folder")
     if out.exists():
         raise exists
-    layers, extra, centres, made = _load(run_dir)
+    digital = sensor.has_digital_numbers
+    layers, extra, centres, made = _load(run_dir, digital)
     _refuse_other_documents(scene, sensor, extra, centres, made, input_hash, other_surfaces)
     if scene.scatter:
         from orss.services.specs.crosscheck import expand_scene
@@ -410,25 +505,50 @@ def export_chip(
         )
     camera = _camera(extra)
     table = sensor.band_table()
-    lows = [b.center_nm - 3 * b.fwhm_nm for b in table if b.fwhm_nm]
-    highs = [b.center_nm + 3 * b.fwhm_nm for b in table if b.fwhm_nm]
-    grid = SpectralGrid.regular(math.floor(min(lows)), math.ceil(max(highs)), 1.0)
-    params = detector_parameters_from_spec(sensor)
-    found = calibration(grid, band_set_from_spec(sensor, grid), params)
-
     radiance = layers["radiance"].astype(np.float64)
     lit = radiance > 0
-    factor = np.array(
-        [
-            np.median(
-                layers["toa_reflectance"][:, :, i][lit[:, :, i]] / radiance[:, :, i][lit[:, :, i]]
-            )
-            for i in range(radiance.shape[2])
-        ]
-    )
-    image = (radiance_from_dn(layers["dn"], found) * factor).astype(np.float32)
-    assert params.gain_electrons_per_dn is not None  # noqa: S101 - resolved on creation
-    signal = radiance * params.gain_electrons_per_dn / found.gain_w_m2_sr_nm
+    if bands is None:
+        factor = np.array(
+            [
+                np.median(
+                    layers["toa_reflectance"][:, :, i][lit[:, :, i]]
+                    / radiance[:, :, i][lit[:, :, i]]
+                )
+                for i in range(radiance.shape[2])
+            ]
+        )
+    else:  # a band the air closes may have no lit pixel
+        factor = bands.reflectance_per_radiance
+
+    params: Any = None
+    signal = own = per_dn = offset = None
+    if not digital:  # no noise is stated: the camera's radiance, as it is
+        image = (radiance * factor).astype(np.float32)
+    elif sensor.noise is not None:
+        if bands is None or bands.ratio is None or bands.dn_reflectance_per_radiance is None:
+            raise OrssError("a sensor with noise by ratio needs the run's band facts")
+        ratio = bands.ratio
+        per_dn = 1.0 / (ratio.dn_per_unit_reflectance * bands.dn_reflectance_per_radiance)
+        offset = -ratio.offset_dn * per_dn
+        image = ((layers["dn"] * per_dn + offset) * factor).astype(np.float32)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            own = ratio.noise_std_w_m2_sr_nm(radiance) / radiance
+    else:
+        grid = _calibration_grid(table, named=bands is not None)
+        params = detector_parameters_from_spec(sensor)
+        found = calibration(grid, band_set_from_spec(sensor, grid), params)
+        # a band recorded in pixels ``block`` image pixels wide collects ``block**2`` times the
+        # light of an image pixel (services.run.spatial)
+        light = _block_px(extra, len(centres)) ** 2
+        found = replace(
+            found,
+            gain_w_m2_sr_nm=found.gain_w_m2_sr_nm / light,
+            offset_w_m2_sr_nm=found.offset_w_m2_sr_nm / light,
+        )
+        per_dn, offset = found.gain_w_m2_sr_nm, found.offset_w_m2_sr_nm
+        image = (radiance_from_dn(layers["dn"], found) * factor).astype(np.float32)
+        assert params.gain_electrons_per_dn is not None  # noqa: S101 - resolved on creation
+        signal = radiance * params.gain_electrons_per_dn / per_dn
 
     labels = extra["labels"]
     ground = layers["instance_mask"] == 0
@@ -472,6 +592,8 @@ def export_chip(
             "1",
         ),
     }
+    fwhm = None if bands is None else [float(b.fwhm_nm) for b in table]
+    dn = layers["dn"] if digital and bands is not None else None
     shadow = layers["shadow_fraction"].astype(np.float32)
     masks: dict[str, NDArray[Any]] = {
         "mask_class": classes,
@@ -485,6 +607,8 @@ def export_chip(
         "abundance": value_digest(grouped),
         "rgb": value_digest(rgb),
     }
+    if dn is not None:
+        hashes["dn"] = value_digest(dn)
     extras = ("versions", "material_pack_sha256", "samples_per_pixel", "assets")
     chip = {
         **(facts or {}),
@@ -499,19 +623,32 @@ def export_chip(
         "surfaces": list(SURFACES),
         "no_label": NO_LABEL,
         "calibration": {
-            "radiance_w_m2_sr_nm_per_dn": found.gain_w_m2_sr_nm.tolist(),
-            "radiance_offset_w_m2_sr_nm": found.offset_w_m2_sr_nm.tolist(),
+            "radiance_w_m2_sr_nm_per_dn": None if per_dn is None else per_dn.tolist(),
+            "radiance_offset_w_m2_sr_nm": None if offset is None else offset.tolist(),
             "reflectance_per_radiance": factor.tolist(),
         },
-        "saturated_share": float(layers["saturated"].any(axis=2).mean()),
+        "saturated_share": float(layers["saturated"].any(axis=2).mean()) if digital else 0.0,
         "noise": _noise(
-            layers, signal, params, centres, [v["scene_instance_id"] for v in vehicles], classes
+            layers,
+            signal,
+            params,
+            centres,
+            [v["scene_instance_id"] for v in vehicles],
+            classes,
+            own=own,
+            fwhms=fwhm,
         ),
         # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
         "blur": _blur(sensor),
         # only for a detector with a fixed pattern, so that other chips are as before. The
         # pattern is the camera's: every chip of a set has the same one
-        **_fixed_pattern(params),
+        **({} if params is None else _fixed_pattern(params)),
+        **(
+            {}
+            if bands is None
+            else _band_record(sensor, bands, fwhm or [])
+            | {"band_gsd_m": _band_gsd_m(extra, len(centres))}
+        ),
         "format_version": CHIP_FORMAT_VERSION,
         "vehicles": len(vehicles),
         "instances": len(annotated),
@@ -551,7 +688,20 @@ def export_chip(
     staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
     try:
         for name, (data, quantity, unit) in spectral.items():
-            _tiff(staging / f"{name}.tif", data, quantity, unit, names, centres)
+            _tiff(staging / f"{name}.tif", data, quantity, unit, names, centres, fwhm)
+        if dn is not None:
+            _tiff(staging / "dn.tif", dn, "digital numbers", "DN", names, centres, fwhm, 0)
+        if fwhm is not None:
+            _npz(
+                staging / "image.npz",
+                {
+                    "image": image,
+                    "wavelength_nm": np.array(centres),
+                    "fwhm_nm": np.array(fwhm),
+                    "gsd_m": np.array(_band_gsd_m(extra, len(centres))),
+                    "band_names": np.array(names),
+                },
+            )
         _tiff(staging / "shadow.tif", shadow, "shadow fraction", "1", [], [])
         np.save(staging / "abundance.npy", grouped)
         Image.fromarray(rgb).save(staging / "rgb.png")
@@ -577,6 +727,26 @@ def export_chip(
     finally:
         _os.remove_tree(staging, ignore_errors=True)
     return chip
+
+
+def _band_record(sensor: SensorSpec, bands: BandFacts, fwhm: list[float]) -> dict[str, Any]:
+    """What ``chip.json`` adds for a named sensor."""
+    kind = (
+        "none"
+        if not sensor.has_digital_numbers
+        else "signal_to_noise"
+        if sensor.noise is not None
+        else "detector"
+    )
+    share = bands.ground_share
+    return {
+        "sensor_name": sensor.metadata.name or "unnamed sensor",
+        "sensor_noise": kind,
+        "fwhm_nm": fwhm,
+        "band_ground_share": [round(float(v), 4) for v in share],
+        # these bands show air: image.tif holds what the sensor records there, not ground
+        "bands_without_ground": [int(i) for i in np.flatnonzero(share < OPAQUE_GROUND_SHARE)],
+    }
 
 
 def _of_another_class(

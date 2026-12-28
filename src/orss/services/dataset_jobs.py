@@ -46,6 +46,7 @@ from orss.services.dataset_timing import (
     estimate_time,
     note_timing,
     read_timings,
+    sensor_seconds,
 )
 from orss.services.dataset_view import (
     CHIP_ID,
@@ -289,7 +290,8 @@ class DatasetReport(_Model):
 def chip_seconds(spec: DatasetSpec, recipe: str) -> float:
     """The estimated seconds to make one image of ``recipe``."""
     spp = spec.samples_of(recipe)
-    return float(CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp)
+    model = CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp
+    return float(model + sensor_seconds(spec))
 
 
 def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[str, int]]:
@@ -401,7 +403,7 @@ def describe_build_time(time: Estimate, made: int, count: int) -> str:
 def _document(root: str, name: str, revision: str | None = None) -> DatasetSpec:
     from orss.services.datasets import load_dataset
 
-    return load_dataset(get_document(root, "dataset", name, revision).text)
+    return load_dataset(get_document(root, "dataset", name, revision).text, root)
 
 
 def _pinned(inputs: Sequence[JobInput]) -> JobInput:
@@ -428,7 +430,8 @@ def estimate_build_dataset(
         return CostEstimate(time_s=60.0, confidence="low", basis="nothing is rendered")
     try:
         item = _pinned(inputs)
-        time, disk, _ = _cost(root, _document(root, item.name, item.revision_id))
+        spec = _document(root, item.name, item.revision_id)
+        time, disk, _ = _cost(root, spec)
     except OrssError:
         # the job says what is wrong
         return CostEstimate(time_s=1.0, confidence="low", basis="the dataset cannot be read")
@@ -476,7 +479,7 @@ def count_dataset_objects(root: str, name: str) -> DatasetObjects:
     head = get_document(root, "dataset", name)
     library = asset_library(None)
     known = "" if library is None else " ".join(sorted(library.assets))
-    drawn, classes = cached_forecast(head.revision.revision_id, head.text, known)
+    drawn, classes = cached_forecast(head.revision.revision_id, head.text, known, str(root))
     return DatasetObjects(drawn=drawn, classes=classes)
 
 
@@ -535,7 +538,7 @@ def plan_project_dataset(
             without them the time is the model's.
         objects: also the expected objects per class, which takes some seconds more.
     """
-    from orss.services.datasets import input_warnings, plan_dataset
+    from orss.services.datasets import input_warnings, memory_shortage, plan_dataset
     from orss.services.recipes import asset_library
 
     spec = _document(root, name)
@@ -554,7 +557,9 @@ def plan_project_dataset(
     needs = data + (() if needed_model is None else (needed_model,))
     free = shutil.disk_usage(root).free
     confirm = bool(_why_confirm(time.central_s, disk, free))
-    if disk > free:
+    if memory_shortage(spec):
+        next_step = "this set does not fit this computer's memory; change it as the warning says"
+    elif disk > free:
         next_step = "free disk space or lower count: this build does not fit"
     elif confirm:
         next_step = (
@@ -622,7 +627,10 @@ def _journal_of(
                 "start": {**value["start"], "dataset": item.name, "revision_id": item.revision_id}
             }
         chip = value.get("chip", {})
-        if chip.get("state") == "made" and chip.get("seconds", 0) > 0:
+        # a named sensor's images take longer for reasons the record does not hold: keeping
+        # them would spoil the estimate of other sets
+        timed = not spec.sensor.is_named()
+        if timed and chip.get("state") == "made" and chip.get("seconds", 0) > 0:
             recipe = str(chip["recipe"])
             spp = spec.samples_of(recipe)
             note_timing(Timing(recipe, spec.sensor.chip_px, spp, chip["seconds"], preview))
