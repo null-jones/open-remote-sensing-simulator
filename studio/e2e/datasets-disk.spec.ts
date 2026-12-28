@@ -42,14 +42,20 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   // how many of each, and which images the time is for, behind the icon
-  await button(page, 'About Time and disk').click();
+  // by keyboard: the marks beside it open under a resting pointer as the figures change
+  const figures = async () => {
+    await page.mouse.move(0, 0);
+    await button(page, 'About Time and disk').focus();
+    await page.keyboard.press('Enter');
+  };
+  await figures();
   await expect(page.getByText(/For all 20 images: \d+ car parks and \d+ lawns/)).toBeVisible({
     timeout: LONG,
   });
   await page.keyboard.press('Escape');
   await share.fill('0');
   await share.press('Enter');
-  await button(page, 'About Time and disk').click();
+  await figures();
   await expect(page.getByText(/For all 20 images\s*\./)).toBeVisible({ timeout: LONG });
   expect(problems).toEqual([]);
 });
