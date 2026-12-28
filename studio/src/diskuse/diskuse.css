@@ -37,3 +37,7 @@
     }
   }
 }
+
+.disk-ask .disk-title {
+  display: block;
+}

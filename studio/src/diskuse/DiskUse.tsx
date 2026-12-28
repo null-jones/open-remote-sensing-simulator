@@ -62,6 +62,7 @@ export function DiskUseDialog({ onClose }: { onClose: () => void }) {
                   {asked === keyOf(item) ? (
                     <div className="disk-ask">
                       <span role="alert">
+                        <span className="disk-title">{item.title}</span>
                         {item.holds}: {size(item.bytes)}. Deleted for good.
                       </span>
                       <Button autoFocus onClick={() => setAsked(undefined)}>

@@ -26,6 +26,13 @@ from tests.api.test_dataset_builds import (  # noqa: F401 - fixtures
 from orss.errors import InvalidJobParametersError, OrssError
 from orss.services.dataset_jobs import BuildDatasetParameters, admit_build_dataset
 from orss.services.dataset_kinds import dataset_document, dataset_kinds
+from orss.services.dataset_timing import (
+    CHIP_FIXED_S,
+    CHIP_S_PER_PIXEL_SAMPLE,
+    KIND_COST,
+    Timing,
+    estimate_time,
+)
 from orss.services.datasets import plan_dataset
 from orss.services.disk_use import delete_disk_item, disk_use
 from orss.services.jobs import JobRunner
@@ -214,3 +221,22 @@ def test_wp218e_13_a_running_jobs_files_are_refused(
     assert (tmp_path / "workspace" / "p" / "outputs" / job).is_dir()
     assert api.post(f"/jobs/{job}/cancel").status_code == 200
     wait(api, job)
+
+
+@pytest.mark.parametrize("kind", ["car-parks", "lawns", "terminals"])
+def test_wp218e_4_one_kinds_images_stand_in_for_another_by_what_each_costs(kind: str) -> None:
+    """A computer that is 0.8 times the reference one, timed on car parks and lawns only, is
+    told 0.8 times the reference time for every kind, terminals included."""
+    speed = 0.8
+    timed = [
+        Timing(recipe, 256, spp, speed * KIND_COST.get(recipe, 1.0) * _reference(256, spp))
+        for recipe, spp in (("car_park", 32), ("lawn", 8), ("car_park", 32), ("lawn", 8))
+    ]
+    spec = dataset_document(kind, 3, 20, quality="quick")
+    guess = estimate_time(spec, range(20), [])
+    told = estimate_time(spec, range(20), timed)
+    assert told.central_s == pytest.approx(speed * guess.central_s, rel=1e-9, abs=0)
+
+
+def _reference(px: int, spp: int) -> float:
+    return CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * px**2 * spp

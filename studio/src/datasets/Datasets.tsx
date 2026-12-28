@@ -685,11 +685,12 @@ function Page(props: {
         />
 
         <div className="datasets-next">
-          {mix && <p className="ui-label datasets-mix">{mix}</p>}
+          {/* which images the figures are for: a preview's time left stands on the same screen */}
+          <p className="ui-label datasets-mix">
+            {count} images{mix && ` · ${mix}`}
+          </p>
           <div className="datasets-cost">
             <span>
-              {/* which time this is: a preview's time left stands on the same screen */}
-              <span>{count} images</span>
               {time ? (
                 <b>
                   {time.basis !== 'images' && <span className="ui-approx">≈ </span>}
@@ -722,7 +723,7 @@ function Page(props: {
           {full && (
             <div className="datasets-full">
               <p role="alert" className="datasets-problem">
-                Will not fit: {size(disk)} needed
+                Will not fit
               </p>
               {!!info?.fits_count && info.fits_count < count && (
                 <Button onClick={() => change({ count: info.fits_count })}>

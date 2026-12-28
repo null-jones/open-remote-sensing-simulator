@@ -24,16 +24,18 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   await expect(page.locator('.datasets-cost')).toContainText(/[MG]B of [\d.]+ [MG]B free/);
   await expect(button(page, /^Lawns\s*20%/)).toBeVisible();
   // the time says which images it is for
-  await expect(page.locator('.datasets-cost')).toContainText('20 images');
+  await expect(page.locator('.datasets-mix')).toContainText('20 images');
   // the mix is the person's: a share of 0 leaves car parks only
   await button(page, /^Lawns/).click();
-  await expect(page.locator('.datasets-mix')).toHaveCount(0); // nothing is written yet
   const share = page.getByRole('textbox', { name: 'Lawns, exact' });
   await share.fill('40');
   await share.press('Enter');
-  await expect(page.locator('.datasets-mix')).toHaveText(/^\d+ car parks · \d+ lawns$/, {
-    timeout: LONG,
-  });
+  await expect(page.locator('.datasets-mix')).toHaveText(
+    /^20 images · \d+ car parks · \d+ lawns$/,
+    {
+      timeout: LONG,
+    },
+  );
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
     await expect(page.locator('.datasets-cost')).toContainText(/free/);
@@ -46,7 +48,7 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await share.fill('0');
   await share.press('Enter');
-  await expect(page.locator('.datasets-mix')).toHaveCount(0, { timeout: LONG });
+  await expect(page.locator('.datasets-mix')).toHaveText('20 images', { timeout: LONG });
   expect(problems).toEqual([]);
 });
 
@@ -63,6 +65,7 @@ test('13 a set that will not fit is refused, with a way out', async ({ page, rea
   await go(page, real, 'd2', 'cars');
   await expect(page.getByRole('alert')).toContainText('Will not fit', { timeout: LONG });
   await expect(button(page, 'Make 100000 images')).toBeDisabled();
+  await within(page, 40, 'refused');
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
     await shot(page, `wp218e-full-${width}`);
@@ -112,7 +115,9 @@ test('13 sizes are shown and a set is deleted from the list and from Disk use', 
   const first = rows.first();
   const title = await first.getAttribute('aria-label');
   await first.getByRole('button', { name: /^Delete/ }).click();
-  await expect(first).toContainText(/previews and builds: \d+ MB\. Deleted for good\./);
+  await expect(first).toContainText(
+    /(Cars|More).+previews and builds: \d+ MB\. Deleted for good\./,
+  );
   await shot(page, 'wp218e-disk-use-ask');
   await first.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(dialog.getByRole('listitem', { name: title! })).toHaveCount(0);
