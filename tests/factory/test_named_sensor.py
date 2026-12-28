@@ -280,3 +280,56 @@ def test_cr2_a1_a_sensor_document_that_cannot_be_read_names_its_field(
     with pytest.raises(SpecValidationError, match=said) as found:
         load_dataset(HEAD + f"sensor: {{document: {path}}}\n", tmp_path / "set")
     assert [i.path for i in found.value.issues] == ["/sensor/document"]
+
+
+DETECTOR = """kind: sensor
+schema_version: 0
+metadata: {name: Two bands with a detector}
+bands:
+  type: list
+  items:
+    - {id: g, center_nm: 560, fwhm_nm: 30}
+    - {id: n, center_nm: 840, fwhm_nm: 40, native_gsd_m: 0.2}
+camera: {type: framing, focal_length_mm: 120, pixel_pitch_um: 3.75, columns: 32, rows: 32}
+platform: {altitude_m: 3200}
+optics: {transmission: 0.8, aperture_diameter_mm: 60}
+detector:
+  quantum_efficiency: 0.6
+  integration_time_s: 0.0005
+  full_well_electrons: 20000
+  read_noise_electrons: 10
+  dark_current_electrons_per_s: 1
+  bit_depth: 14
+  bias_dn: 200
+"""
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_cr2_a3_a_coarse_detector_band_is_calibrated_by_the_light_it_collects(
+    tmp_path: Path, named: bool
+) -> None:
+    """A pixel twice as wide takes four times the light; the image must be the radiance's own
+    reflectance in every band, not four times it."""
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    if named:
+        spec = swir(tmp_path, DETECTOR, LINES)
+    else:  # a set of bands has the same fault to avoid
+        bands = [
+            {"id": "g", "center_nm": 560, "fwhm_nm": 30},
+            {"id": "n", "center_nm": 840, "fwhm_nm": 40, "native_gsd_m": 0.2},
+        ]
+        spec = dataset(
+            sensor={"chip_px": 32, "bands": {"type": "list", "items": bands}},
+            view={"gsd_m": {"min": 0.1, "max": 0.1}},
+            **CAR_PARKS,
+        )
+    dataset_chip(spec, 0, tmp_path / "chip", library=library, render=fake_render)
+    chip = json.loads((tmp_path / "chip" / "chip.json").read_text())
+    image = tifffile.imread(tmp_path / "chip" / "image.tif")
+    radiance = tifffile.imread(tmp_path / "chip" / "radiance.tif")
+    factor = np.array(chip["calibration"]["reflectance_per_radiance"])
+    per_dn = np.array(chip["calibration"]["radiance_w_m2_sr_nm_per_dn"])
+    # one digital number is the most the rounding can move a pixel; 1e-3 is for the two
+    # spectral grids the made-up run and the calibration integrate on
+    allowed = per_dn * factor + 1e-3 * radiance * factor
+    assert np.all(np.abs(image - radiance * factor) <= allowed)

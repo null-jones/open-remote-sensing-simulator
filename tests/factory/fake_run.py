@@ -12,13 +12,19 @@ from orss import rust_core
 from orss.core import SpectralGrid
 from orss.factory.chip import BandFacts
 from orss.factory.documents import SceneDocuments
-from orss.instrument import band_set_from_spec, detector_parameters_from_spec, signal_electrons
+from orss.instrument import (
+    band_set_from_spec,
+    detector_parameters_from_spec,
+    ratio_noise_from_spec,
+    signal_electrons,
+)
 from orss.instrument.spec.models import SensorSpec
 from orss.io import BandTable, Layer, Product, Provenance, SpectrumSource, write_zarr
 from orss.scene.recipes.assets import AssetLibrary, install_assets
 from orss.scene.spec.models import SceneSpec
 from orss.services.datasets import Rendered
 
+FAKE_DN_REFLECTANCE_PER_RADIANCE = 2.0
 MATERIALS = ["illustrative_asphalt", "grass_lush", "grass_dry"]
 
 
@@ -98,9 +104,16 @@ def fake_render(
     blocks = rng.uniform(0.01, 0.06, (8, 8, len(table)))
     radiance = np.kron(blocks, np.ones((rows // 8, columns // 8, 1))).astype(np.float32)
 
+    # a band recorded in coarser pixels collects block**2 times the light, as the run has it
+    blocks = np.array([max(1, round((b.native_gsd_m or gsd) / gsd)) for b in table])
     digital = "dn" in documents.run["outputs"]  # a sensor without noise gives none
     dn = np.zeros(radiance.shape, np.uint16)
-    if digital:
+    if digital and sensor.noise is not None:  # by ratio: the area is in the ratio
+        ratio = ratio_noise_from_spec(sensor)
+        per_radiance = np.full(len(table), FAKE_DN_REFLECTANCE_PER_RADIANCE)
+        counts = ratio.dn_per_unit_reflectance * per_radiance * radiance + ratio.offset_dn
+        dn = np.rint(counts).astype(np.uint16)
+    elif digital:
         grid = SpectralGrid.regular(350.0, 1000.0, 1.0)
         params = detector_parameters_from_spec(sensor)
         flat = np.ones((1, grid.size))
@@ -109,7 +122,8 @@ def fake_render(
         )[0]
         assert params.gain_electrons_per_dn is not None
         assert params.bias_dn is not None
-        counts = radiance * per_radiance / params.gain_electrons_per_dn + params.bias_dn
+        electrons = radiance * per_radiance * blocks**2
+        counts = electrons / params.gain_electrons_per_dn + params.bias_dn
         dn = np.rint(counts).astype(np.uint16)
 
     instance = np.zeros((rows, columns), np.int32)
@@ -151,7 +165,12 @@ def fake_render(
     ]
     acquisition = documents.run["acquisition"]
     input_hash = "sha256:" + f"{documents.run['seed']:064x}"
-    extra = {
+    blurred = (
+        {"blur": {"block_px": blocks.tolist(), "native_gsd_m": (blocks * gsd).tolist()}}
+        if blocks.max() > 1
+        else {}
+    )
+    extra = blurred | {
         "camera": {"rows": rows, "columns": columns, "nadir_gsd_m": gsd},
         "acquisition": {"sensor_altitude_m": altitude, **acquisition},
         "labels": {
@@ -200,5 +219,12 @@ def fake_render(
     if documents.named_sensor:  # half the light arrives, all of it in the first band
         share = np.full(len(table), 0.5)
         share[0] = 1.0
-        facts = BandFacts(share, np.full(len(table), 3.0))
+        ratio = None if sensor.noise is None else ratio_noise_from_spec(sensor)
+        per_radiance = np.full(len(table), FAKE_DN_REFLECTANCE_PER_RADIANCE)
+        facts = BandFacts(
+            share,
+            np.full(len(table), 3.0),
+            ratio,
+            None if ratio is None else per_radiance,
+        )
     return Rendered(run, scene, sensor, input_hash, assets_dir=folder, bands=facts)

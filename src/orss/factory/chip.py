@@ -19,7 +19,7 @@ import shutil
 import tempfile
 import zipfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -291,6 +291,11 @@ def _noise(
     return out
 
 
+def _block_px(extra: Mapping[str, Any], bands: int) -> NDArray[np.float64]:
+    """Side of each band's own pixel in image pixels, as the run records it; 1 without blur."""
+    return np.asarray(extra.get("blur", {}).get("block_px", [1] * bands), np.float64)
+
+
 def _calibration_grid(table: Sequence[Any], *, named: bool) -> SpectralGrid:
     """A grid that resolves every band; for a set of ``bands`` as it has always been."""
     if named:
@@ -525,6 +530,14 @@ def export_chip(
         grid = _calibration_grid(table, named=bands is not None)
         params = detector_parameters_from_spec(sensor)
         found = calibration(grid, band_set_from_spec(sensor, grid), params)
+        # a band recorded in pixels ``block`` image pixels wide collects ``block**2`` times the
+        # light of an image pixel (services.run.spatial)
+        light = _block_px(extra, len(centres)) ** 2
+        found = replace(
+            found,
+            gain_w_m2_sr_nm=found.gain_w_m2_sr_nm / light,
+            offset_w_m2_sr_nm=found.offset_w_m2_sr_nm / light,
+        )
         per_dn, offset = found.gain_w_m2_sr_nm, found.offset_w_m2_sr_nm
         image = (radiance_from_dn(layers["dn"], found) * factor).astype(np.float32)
         assert params.gain_electrons_per_dn is not None  # noqa: S101 - resolved on creation
