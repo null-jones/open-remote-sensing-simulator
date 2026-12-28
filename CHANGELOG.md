@@ -19,6 +19,7 @@ No version has been released yet. This is what ORSS does so far.
 - The memory a run needs is counted, not guessed: the estimate before the run and the plan of the run agree, and a run that fits stays within its plan. On a Mac with little memory, a run that would not fit otherwise uses less memory and is up to a third slower; it says so.
 - A memory limit you set (`ORSS_MEMORY_BUDGET_GB`) is now planned for: ORSS works on fewer tiles at once, more slowly, and gives the same result; it refuses only when one tile at a time does not fit, and names the limit that would do.
 - Layered ground (worn asphalt, patches, dirt) needs a much smaller memory figure: the estimate counts what is really held at once. The car park example runs under a 4 GB limit and on an 8 GB computer, with the same result to the bit.
+- Large pictures, and scenes of very many materials, no longer take more memory than planned; the check before a run now agrees with the plan for meshes and layered ground, so it no longer refuses runs that would fit.
 - A Rust core built from older sources is no longer loaded: ORSS uses its Python version and says to run `python scripts/rust.py build` (in a download: to get the current version).
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - A language model can read numbers from a picture (`get_spectrum`): a pixel's spectrum, or the mean, spread and count of a region, a class or materials, with units, wavelengths and noise.

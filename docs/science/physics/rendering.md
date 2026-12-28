@@ -221,7 +221,8 @@ fewest used.
 ## Memory
 
 A tile's memory has two parts. The fixed part follows from the settings (`tile_bytes`,
-`scene_water_bytes`). A tile is traced and shaded, and then turned into its block; the two are
+`scene_water_bytes`). Its truth layers take 28 bytes a pixel for each material and class of
+the scene. A tile is traced and shaded, and then turned into its block; the two are
 never alive together, so the fixed part is the larger of them, not their sum. What a camera hit
 of a layered surface is split into adds its share of each spectrum (a float32 a sample of a
 batch); the histories of those spectra are histories like any other. `settings.memory_budget_bytes` (default: a third of the machine's memory,
@@ -279,7 +280,8 @@ which is the smallest limit that would do. The live preview does not refine unde
 The check made before a run counts a spectrum for each material of the surface that has most
 (`surface_spectra`), not two for every material of the scene, and the triangles of glTF meshes
 from their headers, costed as below (another mesh file: 20 bytes a byte). What a run holds to put
-its picture together comes after its tiles, so only what it needs beyond them is added. The check decides which loop will trace from the materials that
+its picture together comes after its tiles, so the figure counts the larger of it and the tiles
+actually planned, never their sum; the picture is made by strips of rows. The check decides which loop will trace from the materials that
 are drawn, as the plan does from the compiled scene.
 
 **Measured against planned** (WP-1.16k; macOS arm64, `MallocLargeCache=0`, peak resident size of
