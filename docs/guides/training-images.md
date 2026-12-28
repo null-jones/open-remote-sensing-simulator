@@ -211,6 +211,6 @@ The model saves the dataset, plans it, fetches the models, starts the build and 
 
 ## Or use the Studio
 
-Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. If anything is missing, one button fetches it: **Get data and models**, or **Get data** or **Get models** alone. Times marked **≈** are a guess until you have made images on this computer.
+Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. A new set is 20 quick images, ready in minutes. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. The size is shown beside the free disk, and a set that will not fit is not started. If anything is missing, one button fetches it: **Get data and models**, or **Get data** or **Get models** alone. Times marked **≈** are a guess until you have made images on this computer.
 
 **Next:** [Let a language model do it](language-model.md)

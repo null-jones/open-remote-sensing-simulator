@@ -20,7 +20,9 @@
 
 ## Free disk space
 
-Start with the caches. Stop ORSS first. To see how big they are, on macOS:
+For runs, exports and data sets, press the ⓘ button, then **Disk use**: the largest first, with a delete button for each (`orss disk list` in a terminal). Projects' documents stay.
+
+Then the caches. Stop ORSS first. To see how big they are, on macOS:
 
 ```bash
 du -sh ~/Library/Caches/orss ~/Library/Application\ Support/ORSS ~/ORSS

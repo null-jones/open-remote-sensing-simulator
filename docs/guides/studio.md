@@ -71,18 +71,22 @@ The file is plain text that a spreadsheet opens: one row for each wavelength, on
 
 ## Datasets
 
-**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
+**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 20 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
 
 While a set is built, its images appear on the page, with how long is left. The page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a second one waits and says for which.
 
 - **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
-- **Full** (the choice for a new set) has enough samples per pixel to meet the noise rule of a release in most images. **Quick** is noisier and faster, for trying; a preview is always quick.
+- A new set is **20 quick images** of 256 pixels: ready in minutes on an ordinary laptop, with images in every split (train, val, test and unseen vehicle models). Raise the number and choose **Full** for a set to train on: Full meets the noise rule of a release in most images and takes several times as long. A preview is always quick.
+- A car park set holds some lawns without vehicles. **Lawns** under **Varies** says what share, and 0 leaves car parks only. The line above the time says how many of each there are.
+- Before you start, the size is shown beside what is free. A set that will not fit is not started: take **Use N images**, or delete old things under **Disk use**.
 - The image size is in pixels; beside it, how wide the ground in one image is. A large image of a car park shows mostly the ground around it.
 - A finished set gives the path of its folder, with a button that copies it.
 - A preview says how long it still needs, and **Cancel preview** stops it.
 - A build that stops says why (a full disk, failed images); the icon beside it says what to do.
 - Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
 - A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it. A set made at Quick says that it is for trying.
+- The list of sets and each set's page show its size on disk. **Remove** says what goes and how much.
+- **Disk use** (under the ⓘ button, top right) lists runs, exports and data sets of all projects, largest first, with a delete button for each. Project documents are never listed. `orss disk list` and `orss disk delete` do the same in a terminal.
 - **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
 
 The time is a guess (`≈`) until a preview or a build has been timed on this computer.

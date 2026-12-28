@@ -146,13 +146,16 @@ def _outputs(root: str, slug: str, jobs: dict[str, JobStatus]) -> Iterator[DiskI
         job = jobs.get(folder.name)
         if job is not None and job.operation in _DATASET_OPERATIONS:
             continue  # counted with its set
+        size = folder_size(folder)
+        if not size:
+            continue  # a job that wrote nothing here, such as an export's
         yield DiskItem(
             project=slug,
             kind="run",
             name=folder.name,
             title=_run_title(job, folder.name),
             holds="The run's picture and data",
-            bytes=folder_size(folder),
+            bytes=size,
             updated_utc=(job.finished_utc or job.submitted_utc) if job else _modified(folder),
             busy=job is not None and job.state in ACTIVE_STATES,
         )

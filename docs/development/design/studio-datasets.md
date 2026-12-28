@@ -19,9 +19,10 @@ A person makes a labelled training set without a terminal, on one page that look
 
 | Chosen for them | Value | Why |
 |---|---|---|
-| Scene | car parks, one in five a lawn | the kind with objects to find; lawns are images without any |
+| Scene | car parks, one in five a lawn (a control; 0 gives car parks only) | the kind with objects to find; lawns are images without any |
 | Sensor | drone camera, 5 bands, 10 to 15 cm, 256 x 256 pixels | the one a dataset can use today |
-| Images | 100; one press for 20 or 500 | at 100 the test split has 127 to 151 vehicles (three seeds, drawn, not rendered), enough for the rule in section 3; at 20 it has 24 to 36 |
+| Images | 20; one press for 100 or 500 (was 100 until WP-2.18e) | a newcomer's first set of 100 at Full was 5.7 to 16 h. 20 is one block of the splits (14, 2, 2, 2), so every split has images, and is ready in minutes; 20 has 24 to 36 test vehicles, so the set says "Few to test on" and offers 100 |
+| Quality | quick (was full until WP-2.18e) | the first result is for seeing what a set holds; Full is one press, for a release |
 | Variation | the document's defaults | wide, and none is a measurement of the real world; the mark says so |
 | Labels | all, always | they cost almost nothing beside the image. Which ones to take is asked at export |
 | Split | 70, 10, 10 and 10 with unseen vehicle models | as built; shown as Train, Val, Test and New, the last explained behind the mark |
