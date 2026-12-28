@@ -1006,7 +1006,11 @@ added they are off by 3.0 to 4.7 %. Walls over 1 % (up to 2.2 %) are those state
 good to 85 degrees at single points inside bands (up to 64 %; see above for 60 and 80 degrees);
 over bright ground the whole sky is now nearer than over black.
 
-The backend refuses a sun below 70 degrees from the zenith, so 75 degrees was not run; the
+*Cost.* The four further bases make the transfer pass of a car park about 6 to 11 % slower in the
+Rust loop and about 18 % in the Python loop, a whole preview run about 4 to 7 %; planning (the
+solve) is within 2 % of before.
+
+The backend refuses a sun more than 70 degrees from the zenith, so 75 degrees was not run; the
 shapes do not depend on the sun. The ground is uniform and endless here: what a real scene's
 ground throws back varies across it, and the tables use its mean, as before.
 
