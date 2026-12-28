@@ -166,8 +166,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 **Invented**
 
 - Ground the map says nothing about: paving, yard, garden or rough grass, after what is near (`unmapped_ground`).
-- Trees and shrubs in woods, scrub, heath and orchards. In leaf season a mapped wood is closed: crowns cover about 90 % of it seen from above (a wood tagged sparse about 30 %). With `month` set to a winter month, deciduous trees are bare trunks (branches are not modelled).
-- Gardens, front hedges, shrubs, small trees and rows of street trees in built-up land, to the [published share of vegetation](../research/urban-greenery.md) for that kind of area. `greenery` sets another share (0 to 0.8) or `off`; `climate` (`forest`, `grassland`, `desert`) lowers it for dry regions. Mapped trees and green areas always come first. They stand as scatter entries in the scene: the report gives the shares.
+- [Trees, shrubs and gardens](../research/urban-greenery.md).
 - Roof shapes, windows, doors, chimneys and wall colours of houses.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
 - Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.

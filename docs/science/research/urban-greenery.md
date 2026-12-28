@@ -56,6 +56,18 @@ Settled while the builder was written, after the shares above:
 - **Crown areas** of the library's plants are measured on 0.25 m cells, so small gaps between
   leaves count as crown, as in a forester's crown cover.
 
+## Options
+
+Of the builder (`BuilderOptions`):
+
+- `greenery`: `typical` (the shares above), a share from 0 to 0.8, or `off`. Off invents no
+  garden or street plant; mapped woods are still closed.
+- `climate`: `forest`, `grassland` or `desert`.
+- `month`: 1 to 12. In a winter month deciduous trees are bare trunks; branches are not modelled.
+
+The invented plants are scatter entries in the scene (front hedges and street trees are
+objects), and the build report gives the shares per kind of area.
+
 ## References
 
 1. FAO, Forest Resources Assessment terms and definitions: forest above 10 % crown cover, open
