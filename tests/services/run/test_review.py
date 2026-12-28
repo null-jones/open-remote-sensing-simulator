@@ -39,6 +39,7 @@ from orss.errors import (
 )
 from orss.instrument.spec import SensorSpec
 from orss.io import read_zarr
+from orss.render import rust_loop
 from orss.render.camera import Camera as RenderCamera
 from orss.render.renderer import Renderer as PathRenderer
 from orss.services.atmosphere import resolve_atmosphere
@@ -802,7 +803,10 @@ def test_the_memory_estimate_counts_the_pixels_of_the_maps(
     bundle = load_run_bundle(_small(write_run, scene))
     assert bundle.map_pixels == 64 * 32
     without = replace(bundle, map_pixels=0)
-    assert estimate_run(bundle).memory_bytes - estimate_run(without).memory_bytes == 64 * 32
+    # the Rust loop holds a copy of the images beside Python's
+    held = 2 if rust_loop.chosen() else 1
+    difference = estimate_run(bundle).memory_bytes - estimate_run(without).memory_bytes
+    assert difference == held * 64 * 32
 
 
 def test_a_bundle_with_a_thermal_band_is_refused_when_planned(write_run: RunWriter) -> None:

@@ -427,6 +427,7 @@ def test_wp27_p3_the_run_and_the_pixels_are_recorded(chip: tuple[Path, dict[str,
         "assets": [],
         "gap_fills": [],
         "core": None,  # a hand-made run names none
+        "loop": None,
     }
     assert facts["view_and_sun_verified"] is True
     assert facts["vehicle_pixels_of_another_class"] == 0

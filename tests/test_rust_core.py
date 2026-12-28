@@ -349,6 +349,19 @@ def test_a_failed_copy_is_a_render_error() -> None:
         raise MemoryError("no memory")
 
 
+@pytest.mark.parametrize("choice", ["auto", "rust"])
+def test_wp116k_a_core_that_fails_under_auto_names_the_way_without_it(
+    monkeypatch: pytest.MonkeyPatch, choice: str
+) -> None:
+    """WP-1.16k: ``ORSS_CORE=python`` is named only where the core was not asked for."""
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
+    fake = types.ModuleType("fake")
+    fake.CoreError = type("CoreError", (ValueError,), {})  # type: ignore[attr-defined]
+    with pytest.raises(RenderError) as caught, rust_core.translated_errors(fake):
+        raise fake.CoreError("internal", "", "a panic")
+    assert ("ORSS_CORE=python" in str(caught.value)) == (choice == "auto")
+
+
 # ------------------------------------------------------------------ the two packages
 
 
@@ -443,7 +456,7 @@ def test_without_the_core_a_workspace_is_told_once(
             assert rust_core.module() is None
         told.append([r.getMessage() for r in caplog.records])
     assert [len(t) for t in told] == [1, 0, 1]
-    assert "1.5 times as long" in told[0][0]
+    assert "a run takes about 1.5 times as long" in told[0][0]
     assert "`mise run rust-install`, then `mise run setup`" in told[0][0]
 
 
@@ -455,7 +468,7 @@ def test_doctor_says_what_is_without_the_core(monkeypatch: pytest.MonkeyPatch) -
     for _ in range(2):
         found = rust_component()
         assert (found.name, found.available, found.required) == ("Rust core", False, False)
-        assert "a whole run about 1.2 times" in found.detail
+        assert "a run takes about 1.5 times as long" in found.detail
         assert "`mise run setup`" in found.detail
         assert not found.detail.endswith("\u2026")
         assert found.detail.startswith("orss-core is not installed: ")

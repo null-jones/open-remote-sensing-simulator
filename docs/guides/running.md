@@ -169,11 +169,11 @@ returned at once says "less memory, up to a third slower" and runs that way. The
 with Embree; treat it as rough. The memory figure is a guard, "at most about": it takes the light paths of the tiles
 in flight at the most they may take, so a run can peak well below it. A run
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
-more disk than is free is refused before anything is loaded or rendered. Under a limit given in
-that variable, fewer tiles are traced at once where needed
-([if it is too large](large-images.md#if-it-is-too-large)). `orss check` reads no meshes, so a
-limit a few hundred MB above its figure can still be refused at the start of the run, which names
-the figure that would do.
+more disk than is free is refused before anything is loaded or rendered. Where the machine's 80 %
+or the variable is too little for all tiles at once, fewer are traced at once
+([if it is too large](large-images.md#if-it-is-too-large)). `orss check` reads only the headers of
+glTF meshes, so a limit a few hundred MB above its figure can still be refused at the start of the
+run, which names the figure that would do.
 
 A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
 writes `radiance`, tiles are assembled as they come and go straight into the product, with no
@@ -257,7 +257,8 @@ says so. The same documents, seed and pack give identical files.
 
 Identical files are promised for **the same machine and the same core** (the same seed,
 documents, pack and versions). ORSS can compute with its Python version or with the Rust core
-([the Rust core](../development/rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+([the Rust core](../development/rust.md)); provenance records which (`extra.core`), and which of the two traced the
+picture (`extra.renderer.tracer`). Their radiance agrees to about one part in a million, but equal
 bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products

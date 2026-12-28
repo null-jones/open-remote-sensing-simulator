@@ -467,6 +467,8 @@ def test_the_camera_must_stand_over_the_terrain():
         Renderer(scene, under, 30.0, 0.0, terrain=terrain)
 
 
+# counts what the Python tracer holds (terrain is its own)
+@pytest.mark.usefixtures("python_tracer")
 def test_the_estimate_counts_the_terrain():
     terrain = terrain_of(level, 500, 500, dx=10, dy=10)
     scene = parts_scene([], [], Lambertian(RHO))

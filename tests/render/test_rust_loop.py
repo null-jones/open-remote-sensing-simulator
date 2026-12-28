@@ -573,13 +573,6 @@ def test_instanced_and_cut_out_geometry_matches(
 # -- the choice of the loop ---------------------------------------------------------------------
 
 
-def _layered_stand_in(feature: str) -> object:
-    if feature == "ramp covers":
-        ramped = types.SimpleNamespace(surface=types.SimpleNamespace(has_ramp=True))
-        return types.SimpleNamespace(entries=(ramped,))
-    return None
-
-
 def unsupported_scene(feature: str) -> types.SimpleNamespace:
     wavelength = np.array([400.0, 900.0])
     grey = Lambertian(constant_curve(0.5))
@@ -593,7 +586,7 @@ def unsupported_scene(feature: str) -> types.SimpleNamespace:
         table.kind[0] = 9
     return types.SimpleNamespace(
         materials=table,
-        layered=_layered_stand_in(feature),
+        layered=None,
         terrain=object() if feature == "terrain" else None,
         water=object() if feature == "water" else None,
     )
@@ -633,17 +626,77 @@ def test_an_unsupported_scene_goes_to_python_whole(
         assert a.tobytes() == b.tobytes()
 
 
-@pytest.mark.parametrize(("choice", "loop"), [("auto", "python"), ("rust", "rust")])
+@pytest.mark.parametrize(
+    ("choice", "loop"), [("auto", "rust"), ("rust", "rust"), ("python", "python")]
+)
 def test_which_choice_uses_the_loop(
     core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, choice: str, loop: str
 ) -> None:
-    """WP-1.16d1: until the loop is switched on for ``auto``, only ``ORSS_CORE=rust`` uses it;
-    the provenance records which traced."""
+    """WP-1.16f: ``auto`` takes the loop as ``rust`` does, ``python`` never; the provenance
+    records which traced."""
     monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
     pytest.importorskip("embreex", reason="the 'render' extra is not installed")
     out = Renderer(plain_scene(), small_camera(), 40.0, 120.0, settings=settings())
     assert out.tracer_name == loop
     assert out.provenance()["tracer"] == {"loop": loop, "not_in_the_rust_loop": []}
+
+
+def test_by_default_a_machine_without_the_core_renders_in_python(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """WP-1.16f: the default asks for nothing: without ``orss-core`` the Python tracer
+    traces."""
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    monkeypatch.delenv(rust_core.CHOICE_VARIABLE, raising=False)
+    monkeypatch.setitem(sys.modules, "orss_core", None)
+    rust_core._load.cache_clear()  # which core there is, is looked up once a process
+    try:
+        out = Renderer(plain_scene(), small_camera(), 40.0, 120.0, settings=settings())
+        assert out.tracer_name == "python"
+        assert next(iter(out.tiles())).transfer(WL).k_dir.max() > 0.0
+    finally:
+        rust_core._load.cache_clear()
+
+
+@pytest.mark.parametrize("loop", ["rust", "python"])
+def test_the_default_gives_the_same_bytes_for_any_workers_and_tile_size(
+    core: types.ModuleType, monkeypatch: pytest.MonkeyPatch, loop: str
+) -> None:
+    """WP-1.16f: with ``ORSS_CORE`` unset, an image of a scene the loop takes, and of one it
+    leaves to Python (gloss), is the same bytes on 1, 4 and 8 workers and in tiles of 7, 13
+    and 64 pixels."""
+    pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+    monkeypatch.delenv(rust_core.CHOICE_VARIABLE, raising=False)
+    gloss = Gloss(curve("d", 0.2, 0.3, 0.4), constant_curve(0.04), 0.3)
+    scene = plain_scene() if loop == "rust" else parts_scene([(*plane(2.0, 0.5), [0])], [gloss])
+    camera = small_camera(20, 24, 0.2, view_zenith_deg=20.0)
+    values = settings(
+        samples_per_pixel=8,
+        seed=11,
+        noise_wavelength_nm=(550.0,),
+        surface_reflectance=True,
+    )
+    images = set()
+    for workers, tile_size in ((1, 64), (4, 13), (8, 7)):
+        made = Renderer(
+            scene,
+            camera,
+            40.0,
+            120.0,
+            bases(),
+            dataclasses.replace(values, workers=workers, tile_size=tile_size),
+        )
+        assert made.tracer_name == loop
+        image = np.zeros((20, 24, 3))
+        shadow = np.zeros((20, 24))
+        for tile in made.tiles():
+            transfer, truth = tile.transfer(WL), tile.truth
+            rows = slice(truth.row_offset, truth.row_offset + truth.shadow_fraction.shape[0])
+            cols = slice(truth.col_offset, truth.col_offset + truth.shadow_fraction.shape[1])
+            image[rows, cols] = transfer.k_dir + transfer.k_sky.sum(axis=0)
+            shadow[rows, cols] = truth.shadow_fraction
+        images.add(image.tobytes() + shadow.tobytes())
+    assert len(images) == 1
 
 
 # -- what the core refuses ----------------------------------------------------------------------

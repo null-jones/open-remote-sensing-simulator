@@ -136,6 +136,8 @@ SCENES: dict[str, tuple[Callable[[], Renderer], str, tuple[tuple[float, ...], ..
 }
 
 
+# the digest pins the Python tracer's bytes
+@pytest.mark.usefixtures("python_tracer")
 @pytest.mark.parametrize("name", sorted(SCENES))
 def test_wp82_a_scene_without_water_is_as_before(name: str) -> None:
     make, expected, sums = SCENES[name]

@@ -92,14 +92,13 @@ from orss.services.run.accuracy import (
     view_angle_error,
     view_angle_text,
 )
+from orss.services.run.by_rows import picture_by_rows
 from orss.services.run.colour import (
     GAMMA,
     LOWEST_WHITE,
     TRUE_COLOUR_NM,
     irradiance_factor,
     quicklook_bands,
-    to_pixels,
-    white_level,
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import (
@@ -912,9 +911,19 @@ def _describe(
         clock.seconds,
         notes,
         brief,
+        late_warnings=_python_loop_line(made.renderer.provenance()),
         caveats=caveats,
         place="" if position is None else position.text,
     )
+
+
+def _python_loop_line(provenance: dict[str, Any]) -> tuple[str, ...]:
+    """One line for a terminal where ``ORSS_CORE=rust`` asked for the Rust loop and the run
+    was traced in Python. Under ``auto`` the Python tracer is expected, so nothing is said."""
+    needed = provenance.get("tracer", {}).get("not_in_the_rust_loop", [])
+    if not needed or rust_core.choice() != "rust":
+        return ()
+    return (f"Traced in Python: the Rust loop does not do {', '.join(needed)}.",)
 
 
 def _render(
@@ -1629,12 +1638,18 @@ def _quicklook(
     that glint do not set the stretch: a few per cent of them would darken everything else."""
     chosen = quicklook_bands(plan)
     factor = irradiance_factor(plan, tables)[chosen]
-    image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
+    rows, columns = radiance.shape[:2]
+
+    # by rows: a large picture's reflectance as doubles, and the copies its percentile and
+    # its pixels take, would be more than the plan counts for putting the run together
+    def reflectance(strip: slice) -> NDArray[np.float64]:
+        return np.asarray(radiance[strip][:, :, chosen], dtype=np.float64) * factor
+
     # the pixels that set the stretch: all of them if every one glints
-    kept = None if glinting is None or glinting.all() or not glinting.any() else ~glinting
-    white = white_level(image if kept is None else image[kept])
-    pixels = to_pixels(image, white)
-    return _stretch(plan, chosen, factor, white, kept is not None), pixels
+    left_out = None if glinting is None or glinting.all() or not glinting.any() else glinting
+    rows_at_once = max(1, STRIP_BYTES // (columns * 3 * 8))
+    white, pixels = picture_by_rows(reflectance, (rows, columns), left_out, rows_at_once)
+    return _stretch(plan, chosen, factor, white, left_out is not None), pixels
 
 
 def _stretch(

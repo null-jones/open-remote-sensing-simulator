@@ -668,6 +668,8 @@ def export_chip(
             # spectra completed by estimate, as the run records them
             "gap_fills": extra.get("gap_fills") or [],
             "core": extra.get("core"),
+            # which tracer's loop made the picture: the core may leave a scene to Python's
+            "loop": extra.get("renderer", {}).get("tracer", {}).get("loop"),
         },
         "sha256_of_values": hashes,
     }

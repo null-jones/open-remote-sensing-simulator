@@ -17,7 +17,7 @@ version; a package of another version is not used.
 
 | `ORSS_CORE` | Behaviour |
 |---|---|
-| unset or `auto` | Rust where `orss-core` is installed, else Python, which `orss doctor` says (a source checkout also says it once for a workspace) |
+| unset or `auto` | Rust where `orss-core` is installed (the noise, and the tracing loop for every scene it can do), else Python, which `orss doctor` says (a source checkout also says it once for a workspace) |
 | `python` | Python |
 | `rust` | Rust, or an error that says why not |
 
@@ -29,20 +29,24 @@ error, `orss doctor` says it. The advice is `python scripts/rust.py build`, or, 
 checkout, to download the current version. Raise the number in both places with every change of
 a function's name, arguments, rows or dictionary keys: `tests/test_rust_core_interface.py`
 compares a digest of the boundary crate's sources with the one recorded for the number. A change
-of meaning that keeps every name and shape is not seen by it: raise the number then too.
+of meaning that keeps every name and shape is not seen by it, nor is a dtype that PyO3 infers
+from a struct of `rust/core`: raise the number then too.
 
-## The tracing loop (WP-1.16d1 and d2)
+## The tracing loop (WP-1.16d and f)
 
-For now the loop runs only under `ORSS_CORE=rust`; `auto` covers the noise alone.
-`LOOP_CHOICES` in `src/orss/render/rust_loop.py` is the one line that changes this. Rays are still
+The loop is the default (since WP-1.16f): `auto` takes it where the core is installed, as `rust`
+does. To take it out of the default again, change one line, `LOOP_CHOICES` in
+`src/orss/render/rust_loop.py`, to `("rust",)`. Rays are still
 answered by the Python intersector, in batches. A renderer chooses once, for all its tiles, and
-records it in its provenance (`tracer.loop` and `tracer.not_in_the_rust_loop`). A scene that needs
-any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES`), also under
-`ORSS_CORE=rust`:
+records it in the product's provenance (`extra.renderer.tracer`: `loop` and
+`not_in_the_rust_loop`; a dataset chip's record has `run.loop`). The input hash does not name
+the loop: the same documents hash the same whichever traced them. A scene that needs any of the
+following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES`):
 
 - terrain
 - gloss
 - glass or bare metal
+- water
 - a sky basis other than the isotropic and tabulated ones
 - more than 65,536 samples per pixel
 
@@ -50,20 +54,72 @@ Layered surfaces are traced by the loop, but their area fractions and picks are 
 (`rust_loop.answer_layers`, one call a bounce of a batch) until WP-1.16c. It answers the picks
 65,536 at a time, and an answer whose fractions do not add up to 1 at every hit is refused.
 
-Which demo scenes run entirely in the loop (checked on 2026-12-23; car parks with 60 bays,
-condition 0.6, seed 3):
+Under `auto` this is silent on the terminal (the provenance names the reason); under
+`ORSS_CORE=rust` the run says it in one line.
 
-| Scene | In the loop |
-|---|---|
-| `car-park` recipe: layouts `rows`, `any`, `blocks`, `angled`, `l_shape`, `ring`, `strip`, `roadside`; `rows` also with `illustrative` and `measured` spectra | all |
-| `lawn` recipe | yes |
-| Examples `car_park_demo`, `car_park_worn`, `lawn_worn`, `orchard`, `vehicles`, `flat_site` | yes |
-| Grove of 300 library trees (`tests/render/test_instancing_library.py`) | yes |
-| Container terminal (recipe of WP-2.13f, not merged; checked without its detail sets) | yes |
-| Examples `car_park`, `geolocated_field` | not checked: the bundled packs lack their materials |
+Every recipe (as it stands and with each other value of each of its choices and switches) and
+every example scene, compiled without an asset library or material pack. The table is written
+from the list in `tests/render/rust_scenes.py` (`python -m tests.render.rust_scenes --write`).
+`tests/render/test_rust_scenes.py` fails when a scene leaves the loop without being on that list,
+when a listed reason no longer holds, when the table is stale, and when the two loops differ on a
+scene it says is traced. The example `car_park` places published models: it is compiled only
+where `ORSS_EXAMPLE_MODELS` names a folder that holds them (`assets/`), so not in CI. A library's
+models can bring glass or gloss that these scenes lack.
 
-No scene that loads is kept out by a feature; terrain, gloss, glass and bare metal and other sky
-bases are what still would.
+<!-- rust-scenes: begin (python -m tests.render.rust_scenes --write) -->
+| Scene | In the Rust loop | Kept out by |
+|---|---|---|
+| `car_park` | yes |  |
+| `car_park spectra=illustrative` | yes |  |
+| `car_park spectra=measured` | yes |  |
+| `car_park maps=False` | yes |  |
+| `car_park glossy=True` | no | glass or bare metal |
+| `car_park car_paint=coated` | no | gloss |
+| `car_park standard=us` | yes |  |
+| `car_park standard=nl` | yes |  |
+| `car_park layout=any` | yes |  |
+| `car_park layout=blocks` | yes |  |
+| `car_park layout=angled` | yes |  |
+| `car_park layout=l_shape` | yes |  |
+| `car_park layout=ring` | yes |  |
+| `car_park layout=strip` | yes |  |
+| `car_park layout=roadside` | yes |  |
+| `car_park glazing=False` | yes |  |
+| `car_park ball_trees=False` | yes |  |
+| `container_terminal` | yes |  |
+| `container_terminal spectra=illustrative` | yes |  |
+| `container_terminal spectra=measured` | yes |  |
+| `container_terminal maps=False` | yes |  |
+| `container_terminal glossy=True` | yes |  |
+| `container_terminal car_paint=coated` | no | gloss |
+| `container_terminal ship=False` | yes |  |
+| `container_terminal layout=varied` | yes |  |
+| `lawn` | yes |  |
+| `lawn spectra=illustrative` | yes |  |
+| `lawn spectra=measured` | yes |  |
+| `lawn maps=False` | yes |  |
+| `lawn glossy=True` | yes |  |
+| `lawn car_paint=coated` | yes |  |
+| `lawn season=spring` | yes |  |
+| `lawn season=drought` | yes |  |
+| `lawn season=autumn` | yes |  |
+| `pool` | no | water |
+| `pool water=clear_sea` | no | water |
+| `pool water=coastal` | no | water |
+| `pool water=river_mouth` | no | water |
+| `pool water=green_lake` | no | water |
+| `pool water=cyanobacteria_bloom` | no | water |
+| `pool water=bog_lake` | no | water |
+| `example car_park` | yes |  |
+| `example car_park_demo` | yes |  |
+| `example car_park_worn` | yes |  |
+| `example flat_site` | yes |  |
+| `example geolocated_field` | yes |  |
+| `example lawn_worn` | yes |  |
+| `example orchard` | yes |  |
+| `example pool` | no | water |
+| `example vehicles` | yes |  |
+<!-- rust-scenes: end -->
 
 The two loops draw the same random numbers and, on macOS arm64, the same rays: `rust/core/src/trig.rs`
 reproduces NumPy's `float32` sine and cosine, which differ from the C library's in the last bit for
@@ -81,6 +137,80 @@ part of a tile: `rust_loop.scene_copy_bytes` gives its size.
 
 Between two answers Python counts the table as it may be after the next one in the budget all
 tiles share, and waits there; the core itself never waits.
+
+## The switch of WP-1.16f: what was compared
+
+### Whole runs
+
+CPU seconds and peak memory of `orss run`, both loops under `ORSS_CORE=python` and `rust`, and
+`auto` as it was before the switch (Rust noise, Python loop): 128 x 128 pixels, 64 samples, 5 bands, with an
+asset library and the material pack; Apple M2, 2026-12-28, one run each on a busy shared computer,
+so compare the columns of a row, not the seconds with other tables.
+
+| Scene | python | auto | rust | Peak memory, python / auto before / rust (GB) |
+|---|---|---|---|---|
+| Car park recipe, worn, 60 bays (ramps) | 69 | 34 | 27 | 3.0 / 2.8 / 2.8 |
+| The same, `layout=ring` (ramps) | 39 | 29 | 22 | 2.6 / 2.6 / 3.0 |
+| Lawn recipe (ramps) | 28 | 26 | 17 | 2.5 / 2.5 / 2.3 |
+| `car_park_demo` | 16 | 18 | 11 | 1.5 / 1.5 / 1.2 |
+| `lawn_worn` | 24 | 22 | 14 | 1.8 / 1.8 / 1.4 |
+| `car_park_worn` | 25 | 22 | 16 | 1.6 / 1.5 / 1.2 |
+| `vehicles` | 11 | 11 | 8 | 1.3 / 1.3 / 1.2 |
+| `orchard` | 19 | 17 | 12 | 1.5 / 1.5 / 1.3 |
+
+The two loops' products of these eight runs: radiance within 1.7e-7 relative, every label, share
+and height equal, the two noise layers within 4e-5 relative (4.5e-8 absolute).
+
+### Validation
+
+| Suite | Seeds | Python | Rust | Differences |
+|---|---|---|---|---|
+| L1 report (`python -m validation.report`, 27 tests) | 3 (20261223, 11, 12) | 27 pass | 27 pass | none: every number of the three pairs of reports is equal |
+| `validation/surface_contrast.py --render` (500 x 500, two car-park conditions) | 3 | | | radiance within 2.4e-7 relative at every pixel; means and contrasts equal to the printed digits |
+
+In the L1 report the loop traces 9 of the 27 tests (those under an even sky alone). The other 18
+have sky shapes of the validation's own, which only the Python tracer takes. The comparisons with
+real photographs and images (L5) stay as computed.
+
+
+
+### A large scene: time and memory
+
+A ring car park (1.7 M triangles, 105 instances), 128 x 128, 64 samples, 5 bands, one run on a
+busy machine:
+
+| Loop | CPU seconds | Peak footprint | Planned |
+|---|---|---|---|
+| Python | 78 | 2.5 GB | 6.6 GB |
+| Rust | 24 | 2.9 GB | 6.3 GB |
+
+The Rust peak is higher by 0.4 GB: the core's own copy of the geometry and texture images,
+counted at 0.4 GB (`scene_copy_bytes`), held beside Python's. The memory plan counts it and stays
+well above the peak. The target scenes of ADR-0006 (town, forest, harbour: 11 to 44 million
+pixels) do not exist as documents yet, so **their targets are not shown**.
+
+### Still open
+
+1. **Linux.** `check (ubuntu)` must pass with the core required (`ORSS_REQUIRE_RUST=1`): see
+   below. Timings and memory were measured on macOS arm64 only.
+2. **What the loop leaves to Python**: water (WP-8.17), gloss, glass and bare metal and terrain
+   (WP-1.16d3), and other sky bases.
+3. **Speed beyond the loop.** A small run is then mostly atmosphere, geometry and layered
+   surfaces (WP-1.16c), which the loop does not change.
+
+### What shows on another platform that the loops agree
+
+In `mise run check`, which CI runs on Ubuntu with the core required:
+
+- `tests/render/test_rust_loop.py`, `test_rust_loop_layers.py`, `test_rust_loop_maps.py`: random
+  numbers, rays, histories, truth and images of paired seeds, variant by variant; the same bytes
+  for any number of workers and tile sizes.
+- `tests/render/test_rust_scenes.py`: every recipe and example scene, both loops.
+- `tests/render/test_memory.py`: both loops in the memory and splitting tests.
+- `tests/render/test_l1.py`: closed forms through the default loop.
+
+Where Linux differs from macOS, the difference to expect is in NumPy's `float32` sine and cosine
+(below); the tolerances above are those of ADR-0006 and must not be loosened.
 
 ## Setting up
 

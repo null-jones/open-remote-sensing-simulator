@@ -17,6 +17,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from orss.errors import MeshFormatError
@@ -110,6 +111,51 @@ def read_mesh_slots(data: bytes, path: str) -> MeshSlots:
     if extension == ".glb":
         return _gltf_slots(_glb_json(data))
     return MeshSlots((), unnamed=True)
+
+
+#: the largest JSON chunk of a mesh that is read to count its triangles, bytes
+_MAX_COUNTED_JSON = 64 * 2**20
+
+
+def count_mesh_triangles(path: Path) -> int | None:
+    """The triangles of the glTF mesh file ``path``, its nodes' repeats counted, from its JSON
+    alone; None for another format or a file that cannot be read so."""
+    extension = suffix_extension(path.name)
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as file:
+            if extension == ".glb":
+                head = file.read(20)
+                length = int.from_bytes(head[12:16], "little")
+                if length > _MAX_COUNTED_JSON:
+                    return None
+                text = _glb_json(head + file.read(length))
+            elif extension == ".gltf":
+                text = file.read(_MAX_COUNTED_JSON + 1)
+                if len(text) > _MAX_COUNTED_JSON:
+                    return None
+            else:
+                return None
+        return _gltf_triangles(json.loads(text))
+    except (OSError, MeshFormatError, ValueError, KeyError, IndexError, TypeError):
+        return None
+    except (AttributeError, OverflowError, RecursionError):
+        return None
+
+
+def _gltf_triangles(document: Mapping[str, Any]) -> int:
+    meshes = []
+    for mesh in document["meshes"]:
+        count = 0
+        for part in mesh["primitives"]:
+            at = part.get("indices", part["attributes"]["POSITION"])
+            vertices = int(document["accessors"][at]["count"])
+            # mode 4 is separate triangles; 5 and 6 are a strip and a fan
+            count += max(vertices - 2, 0) if part.get("mode", 4) in (5, 6) else vertices // 3
+        meshes.append(count)
+    nodes = [n for n in document.get("nodes", []) if "mesh" in n]
+    return sum(meshes[n["mesh"]] for n in nodes) if nodes else sum(meshes)
 
 
 def _bounds_of(points: "Iterable[Iterable[float]] | NDArray[np.float64]") -> Bounds:

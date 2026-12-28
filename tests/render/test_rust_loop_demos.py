@@ -17,7 +17,7 @@ from tests.render.test_rust_loop import agreement
 
 from orss import rust_core
 from orss.render.renderer import Renderer, Tile
-from orss.services.run import pipeline, plan
+from orss.services.run import execute, plan
 
 pytestmark = [pytest.mark.external, pytest.mark.slow]
 
@@ -77,7 +77,7 @@ def traced(
         patch.setattr(Renderer, "tiles_in_flight", lambda self, n_wavelengths=0: 1)
         bundle, pack = plan.load_run(work / "run.yaml")
         made = plan.plan_run(bundle, work, pack=pack, leaves=plan.open_leaves(None))
-        pipeline.execute_run(made, work / f"out_{choice}")
+        execute.execute_run(made, work / f"out_{choice}")
     return renderers, tiles
 
 
