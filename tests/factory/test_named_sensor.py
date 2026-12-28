@@ -1,24 +1,31 @@
 """CR-2: a data set names a sensor document or a shipped preset instead of bands."""
 
 import json
+import math
 import shutil
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 import tifffile
+import yaml
+from PIL import Image
 from tests.factory.fake_run import fake_render
 from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 
+from orss.core import SpectralGrid
 from orss.errors import OrssError, SpecValidationError
 from orss.factory.chip import OPAQUE_GROUND_SHARE
 from orss.factory.documents import scene_documents
 from orss.factory.draws import draw_scene
 from orss.factory.sensor import preset_sensor
 from orss.factory.spec import DatasetSpec
+from orss.instrument import band_set_from_spec
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services.dataset_timing import chip_memory_bytes, estimate_time
@@ -27,6 +34,7 @@ from orss.services.datasets import (
     _plain,
     build_dataset,
     check_dataset,
+    current_build_key,
     dataset_chip,
     finish_dataset,
     load_dataset,
@@ -298,7 +306,7 @@ platform: {altitude_m: 3200}
 optics: {transmission: 0.8, aperture_diameter_mm: 60}
 detector:
   quantum_efficiency: 0.6
-  integration_time_s: 0.0005
+  integration_time_s: 0.0001
   full_well_electrons: 20000
   read_noise_electrons: 10
   dark_current_electrons_per_s: 1
@@ -397,3 +405,173 @@ def test_cr2_a3_a_second_worker_keeps_the_first_ones_chips(tmp_path: Path) -> No
     assert len(renders) == 6  # each chip once between them
     assert [r.fails for r in reports] == [(), ()]
     assert sum(r.reused for r in reports) == 6
+
+
+def _built(tmp_path: Path, sensor: str, render: Any = fake_render) -> tuple[Path, str]:
+    """A built set of ``sensor``: the folder of its first chip and the card."""
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    build_dataset(
+        swir(tmp_path, sensor, LINES),
+        tmp_path / "set",
+        library=library,
+        cache=tmp_path / "cache",
+        render=render,
+    )
+    card = (tmp_path / "set" / "README.md").read_text(encoding="utf-8")
+    return tmp_path / "set" / "chips" / "00000", card
+
+
+def _sunlit_radiance(chip: Path, band: int) -> float:
+    ground = np.asarray(Image.open(chip / "mask_instance.png")) == 0
+    return float(np.median(tifffile.imread(chip / "radiance.tif")[:, :, band][ground]))
+
+
+def test_cr2_a3_the_detector_chips_numbers_are_those_worked_out_by_hand(tmp_path: Path) -> None:
+    text = DETECTOR + "  gain_electrons_per_dn: 2\n"
+    chip, card = _built(tmp_path, text)
+    record = json.loads((chip / "chip.json").read_text())
+    # electrons per W m-2 sr-1 nm-1: time, efficiency, transmission, pupil area, pixel solid
+    # angle, a Gaussian band's integral (FWHM sqrt(pi / (4 ln 2))) and photons per joule
+    area = math.pi * 0.030**2
+    solid = (3.75e-6 / 0.120) ** 2
+    per_radiance = [
+        1e-4
+        * 0.6
+        * 0.8
+        * area
+        * solid
+        * w
+        * math.sqrt(math.pi / (4 * math.log(2)))
+        * (c * 1e-9)
+        / (6.62607015e-34 * 299792458.0)
+        * block**2
+        for c, w, block in ((560, 30, 1), (840, 40, 2))
+    ]
+    # 0.5 %: the made-up run's flat spectrum and the band's centre stand for the integral
+    expected = [2 / k for k in per_radiance]
+    assert record["calibration"]["radiance_w_m2_sr_nm_per_dn"] == pytest.approx(
+        expected, rel=5e-3, abs=0
+    )
+    for i, (name, k) in enumerate(zip(("560", "840"), per_radiance, strict=True)):
+        electrons = _sunlit_radiance(chip, i) * k
+        # shot, read 10 e-, dark 1 e-/s and the digital step of 2 e-
+        noise = math.sqrt(electrons + 10**2 + 1 * 1e-4 + 2**2 / 12) / electrons
+        said = record["noise"]["sunlit_ground"]["bands"][name]["sensor"]
+        assert said == pytest.approx(noise, rel=1e-2, abs=0)
+    assert record["sensor_noise"] == "detector"
+    assert (chip / "dn.tif").is_file()
+    assert "Noise is drawn by the sensor's detector" in card
+    assert "The ground shows in every band" in card
+    assert "Bands the air closes" not in card
+
+
+RATIO = """kind: sensor
+schema_version: 0
+metadata: {name: Three bands with a ratio}
+bands:
+  type: list
+  items:
+    - {id: g, center_nm: 560, fwhm_nm: 30}
+    - {id: n, center_nm: 840, fwhm_nm: 40}
+    - {id: s, center_nm: 1610, fwhm_nm: 90}
+camera: {type: framing, focal_length_mm: 120, pixel_pitch_um: 3.75, columns: 32, rows: 32}
+platform: {altitude_m: 3200}
+noise:
+  type: signal_to_noise
+  fixed_share: 0.25
+  bands:
+    g: {reference_radiance_w_m2_sr_nm: 0.1, snr: 100}
+    n: {reference_radiance_w_m2_sr_nm: 0.1, snr: 100}
+    s: {reference_radiance_w_m2_sr_nm: 0.1, snr: 100}
+  digital_numbers:
+    bit_depth: 14
+    dn_per_unit_reflectance: 10000
+    offset_dn: 1000
+    sun_zenith_in_reflectance: true
+"""
+
+
+def test_cr2_a3_the_ratio_chips_numbers_are_those_worked_out_by_hand(tmp_path: Path) -> None:
+    def closing(*args: Any, **kwargs: Any) -> Any:
+        made = fake_render(*args, **kwargs)
+        assert made.bands is not None
+        # 0.04 lies under the share of 0.05 and 0.06 over it
+        return replace(made, bands=replace(made.bands, ground_share=np.array([0.5, 0.06, 0.04])))
+
+    chip, card = _built(tmp_path, RATIO, closing)
+    record = json.loads((chip / "chip.json").read_text())
+    # the stand-in's facts: 2.0 reflectance per radiance for the digital numbers, 3.0 for the
+    # image. DN = 10000 * 2 * L + 1000
+    calibration = record["calibration"]
+    assert calibration["radiance_w_m2_sr_nm_per_dn"] == pytest.approx([1 / 20000] * 3, abs=0)
+    assert calibration["radiance_offset_w_m2_sr_nm"] == pytest.approx([-0.05] * 3, abs=0)
+    image = tifffile.imread(chip / "image.tif")
+    radiance = tifffile.imread(chip / "radiance.tif")
+    dn = tifffile.imread(chip / "dn.tif")
+    np.testing.assert_array_equal(dn, np.rint(20000 * radiance.astype(np.float64) + 1000))
+    # half a digital number is 2.5e-5 in radiance, three times that in reflectance
+    np.testing.assert_allclose(image, 3.0 * radiance, rtol=0, atol=1e-4)
+    for i, name in enumerate(("560", "840", "1610")):
+        level = _sunlit_radiance(chip, i)
+        noise = math.sqrt((0.1 / 100) ** 2 * (0.25 + 0.75 * level / 0.1)) / level
+        said = record["noise"]["sunlit_ground"]["bands"][name]["sensor"]
+        assert said == pytest.approx(noise, rel=1e-3, abs=0)
+    assert record["bands_without_ground"] == [2]
+    assert record["fwhm_nm"] == [30, 40, 90]
+    with np.load(chip / "image.npz") as held:
+        assert held["fwhm_nm"].tolist() == [30, 40, 90]
+    assert record["sensor_noise"] == "signal_to_noise"
+    assert "signal-to-noise" in card
+    assert "Bands the air closes" in card
+    assert "1610 nm" in card
+
+
+def test_cr2_a3_a_silent_sensors_image_is_the_runs_reflectance(tmp_path: Path) -> None:
+    chip, card = _built(tmp_path, SWIR)
+    image = tifffile.imread(chip / "image.tif")
+    radiance = tifffile.imread(chip / "radiance.tif")
+    np.testing.assert_allclose(image, 3.0 * radiance, rtol=1e-6, atol=0)
+    assert "The sensor states no noise" in card
+
+
+def test_cr2_a3_the_ground_share_and_reflectance_factor_of_a_made_up_air() -> None:
+    """Direct, sky and diffuse light over a level white ground, by hand: with E_toa 10, the
+    sun's cosine 0.5, two-way direct 2, two-way sky 0.3 and diffuse up 0.1 of a global 4."""
+    grid = SpectralGrid.regular(400.0, 700.0, 1.0)
+    bands = band_set_from_spec(preset_band(550, 30), grid)
+    size = grid.size
+    tables = SimpleNamespace(
+        geometry=SimpleNamespace(cos_solar_zenith=0.5),
+        sky_bases=[SimpleNamespace(horizontal_irradiance_factor=1.0)],
+        two_way_direct_w_m2_nm=np.full(size, 2.0),
+        two_way_sky_w_m2_sr_nm=np.full((1, size), 0.3),
+        transmittance_up_diffuse=np.full(size, 0.1),
+        global_horizontal_irradiance_w_m2_nm=lambda: np.full(size, 4.0),
+        solar_irradiance_toa_w_m2_nm=np.full(size, 10.0),
+    )
+    plan = SimpleNamespace(
+        atmosphere=SimpleNamespace(compute_tables=lambda: tables),
+        grid=grid,
+        band_set=bands,
+        ratio=None,
+    )
+    facts = _band_facts(plan)  # type: ignore[arg-type]
+    assert facts.ground_share == pytest.approx([(2 * 0.5 + 0.3 + 0.1 * 4) / 5], rel=1e-9, abs=0)
+    assert facts.reflectance_per_radiance == pytest.approx([math.pi / 5], rel=1e-9, abs=0)
+
+
+def preset_band(centre_nm: float, fwhm_nm: float) -> SensorSpec:
+    text = SWIR.replace(
+        "center_nm: 1610, fwhm_nm: 90", f"center_nm: {centre_nm}, fwhm_nm: {fwhm_nm}"
+    )
+    text = text.replace("    - {id: s2, center_nm: 2200, fwhm_nm: 180}\n", "")
+    return SensorSpec.model_validate(yaml.safe_load(text))
+
+
+def test_cr2_a1_a_changed_sensor_document_is_another_cache_key(tmp_path: Path) -> None:
+    first = current_build_key(swir(tmp_path), None, folder=tmp_path)
+    second = current_build_key(
+        swir(tmp_path, SWIR.replace("fwhm_nm: 90", "fwhm_nm: 91")), None, folder=tmp_path
+    )
+    assert first is not None
+    assert first != second
