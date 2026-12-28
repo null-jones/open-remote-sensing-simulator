@@ -48,15 +48,16 @@ const open = async (page: Page) => {
   await page.getByRole('button', { name: 'Export', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Export' })).toBeVisible();
   await expect(page.getByTestId('export-size')).toContainText('Up to');
+  await page.waitForTimeout(400); // the dialog fades in; pictures are taken of it settled
 };
 
 test.beforeAll(async ({ playwright, server }) => {
   const request = await playwright.request.newContext({ baseURL: server.url });
   await createProject(request, 'export');
   server.sample('export', 'small', 96, 128, 12);
-  await createProject(request, 'large');
+  await createProject(request, 'export-big');
   // 1000 x 1000 x 40 float32 is 160 MB: more than is written while one waits
-  server.sample('large', 'big', 1000, 1000, 40);
+  server.sample('export-big', 'big', 1000, 1000, 40);
   await request.dispose();
 });
 
@@ -71,11 +72,12 @@ test('the values are saved as a GeoTIFF with their size said first', async ({ pa
   await shot(page, 'wp218a-export-choices');
   await page.getByRole('button', { name: 'About the files' }).click();
   await expect(page.getByText('No place on the map')).toBeVisible();
+  await page.waitForTimeout(400);
   await shot(page, 'wp218a-export-info');
   await page.keyboard.press('Escape');
   const got = await saved(page, () => page.getByRole('button', { name: 'Save files' }).click());
   expect(got.name).toMatch(/^export.*_radiance\.tif$/);
-  compare(got.file, path.join(server.workspace, 'export/outputs/small.zarr'));
+  compare(got.file, path.join(server.workspace, 'export/outputs/small/cube.zarr'));
   const done = page.getByRole('dialog', { name: 'Export' }).getByRole('status');
   await expect(done).toContainText('_radiance.tif');
   // The folder can be shown where ORSS runs on this computer; nothing is opened here.
@@ -98,7 +100,7 @@ test('ENVI with the labels and the picture comes as one zip', async ({ page, ser
   await shot(page, 'wp218a-export-envi');
   const got = await saved(page, () => page.getByRole('button', { name: 'Save files' }).click());
   expect(got.name).toMatch(/\.zip$/);
-  const names = compare(got.file, path.join(server.workspace, 'export/outputs/small.zarr'));
+  const names = compare(got.file, path.join(server.workspace, 'export/outputs/small/cube.zarr'));
   expect(names).toContain('radiance.hdr');
   expect(names).toContain('_labels_material_id.tif');
   expect(names).toContain('_labels.json');
@@ -106,7 +108,7 @@ test('ENVI with the labels and the picture comes as one zip', async ({ page, ser
 });
 
 test('a large one shows its progress and arrives the same', async ({ page, server }) => {
-  await page.goto('/p/large/images');
+  await page.goto('/p/export-big/images');
   await expect(page.locator('.look-pins tr')).toHaveCount(3);
   await open(page);
   await expect(page.getByTestId('export-size')).toHaveText('Up to 160 MB');
@@ -115,16 +117,16 @@ test('a large one shows its progress and arrives the same', async ({ page, serve
     await expect(page.getByRole('progressbar', { name: 'Writing the files' })).toBeVisible();
     await shot(page, 'wp218a-export-progress');
   });
-  compare(got.file, path.join(server.workspace, 'large/outputs/big.zarr'));
+  compare(got.file, path.join(server.workspace, 'export-big/outputs/big/cube.zarr'));
 });
 
 test('cancelling leaves nothing half-written', async ({ page, server }) => {
-  await page.goto('/p/large/images');
+  await page.goto('/p/export-big/images');
   await expect(page.locator('.look-pins tr')).toHaveCount(3);
   await open(page);
   await page.getByRole('radio', { name: 'ENVI' }).check({ force: true });
   await page.getByRole('radio', { name: 'BSQ' }).check({ force: true });
-  const exports = path.join(server.workspace, 'large/outputs/exports');
+  const exports = path.join(server.workspace, 'export-big/outputs/exports');
   const before = existsSync(exports) ? readdirSync(exports).sort() : [];
   await page.getByRole('button', { name: 'Save files' }).click();
   await expect(page.getByRole('progressbar', { name: 'Writing the files' })).toBeVisible();
@@ -132,7 +134,7 @@ test('cancelling leaves nothing half-written', async ({ page, server }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect
     .poll(async () => {
-      const jobs = await (await page.request.get('/api/v1/projects/large/jobs')).json();
+      const jobs = await (await page.request.get('/api/v1/projects/export-big/jobs')).json();
       return jobs.jobs.map((j: { state: string }) => j.state);
     })
     .toContain('cancelled');

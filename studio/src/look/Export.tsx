@@ -187,7 +187,7 @@ function Choices(props: {
             <a href={downloadHref(slug, result.export_id)} download>
               Download again
             </a>
-            <Info title="these files">
+            <Info title="These files">
               {result.notes.map((n) => (
                 <p key={n}>{n}</p>
               ))}
@@ -262,7 +262,7 @@ function Choices(props: {
           </label>
           <p className="ui-row">
             <span data-testid="export-size">{bytes > 0 ? `Up to ${fileSize(bytes)}` : ''}</span>
-            <Info title="the files">
+            <Info title="The files">
               <p>
                 The values are those of the simulation, unchanged, with the wavelength of each band.
               </p>
