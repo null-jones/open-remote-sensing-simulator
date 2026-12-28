@@ -74,6 +74,7 @@ models can bring glass or gloss that these scenes lack.
 | `car_park spectra=measured` | yes |  |
 | `car_park maps=False` | yes |  |
 | `car_park glossy=True` | no | glass or bare metal |
+| `car_park car_paint=coated` | no | gloss |
 | `car_park standard=us` | yes |  |
 | `car_park standard=nl` | yes |  |
 | `car_park layout=any` | yes |  |
@@ -90,6 +91,7 @@ models can bring glass or gloss that these scenes lack.
 | `container_terminal spectra=measured` | yes |  |
 | `container_terminal maps=False` | yes |  |
 | `container_terminal glossy=True` | yes |  |
+| `container_terminal car_paint=coated` | no | gloss |
 | `container_terminal ship=False` | yes |  |
 | `container_terminal layout=varied` | yes |  |
 | `lawn` | yes |  |
@@ -97,6 +99,7 @@ models can bring glass or gloss that these scenes lack.
 | `lawn spectra=measured` | yes |  |
 | `lawn maps=False` | yes |  |
 | `lawn glossy=True` | yes |  |
+| `lawn car_paint=coated` | yes |  |
 | `lawn season=spring` | yes |  |
 | `lawn season=drought` | yes |  |
 | `lawn season=autumn` | yes |  |

@@ -47,6 +47,9 @@ NOT_IN_THE_LOOP: dict[str, tuple[str, ...]] = dict.fromkeys(
 ) | {
     # the windows of the shapes that stand in for vehicles without an asset library
     "car_park glossy=True": ("glass or bare metal",),
+    # coated paint is a gloss
+    "car_park car_paint=coated": ("gloss",),
+    "container_terminal car_paint=coated": ("gloss",),
 }
 
 #: a folder holding the published models (``assets/``) of the examples that place them
