@@ -332,8 +332,10 @@ def test_wp29b6_bands_one_atmosphere_height_puts_off_are_named(
 
 
 def test_wp29b6_the_estimate_made_first_counts_the_terrain(
-    write_run: RunWriter, tmp_path: Path
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # both figures for the Python tracer, which traces terrain
+    monkeypatch.setenv("ORSS_CORE", "python")
     sha = _dem(tmp_path / "case", _plane(0.0))
     scene = _scene(sha, max_triangles=1_000_000)
     run = write_run(scene, outputs=_OUTPUTS, noise_estimate=False)

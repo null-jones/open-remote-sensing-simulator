@@ -257,7 +257,8 @@ says so. The same documents, seed and pack give identical files.
 
 Identical files are promised for **the same machine and the same core** (the same seed,
 documents, pack and versions). ORSS can compute with its Python version or with the Rust core
-([the Rust core](../development/rust.md)); provenance records which (`extra.core`). The two agree to 1e-12, but equal
+([the Rust core](../development/rust.md)); provenance records which (`extra.core`), and which of the two traced the
+picture (`extra.renderer.tracer`). Their radiance agrees to about one part in a million, but equal
 bytes between them are not promised, and the provenance alone already differs.
 
 ## Reading the products

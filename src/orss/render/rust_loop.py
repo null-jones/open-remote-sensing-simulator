@@ -54,9 +54,9 @@ PICKS_AT_A_TIME = 1 << 16
 _DONE, _HITS, _LAYERS = 0, 1, 3
 
 
-#: the values of ``ORSS_CORE`` under which the core's loop traces what it can. ``auto`` joins
-#: once the loop has been reviewed and proven on Linux: then this is ``("rust", "auto")``
-LOOP_CHOICES: tuple[str, ...] = ("rust",)
+#: the values of ``ORSS_CORE`` under which the core's loop traces what it can, where the core is
+#: there. ``("rust",)`` takes the loop out of the default again (WP-1.16f)
+LOOP_CHOICES: tuple[str, ...] = ("rust", "auto")
 
 #: what the loop does not do yet (WP-1.16d3): a scene with any of these is traced by the
 #: Python tracer, whole

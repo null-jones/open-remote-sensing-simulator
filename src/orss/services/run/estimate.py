@@ -649,8 +649,8 @@ def estimate_run(
     glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
     wet = bundle.scene.water
     core_traces = rust_loop.chosen() and not (
-        # what the core leaves to the Python tracer; a layered surface may hold a gloss or a
-        # ramp, which only the compiled scene would show, so it is counted the dearer way
+        # what the core leaves to the Python tracer; a layered surface may hold a gloss,
+        # which only the compiled scene would show, so it is counted the dearer way
         glass_or_metal
         or surfaces
         or wet is not None

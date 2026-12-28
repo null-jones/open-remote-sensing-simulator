@@ -506,6 +506,8 @@ def test_memory_is_steady_over_50_builds_and_the_scene_survives_garbage_collecti
     assert _resident_bytes() - before < 200 * 2**20
 
 
+# counts what the Python tracer holds
+@pytest.mark.usefixtures("python_tracer")
 def test_the_estimate_counts_a_repeated_mesh_once():
     from orss.render.camera import Camera
     from orss.render.materials import Lambertian, constant_curve

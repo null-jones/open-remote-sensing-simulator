@@ -21,7 +21,7 @@ No version has been released yet. This is what ORSS does so far.
 - A language model can read numbers from a picture (`get_spectrum`): a pixel's spectrum, or the mean, spread and count of a region, a class or materials, with units, wavelengths and noise.
 - A finished run no longer warns that spectrum ids "cannot be checked without a material pack" when it had one, and a model's answer about a run is shorter.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
-- With `ORSS_CORE=rust` (not yet the default), lawns and car parks (without glass) are now traced by the Rust loop, several times faster in tracing, with the same results; a run that falls back to Python says why.
+- The Rust loop now traces by default wherever it can: everything but water, glass and metal, gloss and terrain. A run takes a fifth to two fifths less CPU time than before; results are the same to about one part in a million. Without the core, ORSS works as before.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
 - **Export** in the Studio (and `orss export`, and `export_run` for language models) writes a run as GeoTIFF or ENVI, with labels and picture if wanted; files are placed when the scene has a place, and never overwrite. A finished dataset has a **Check** button, and the guides start with what the download can do.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.

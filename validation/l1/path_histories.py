@@ -8,13 +8,14 @@ from pathlib import Path
 
 import numpy as np
 
+from orss.atmosphere.model import IsotropicSky
 from orss.render.camera import Camera
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import compile_scene
 from orss.scene.spec import SunAngles
 from validation.l1.cases import Case
 from validation.l1.checks import Transfer
-from validation.l1.radiometry import SkyShape
+from validation.l1.radiometry import ISOTROPIC, SkyShape
 
 #: path limit used where a case asks for all reflections
 VERTICES = 40
@@ -60,7 +61,11 @@ class PathHistoryRenderer:
         sun = case.scene.sun
         if not isinstance(sun, SunAngles):
             raise TypeError("validation scenes give the sun by its angles")
-        bases = [_Basis(s, "isotropic" if i == 0 else s.name) for i, s in enumerate(case.sky)]
+        # the even sky as the renderer's own, so that the default loop (Rust) can trace it
+        bases = [
+            IsotropicSky() if s is ISOTROPIC else _Basis(s, "isotropic" if i == 0 else s.name)
+            for i, s in enumerate(case.sky)
+        ]
         settings = RenderSettings(
             samples_per_pixel=self.samples,
             seed=seed,

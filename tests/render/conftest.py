@@ -30,3 +30,10 @@ def core(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     module = rust_core.module()
     assert module is not None
     return module
+
+
+@pytest.fixture
+def python_tracer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Python tracer traces every render of the test: it is what the test is about. By
+    default the Rust loop takes what it can (WP-1.16f); it is tested by ``test_rust_*.py``."""
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, "python")

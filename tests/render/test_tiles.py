@@ -16,6 +16,9 @@ from orss.render.materials import Lambertian
 from orss.render.renderer import Renderer, RenderSettings, estimate_render, tile_bytes
 from orss.render.scene import compile_scene
 
+#: these tests are about the Python tracer
+pytestmark = pytest.mark.usefixtures("python_tracer")
+
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
 

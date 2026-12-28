@@ -21,6 +21,9 @@ from orss.render.geometry import box_mesh, transform_matrix
 from orss.render.materials import BiLambertian, Lambertian
 from orss.render.renderer import Renderer, RenderSettings, tile_bytes
 
+#: these tests are about the Python tracer
+pytestmark = pytest.mark.usefixtures("python_tracer")
+
 H_M, RHO, WALL_RHO, SUN_ZENITH = 4.0, 0.4, 0.8, 60.0
 #: brighter towards one side: a second sky basis
 GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(36)]] * 13)

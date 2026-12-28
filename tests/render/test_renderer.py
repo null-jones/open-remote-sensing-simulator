@@ -20,6 +20,9 @@ from orss.errors import RenderError
 from orss.render.materials import Lambertian, constant_curve
 from orss.render.renderer import Renderer, RenderSettings, transfer_grid
 
+#: these tests are about the Python tracer
+pytestmark = pytest.mark.usefixtures("python_tracer")
+
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
 RHO = curve("rho", 0.2, 0.5, 0.8)

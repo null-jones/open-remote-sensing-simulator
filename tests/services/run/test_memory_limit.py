@@ -179,6 +179,8 @@ def test_wp116j_the_measured_peak_keeps_to_the_limit(
 ) -> None:
     """WP-1.16j AC2: a run in a process of its own under the smallest limit that is accepted
     stays below that limit and a tenth."""
+    # one tile at this limit is the Python tracer's; the Rust loop fits two
+    monkeypatch.setenv("ORSS_CORE", "python")
     path = _many_tiles(write_run)
     least = _smallest(path, monkeypatch)
     _limit(monkeypatch, 1e6)

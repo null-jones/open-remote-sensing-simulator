@@ -55,6 +55,8 @@ def test_a_small_machine_is_told_of_one_tile_at_least(
 ) -> None:
     """On a pretended 1 GiB machine the budgets are 256 MiB, less than one tile of 128 px:
     the figure before planning counts the tile and its histories, as the plan does."""
+    # counts what the Python tracer holds
+    monkeypatch.setenv("ORSS_CORE", "python")
     bundle = load_run_bundle(write_run(plate_scene(), sensor_document(pixels=128)))
     _pretend(monkeypatch, 1)
     estimate = estimate_run(bundle)
