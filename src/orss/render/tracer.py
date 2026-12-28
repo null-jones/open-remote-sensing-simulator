@@ -330,8 +330,6 @@ class _Tracer:
         self.sun = np.asarray(sun, np.float64)
         self.sun32 = self.sun.astype(np.float32)
         self.sky = list(sky)
-        #: the binned values of each tabulated sky, built once: ``sky_values`` is called often
-        self._tables = {j: b.table for j, b in enumerate(self.sky) if type(b) is TabulatedSky}
         self.settings = settings
         n_water = 0 if scene.water is None else scene.water.n_rows
         self.keys = symbol_keys(max(scene.materials.n_symbols + n_water, 1))
@@ -444,6 +442,8 @@ class _Tracer:
             sharp = None if mirror is None or not self.mirrored.columns else mirror[up]
             # tabulated skies of one sun share their bins, so each direction's is found once
             bins: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+            # and their values are made an array once; kept on first use
+            tables: dict[int, FloatArray] = self.__dict__.setdefault("_sky_tables", {})
             for j, basis in enumerate(self.sky):
                 if type(basis) is TabulatedSky and (
                     sharp is None or j not in self.mirrored.columns
@@ -451,7 +451,9 @@ class _Tracer:
                     turn = basis.solar_azimuth_deg
                     if turn not in bins:
                         bins[turn] = sky_bin_indices(zenith, azimuth, turn)
-                    out[up, j] = self._tables[j][bins[turn]]
+                    if j not in tables:
+                        tables[j] = basis.table
+                    out[up, j] = tables[j][bins[turn]]
                 elif sharp is None or j not in self.mirrored.columns:
                     out[up, j] = basis.evaluate(zenith, azimuth)
                 elif not sharp.all():
