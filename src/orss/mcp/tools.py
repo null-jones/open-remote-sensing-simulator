@@ -17,7 +17,12 @@ import mcp_types as types
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from orss.errors import AssetLibraryError, SpecLoadError, SpecValidationError
+from orss.errors import (
+    AssetLibraryError,
+    InvalidJobRequestError,
+    SpecLoadError,
+    SpecValidationError,
+)
 from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
 from orss.services.catalog import PresetKind, get_preset, get_schema
@@ -28,6 +33,8 @@ from orss.services.dataset_jobs import (
     plan_project_dataset,
 )
 from orss.services.drafts import DraftStore, patch_draft
+from orss.services.export import ExportRequest
+from orss.services.export_job import begin_export
 from orss.services.geometry import (
     RunCheck,
     check_project_run,
@@ -896,6 +903,37 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
     return results.result(data, images=images)
 
 
+class ExportRun(_Args):
+    job_id: str = Field(description="The job id start_run returned.", max_length=64)
+    format: Literal["geotiff", "envi"] = "geotiff"
+    layer: str | None = Field(
+        default="radiance", description="A layer with bands; null: no cube.", max_length=64
+    )
+    labels: StrictBool = Field(default=False, description="Also the label layers.")
+    picture: StrictBool = Field(default=False, description="Also the picture, as a PNG.")
+
+
+def _export_run(context: Context, args: ExportRun) -> types.CallToolResult:
+    status = context.runner.status(args.job_id)
+    if status.project is None or status.output_path is None or status.state != "succeeded":
+        raise InvalidJobRequestError("export_run needs a run of a project that succeeded")
+    product_id = status.output_path.removeprefix("outputs/").replace("/", "~") + "~product.zarr"
+    request = ExportRequest(
+        format=args.format, layer=args.layer, labels=args.labels, picture=args.picture
+    )
+    started = begin_export(
+        context.runner,
+        status.project,
+        context.workspace.path(status.project),
+        product_id,
+        request,
+    )
+    data = started.model_dump(mode="json", exclude_none=True)
+    if started.job_id is not None:
+        data["next_step"] = f"watch_job(job_id={started.job_id!r}): its result names the files"
+    return results.result(data)
+
+
 def _cancel_job(context: Context, args: CancelJob) -> types.CallToolResult:
     return results.result(_job(context.runner.cancel(args.job_id)))
 
@@ -1325,6 +1363,16 @@ TOOLS: tuple[ToolSpec, ...] = (
         "Ask a queued or running job to stop. Safe to repeat.",
         CancelJob,
         _cancel_job,
+        read_only=False,
+        needs_operations=True,
+    ),
+    ToolSpec(
+        "export_run",
+        "Write a finished run as GeoTIFF or ENVI files (labels and picture if asked) into a new "
+        "folder under the project's outputs/exports/, for other software. Never writes over "
+        "anything. A large one returns a job_id to watch.",
+        ExportRun,
+        _export_run,
         read_only=False,
         needs_operations=True,
     ),

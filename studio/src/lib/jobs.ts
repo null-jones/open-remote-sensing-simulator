@@ -22,7 +22,7 @@ export const jobsQuery = (slug: string) => ({
       // A scene of a place is made on its own page.
       jobs: listed.jobs.filter(
         (j) =>
-          !['models.fetch', 'scene.from_map'].includes(j.operation) &&
+          !['models.fetch', 'scene.from_map', 'product.export'].includes(j.operation) &&
           !j.operation.startsWith('dataset.'),
       ),
     };

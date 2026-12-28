@@ -81,6 +81,7 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
+| `export_run` | A finished run as GeoTIFF or ENVI (labels and picture if asked), in a new folder under `outputs/exports/`; a large one is a job |
 | `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
 | `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([Datasets](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
 

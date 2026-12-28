@@ -210,6 +210,8 @@ to 30 s: call it again until the job has ended) and, when done, the picture and 
 Use preview=true first. Tell the user the warnings, and that the images are not measurements:
 ORSS agreed with a satellite at one flat desert site, and over a town failed 6 of 7 limits set
 beforehand, the seventh not computed (red 56 % too bright).
+For other software, export_run(job_id) writes a finished run as GeoTIFF or ENVI into
+outputs/exports/; say where, and that a scene without a place gives files with no position.
 
 ## Datasets (training images)
 write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the

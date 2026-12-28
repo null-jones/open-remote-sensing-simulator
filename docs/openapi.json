@@ -1102,6 +1102,58 @@
         "title": "DataListing",
         "type": "object"
       },
+      "DatasetCheck": {
+        "additionalProperties": false,
+        "description": "A finished set read again, every file of it (what ``orss dataset check`` does).",
+        "properties": {
+          "chips": {
+            "title": "Chips",
+            "type": "integer"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "failed_checks": {
+            "title": "Failed Checks",
+            "type": "integer"
+          },
+          "first_failed_checks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "First Failed Checks",
+            "type": "array"
+          },
+          "for_release": {
+            "title": "For Release",
+            "type": "boolean"
+          },
+          "over_noise_rule": {
+            "description": "Chips with noise above the release rule.",
+            "title": "Over Noise Rule",
+            "type": "integer"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "complete",
+          "for_release",
+          "chips",
+          "failed_checks",
+          "first_failed_checks",
+          "over_noise_rule",
+          "warnings"
+        ],
+        "title": "DatasetCheck",
+        "type": "object"
+      },
       "DatasetKind": {
         "additionalProperties": false,
         "properties": {
@@ -2224,6 +2276,254 @@
           "path"
         ],
         "title": "ExampleSummary",
+        "type": "object"
+      },
+      "ExportCube": {
+        "additionalProperties": false,
+        "properties": {
+          "bands": {
+            "title": "Bands",
+            "type": "integer"
+          },
+          "bytes": {
+            "description": "Size of the values: the GeoTIFF and ENVI data file.",
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "dtype": {
+            "title": "Dtype",
+            "type": "string"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "layer",
+          "unit",
+          "bands",
+          "dtype",
+          "bytes"
+        ],
+        "title": "ExportCube",
+        "type": "object"
+      },
+      "ExportFile": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "bytes"
+        ],
+        "title": "ExportFile",
+        "type": "object"
+      },
+      "ExportOffer": {
+        "additionalProperties": false,
+        "description": "What the product can be exported as, and whether this computer's folder can be shown.",
+        "properties": {
+          "can_show": {
+            "title": "Can Show",
+            "type": "boolean"
+          },
+          "cubes": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCube"
+            },
+            "title": "Cubes",
+            "type": "array"
+          },
+          "georeferenced": {
+            "title": "Georeferenced",
+            "type": "boolean"
+          },
+          "ground": {
+            "description": "The ground pixel size, in words.",
+            "title": "Ground",
+            "type": "string"
+          },
+          "label_bytes": {
+            "title": "Label Bytes",
+            "type": "integer"
+          },
+          "label_layers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Label Layers",
+            "type": "array"
+          },
+          "picture_bytes": {
+            "description": "At most; the PNG is compressed.",
+            "title": "Picture Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cubes",
+          "label_layers",
+          "label_bytes",
+          "picture_bytes",
+          "georeferenced",
+          "ground",
+          "can_show"
+        ],
+        "title": "ExportOffer",
+        "type": "object"
+      },
+      "ExportRequest": {
+        "additionalProperties": false,
+        "description": "What to export.",
+        "properties": {
+          "format": {
+            "default": "geotiff",
+            "enum": [
+              "geotiff",
+              "envi"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "interleave": {
+            "default": "bil",
+            "description": "Of an ENVI cube.",
+            "enum": [
+              "bil",
+              "bsq"
+            ],
+            "title": "Interleave",
+            "type": "string"
+          },
+          "labels": {
+            "default": false,
+            "description": "The label layers, each a GeoTIFF.",
+            "title": "Labels",
+            "type": "boolean"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "radiance",
+            "description": "A layer with bands, such as radiance; null writes no cube.",
+            "title": "Layer"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PictureLook"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the picture looks; null: the run's quicklook.png."
+          },
+          "picture": {
+            "default": false,
+            "description": "A PNG of the picture.",
+            "title": "Picture",
+            "type": "boolean"
+          }
+        },
+        "title": "ExportRequest",
+        "type": "object"
+      },
+      "ExportResult": {
+        "additionalProperties": false,
+        "description": "An export that was written.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "download_name": {
+            "description": "What a download of the folder is called.",
+            "title": "Download Name",
+            "type": "string"
+          },
+          "export_id": {
+            "description": "The folder's name.",
+            "title": "Export Id",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ExportFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "path": {
+            "description": "The folder, relative to the project; else its name.",
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "export_id",
+          "path",
+          "files",
+          "bytes",
+          "download_name",
+          "notes"
+        ],
+        "title": "ExportResult",
+        "type": "object"
+      },
+      "ExportStarted": {
+        "additionalProperties": false,
+        "description": "The export that was written, or the job that is writing it.",
+        "properties": {
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ExportStarted",
         "type": "object"
       },
       "FailureCause": {
@@ -5071,6 +5371,69 @@
           "name"
         ],
         "title": "PickedPixel",
+        "type": "object"
+      },
+      "PictureLook": {
+        "additionalProperties": false,
+        "description": "The picture as a viewer shows it. Without ``lo`` and ``hi`` the 2nd to 98th\npercentile is used.",
+        "properties": {
+          "bands": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bands"
+          },
+          "gamma": {
+            "default": 1.0,
+            "title": "Gamma",
+            "type": "number"
+          },
+          "hi": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hi"
+          },
+          "layer": {
+            "default": "radiance",
+            "title": "Layer",
+            "type": "string"
+          },
+          "lo": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lo"
+          }
+        },
+        "title": "PictureLook",
         "type": "object"
       },
       "PinnedInput": {
@@ -9745,6 +10108,59 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/dataset/check": {
+      "get": {
+        "description": "Read every file of a finished set again and say whether it is complete and fit to\nrelease.",
+        "operationId": "checkDataset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetCheck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Check",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/dataset/chips": {
       "get": {
         "description": "The images made so far (and those that failed), in every state of the build. ``after``\ngives those of higher numbers, which is what is new.",
@@ -12346,6 +12762,119 @@
         ]
       }
     },
+    "/api/v1/projects/{slug}/exports/{export_id}/download": {
+      "get": {
+        "description": "The one file of the export, or all its files as a zip.",
+        "operationId": "downloadExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Download",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/exports/{export_id}/show": {
+      "post": {
+        "description": "Open the export's folder in the file browser of the computer ORSS runs on.",
+        "operationId": "showExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Show",
+        "tags": [
+          "products"
+        ]
+      }
+    },
     "/api/v1/projects/{slug}/file-edits": {
       "get": {
         "description": "Files under ``documents/`` that do not hold their document's current revision.",
@@ -13321,6 +13850,137 @@
           }
         },
         "summary": "Product",
+        "tags": [
+          "products"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/products/{product_id}/export": {
+      "get": {
+        "operationId": "getExportOptions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Options",
+        "tags": [
+          "products"
+        ]
+      },
+      "post": {
+        "description": "Write the files; a large export is a job whose result names them.",
+        "operationId": "exportProduct",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Export",
         "tags": [
           "products"
         ]
