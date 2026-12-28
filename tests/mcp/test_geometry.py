@@ -204,3 +204,15 @@ def test_wp217h_check_documents_refuses_a_sun_too_low_for_the_atmosphere(project
     run = project("check_documents", project="demo").data["runs"][0]
     assert not run["valid"]
     assert any("zenith angles up to 70 degrees" in i["message"] for i in run["issues"])
+
+
+def test_wp218b_a_scene_of_a_few_pixels_is_said_by_the_check(project: Call) -> None:
+    assert "framing" not in project("check_documents", project="demo").data["runs"][0]
+    camera = {"type": "gsd", "gsd_m": 10.0, "swath_m": 2560.0}
+    _patch(project, "sensor", [{"op": "replace", "path": "/camera", "value": camera}])
+    said = project("check_documents", project="demo").data["runs"][0]["framing"]
+    assert said.startswith("Scene is small: about ")
+    assert "of 256 x 256 pixels" in said
+    assert "acquisition.image_size_px: [32, 32] crops to it" in said
+    _patch(project, "run", {"acquisition": {"image_size_px": [32, 32]}})
+    assert "framing" not in project("check_documents", project="demo").data["runs"][0]

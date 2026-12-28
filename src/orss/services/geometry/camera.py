@@ -92,6 +92,8 @@ class Camera:
         else:
             gsd = camera.gsd_m
             rows, columns = camera.rows(), camera.columns()
+        if acquisition.image_size_px is not None:
+            rows, columns = acquisition.image_size_px
         level = False
         if (grid := acquisition.map_grid) is not None:
             # a map grid sets pixel and image size; on a tilted view the plane is level, and

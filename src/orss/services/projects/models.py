@@ -303,6 +303,11 @@ class DocumentContent(_Model):
     stringified_integers: tuple[str, ...] = Field(
         default=(), description="JSON Pointers into ``data`` of integers given as strings."
     )
+    digital_numbers: bool | None = Field(
+        default=None,
+        description="Of a sensor that validates: whether a run with it can write digital "
+        "numbers ('dn'). Null for other documents.",
+    )
 
 
 class DocumentSummary(_Model):

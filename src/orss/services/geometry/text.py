@@ -2,6 +2,7 @@
 
 from orss.atmosphere.spec.models import StandardProfileAtmosphere
 from orss.services.atmosphere import describe_air, surface_pressure_of
+from orss.services.geometry.advice import framing_line
 from orss.services.geometry.models import PixelSize
 from orss.services.geometry.run import RunCheck
 
@@ -93,6 +94,8 @@ def render_check(check: RunCheck, *, verbose: bool = False) -> str:
     if (terrain := check.terrain_text()) is not None:
         lines.append(f"  {terrain}")
     lines += [f"  note: {note}" for note in g.notes]
+    if (small := framing_line(check)) is not None:
+        lines.append(f"  {small}")
     if not g.problems:
         lines.append("No geometry problems.")
     else:

@@ -166,7 +166,12 @@ class SceneViewInfo(_Model):
     triangles: int = Field(description="Triangles drawn, every copy counted.")
     stored_triangles: int = Field(description="Triangles held, a repeated model counted once.")
     glb_bytes: int
-    checks: tuple[ViewCheck, ...] = Field(description="Geometry check findings.")
+    checks: tuple[ViewCheck, ...] = Field(
+        description="Geometry check findings, but for objects smaller than a pixel."
+    )
+    too_small: int = Field(
+        description="Objects smaller than one pixel of the sensor: no mistake in the scene."
+    )
     notes: tuple[str, ...] = Field(description="What is approximated or missing.")
     material_notice: str | None = Field(
         description="Set when measured materials are shown in placeholder greys: why, and how "
