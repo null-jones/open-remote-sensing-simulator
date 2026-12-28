@@ -5728,6 +5728,12 @@
           "title": "Weight",
           "type": "number"
         },
+        "floating": {
+          "default": false,
+          "description": "It floats: where its hull closes round a space at the water level, the water stays out of it, as out of an open boat. Set the height so that its waterline is at the water's level. Parts of one group float as one. Without water it changes nothing.",
+          "title": "Floating",
+          "type": "boolean"
+        },
         "z_m": {
           "anyOf": [
             {
@@ -6010,6 +6016,12 @@
           "default": null,
           "description": "Dirt over this fraction of the object, evenly mixed in.",
           "title": "Dirt"
+        },
+        "floating": {
+          "default": false,
+          "description": "It floats: where its hull closes round a space at the water level, the water stays out of it, as out of an open boat. Set the height so that its waterline is at the water's level. Parts of one group float as one. Without water it changes nothing.",
+          "title": "Floating",
+          "type": "boolean"
         }
       },
       "required": [

@@ -39,7 +39,8 @@ def export_geotiff(
         if product.georeference is None:
             raise InvalidProductError(
                 "the product has no place on the map: give the scene an origin "
-                "{latitude_deg, longitude_deg} and run it again"
+                "{latitude_deg, longitude_deg} and run it again, or use `orss export`, "
+                "which writes a file without a position"
             )
         selected = product[layer]
         bands = selected.bands

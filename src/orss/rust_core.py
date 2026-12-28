@@ -1,6 +1,7 @@
 """Whether the compiled core (the package ``orss-core``, ADR-0006) is used, and calls into it.
 
-The core is optional. Where it is installed and has exactly the version of ``orss``, the
+The core is optional. Where it is installed and has exactly the version of ``orss`` and the
+same :data:`INTERFACE_VERSION`, the
 functions ported to it use it (the tracing loop only under ``ORSS_CORE=rust`` for now, see
 :data:`orss.render.rust_loop.LOOP_CHOICES`); otherwise ORSS runs its Python version and says so
 once for a workspace (``orss doctor`` always says it). ``ORSS_NOTICES=off`` keeps no note of
@@ -33,6 +34,10 @@ __all__ = [
 ]
 
 CHOICE_VARIABLE = "ORSS_CORE"
+#: Of the functions the core exposes: raised, here and in ``rust/python/src/lib.rs``, with every
+#: change of their names, arguments, rows or keys (tests/test_rust_core_interface.py).
+INTERFACE_VERSION = 1
+_OUTDATED = "is outdated"
 _CHOICES = ("auto", "python", "rust")
 _LOG = logging.getLogger(__name__)
 
@@ -51,7 +56,22 @@ def _load() -> tuple[ModuleType | None, str]:
     version = getattr(core, "__version__", None)
     if version != __version__:
         return None, f"has version {version} but orss has {__version__}"
+    interface = getattr(core, "INTERFACE_VERSION", None)
+    if interface != INTERFACE_VERSION:
+        built = "none" if interface is None else interface
+        return None, f"{_OUTDATED} (interface {built}, orss needs {INTERFACE_VERSION})"
     return core, ""
+
+
+def _outdated(reason: str) -> bool:
+    return reason.startswith(_OUTDATED)
+
+
+def _remedy() -> str:
+    """What brings an outdated core up to date."""
+    if _from_source():
+        return "`python scripts/rust.py build` builds it again"
+    return "download the current version of ORSS"
 
 
 def _advice() -> str:
@@ -74,7 +94,7 @@ def state() -> tuple[str | None, str]:
     core, reason = _load()
     if core is not None:
         return str(core.__version__), ""
-    return None, f"{reason}: {_advice()}"
+    return None, f"{reason}: {_remedy() if _outdated(reason) else _advice()}"
 
 
 def _not_yet_said(reason: str) -> bool:
@@ -96,7 +116,15 @@ def _not_yet_said(reason: str) -> bool:
 
 @lru_cache(maxsize=1)
 def _say_once(reason: str) -> None:
-    if _not_yet_said(reason):
+    if not _not_yet_said(reason):
+        return
+    if _outdated(reason):
+        _LOG.warning(
+            "orss: the Rust core (orss-core) %s; using the Python version. %s.",
+            reason,
+            _remedy()[0].upper() + _remedy()[1:],
+        )
+    else:
         _LOG.warning(
             "orss: the Rust core (orss-core) %s; using the Python version, so %s.",
             reason,
@@ -129,8 +157,13 @@ def module() -> ModuleType | None:
     core, reason = _load()
     if core is None:
         if wanted == "rust":
-            raise RenderError(f"{CHOICE_VARIABLE}=rust, but the Rust core (orss-core) {reason}")
-        if _from_source():  # an installed ORSS has nothing its user can do about it
+            remedy = f": {_remedy()}" if _outdated(reason) else ""
+            raise RenderError(
+                f"{CHOICE_VARIABLE}=rust, but the Rust core (orss-core) {reason}{remedy}"
+            )
+        # an installed ORSS has nothing its user can do about a missing core, but about an
+        # outdated one
+        if _from_source() or _outdated(reason):
             _say_once(reason)
     return core
 

@@ -8,9 +8,27 @@
 
 The command line makes the same picture as the Studio's **Simulate** button. It suits scripts and repeated runs.
 
+## With the download
+
+The download has the command `orss` inside it. Nothing to install. In a terminal:
+
+| System | Type once in each new terminal |
+|---|---|
+| macOS | `alias orss=/Applications/ORSS.app/Contents/Resources/orss/orss` |
+| Linux | `alias orss="$PWD/orss/orss"`, in the folder where you unpacked it |
+| Windows (PowerShell) | `Set-Alias orss "$PWD\orss\orss.cmd"`, in the folder where you unpacked it |
+
+Then `orss --help` works. Your Studio projects are in the folder `ORSS` in your home folder. To write the files of a run of one of them, as **Export** does in the Studio:
+
+```sh
+orss export ~/ORSS/example/outputs/JOB --format envi --labels --to ~/Desktop
+```
+
+`JOB` is the folder of the run in `outputs`. The example files of the pages below are in a source checkout, not in the download.
+
 ## Before you start
 
-Open a terminal in the folder of ORSS ([Install ORSS](install.md)). Type this once in each new terminal. After it, the command `orss` works:
+With a source install, open a terminal in the folder of ORSS ([Install ORSS](install.md)). Type this once in each new terminal. After it, the command `orss` works:
 
 ```bash
 source .venv/bin/activate
@@ -80,6 +98,34 @@ summary.json
 | `ATTRIBUTION.md` | who to credit, when the run used data that asks for it: keep it with the picture |
 
 A folder that holds a run is not written over. Add `--overwrite`, or name another folder.
+
+## Files for other software
+
+`orss export` writes a run into a new folder beside it: a GeoTIFF of the radiance, or ENVI with `--format envi`, the labels with `--labels`, the picture with `--picture`. It never writes over anything.
+
+<!-- run -->
+```bash
+orss export out/vehicles --format envi --labels --to out/export
+```
+
+<!-- run -->
+```python
+from pathlib import Path
+
+import numpy as np
+
+header = next(Path("out/export").glob("*/radiance.hdr"))
+fields = dict(line.split(" = ", 1) for line in header.read_text().splitlines() if " = " in line)
+rows, columns, bands = (int(fields[key]) for key in ("lines", "samples", "bands"))
+# band-interleaved by line ("bil"), 4-byte little-endian floats
+cube = np.fromfile(header.with_suffix(".img"), "<f4").reshape(rows, bands, columns)
+print(cube.shape)
+```
+
+<!-- output -->
+```text
+(240, 5, 320)
+```
 
 ## Run your Studio project
 

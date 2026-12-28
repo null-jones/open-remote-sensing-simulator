@@ -4,6 +4,8 @@
 #   gh workflow run release.yml -f version=0.1.0 -f dry_run=false    a draft release, from main
 # With -f windows=false no Windows file is built, and the text of the release says so.
 # A version whose tag, release or draft exists is not drafted again.
+# Beside the downloads goes the source of libquadmath (LGPL), made from the official GCC
+# releases by scripts/libquadmath_source.py.
 # Publishing the draft stays a click by the owner. No secrets, and no cache is read or written:
 # what a pull request left behind never ends up in a download. The inputs reach shell lines only
 # through environment variables. GitHub's standard runners only.
@@ -96,6 +98,36 @@ jobs:
         run: mise run setup
       - name: Check
         run: mise run check
+
+  # The LGPL's source goes beside the downloads: official GCC releases, pinned by SHA-256.
+  source:
+    name: libquadmath source (ubuntu)
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      sha256: ${{ steps.archive.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.4
+          install: true
+          cache: false
+      - name: Source archive
+        run: python scripts/libquadmath_source.py --out build/release
+      - name: Sum of the archive
+        id: archive
+        run: echo "sha256=$(cut -d ' ' -f 1 build/release/ORSS-libquadmath-source.tar.xz.sha256)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: download-source
+          path: build/release/ORSS-libquadmath-source.tar.xz*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
 
   build-macos:
     name: build (macos arm64)
@@ -195,6 +227,7 @@ jobs:
       sha256: ${{ steps.archive.outputs.sha256 }}
     env:
       ORSS_REQUIRE_RUST: "1"
+      ORSS_REQUIRE_MSVC_REDIST: "1"  # see build_release.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -288,11 +321,11 @@ jobs:
   # and the text of the page. Also in a dry run, so that a rehearsal shows them.
   assemble:
     name: assemble (ubuntu)
-    needs: [build-macos, build-linux, build-windows, smoke-macos, smoke-linux, smoke-windows]
+    needs: [source, build-macos, build-linux, build-windows, smoke-macos, smoke-linux, smoke-windows]
     # A Windows job that was switched off is skipped; one that failed, or did not run although
     # it was wanted, stops the release.
     if: >-
-      ${{ !cancelled() && needs.smoke-macos.result == 'success' &&
+      ${{ !cancelled() && needs.source.result == 'success' && needs.smoke-macos.result == 'success' &&
       needs.smoke-linux.result == 'success' && (needs.smoke-windows.result == 'success' ||
       (!inputs.windows && needs.smoke-windows.result == 'skipped')) }}
     runs-on: ubuntu-24.04
@@ -319,10 +352,12 @@ jobs:
           SHA_MACOS: ${{ needs.build-macos.outputs.sha256 }}
           SHA_LINUX: ${{ needs.build-linux.outputs.sha256 }}
           SHA_WINDOWS: ${{ needs.build-windows.outputs.sha256 }}
+          SHA_SOURCE: ${{ needs.source.outputs.sha256 }}
         run: |
           uv export --locked --no-dev --extra solar --format cyclonedx1.5 \
             --output-file "release/ORSS-$VERSION.cdx.json"
           flags=(--expect "ORSS-macos-arm64.dmg=$SHA_MACOS" --expect "ORSS-linux-x64.tar.gz=$SHA_LINUX")
+          flags+=(--expect "ORSS-libquadmath-source.tar.xz=$SHA_SOURCE")
           if [ "$WINDOWS" = true ]; then
             flags+=(--expect "ORSS-windows-x64.zip=$SHA_WINDOWS")
           else
@@ -344,7 +379,7 @@ jobs:
   # The one job that may write. It checks out nothing and runs nothing of the repository.
   draft:
     name: draft release
-    needs: [check, build-macos, build-linux, build-windows, assemble]
+    needs: [check, source, build-macos, build-linux, build-windows, assemble]
     # The status is asked for by name: a skipped Windows job further up would else skip this one.
     if: >-
       ${{ !cancelled() && needs.check.result == 'success' && needs.assemble.result == 'success' &&
@@ -369,11 +404,13 @@ jobs:
           SHA_MACOS: ${{ needs.build-macos.outputs.sha256 }}
           SHA_LINUX: ${{ needs.build-linux.outputs.sha256 }}
           SHA_WINDOWS: ${{ needs.build-windows.outputs.sha256 }}
+          SHA_SOURCE: ${{ needs.source.outputs.sha256 }}
         run: |
           sha256sum -c SHA256SUMS
           built() { grep -qxF "$2  $1" SHA256SUMS || { echo "$1 is not what its build made"; exit 1; }; }
           built ORSS-macos-arm64.dmg "$SHA_MACOS"
           built ORSS-linux-x64.tar.gz "$SHA_LINUX"
+          built ORSS-libquadmath-source.tar.xz "$SHA_SOURCE"
           if [ "$WINDOWS" = true ]; then
             built ORSS-windows-x64.zip "$SHA_WINDOWS"
           elif grep -q windows SHA256SUMS; then

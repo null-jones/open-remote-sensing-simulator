@@ -107,6 +107,7 @@ from orss.services.run.estimate import (
     VIEW_LAYERS,
     RunEstimate,
     gas_views_seconds,
+    given_memory_limit_bytes,
     memory_budget_bytes,
 )
 from orss.services.run.fills import fill_brief, fill_note
@@ -272,9 +273,20 @@ def check_resources(estimate: RunEstimate, output: Path) -> None:
     """
     budget = memory_budget_bytes()
     if estimate.memory_bytes > budget:
+        given = given_memory_limit_bytes() is not None
+        # under a given limit the figure is that of the leanest plan: what would do
+        enough = (
+            f", even tracing one tile at a time: a limit of "
+            f"{math.ceil(estimate.memory_bytes / 1e8) / 10:.1f} GB would do"
+            if given
+            else ""
+        )
+        source = (
+            "ORSS_MEMORY_BUDGET_GB" if given else "80 % of this machine, or ORSS_MEMORY_BUDGET_GB"
+        )
         raise RunResourceError(
             f"the run needs about {estimate.memory_bytes / 1e9:.1f} GB of memory and the limit "
-            f"is {budget / 1e9:.1f} GB (80 % of this machine, or ORSS_MEMORY_BUDGET_GB)"
+            f"is {budget / 1e9:.1f} GB ({source}){enough}"
             f"{_lighter_scene(estimate, budget) or _FEWER_PATHS}"
         )
     free = free_disk_bytes(output)
@@ -450,6 +462,8 @@ def _prepare(
             check_cancelled=check_cancelled,
             noise_independent=plan.bundle.run.noise_independent,
             water_depth=bool(outputs & TRUTH_DESCRIPTIONS.keys()),
+            workers=plan.estimate.tiles_in_flight,
+            history_budget_bytes=plan.estimate.history_budget_bytes,
         ),
     )
     return _Prepared(outputs, tables, views, nodes, one_view_reason, view_angle, noise_nm, renderer)

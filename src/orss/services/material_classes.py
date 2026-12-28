@@ -19,7 +19,13 @@ from orss.specs.issues import Issue
 if TYPE_CHECKING:
     from orss.materials.pack import MaterialPack
 
-__all__ = ["CLASS_LIST", "class_catalog", "pack_catalog", "with_configured_pack"]
+__all__ = [
+    "CLASS_LIST",
+    "class_catalog",
+    "pack_catalog",
+    "settled_by_pack",
+    "with_configured_pack",
+]
 
 CLASS_LIST = (
     "The list is orss/materials/catalog/taxonomy.yaml, installed with ORSS; a material pack of "
@@ -90,6 +96,18 @@ def with_configured_pack(issues: Sequence[Issue], spec: object) -> list[Issue]:
         where = "the starter material pack"
     else:
         return list(issues)
+    return _settled(issues, spec, held, where)
+
+
+def settled_by_pack(issues: Sequence[Issue], spec: SceneSpec, pack: "MaterialPack") -> list[Issue]:
+    """:func:`with_configured_pack` for a run that has its pack loaded: no id "cannot be
+    checked" any more."""
+    if not any(i.code is IssueCode.UNVERIFIED_REFERENCE for i in issues):
+        return list(issues)
+    return _settled(issues, spec, set(pack.ids), "the material pack of this run")
+
+
+def _settled(issues: Sequence[Issue], spec: SceneSpec, held: set[str], where: str) -> list[Issue]:
     document = spec.model_dump(mode="json")
     out = []
     for issue in issues:

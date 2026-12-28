@@ -87,6 +87,9 @@ ORSS simulates spectral imagery. A PROJECT holds five kinds of DOCUMENT (YAML):
    runs_would_break instead. check_documents(project) checks everything again.
 6. Look at what you built: check_documents gives each run's pixel size, footprint, objects in
    view and shadows, and view_plan draws it from above. Compare both with what was asked.
+7. After a run, get_spectrum gives numbers: the image's size, layers, classes and materials;
+   the spectrum at a pixel; mean, spread and count over a region, a class or materials (a run
+   with surface_reflectance in outputs gives surface values such as NDVI).
 Also: describe_preset, get_document, sun_path (to choose a time), estimate_run, and list_jobs,
 watch_job and cancel_job for jobs.
 
@@ -155,6 +158,8 @@ layers in depth, surface scum and a turbidity in NTU. Upright walls stand at the
 every step (wall_material: optional). depth may slope (needs an outline): {type: slope, depth_m: 2,
 at_m: [0, 0], slope_deg: 5, down_toward_deg: 90}. Not with terrain; bottoms are matt; nothing may
 lie wholly under water. Truth outputs: water_depth, water_depth_below.
+Water fills everything below its level: give a boat floating: true and the inside of its hull
+stays dry. Put its waterline at the water's level; the run warns where a hull lets water in.
 new_scene recipe=pool writes an example.
 
 ## Terrain
@@ -210,6 +215,8 @@ to 30 s: call it again until the job has ended) and, when done, the picture and 
 Use preview=true first. Tell the user the warnings, and that the images are not measurements:
 ORSS agreed with a satellite at one flat desert site, and over a town failed 6 of 7 limits set
 beforehand, the seventh not computed (red 56 % too bright).
+For other software, export_run(job_id) writes a finished run as GeoTIFF or ENVI into
+outputs/exports/; say where, and that a scene without a place gives files with no position.
 
 ## Datasets (training images)
 write_document a dataset (get_schema('dataset')), plan_dataset(project, dataset) to see the

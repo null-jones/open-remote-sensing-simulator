@@ -213,6 +213,9 @@ _UNWANTED = tuple(
         rf"{_EITHER_STDLIB}/turtle\.py",
         rf"{_STDLIB}/config-{PYTHON_SERIES}[^/]*",
         rf"{_STDLIB}/lib-dynload/_tkinter\.[^/]+",
+        # Holds Berkeley DB (the Sleepycat licence, copyleft) on Linux; ORSS does not use it,
+        # and Python's dbm falls back to dbm.dumb without it.
+        rf"{_STDLIB}/lib-dynload/_dbm\.[^/]+",
         r"python/lib/(lib)?(tcl|tk|itcl|tdbc|thread|sqlite3\.)[0-9.]*[^/]*",
         r"python/lib/(pkgconfig|libpython[^/]*\.a)",
         r"python/(include|share)",
@@ -234,6 +237,9 @@ _UNWANTED = tuple(
         rf"{_WINDOWS_SITE}/pywin32-[^/]+\.dist-info/licenses/(adodbapi|pythonwin|isapi)",
     )
 )
+#: The source of libquadmath (LGPL) that a release carries beside its downloads
+#: (``scripts/libquadmath_source.py``).
+SOURCE_ARCHIVE = "ORSS-libquadmath-source.tar.xz"
 #: Must not be in a download, whatever the patterns above do.
 _FORBIDDEN = "adodbapi"
 #: In ``python/bin`` only the interpreter stays: the scripts there name paths of the build.
@@ -257,7 +263,8 @@ def unwanted(path: str) -> bool:
 
 
 def check_forbidden(folder: Path) -> None:
-    """Fail a build that still holds :data:`_FORBIDDEN` (an LGPL package inside pywin32)."""
+    """Fail a build that still holds :data:`_FORBIDDEN` (an LGPL package inside pywin32) or
+    Python's ``_dbm`` (Berkeley DB)."""
     found = [
         path.relative_to(folder).as_posix()
         for path in archive_order(folder)
@@ -265,6 +272,8 @@ def check_forbidden(folder: Path) -> None:
     ]
     if found:
         raise ReleaseError(f"{_FORBIDDEN} (LGPL-2.1) is in the folder: {found[:5]}")
+    if dbm := sorted(folder.rglob("_dbm.*")):
+        raise ReleaseError(f"_dbm (Berkeley DB) is in the folder: {dbm[0].name}")
 
 
 def trim(folder: Path) -> list[str]:
@@ -774,6 +783,152 @@ def rewrite_records(folder: Path) -> None:
             csv.writer(handle, lineterminator="\n").writerows(rows)
 
 
+#: Microsoft's C++ runtime files, by name (hashed names that wheel tools give included).
+_MICROSOFT_FILE = re.compile(r"(?i)^(msvcp|vcruntime|concrt|vcomp|vccorlib|mfc)[^/]*\.dll$")
+_PYARROW_LIBS = "pyarrow.libs"
+_ATOMIC_WAIT = re.compile(r"(?i)^msvcp140_atomic_wait-[0-9a-f]+\.dll$")
+_REDIST_FILES = ("msvcp140.dll", "msvcp140_atomic_wait.dll")
+#: Set in the release workflow: a build that cannot replace the file fails.
+REQUIRE_REDIST = "ORSS_REQUIRE_MSVC_REDIST"
+
+
+def redist_folder(env: Mapping[str, str]) -> Path | None:
+    """The newest x64 CRT folder of Visual Studio's redistributable files that holds
+    :data:`_REDIST_FILES`, or ``None``. Visual Studio is found with ``vswhere``."""
+    upper = {name.upper(): value for name, value in env.items()}
+    programs = upper.get("PROGRAMFILES(X86)")
+    if not programs:
+        return None
+    vswhere = Path(programs) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if not vswhere.is_file():
+        return None
+    command: list[str | Path] = [
+        vswhere,
+        "-products",
+        "*",
+        "-property",
+        "installationPath",
+        "-utf8",
+    ]
+    found = []
+    for line in _run(command, env).splitlines():
+        if not line.strip():
+            continue
+        pattern = "VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT"
+        for folder in Path(line.strip()).glob(pattern):
+            version = folder.parents[1].name.split(".")
+            if all(part.isdigit() for part in version) and all(
+                (folder / name).is_file() for name in _REDIST_FILES
+            ):
+                found.append((tuple(int(part) for part in version), folder.name, folder))
+    return max(found)[2] if found else None
+
+
+def _record_of(site: Path, name: str) -> Path:
+    (record,) = site.glob(f"{name}-*.dist-info/RECORD")
+    return record
+
+
+def _note_file(site: Path, record: Path, file: Path) -> None:
+    """The row of ``file`` in ``record``, with its hash and size, replacing an older one."""
+    relative = file.relative_to(site).as_posix()
+    content = file.read_bytes()
+    digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode().rstrip("=")
+    with record.open(encoding="utf-8", newline="") as handle:
+        rows = [row for row in csv.reader(handle) if row and row[0] != relative]
+    rows.append([relative, f"sha256={digest}", str(len(content))])
+    with record.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle, lineterminator="\n").writerows(rows)
+
+
+def replace_microsoft_runtime(folder: Path, env: Mapping[str, str]) -> list[str]:
+    """Put Microsoft's unchanged ``msvcp140_atomic_wait`` in place of pyarrow's changed one.
+
+    pyarrow's wheel holds it as ``pyarrow.libs/msvcp140_atomic_wait-<hash>.dll``, rewritten
+    to import the hashed name of msvcp140, so it lost Microsoft's signature. Windows finds a
+    library by the name that an importer asks for, not by what is in it: the original bytes
+    under the hashed name satisfy arrow's libraries. The original imports ``msvcp140.dll``
+    by that name, so the original of that goes beside it, where pyarrow's ``add_dll_directory``
+    finds it. Returns the files left changed (empty if none, or if all were replaced).
+
+    Raises:
+        ReleaseError: :data:`REQUIRE_REDIST` is set and the files cannot be replaced.
+    """
+    site = site_folder(folder)
+    libraries = site / _PYARROW_LIBS
+    changed = [
+        path
+        for path in sorted(libraries.glob("*.dll"))
+        if _ATOMIC_WAIT.match(path.name) and _script("notices")._signed(path) is False
+    ]
+    if not changed:
+        return []
+    source = redist_folder(env)
+    if source is None:
+        said = (
+            "no Visual Studio redistributable folder with msvcp140_atomic_wait.dll was found: "
+            f"{', '.join(path.name for path in changed)} stays as the wheel changed it, and "
+            "this download may not be passed on (licence gap)"
+        )
+        if env.get(REQUIRE_REDIST) == "1":
+            raise ReleaseError(said)
+        _say(said)
+        return [path.name for path in changed]
+    record = _record_of(site, "pyarrow")
+    for path in changed:
+        shutil.copyfile(source / "msvcp140_atomic_wait.dll", path)
+        _note_file(site, record, path)
+    shutil.copyfile(source / "msvcp140.dll", libraries / "msvcp140.dll")
+    _note_file(site, record, libraries / "msvcp140.dll")
+    _say(f"took Microsoft's own msvcp140 and msvcp140_atomic_wait from {source.parents[1].name}")
+    return []
+
+
+def signature(path: Path, env: Mapping[str, str]) -> tuple[str, str]:
+    """The status and signer of a Windows file, as ``Get-AuthenticodeSignature`` says."""
+    script = (
+        "$s = Get-AuthenticodeSignature -LiteralPath $env:ORSS_SIGNED_FILE; "
+        "$s.Status.ToString(); if ($s.SignerCertificate) { $s.SignerCertificate.Subject }"
+    )
+    # Windows PowerShell started from PowerShell 7 takes its module path and then cannot load
+    # the module of this command.
+    clean = {k: v for k, v in env.items() if k.upper() != "PSMODULEPATH"}
+    clean["ORSS_SIGNED_FILE"] = str(path)
+    command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script]
+    lines = [line.strip() for line in _run(command, clean).splitlines() if line.strip()]
+    return (lines[0] if lines else ""), (lines[1] if len(lines) > 1 else "")
+
+
+def check_microsoft_signatures(
+    folder: Path, env: Mapping[str, str], *, changed: Sequence[str] = ()
+) -> list[str]:
+    """Fail unless every Microsoft runtime file in the folder has a valid Microsoft signature;
+    ``changed`` names those already reported as a licence gap. Returns the files checked."""
+    checked = []
+    for path in archive_order(folder):
+        if not (path.is_file() and _MICROSOFT_FILE.match(path.name)) or path.name in changed:
+            continue
+        status, signer = signature(path, env)
+        relative = path.relative_to(folder).as_posix()
+        if status != "Valid" or "O=Microsoft Corporation" not in signer:
+            raise ReleaseError(
+                f"{relative}: no valid Microsoft signature (status {status!r}, {signer!r})"
+            )
+        _say(f"Microsoft signature valid: {relative}")
+        checked.append(relative)
+    return checked
+
+
+def settle_microsoft_runtime(folder: Path, env: Mapping[str, str]) -> None:
+    """On Windows: replace the changed Microsoft file, check every signature, and see that
+    pyarrow still loads."""
+    changed = replace_microsoft_runtime(folder, env)
+    check_microsoft_signatures(folder, env, changed=changed)
+    python = interpreter_path(folder)
+    command: list[str | Path] = [python, "-I", "-B", "-c"]
+    _run([*command, "import pyarrow, pyarrow.compute, pyarrow.parquet"], env, cwd=folder)
+
+
 def write_notices(folder: Path) -> None:
     """``THIRD-PARTY-NOTICES.txt`` of what is in the folder; fails on a licence problem."""
     notices = _script("notices")
@@ -834,6 +989,18 @@ def claim_output(out: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def source_note(out: Path) -> str | None:
+    """What to say if the source of libquadmath, which a release carries beside its downloads,
+    is not in ``out``; a build does not fetch it (it is 240 MB of GCC)."""
+    name = SOURCE_ARCHIVE
+    if (out / name).is_file():
+        return None
+    return (
+        f"missing: {name} is not in {out.name}/. A release needs it beside the download "
+        "(LGPL); make it with `mise run libquadmath-source` (needs the network once)"
+    )
+
+
 def build(
     out: Path,
     cache: Path,
@@ -866,6 +1033,8 @@ def build(
     removed = trim(folder)
     _say(f"left out {len(removed)} files and folders")
     check_forbidden(folder)
+    if target.windows:
+        settle_microsoft_runtime(folder, env)
     write_notices(folder)
     record_commit(folder, env)
     rewrite_records(folder)
@@ -906,6 +1075,8 @@ def build(
     partial.replace(packed)
     write_checksum(packed)
     _say(f"wrote {packed}")
+    if note := source_note(out):
+        _say(note)
     return packed
 
 
