@@ -1,5 +1,7 @@
 """WP-2.11l: dataset car parks that fill their images."""
 
+import hashlib
+import json
 from collections.abc import Iterator
 from types import SimpleNamespace
 
@@ -11,12 +13,13 @@ from orss.errors import OrssError
 from orss.factory.assemble import card
 from orss.factory.checks import set_report
 from orss.factory.chip import _refuse_other_documents
-from orss.factory.documents import _centre, _footprint, scene_documents
+from orss.factory.documents import _centre, _extent_m, _footprint, scene_documents
 from orss.factory.draws import SceneDraw, draw_scene
 from orss.factory.labels import CLASSES, surface_index
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.parking.large import make_large
-from orss.services.datasets import plan_dataset
+from orss.services.datasets import _plain, plan_dataset
+from orss.specs import hashing
 
 
 def dataset(chip_px: int = 256, fill: bool | None = True, **fields: object) -> DatasetSpec:
@@ -156,6 +159,10 @@ def test_wp211l_c2_a_run_may_name_a_group_after_any_of_its_parts() -> None:
 
     check("shelter_1_b")
     check("shelter_1")
+    # an object the scene does not have, even where not every object need be named
+    extra["labels"] = {"instance_mask": {"1": "shelter_1", "2": "car"}}
+    with pytest.raises(OrssError, match="object names differ"):
+        _refuse_other_documents(scene, sensor, extra, [], {}, None, True)  # type: ignore[arg-type]
     with pytest.raises(OrssError, match="object names differ"):
         check("kerbs")
 
@@ -193,3 +200,23 @@ def test_wp211l_c1_a_set_whose_images_no_car_park_fills_says_so(
     assert [("sensor.chip_px" in w and "view.gsd_m.max" in w) for w in said] == [True] * warns
     text = card(spec, {}, set_report(spec, {}) | {"complete": True}, {})
     assert ("car_park.fill_image cannot fill" in text) is warns
+
+
+def test_wp211l_c4_a_document_without_fill_image_is_hashed_as_before() -> None:
+    """Both digests were computed with the code of the main branch before WP-2.11l."""
+    spec = DatasetSpec.model_validate(
+        {"kind": "dataset", "schema_version": 0, "seed": 5, "car_park": {"empty_share": 0.1}}
+    )
+
+    def digest(data: object) -> str:
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
+
+    assert digest(_plain(spec, exclude={"count", "metadata"})) == "44230e3a024e02fa"
+    assert digest(hashing.hashed_form(spec, hashing.INPUT_HASH)) == "ebfc7d9f2cb8d800"
+
+
+def test_wp211l_c2_the_image_stays_on_the_lot_the_way_it_lies() -> None:
+    draw = draw_scene(dataset(1024), 0)
+    wide, deep = draw.parameters["lot_width_m"], draw.parameters["lot_depth_m"]
+    assert wide != deep
+    assert _extent_m(draw) == (wide, deep)

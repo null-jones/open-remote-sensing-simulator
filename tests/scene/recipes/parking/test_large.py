@@ -3,6 +3,7 @@
 import itertools
 import math
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ from orss.scene.recipes import car_park
 from orss.scene.recipes._common import Materials
 from orss.scene.recipes._parking import CarParkParams
 from orss.scene.recipes.parking import cars as cars_module
+from orss.scene.recipes.parking import document as document_module
 from orss.scene.recipes.parking.boxes import Box, inscribed
 from orss.scene.recipes.parking.cars import driving_cars, place_cars
 from orss.scene.recipes.parking.geometry import Polygon
@@ -355,6 +357,21 @@ def test_wp211l_c2_no_car_reaches_into_a_shelter_or_another_car(
         moving += len(under_way)
         for car, shelter in itertools.product(standing, site.shelters):
             assert shared_area(car, shelter) < _TOUCH_M2, seed
+        lanes = [box(a.a, a.b, a.width_m) for a in site.aisles]
+        for (_, entry), car in zip(driving, under_way, strict=True):
+            middle = (sum(p[0] for p in car) / 4, sum(p[1] for p in car) / 4)
+            (number,) = [n for n, q in enumerate(lanes) if inside(q, middle)]
+            # in no other lane: not driving through a junction
+            assert not any(
+                shared_area(car, q) > _TOUCH_M2 for n, q in enumerate(lanes) if n != number
+            ), seed
+            lane = site.aisles[number]
+            if not lane.one_way:  # on its own side of the road: left for uk, right for us
+                turn = math.radians(entry["transform"]["rotation_deg"][2])
+                left = (middle[0] - lane.a[0]) * -math.sin(turn) + (
+                    middle[1] - lane.a[1]
+                ) * math.cos(turn)
+                assert (left > 0.0) == (standard == "uk"), seed
         for car, other in itertools.product(under_way, standing):
             if math.dist(car[0], other[0]) < 14.0:
                 assert shared_area(car, other) < _TOUCH_M2, seed
@@ -368,3 +385,72 @@ def _box_of(entry: dict) -> Points:  # type: ignore[type-arg]
     length, width, _ = entry["geometry"]["size_m"]
     dx, dy = math.cos(turn) * length / 2, math.sin(turn) * length / 2
     return box((x - dx, y - dy), (x + dx, y + dy), width)
+
+
+def test_wp211l_c2_lanes_are_no_wider_than_lanes() -> None:
+    widths: dict[bool, list[float]] = {False: [], True: []}
+    rng = np.random.default_rng(5)
+    for seed in range(40):
+        for standard in ("us", "uk", "nl"):
+            width, depth = (float(v) for v in rng.uniform(32.0, 160.0, 2))
+            site = make_large(width, depth, standard, seed)
+            for lane in site.aisles:
+                widths[lane.one_way].append(lane.width_m)
+    assert 5.0 < max(widths[False]) <= 7.0
+    assert 3.0 < max(widths[True]) <= 5.0
+
+
+def test_wp211l_c1_a_large_lot_has_a_store_shelters_and_its_paint_and_paving() -> None:
+    for seed, standard in ((3, "uk"), (4, "us")):
+        site = make_large(130.0, 120.0, standard, seed)
+        document = car_park(
+            layout="large", lot_width_m=130.0, lot_depth_m=120.0, standard=standard, seed=seed
+        )
+        objects = document["objects"].items()
+        assert site.buildings
+        assert any(o["semantic_class"] == "building" for _, o in objects)
+        assert site.shelters
+        tops = [
+            o["transform"]["translation_m"][2] + o["geometry"]["size_m"][2] / 2
+            for name, o in objects
+            if name.startswith("shelter_")
+        ]
+        assert max(tops) > 1.9  # a roof that people stand under
+        assert any(name.startswith("driving_car_") for name, _ in objects)
+        layers = {layer["name"]: layer for layer in document["materials"]["pavement"]["layers"]}
+        assert site.walkways
+        assert "walkways" in layers
+        assert site.crossings
+        assert len(layers["crossings"]["strokes"]) >= 3 * len(site.crossings)
+        worn = {v["paint_left"] for k, v in layers.items() if k.startswith("bay_lines_")}
+        assert len(worn) >= 2  # the sections' paint differs
+
+
+def test_wp211l_c2_the_bays_inside_are_in_sections_and_few_are_surfaced_again() -> None:
+    surfaces: list[str] = []
+    bays: list[int] = []
+    for site in _lots():
+        assert all(-1 <= n < len(site.zones) for n in site.bay_zones)
+        # rows along the lot's edge are in no section, the others are
+        bays += site.bay_zones
+        surfaces += [z.surface for z in site.zones]
+    assert sum(n >= 0 for n in bays) > len(bays) / 2
+    assert {"new", "old", "as the rest"} == set(surfaces)
+    assert surfaces.count("as the rest") > len(surfaces) / 2
+
+
+def test_wp211l_c1_the_cars_of_a_document_are_placed_by_how_full_each_section_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    given: list[list[float]] = []
+
+    def placed(site: Site, *args: object, **kwargs: Any) -> object:
+        given.append(list(kwargs["weights"]))
+        return place_cars(site, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(document_module, "place_cars", placed)
+    car_park(layout="large", lot_width_m=130.0, lot_depth_m=120.0, standard="us", seed=4)
+    site = make_large(130.0, 120.0, "us", 4)
+    drawn = [site.zones[n].occupancy if n >= 0 else 1.0 for n in site.bay_zones]
+    assert given == [drawn]
+    assert len(set(drawn)) >= 4
