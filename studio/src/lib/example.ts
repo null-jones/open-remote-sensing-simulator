@@ -21,6 +21,7 @@ export function freeSlug(wanted: string, taken: (string | null | undefined)[]): 
 }
 
 interface Example {
+  key: 'car-park' | 'flat-site';
   name: string;
   description: string;
   run: string;
@@ -30,18 +31,21 @@ interface Example {
 
 export const EXAMPLES = {
   carPark: {
+    key: 'car-park',
     name: 'Car park',
     description: 'A car park seen by a multispectral camera on a drone.',
     run: 'car_park',
     documents: [],
   },
   flatSite: {
+    key: 'flat-site',
     name: 'Flat site',
-    description: 'The shipped flat-site scene and Sentinel-2A run.',
-    run: 'flat_site_sentinel2',
+    description: 'Three grey panels on grass, seen by the drone camera.',
+    run: 'flat_site',
     documents: [
+      ['sensor', 'uav_multispectral'],
       ['scene', 'flat_site'],
-      ['run', 'flat_site_sentinel2'],
+      ['run', 'flat_site'],
     ],
   },
 } as const satisfies Record<string, Example>;
@@ -52,7 +56,11 @@ async function createProject(example: Example, taken: string[]): Promise<string>
   for (;;) {
     const slug = freeSlug('example', taken);
     try {
-      await unwrap(api.POST('/api/v1/projects', { body: { slug, name, description } }));
+      await unwrap(
+        api.POST('/api/v1/projects', {
+          body: { slug, name, description, distinct_name: true },
+        }),
+      );
       return slug;
     } catch (error) {
       if (!(error instanceof ApiFailure && error.info.code === 'project_exists')) throw error;
@@ -90,8 +98,13 @@ export async function writeCarPark(slug: string, sceneOnly = false): Promise<voi
   );
 }
 
-/** A project filled with the shipped example documents. */
+/** A project filled with the shipped example documents; one that was made earlier and never
+ * used is opened instead of making another like it. */
 export async function createExample(example: Example, taken: string[]): Promise<string> {
+  const { slug: unused } = await unwrap(
+    api.GET('/api/v1/unused-example', { params: { query: { which: example.key } } }),
+  );
+  if (unused) return unused;
   const slug = await createProject(example, taken);
   if (!example.documents.length) await writeCarPark(slug);
   for (const [kind, name] of example.documents) await copyExample(slug, kind, name);

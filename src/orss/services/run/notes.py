@@ -41,6 +41,11 @@ __all__ = [
     "material_sources",
     "opaque_vegetation",
     "opaque_vegetation_text",
+    "plain_blur",
+    "plain_fills",
+    "plain_names",
+    "plain_noise",
+    "plain_terrain",
     "sun_override_warning",
 ]
 
@@ -66,6 +71,21 @@ def _describe(source: SpectrumSpec) -> str:
     return f"library: {', '.join(source.spectrum_ids)} of the material pack"
 
 
+def _describe_coat(material: Material) -> str:
+    coat = material.coat
+    if coat is None:
+        return ""
+    how = (
+        "taken out of the spectrum, not added"
+        if coat.in_spectrum
+        else "added to the spectrum, which was read without it"
+    )
+    return (
+        f"; under a clear coat (normal reflectance {coat.normal_reflectance:g}, "
+        f"roughness {coat.roughness:g}), {how}"
+    )
+
+
 def _describe_smooth(material: GlassMaterial | MetalMaterial) -> str:
     what = NAMED_CONSTANTS[constants_name(material)].label
     if isinstance(material, GlassMaterial):
@@ -75,11 +95,44 @@ def _describe_smooth(material: GlassMaterial | MetalMaterial) -> str:
     return f"{what}, roughness {material.roughness:g}, from measured optical constants"
 
 
+def plain_noise(text: str) -> str:
+    """:func:`~orss.services.run.accuracy.noise_text` without the field it names."""
+    return text.replace(" (samples_per_pixel)", "").replace(
+        "samples per pixel", "light paths per pixel"
+    )
+
+
+def plain_fills(text: str) -> str:
+    """:func:`~orss.services.run.fills.fill_note` without the fields and ids it names."""
+    text = re.sub(
+        r"(spectr(?:um|a) )\(([^)]*)\)",
+        lambda m: f"{m[1]}({plain_names(m[2].split(', '))})",
+        text,
+    )
+    for old, new in (
+        (" (provenance 'gap_fills')", ""),
+        ("surface_reflectance label", "reflectance"),
+        (" Set strict_spectra: true to refuse these spectra instead.", ""),
+    ):
+        text = text.replace(old, new)
+    return text
+
+
+def plain_blur(text: str) -> str:
+    """The note on sharpness without the fields it names."""
+    return text.replace(" (optics.blur)", "").replace("aperture_diameter_mm", "the aperture")
+
+
+def plain_terrain(text: str) -> str:
+    """A note on the ground without the options it names."""
+    return text.replace(" (--margin-m, or margin_m)", "")
+
+
 def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
     found = {
-        name: _describe(material.reflectance)
+        name: _describe(material.reflectance) + _describe_coat(material)
         for name in used_materials(scene)
         if isinstance(material := scene.materials[name], Material)
     }
@@ -98,11 +151,52 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Caveat:
-    """One thing that limits a picture: ``code`` says which, for a viewer to title it."""
+    """One thing that limits a picture: ``code`` says which, for a viewer to title it.
+
+    ``text`` may name fields, layers and ids; ``plain`` then says the same in everyday words,
+    for a person looking at the picture, and is empty where ``text`` is already that."""
 
     code: str
     text: str
     severity: Literal["note", "caution"] = "note"
+    plain: str = ""
+
+
+#: Words that go before the noun of a material's id: ``grass_thin`` is "thin grass".
+_BEFORE = frozenset(
+    {
+        "black",
+        "blue",
+        "dark",
+        "dry",
+        "green",
+        "grey",
+        "light",
+        "lush",
+        "new",
+        "old",
+        "polished",
+        "red",
+        "silver",
+        "thin",
+        "wet",
+        "white",
+        "yellow",
+    }
+)
+
+
+def plain_names(ids: Sequence[str]) -> str:
+    """Material or class ids as a person would say them, without repeats."""
+    names = []
+    for identifier in ids:
+        words = identifier.removeprefix(f"{ILLUSTRATIVE}_").strip("()").split("_")
+        if len(words) > 1 and words[-1] in _BEFORE:
+            words.insert(0, words.pop())
+        name = " ".join(words)
+        if name and name not in names:
+            names.append(name)
+    return ", ".join(names)
 
 
 def key_notes(
@@ -118,15 +212,28 @@ def key_notes(
     """The few things that most limit what the picture and the cube can be used for."""
     notes: list[Caveat] = []
 
-    def add(code: str, text: str, severity: Literal["note", "caution"] = "note") -> None:
-        notes.append(Caveat(code, text, severity))
+    def add(
+        code: str, text: str, severity: Literal["note", "caution"] = "note", plain: str = ""
+    ) -> None:
+        notes.append(Caveat(code, text, severity, plain))
 
     if preview:
-        add("preview", "Preview: coarse pixels, few samples; not for measurements.", "caution")
+        add(
+            "preview",
+            "Preview: coarse pixels, few samples; not for measurements.",
+            "caution",
+            "Quick preview: bigger pixels and more grain. Do not measure from it.",
+        )
     illustrative = [n for n, text in materials.items() if text.startswith(ILLUSTRATIVE)]
     if illustrative:
         names = ", ".join(sorted(illustrative))
-        add("typed_spectra", f"Illustrative spectra, not measurements, for: {names}.", "caution")
+        add(
+            "typed_spectra",
+            f"Illustrative spectra, not measurements, for: {names}.",
+            "caution",
+            f"These surfaces have made-up colours, not measured ones: "
+            f"{plain_names(sorted(illustrative))}.",
+        )
     if no_gas_absorption:
         add(
             "no_gas_absorption",
@@ -140,15 +247,21 @@ def key_notes(
             "synthetic_sun",
             "The solar spectrum is synthetic (a black body), not measured.",
             "caution",
+            "The sunlight is a smooth stand-in, not a measured spectrum of the sun.",
         )
     if image_surroundings:
         add(
             "surroundings",
             "The image's own mean stands in for the surroundings; set run:/surroundings if "
             "they differ.",
+            plain="Light from beyond the picture is taken to look like the picture itself.",
         )
     if sun_override:
-        add("sun_from_run", f"{sun_override[0].upper()}{sun_override[1:]}.")
+        add(
+            "sun_from_run",
+            f"{sun_override[0].upper()}{sun_override[1:]}.",
+            plain="The sun is where the run's time and place put it, not where the scene says.",
+        )
     return tuple(notes)
 
 
@@ -294,7 +407,8 @@ def brief_notes(
 
 
 def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
-    """``(full, brief)`` text about a scene's glass and metal; ``record`` is the run's."""
+    """``(full, brief)`` text about a scene's glass, metal and coated paint; ``record`` is the
+    run's."""
     pixels, total = record["pixels"], record["of_pixels"]
     brief = f"{pixels} of {total} pixels glint."
     full = [f"{pixels} of {total} pixels glint: brighter than a white matt surface facing the sun."]
@@ -304,11 +418,19 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
         brief += f" {text}"
     if pixels:
         full.append("In a pixel that glints the noise estimate can be up to three times too low.")
+    coated = record.get("coated")
     if record.get("caustic_alpha") is not None:
+        what = "glass, metal or coated paint" if coated else "glass or metal"
         full.append(
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
-            "that glass or metal throws onto other surfaces is blurred (roughness "
+            f"that {what} throws onto other surfaces is blurred (roughness "
             f"{record['caustic_alpha']:g})."
+        )
+    if coated:
+        full.append(
+            "Coated paint can still throw rare bright single pixels on nearby surfaces. Where "
+            "it glints into a large pixel the noise estimate is unreliable: at 0.5 m pixels and "
+            "64 samples, renders differed by 33 %."
         )
     if record.get("glass_by_diffuse"):
         full.append(

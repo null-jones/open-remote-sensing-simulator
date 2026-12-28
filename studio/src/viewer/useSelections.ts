@@ -6,6 +6,7 @@ import { api, unwrap } from '../api/client';
 import type { Rect } from './math';
 import type { Curve } from './SpectrumChart';
 import type { LayerInfo } from './useDisplay';
+import type { Spot } from '../look/place';
 
 /** As many pins as there are colours for them: `--series-N`, in styles.css and look.css. */
 export const MAX_PINS = 8;
@@ -15,6 +16,8 @@ export const pinColor = (slot: number) => `var(--series-${slot})`;
 export interface Selection extends Rect {
   slot: number;
   area: boolean;
+  /** Where it was picked, when that was on another picture (look/place.ts). */
+  spot?: Spot;
 }
 
 export const selectionName = (s: Selection) =>
@@ -34,11 +37,16 @@ const pixelQuery = (slug: string, id: string, layer: string, row: number, col: n
     ),
 });
 
-export function useSelections(slug: string, id: string, layer: LayerInfo | undefined) {
+export function useSelections(
+  slug: string,
+  id: string,
+  layer: LayerInfo | undefined,
+  initial: readonly Selection[] = [],
+) {
   const [{ selections, refused }, setState] = useState<{
     selections: Selection[];
     refused: boolean;
-  }>({ selections: [], refused: false });
+  }>(() => ({ selections: [...initial], refused: false }));
 
   const select = useCallback((rect: Rect, area: boolean, add: boolean) => {
     setState(({ selections: now }) => {
@@ -53,6 +61,17 @@ export function useSelections(slug: string, id: string, layer: LayerInfo | undef
     setState((s) => ({ selections: s.selections.filter((o) => o.slot !== slot), refused: false }));
   const clear = () => setState({ selections: [], refused: false });
 
+  const read = useReadings(slug, id, layer, selections);
+  return { selections, refused, select, remove, clear, ...read };
+}
+
+/** The curve read at each selection, from `layer`. */
+export function useReadings(
+  slug: string,
+  id: string,
+  layer: LayerInfo | undefined,
+  selections: readonly Selection[],
+) {
   const readings = useQueries({
     queries: selections.map((s) => ({
       queryKey: ['reading', slug, id, layer?.name, s.area, s.row, s.col, s.rows, s.cols],
@@ -95,11 +114,6 @@ export function useSelections(slug: string, id: string, layer: LayerInfo | undef
   });
 
   return {
-    selections,
-    refused,
-    select,
-    remove,
-    clear,
     curves,
     waiting: readings.some((r) => r.isLoading),
     error: readings.find((r) => r.error)?.error,

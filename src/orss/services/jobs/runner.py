@@ -61,6 +61,7 @@ from orss.errors import (
     PreviewNotAvailableError,
     ProductError,
     ProjectBusyError,
+    ProjectError,
     UnknownJobError,
     UnsafeJobOutputError,
 )
@@ -757,6 +758,8 @@ class JobRunner:
         )
         estimate = _estimate_of(op, instance, *((root, job_inputs) if reads_documents else ()))
         _admit(op, instance, estimate, root)
+        if op.preflight is not None and root is not None and job_inputs:
+            op.preflight(instance, root, job_inputs)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:
             raise InvalidJobParametersError(
@@ -779,6 +782,7 @@ class JobRunner:
                                 "one_at_a_time",
                                 "estimate_reads_project",
                                 "cancel_grace_s",
+                                "preflight",
                             )
                             if not getattr(op.spec, name)
                         },
@@ -1702,8 +1706,40 @@ class JobRunner:
         return self._store.rebuild_index()
 
 
+#: Longest wait for the jobs of a project to stop before it is deleted, seconds.
+_STOP_WAIT_S = 30.0
+
+
+def _jobs_of(runner: JobRunner, slug: str, states: Collection[str] | None = None) -> list[str]:
+    found: list[str] = []
+    cursor: str | None = None
+    while True:
+        page = runner.list_jobs(project=slug, states=states, limit=200, cursor=cursor)
+        found += [job.job_id for job in page.jobs]
+        cursor = page.next_cursor
+        if cursor is None:
+            return found
+
+
+def _stop_jobs(runner: JobRunner, slug: str) -> None:
+    """Cancel every unfinished job of the project and wait for them to end."""
+    ids = _jobs_of(runner, slug, states=("queued", "starting", "running"))
+    for job_id in ids:
+        with contextlib.suppress(JobError):
+            runner.cancel(job_id)
+    deadline = time.monotonic() + _STOP_WAIT_S
+    for job_id in ids:
+        with contextlib.suppress(JobError):
+            runner.wait(job_id, max(0.0, deadline - time.monotonic()))
+
+
 def delete_project(
-    workspace: "Workspace", runner: JobRunner, slug: str, *, force: bool = False
+    workspace: "Workspace",
+    runner: JobRunner,
+    slug: str,
+    *,
+    force: bool = False,
+    stop_jobs: bool = False,
 ) -> "DeleteResult":
     """Delete the project ``slug`` of ``workspace``, refusing while a job of the project has not
     ended.
@@ -1713,12 +1749,17 @@ def delete_project(
     more, for a job submitted in between. An adapter's delete endpoint calls this function, not
     ``Workspace.delete`` directly, so a running render cannot lose its project.
 
+    The records of the project's ended jobs go with it, so that a project made later under the
+    same name does not show them.
+
     Args:
         workspace: the workspace; must be the one ``runner`` was made for.
         runner: a runner made by :meth:`JobRunner.for_workspace` of ``workspace``.
         slug: the project's slug.
         force: delete a project that holds documents or outputs (a client sets it only after
             the user has agreed); exactly ``True`` or ``False``.
+        stop_jobs: cancel the project's unfinished jobs first and wait for them to end, instead
+            of refusing (again only after the user has agreed).
 
     Raises:
         InvalidJobRequestError: ``runner`` is not a runner or belongs to another workspace.
@@ -1728,6 +1769,7 @@ def delete_project(
     if not isinstance(runner, JobRunner):
         raise InvalidJobRequestError(f"runner must be a JobRunner, got {type(runner).__name__}")
     check_flag(force, "force")
+    check_flag(stop_jobs, "stop_jobs")
     if runner.workspace is None or runner.workspace.root != workspace.root:
         raise InvalidJobRequestError(
             "runner must be the JobRunner.for_workspace(...) runner of this workspace, so that "
@@ -1735,9 +1777,19 @@ def delete_project(
         )
     # Refuse before the store renames the project out of sight to count it, so that a refused
     # delete never disturbs a running job; ``busy`` still covers a job submitted meanwhile.
+    if stop_jobs:
+        workspace.path(slug)  # refuse an unknown project before anything is stopped
+        _stop_jobs(runner, slug)
     if runner.project_is_busy(slug):
         raise ProjectBusyError(
             f"project {slug!r} is in use (a job of it is queued or running); nothing was "
             "deleted. Wait for the job to finish or cancel it, then delete again"
         )
-    return workspace.delete(slug, force=force, busy=runner.project_is_busy)
+    ended: list[str] = []
+    with contextlib.suppress(ProjectError):  # a project that is not there has no jobs
+        ended = _jobs_of(runner, slug)
+    result = workspace.delete(slug, force=force, busy=runner.project_is_busy)
+    for job_id in ended:
+        with contextlib.suppress(JobError):
+            runner.delete(job_id)
+    return result

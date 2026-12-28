@@ -91,7 +91,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 - Polarisation. In blue light the air's own light can be up to 4.5 % too low.
 - Stray light, smile, keystone and darkening towards the corners.
 - One quantum efficiency (the share of photons counted) is used for all bands.
-- Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot be written.
+- Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Paint shines only with a [`coat`](../guides/specs.md#coated-paint), which recipes leave off unless asked (`car_paint: coated`): its roughness is a choice, not a measurement of a car, metallic flakes and colour that changes with angle are missing, and no coated picture has been compared with a real one.
 - One reflectance for the land around the picture.
 - Water has no waves; the light on a pool's walls is approximate ([water](../guides/water.md)).
 

@@ -18,6 +18,8 @@ This starts ORSS on your own computer and opens your browser. To stop it, press 
 
 ## The stages
 
+The first screen starts a project, with a line under each button saying what it opens. Beside each project are **Rename** and **Delete**; before deleting, the Studio says how many documents and results go and how large they are, and offers to stop runs that are going on. A new project is given a name of its own, and pressing an example again opens the one you have not used yet.
+
 The bar on the left (at the bottom on a phone) has **Set up**, **Simulate**, **Look**, **Datasets** and **Documents**. A project keeps the files and pictures of one piece of work. The project's name, top left, opens a menu with your other projects and the examples.
 
 A tick or a percentage beside a stage says how far you are. **failed** means the last run failed. **changed** means you changed something after the newest picture was made.
@@ -31,7 +33,7 @@ The large view shows the scene in 3D. It is a drawing, not a simulation.
 | Control | What you choose |
 |---|---|
 | **Scene** cards | what is on the ground |
-| **Sensor** cards | the camera. Each card shows how large its pixels are. The **Preview** picture has no air, blur or noise |
+| **Sensor** cards | the camera. Each card shows how large its pixels are and how wide its picture is. **+** lists every sensor by name, with a search. The **Preview** picture has no air, blur or noise |
 | **Light** | the time, date and place, or the two angles of the sun. Drag the sun on the dial |
 | **Air** | how clear the air is |
 | **Bands** | the colours the sensor records |
@@ -39,11 +41,15 @@ The large view shows the scene in 3D. It is a drawing, not a simulation.
 
 A choice is saved at once. **Undo** takes it back, and so does Ctrl and Z (Cmd and Z on a Mac). Another sensor flies at its own height, and a satellite looks straight down. A minus sign in latitude or longitude means south or west.
 
+With a satellite, a small scene is only a few pixels. Set up says how many ("Scene ≈ 9 × 8 px"). **Crop to scene** simulates only the ground around it, at the sensor's pixel size (`acquisition.image_size_px` in the run); **Whole image** goes back.
+
+With the sun lower than 20°, or a value a field cannot use, **Simulate** is off. For the sun a button offers the nearest time that day.
+
 ## 2. Simulate
 
-Choose **Quick** or **Full**, each with the time it is expected to take, and press **Simulate**. It is off while the sun is below the horizon or your changes are still being saved. The picture appears in pieces. **Stop** ends the run and keeps nothing.
+Choose **Quick** or **Full**, each with the time it is expected to take, and press **Simulate**. It waits while your changes are saved. The picture appears in pieces. **Stop** ends the run and keeps nothing.
 
-When a quick picture is finished, **Full quality** makes the same run at full size. Earlier runs are small pictures below; you can remove one there, and its files stay. If a run fails, the page says why and leads you to what to change ([Fix a problem](troubleshooting.md)).
+When a quick picture is finished, **Full quality** makes the same run at full size. Earlier runs are small pictures below, each named by what sets it apart (such as the sensor or the height of the sun); you can remove one there, and its files stay. If a run fails, the page says why and leads you to what to change ([Fix a problem](troubleshooting.md)).
 
 ## 3. Look
 
@@ -55,9 +61,16 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **Reflectance**, **Radiance** | what the chart shows: the share of light that comes back, or the light that arrives at the camera |
 | **Labels** | colour the pixels by object, class or material |
 | **Display** | choose the picture, the layer, the bands and the brightness. **Reset contrast** puts it back |
-| **Caveats** | what to keep in mind about this picture |
+| **Caveats** | what to keep in mind about this picture; codes and paths are under **Technical details** |
+| **Compare** | two results side by side ([below](#compare-two-results)) |
 | **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
 | **Export** | save the whole picture for other software: GeoTIFF or ENVI with every band, the labels, the picture as shown (the size is said first) |
+
+Choose another picture and your pixels, zoom and chart stay, if it shows the same frame or both know where they are on the ground; otherwise the Studio says which pixels are not on it.
+
+### Compare two results
+
+**Compare** puts two pictures side by side (one above the other on a phone). Zoom, pan and picked pixels are the same in both where they show the same ground; if they do not, the Studio says **not linked**. One chart has the spectra of both: **A** as solid lines, **B** dashed. **Same stretch** draws B with A's brightness, so that they can be compared by eye; turn it off to let each be stretched by itself. **Done** goes back.
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
 
@@ -71,16 +84,16 @@ The file is plain text that a spreadsheet opens: one row for each wavelength, on
 
 ## Datasets
 
-**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
+**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images**. **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
 
 While a set is built, its images appear on the page, with how long is left. The page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a second one waits and says for which.
 
 - **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
 - **Full** (the choice for a new set) has enough samples per pixel to meet the noise rule of a release in most images. **Quick** is noisier and faster, for trying; a preview is always quick.
-- The image size is in pixels; beside it, how wide the ground in one image is. A large image of a car park shows mostly the ground around it.
-- A finished set gives the path of its folder, with a button that copies it.
+- The image size is in pixels; beside it, the width of ground in one image.
+- A finished set gives its folder's path, to copy.
 - A preview says how long it still needs, and **Cancel preview** stops it.
-- A build that stops says why (a full disk, failed images); the icon beside it says what to do.
+- A build that stops says why, and the icon beside it what to do.
 - Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
 - A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it. A set made at Quick says that it is for trying.
 - **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.

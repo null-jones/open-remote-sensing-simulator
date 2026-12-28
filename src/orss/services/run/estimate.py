@@ -42,7 +42,14 @@ from orss.render.water_trace import water_tile_bytes
 from orss.scene.layered import compile_scene as compile_surfaces
 from orss.scene.mesh_slots import count_mesh_triangles
 from orss.scene.placement import SEATING_BYTES
-from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, SceneSpec, TerrainGround
+from orss.scene.spec.models import (
+    GlassMaterial,
+    Material,
+    Mesh,
+    MetalMaterial,
+    SceneSpec,
+    TerrainGround,
+)
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.scene.surface.areas import InsideAreas
@@ -650,8 +657,9 @@ def estimate_run(
     if streamed and run.surroundings is None:
         drawn = used_materials(bundle.expanded_scene)
         glint = any(
-            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
-            for name in drawn
+            isinstance(entry, GlassMaterial | MetalMaterial)
+            or (isinstance(entry, Material) and entry.coat is not None)
+            for entry in (bundle.expanded_scene.materials[name] for name in drawn)
         )
         small = first_pass_size(camera.rows, camera.columns, samples, glint)
         traced_samples = math.prod(small)
@@ -660,7 +668,7 @@ def estimate_run(
         # the radiance each band's dark pixel is judged from, and a copy of it
         first_pass_bytes = min(frame_pixels, DARK_SAMPLE_PIXELS) * bands * 4 * 2
     if streamed:
-        dn_bytes = max(1, min(4, (bundle.sensor.detector.bit_depth + 7) // 8))
+        dn_bytes = max(1, min(4, (bundle.sensor.dn_bit_depth + 7) // 8))
         arrays: list[tuple[tuple[int, ...], int]] = [
             ((bands,), 4) for name in _SPECTRAL if name in outputs
         ]
@@ -703,11 +711,13 @@ def estimate_run(
     # scene is made of says which loop will trace it, and what its rays can leave
     made_of = bundle.expanded_scene.materials.values()
     glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
+    coated = any(isinstance(m, Material) and m.coat is not None for m in made_of)
     wet = bundle.scene.water
     core_traces = rust_loop.chosen() and not (
         # what the core leaves to the Python tracer; a layered surface may hold a gloss,
         # which only the compiled scene would show, so it is counted the dearer way
         glass_or_metal
+        or coated
         or surfaces
         or wet is not None
         or isinstance(bundle.expanded_scene.ground, TerrainGround)
@@ -716,7 +726,7 @@ def estimate_run(
     split = surface_spectra(bundle.expanded_scene, 2 * materials) if surfaces else 0
     rays = Rays.of(
         glass_or_metal=glass_or_metal,
-        gloss=bool(surfaces),  # which only layered surfaces have
+        gloss=coated or bool(surfaces),  # a layered surface may hold one
         water_spectra=bed,
         scatters=True,
         bed_spectra=bed,

@@ -13,6 +13,7 @@ it raises :class:`~orss.errors.SceneBuildError` naming the element.
 
 import copy
 import dataclasses
+import itertools
 import math
 import numbers
 from collections.abc import Callable, Mapping, Sequence
@@ -23,11 +24,13 @@ from orss.errors import InvalidGeoValueError, SceneBuildError, SceneEmptyError, 
 from orss.geo.frames import LocalFrame
 from orss.osm.features import Features, Source, features_from_extract
 from orss.osm.model import OsmExtract
+from orss.scene import paving
 from orss.scene.recipes._common import Materials as RecipeMaterials
 from orss.scene.recipes._common import RecipeParams
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.spec.common import MAX_SEED
 from orss.scene.spec.models import MAX_OBJECTS
+from orss.scene.spec.surfaces import MAX_LAYERS
 from orss.services.osm_scene import assumptions, geometry, houses
 from orss.services.osm_scene.buildings import (
     ElementKey,
@@ -214,10 +217,11 @@ def _build(
     library: AssetLibrary | None,
     drawn: Footprints,
     step: Step,
+    merged: Mapping[str, str],
 ) -> BuiltScene:
     step("ground and roads")
     report = copy.deepcopy(prepared)
-    use = Materials(options.materials)
+    use = Materials(options.materials, merged)
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
     ground, layer_sources, layer_assumed, gardens = build_ground(
         features, rect_m, options, use, report, detail.tolerance_m, shared,
@@ -409,18 +413,32 @@ def build_scene(
     detailed = options.buildings == "detailed"
     detail = _Detail(parts=detailed, openings=detailed)
     given_up: list[str] = []
+    merged: dict[str, str] = {}
+    """Surface variants painted as another because the ground's layers would not fit."""
     if len(solids) + cars + 3 * sum(s.gable is not None for s in solids) > MAX_OBJECTS:
         detail = dataclasses.replace(detail, pitched=False)
         given_up.append("pitched roofs are built flat to fit the limits")
     while True:
         chosen = options if detail.wear else options.model_copy(update={"wear": 0.0})
         built = _build(
-            features, solids, prepared, rect_m, seed, chosen, detail, parks, library, drawn, step
-        )
+            features, solids, prepared, rect_m, seed, chosen, detail, parks, library, drawn,
+            step, merged,
+        )  # fmt: skip
+        layers = built.document["materials"]["ground_surface"]["layers"]
+        over = len(layers) - MAX_LAYERS
+        if over > 0 and (more := paving.fewer(_variants_used(built.document), over)):
+            merged = {k: more.get(v, v) for k, v in merged.items()} | more
+            continue
         step("checking it against the limits of a scene")
         issues = check_data(built.document, "scene").issues
         errors = [i for i in issues if i.severity == "error"]
         if not errors:
+            if merged:
+                note = (
+                    f"surfaces: {len(merged)} of the less used measured spectra are painted as "
+                    f"others of their family, to keep within {MAX_LAYERS} ground layers"
+                )
+                built = dataclasses.replace(built, report=(*built.report, note))
             left_out = ("; ".join(given_up),) if given_up else ()
             return dataclasses.replace(
                 built,
@@ -442,6 +460,27 @@ def build_scene(
             )
         detail = coarser[0]
         given_up.append(f"{coarser[1]} to fit the limits")
+
+
+def _variants_used(document: Mapping[str, Any]) -> dict[str, tuple[int, float]]:
+    """``{variant: (ground layers painted with it, m2 painted)}`` of a built document."""
+    found: dict[str, tuple[int, float]] = {}
+    for layer in document["materials"]["ground_surface"]["layers"]:
+        names = [layer.get("material"), *(p["material"] for p in layer.get("blend", ()))]
+        name = next((n for n in names if n in paving.SPECTRA), None)
+        if name is None or "coverage" not in layer or layer["type"] == "patches":
+            continue
+        if layer["type"] == "blend" and paving.family_of(name) != paving.JOINTED:
+            continue  # a mix of several materials is one layer whatever their variants
+        painted = 0.0
+        for mask in layer["masks"]:
+            painted += sum(geometry.ring_area(a["outer_m"]) for a in mask.get("areas", []))
+            for line in mask.get("lines", []):
+                length = sum(math.dist(a, b) for a, b in itertools.pairwise(line["points_m"]))
+                painted += length * line["width_m"]
+        layers, area = found.get(name, (0, 0.0))
+        found[name] = (layers + 1, area + painted)
+    return found
 
 
 def _check_bbox(bbox: tuple[float, float, float, float]) -> None:

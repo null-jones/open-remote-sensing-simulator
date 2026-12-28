@@ -7,7 +7,13 @@ import type { Selection, useSelections } from '../viewer/useSelections';
 import { flatLevel } from './names';
 
 /** Three pixels on clearly different materials, chosen by the service from the run's labels. */
-export function useStartPins(slug: string, id: string, picked: ReturnType<typeof useSelections>) {
+export function useStartPins(
+  slug: string,
+  id: string,
+  picked: ReturnType<typeof useSelections>,
+  /** The person has chosen already, on another picture of the same ground. */
+  settled = false,
+) {
   const picks = useQuery({
     queryKey: ['picks', slug, id],
     staleTime: Infinity,
@@ -18,7 +24,7 @@ export function useStartPins(slug: string, id: string, picked: ReturnType<typeof
         }),
       ),
   });
-  const done = useRef(false);
+  const done = useRef(settled);
   const { select, selections } = picked;
   useEffect(() => {
     // Someone who has picked, even if they have cleared since, keeps what they did.

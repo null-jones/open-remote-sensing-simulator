@@ -111,7 +111,7 @@ base('wp217f: without material spectra the car park still comes first', async ({
     await expect(simulate(page)).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
-    await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site_sentinel2/);
+    await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site$/);
     await expect(notice(page)).toHaveCount(0);
     await expect(simulate(page)).toBeEnabled();
     const listed = await (await page.request.get(`${server.url}/api/v1/projects`)).json();
@@ -182,7 +182,7 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await page.getByRole('button', { name: 'Flat site example' }).click();
     // Unsaved text is not simulated.
     await expect(simulate(page)).toBeEnabled();
-    await page.goto(`${server.url}/p/example/documents/run/flat_site_sentinel2`);
+    await page.goto(`${server.url}/p/example/documents/run/flat_site`);
     await expect(simulate(page)).toBeEnabled();
     await page.locator('.cm-line', { hasText: 'name:' }).first().click();
     await page.keyboard.press('End');
@@ -213,12 +213,12 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await expect(page.getByRole('radio', { name: 'True colour' })).toBeChecked();
     // What it was made with, from the run's own record, and three pixels picked from its labels.
     // The example gives the sun by its angles, so there is no clock time to show.
-    for (const text of ['Flat calibration site', 'Sentinel-2A', 'Sun 55° high', 'clear'])
+    for (const text of ['Flat calibration site', 'Drone camera', 'Sun 55° high', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
     await expect(page.locator('.look-pins tr')).toHaveCount(3);
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
     // Two panels are told apart by what they reflect.
-    for (const name of ['Panel 60 %', 'Panel 5 %'])
+    for (const name of ['Panel 60 %', 'Panel 30 %'])
       await expect(page.locator('.look-pins')).toContainText(name);
     // Its spectra were typed into the scene: each pin says so, by its name where no numbers fit.
     for (const row of await page.locator('.look-pins tr').all())
@@ -227,7 +227,7 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await shot(page, '33-flat-site-true-colour');
     // Seen from orbit, haze lifts this dark grass by about 14 %; the 3D view draws the
     // surfaces alone.
-    await asBrightAsSimulated(page, server, 'flat_site_sentinel2', 0.2);
+    await asBrightAsSimulated(page, server, 'flat_site', 0.2);
   } finally {
     await server.stop();
     server.dispose();
@@ -309,13 +309,13 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await shot(page, '32-first-picture');
     await page.getByRole('button', { name: /caveats?, worst/ }).click();
     await page.locator('summary', { hasText: 'Preview quality' }).click();
-    await expect(page.getByText(/Preview: coarse pixels/)).toBeVisible();
+    await expect(page.getByText(/Quick preview: bigger pixels/)).toBeVisible();
     // The pointer away first: left over the mark, it opens the note again, over what comes next.
     await page.mouse.move(0, 0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('group', { name: 'Caveats' })).toBeHidden();
     await openDisplay(page);
-    await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Car park.* · /);
+    await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Drone · Quick/);
 
     // It is this run's product, and its pixels are those of quicklook.png.
     const api = `${server.url}/api/v1/projects/example`;

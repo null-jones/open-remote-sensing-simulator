@@ -34,13 +34,13 @@ from orss.core import SpectralGrid
 from orss.errors import ProductWriteError, RenderError, RunResourceError
 from orss.instrument import (
     NO_DATA_DN,
-    DetectorParameters,
     SensorBlur,
     band_photon_radiance,
     band_radiance,
     detector_pattern,
     pattern_record,
     simulate_dn_block,
+    simulate_ratio_dn,
 )
 from orss.io import (
     BandTable,
@@ -124,6 +124,11 @@ from orss.services.run.notes import (
     material_sources,
     opaque_vegetation,
     opaque_vegetation_text,
+    plain_blur,
+    plain_fills,
+    plain_names,
+    plain_noise,
+    plain_terrain,
 )
 from orss.services.run.output import (
     MARKER,
@@ -142,7 +147,13 @@ from orss.services.run.renderer import (
     Window,
     render_camera,
 )
-from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
+from orss.services.run.spatial import (
+    Frame,
+    blur_bands,
+    blur_noise,
+    detect_blurred,
+    detect_blurred_ratio,
+)
 from orss.services.run.terrain import credit_notice
 from orss.services.run.tiles import (
     TRUTH_DESCRIPTIONS,
@@ -181,6 +192,13 @@ LAYER_NOTES = {
         "reflectance of the image: shadow, shading and slopes are not in it. On glass and bare "
         "metal it is the reflectance at normal incidence (glass: pane and interior), not an "
         "albedo."
+    ),
+}
+#: The same in everyday words, for a viewer.
+PLAIN_LAYER_NOTES = {
+    "surface_reflectance": (
+        "Reflectance is what each surface itself reflects, without shadow, shading or slope. On "
+        "glass and bare metal it is the value seen straight on."
     ),
 }
 
@@ -738,20 +756,31 @@ def _describe(
         caveats = (*caveats, Caveat("assumed_heights", heights))
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
         text = opaque_vegetation_text(opaque)
-        caveats = (*caveats, Caveat("opaque_leaves", text, "caution"))
+        plain = (
+            f"Leaves that have made-up colours let no light through, so they look too dark in "
+            f"near infrared: {plain_names(opaque)}."
+        )
+        caveats = (*caveats, Caveat("opaque_leaves", text, "caution", plain))
         warnings.append(opaque_vegetation_text(opaque))
     if surroundings_note is not None:
-        caveats = (*caveats, Caveat("surroundings_first_pass", surroundings_note, "caution"))
+        plain = surroundings_note.replace(
+            "State `surroundings` in the run to avoid it.",
+            "Naming the surroundings in the run avoids it.",
+        )
+        caveats = (
+            *caveats,
+            Caveat("surroundings_first_pass", surroundings_note, "caution", plain),
+        )
         warnings.append(surroundings_note)
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         angle = view_angle_text(off_axis).capitalize() + "."
         caveats = (*caveats, Caveat("one_view_angle", angle))
     sampling_noise, noisy = _sampling_noise(plan, made.noise_nm, noise_split)
     if noisy:
-        caveats = (*caveats, Caveat("noise", noisy))
+        caveats = (*caveats, Caveat("noise", noisy, plain=plain_noise(noisy)))
     bands = plan.bundle.sensor.band_table()
     if filled := fill_note(plan.gap_fills, bands, plan.camera.altitude_m):
-        caveats = (*caveats, Caveat("filled_spectra", filled))
+        caveats = (*caveats, Caveat("filled_spectra", filled, plain=plain_fills(filled)))
     brief = brief_notes(
         filled=fill_brief(plan.gap_fills, bands),
         preview=plan.preview,
@@ -781,19 +810,28 @@ def _describe(
         brief = (*brief, swallowed)
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
-        caveats = (*caveats, Caveat("blur", f"Sharpness: {sharper}."))
+        caveats = (
+            *caveats,
+            Caveat("blur", f"Sharpness: {sharper}.", plain=plain_blur(f"Sharpness: {sharper}.")),
+        )
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
     if glint is not None:
         full, short = glint_notes(glint)
         caveats = (*caveats, Caveat("glint", full))
         brief = (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in layer_names}
-    caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
+    caveats = (
+        *caveats,
+        *(Caveat(f"layer_{n}", t, plain=PLAIN_LAYER_NOTES[n]) for n, t in layer_notes.items()),
+    )
     # which elevation the ground is, then shadows that may be missing, where the user looks first
     elevation = getattr(plan.bundle.scene.ground, "elevation", None)
     if plan.ground is not None and elevation is not None:
         said = resolution_statement(plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m)
-        caveats = (*caveats, Caveat("terrain_elevation", said))
+        plain = resolution_statement(
+            plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m, name_file=False
+        )
+        caveats = (*caveats, Caveat("terrain_elevation", said, plain=plain))
         brief = (*brief, said)
     if plan.ground is not None:
         for code, note in (
@@ -801,7 +839,7 @@ def _describe(
             ("terrain_heights", plan.ground.height_note),
         ):
             if note is not None:
-                caveats = (*caveats, Caveat(code, note, "caution"))
+                caveats = (*caveats, Caveat(code, note, "caution", plain_terrain(note)))
                 brief = (*brief, note)
     if surroundings_note is not None:
         brief = (*brief, surroundings_note)
@@ -838,6 +876,8 @@ def _describe(
         **({"streamed": True} if streamed else {}),
         # only for a detector with a fixed pattern, so that other summaries are as before
         **_fixed_pattern_record(plan),
+        # only with noise by ratio, so that other summaries are as before
+        **_ratio_record(plan, made.tables),
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
@@ -961,11 +1001,14 @@ def _render(
 def _glint_record(
     plan: RunPlan, made: _Simulated, saturated: int | None = None
 ) -> dict[str, Any] | None:
-    """What the run says about glint; None for a scene without glass or metal (or water in
-    which no pixel mirrors the sun). ``saturated`` is how many of the glinting pixels saturate
-    the detector; counted here if not given."""
+    """What the run says about glint; None for a scene without glass, metal or coated paint
+    (or water in which no pixel mirrors the sun). ``saturated`` is how many of the glinting
+    pixels saturate the detector; counted here if not given."""
     clipped = made.clipped
-    if clipped is None or (not clipped.pixels and not plan.scene.materials.has_specular):
+    if clipped is None or (
+        not clipped.pixels
+        and not (plan.scene.materials.has_specular or plan.scene.materials.has_coat)
+    ):
         return None
     # of the pixels that glint: others may saturate for any reason
     if saturated is None and (mask := made.spectral.get("saturated")) is not None:
@@ -1060,7 +1103,7 @@ def _assemble(
         made = _strip_cubes(
             plan, block, tables, environment, assembler, seen, factor, set(cubes), dn_seed
         )
-        if plan.detector is not None and "dn" not in cubes:
+        if "dn" in made and "dn" not in cubes:
             cubes["dn"] = _memmap(scratch / "dn.npy", made["dn"].dtype, (rows, columns, bands))
             cubes["saturated"] = _memmap(
                 scratch / "saturated.npy", np.bool_, (rows, columns, bands)
@@ -1082,6 +1125,39 @@ def _fixed_pattern_record(plan: RunPlan) -> dict[str, Any]:
             "in_digital_numbers": True,
             "in_radiance_and_reflectance": False,
             "in_sampling_noise": False,
+        }
+    }
+
+
+def reflectance_per_radiance(plan: RunPlan, tables: AtmosphereTables) -> NDArray[np.float64]:
+    """Per band, the reflectance of the digital numbers per unit of radiance: ``pi / (E cos(sun
+    zenith))``, or ``pi / E`` for a product that leaves the sun angle out."""
+    assert plan.ratio is not None  # noqa: S101 - the caller looked
+    factor = irradiance_factor(plan, tables)
+    if plan.ratio.sun_zenith_in_reflectance:
+        return factor
+    return np.asarray(factor * tables.geometry.cos_solar_zenith, np.float64)
+
+
+def _ratio_record(plan: RunPlan, tables: AtmosphereTables) -> dict[str, Any]:
+    """The summary's ``digital_numbers``: how to turn a DN back into radiance."""
+    if plan.ratio is None:
+        return {}
+    per_dn = 1.0 / (plan.ratio.dn_per_unit_reflectance * reflectance_per_radiance(plan, tables))
+    return {
+        "digital_numbers": {
+            "noise": "signal_to_noise",
+            # as drawn: the published ratio, scaled where the pixel is of another size
+            "snr_at_reference": [round(float(v), 3) for v in plan.ratio.snr],
+            "scale": "top-of-atmosphere reflectance"
+            + ("" if plan.ratio.sun_zenith_in_reflectance else " times cos(sun zenith)"),
+            "bit_depth": plan.ratio.bit_depth,
+            "dn_per_unit_reflectance": plan.ratio.dn_per_unit_reflectance,
+            "offset_dn": plan.ratio.offset_dn,
+            "no_data_dn": 0,
+            "saturated_dn": plan.ratio.max_dn,
+            "radiance_w_m2_sr_nm_per_dn": [float(v) for v in per_dn],
+            "radiance_at_dn_0_w_m2_sr_nm": [float(-plan.ratio.offset_dn * v) for v in per_dn],
         }
     }
 
@@ -1120,6 +1196,15 @@ def _strip_cubes(
                 f"{block.row_offset + 1} to {block.row_offset + cube.shape[0]}; nothing was "
                 "written. This is a fault in the simulator."
             )
+    if plan.ratio is not None:
+        out["dn"], out["saturated"] = simulate_ratio_dn(
+            out["radiance"],
+            plan.ratio,
+            reflectance_per_radiance(plan, tables),
+            dn_seed,
+            row_start=block.row_offset,
+            column_start=block.col_offset,
+        )
     if plan.detector is not None:
         result = simulate_dn_block(
             radiance,
@@ -1221,10 +1306,24 @@ def _assemble_blurred(
             seen = truth["surface_reflectance"][where]
             cubes["surface_reflectance"][where] = _band_mean(_to_grid(seen, plan), plan)
             _require_finite(plan, "surface_reflectance", cubes["surface_reflectance"][where], start)
+    if plan.ratio is not None:
+        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan), size)
+        cubes["saturated"] = _memmap(scratch / "saturated.npy", np.bool_, size)
+        detect_blurred_ratio(
+            blur,
+            cubes["radiance"],
+            plan.ratio,
+            reflectance_per_radiance(plan, tables),
+            plan.bundle.run.seed,
+            cubes["dn"],
+            cubes["saturated"],
+            step,
+            blurring,
+        )
     if plan.detector is not None and photons is not None:
         light = _memmap(scratch / "photons.npy", np.float32, size)
         blur_bands(blur, photons, light, frame, blurring)
-        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan.detector), size)
+        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan), size)
         cubes["saturated"] = _memmap(scratch / "saturated.npy", np.bool_, size)
         detect_blurred(
             blur,
@@ -1240,9 +1339,9 @@ def _assemble_blurred(
     return cubes
 
 
-def _dn_type(detector: DetectorParameters) -> type[np.unsignedinteger[Any]]:
-    """The type :func:`simulate_dn_block` gives digital numbers."""
-    bits = detector.bit_depth
+def _dn_type(plan: RunPlan) -> type[np.unsignedinteger[Any]]:
+    """The type the run's digital numbers have."""
+    bits = plan.bundle.sensor.dn_bit_depth
     return np.uint8 if bits <= 8 else np.uint16 if bits <= 16 else np.uint32
 
 
@@ -1449,7 +1548,10 @@ def _layers(
                 "DN",
                 bands,
                 NO_DATA_DN,
-                "Digital numbers of one exposure",
+                "Digital numbers of one exposure"
+                if plan.ratio is None
+                else "Digital numbers of a data product: noisy top-of-atmosphere reflectance, "
+                "scaled (summary: digital_numbers)",
                 copy=False,
             )
         )
@@ -1688,6 +1790,8 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
         "scene": scene,
         "sensor": sensor,
         "air": air,
+        # as computed: the acquisition records it only where the run sets it by angles
+        "sun_zenith_deg": float(plan.atmosphere.geometry.solar_zenith_deg),
         "typed_materials": sorted(typed),
         "typed_classes": {c: n for c, n in by_class.items() if n},
     }

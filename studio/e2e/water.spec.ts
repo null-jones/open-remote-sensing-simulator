@@ -341,3 +341,27 @@ test('WP-8.3b: from the card to the finished picture, and its depths in Look', a
   await expect(page.getByRole('heading', { name: 'Radiance', exact: true })).toBeVisible();
   await shots(page, 'w15-look-radiance');
 });
+
+test('WP-8.9c: a floating thing is said to float when picked', async ({ page, wet }) => {
+  await pool(page, wet.url, 'w-float');
+  const url = `${wet.url}/api/v1/projects/w-float/documents/scene/pool`;
+  const stored = await (await page.request.get(url)).json();
+  const patched = await page.request.patch(url, {
+    data: {
+      patch: { objects: { float: { floating: true } } },
+      patch_format: 'merge_patch',
+      base_revision: stored.revision.revision_id,
+      author: 'test',
+    },
+  });
+  expect(patched.ok()).toBe(true);
+  await page.goto(`${wet.url}/p/w-float/view3d/scene/pool`);
+  await drawn(page);
+  await fromAbove(page);
+  await page.waitForTimeout(500);
+  await pick(page, [-1, -2.5, 0.2]);
+  await expect(selected(page)).toContainText('Floating');
+  await selected(page).getByRole('button', { name: 'About floating' }).hover();
+  await expect(page.getByText('Water stays out of its hull.')).toBeVisible();
+  await shots(page, 'w20-view-floating');
+});

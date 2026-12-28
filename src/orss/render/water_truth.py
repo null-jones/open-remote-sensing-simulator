@@ -54,6 +54,10 @@ def water_depths(
             wet &= water.water.outline.evaluate(point[:, :2] + water.origin_xy_m) > 0
         found = renderer.intersector.intersect(starts32, directions32)
         wet[found.index[found.t < t[found.index]]] = False
+        dry = renderer.scene.dry
+        if dry is not None:  # as the tracer: kept out where an object lies beyond
+            inside = found.index[wet[found.index]]
+            wet[inside[dry.covers(point[inside, :2] + water.origin_xy_m)]] = False
         at = np.flatnonzero(wet)
         pixel = np.broadcast_to(np.arange(cols).repeat(SUBRAYS), (SUBRAYS, cols * SUBRAYS))
         pixel = pixel.ravel()[at]

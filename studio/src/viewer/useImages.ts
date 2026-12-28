@@ -26,6 +26,8 @@ export function useImages(
   state: DisplayState,
   overlayName: string,
   labelBand: number,
+  /** Limits of another picture to draw with; `null` while they are not known yet. */
+  fixed?: { lo: number[]; hi: number[] } | null,
 ) {
   const { display, layer, shown, masksOnly, picture: quicklook, gamma } = state;
   // Percentiles are sent only when the person set them: the server widens nothing they chose.
@@ -36,15 +38,15 @@ export function useImages(
   const maskBand = mask && mask.shape.length === 3 ? labelBand : undefined;
 
   const query = useSettled(
-    layer && !masksOnly
+    layer && !masksOnly && fixed !== null
       ? {
           layer: layer.name,
           band: layer.bands ? shown : undefined,
-          p_low: own ? display.low : undefined,
-          p_high: own ? display.high : undefined,
+          p_low: own && !fixed ? display.low : undefined,
+          p_high: own && !fixed ? display.high : undefined,
           gamma,
-          lo: quicklook?.radiance_white_w_m2_sr_nm.map(() => 0),
-          hi: quicklook?.radiance_white_w_m2_sr_nm,
+          lo: fixed?.lo ?? quicklook?.radiance_white_w_m2_sr_nm.map(() => 0),
+          hi: fixed?.hi ?? quicklook?.radiance_white_w_m2_sr_nm,
         }
       : null,
     180,

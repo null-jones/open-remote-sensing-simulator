@@ -29,10 +29,11 @@ type Run = {
     sensor_altitude_m?: number | null;
     view_zenith_deg?: number | null;
     view_azimuth_deg?: number | null;
+    image_size_px?: [number, number] | null;
   } | null;
 };
 
-const VIEW = ['sensor_altitude_m', 'view_zenith_deg', 'view_azimuth_deg'] as const;
+const VIEW = ['sensor_altitude_m', 'view_zenith_deg', 'view_azimuth_deg', 'image_size_px'] as const;
 const FIELDS = [...VIEW, 'spectral_grid', 'outputs'] as const;
 type Field = (typeof FIELDS)[number];
 
@@ -45,6 +46,7 @@ export function fittedOf(run: Run): Fitted {
     sensor_altitude_m: a.sensor_altitude_m ?? null,
     view_zenith_deg: a.view_zenith_deg ?? null,
     view_azimuth_deg: a.view_azimuth_deg ?? null,
+    image_size_px: a.image_size_px ?? null,
     spectral_grid: run.spectral_grid ?? null,
     outputs: run.outputs ?? null,
   };
@@ -52,7 +54,7 @@ export function fittedOf(run: Run): Fitted {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** What the switches of one run remember, for as long as the page is open. */
+/** What the switches of one run remember, kept in the browser. */
 export type Memory = {
   /** By sensor: what the run held when it was left, and what has been edited since. */
   left: Map<string, { had: Fitted; edited: Set<Field> }>;
@@ -62,6 +64,28 @@ export type Memory = {
 };
 
 export const newMemory = (): Memory => ({ left: new Map() });
+
+/** The memory as text, and back; anything else gives an empty one. */
+export const writeMemory = ({ left, last }: Memory) =>
+  JSON.stringify({
+    left: [...left].map(([k, v]) => [k, { had: v.had, edited: [...v.edited] }]),
+    last,
+  });
+
+export function readMemory(text: string | null): Memory {
+  try {
+    const found = JSON.parse(text ?? '') as {
+      left: [string, { had: Fitted; edited: Field[] }][];
+      last?: Memory['last'];
+    };
+    return {
+      left: new Map(found.left.map(([k, v]) => [k, { had: v.had, edited: new Set(v.edited) }])),
+      last: found.last,
+    };
+  } catch {
+    return newMemory();
+  }
+}
 
 const editedSince = ({ last }: Memory, now: Fitted) =>
   last ? FIELDS.filter((f) => !same(now[f], last.wrote[f]) && !same(now[f], last.before[f])) : [];
@@ -74,6 +98,12 @@ export function restorable(memory: Memory, run: Run, key: string): Partial<Fitte
   return Object.fromEntries(FIELDS.filter((f) => !edited.has(f)).map((f) => [f, entry.had[f]]));
 }
 
+/** A cut of the image was made to fit the scene it was made with: none outlives a change of it. */
+export function forgetCuts({ left, last }: Memory) {
+  for (const { had } of left.values()) had.image_size_px = null;
+  if (last) last.before.image_size_px = last.wrote.image_size_px = null;
+}
+
 /** Takes note of a switch away from the sensor `from`, which wrote `after` over `run`. */
 export function remember(memory: Memory, from: string, run: Run, after: Run) {
   const before = fittedOf(run);
@@ -82,12 +112,6 @@ export function remember(memory: Memory, from: string, run: Run, after: Run) {
   memory.left.set(from, { had: before, edited: new Set() });
   memory.last = { before, wrote: fittedOf(after) };
 }
-
-/** Whether a sensor's figures of light become numbers: it needs optics and a detector. */
-export const givesNumbers = (sensor: unknown) => {
-  const s = sensor as { optics?: unknown; detector?: unknown } | undefined;
-  return !!s?.optics && !!s.detector;
-};
 
 export function chosen(choice: SensorChoice, sensor: RunSensor): boolean {
   return 'preset' in choice
@@ -113,11 +137,18 @@ export function sensorPatch(
 ) {
   const now = fittedOf(run);
   const wanted = (field: Field): unknown => {
+    // No memory and no edit keeps numbers on a sensor that cannot give them.
+    if (field === 'outputs' && !numbers) {
+      const outputs = (before && 'outputs' in before ? before.outputs : run.outputs) as
+        string[] | null | undefined;
+      return outputs?.filter((o) => o !== 'dn') ?? null;
+    }
     if (before && field in before) return before[field];
+    // A cut of the image belongs to the sensor and the scene it was made for.
+    if (field === 'image_size_px') return null;
     if (isSatellite(choice) && (VIEW as readonly Field[]).includes(field)) return null;
     if (before) return now[field];
     if (field === 'sensor_altitude_m' || field === 'spectral_grid') return null;
-    if (field === 'outputs' && !numbers) return run.outputs?.filter((o) => o !== 'dn') ?? null;
     return now[field];
   };
   const changed = FIELDS.map((f) => [f, wanted(f)] as const).filter(([f, v]) => !same(v, now[f]));
@@ -130,6 +161,18 @@ export function sensorPatch(
     ...Object.fromEntries(changed.filter(([f]) => !(VIEW as readonly Field[]).includes(f))),
     ...(view.length ? { acquisition: Object.fromEntries(view) } : {}),
   };
+}
+
+/** What a switch takes from the run, in a word for the notice; undefined for nothing. */
+export function lost(run: Run, patch: ReturnType<typeof sensorPatch>): string | undefined {
+  const outputs = (patch as { outputs?: string[] | null }).outputs;
+  const words = [
+    ...(run.outputs?.includes('dn') && outputs !== undefined && !outputs?.includes('dn')
+      ? ['no digital numbers']
+      : []),
+    ...(dropsView(patch) ? ['view straight down'] : []),
+  ];
+  return words.length ? `Saved: ${words.join(', ')}` : undefined;
 }
 
 /** Whether a patch takes a tilt of the view away. */

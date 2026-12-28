@@ -18,11 +18,13 @@ from numpy.typing import NDArray
 from orss.core import BandSet
 from orss.instrument import (
     DetectorParameters,
+    RatioNoise,
     SensorBlur,
     band_responsivity_electrons,
     block_repeat,
     detect_block,
     detector_pattern,
+    simulate_ratio_dn,
 )
 from orss.render.renderer import NoiseSamples
 from orss.render.transfer import TransferBlock
@@ -168,6 +170,46 @@ def detect_blurred(
             where = slice(top, top + height)
             dn[where, :, bands] = block_repeat(result.dn, block, height, columns)
             saturated[where, :, bands] = block_repeat(result.saturated, block, height, columns)
+
+
+def detect_blurred_ratio(
+    blur: SensorBlur,
+    radiance: NDArray[Any],
+    noise: RatioNoise,
+    reflectance_per_radiance: NDArray[np.float64],
+    seed: int,
+    dn: NDArray[Any],
+    saturated: NDArray[Any],
+    step_rows: int,
+    progress: Progress | None = None,
+) -> None:
+    """Digital numbers with noise by ratio from the blurred radiance ``(rows, cols, bands)``.
+
+    As :func:`detect_blurred`: a band with pixels ``b`` image pixels wide is drawn once per such
+    pixel, at whose size its ratio is stated, and repeated over the block.
+    """
+    rows, columns = radiance.shape[:2]
+    for block in sorted(set(blur.blocks)):
+        bands = [i for i, b in enumerate(blur.blocks) if b == block]
+        key = [seed, _DN_SEED] if block == 1 else [seed, _DN_SEED, block]
+        coarse_rows = -(-rows // block)
+        for start in range(0, coarse_rows, step_rows):
+            if progress is not None:
+                progress(start, coarse_rows)
+            stop = min(coarse_rows, start + step_rows)
+            values = radiance[start * block : stop * block : block, ::block][:, :, bands]
+            found, full = simulate_ratio_dn(
+                values,
+                noise.select(bands),
+                reflectance_per_radiance[bands],
+                np.random.SeedSequence(key),
+                row_start=start,
+            )
+            top = start * block
+            height = min(rows, stop * block) - top
+            where = slice(top, top + height)
+            dn[where, :, bands] = block_repeat(found, block, height, columns)
+            saturated[where, :, bands] = block_repeat(full, block, height, columns)
 
 
 def blur_noise(

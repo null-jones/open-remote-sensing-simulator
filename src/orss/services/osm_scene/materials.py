@@ -4,7 +4,7 @@ else spectra drawn by hand and named ``illustrative_``."""
 from collections.abc import Mapping
 from typing import Any
 
-from orss.services.osm_scene import paving
+from orss.scene import paving
 
 WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2600.0)
 
@@ -26,7 +26,7 @@ CLASSES: dict[str, str] = {
 }
 
 # Named spectra where a class holds colours that do not fit: the painted metal class has dark
-# and blue paint. Paving, concrete, setts and soil are drawn from orss.services.osm_scene.paving.
+# and blue paint. Paving, concrete, setts and soil are drawn from orss.scene.paving.
 # Aggregate, the dust on painted metal roofs, is the most neutral granite, not the whole class.
 SPECTRA: dict[str, tuple[str, ...]] = {
     # one colour of tile for a row of houses
@@ -50,14 +50,14 @@ SPECTRA: dict[str, tuple[str, ...]] = {
     "window_pane": ("usgs_splib07:splib07a_Plastic_PETE_GDS382_Black_ASDFRa_AREF",),
 }
 
-# Drawn by hand, not measured: loose stone, cracks, sealant, oil, moss. Water is not measured
-# either: it is what the water model gives for a turbid inland lake (the water preset
-# 'green_lake': 8 mg/L minerals, 25 mg/m3 chlorophyll, dissolved matter 0.8 m^-1), seen from
-# above, deep, plus the sky in its surface (Fresnel 0.0204, the sky's share of the light 0.4 at
-# 350 nm to 0.02 at 2200 nm, assumed). Gordon's ratio with Lee et al.'s (2002) coefficients.
-# No sun glint, waves or bottom; canals, rivers and lakes are painted alike.
+# Drawn by hand, not measured: loose stone, cracks, sealant, oil, moss. Water is the median of
+# the 183 lake pixels of the DLR German urban library (CC BY 4.0, airborne HyMap) at 450 to
+# 2200 nm, with 350 and 2600 nm assumed; it holds the sky in the surface. Canals, rivers and
+# lakes are painted alike. The darker edge of a pond is 0.7 of it (assumed).
+_WATER = (0.018, 0.023, 0.044, 0.0235, 0.0155, 0.0085, 0.005, 0.004)
 DRAWN: dict[str, tuple[float, ...]] = {
-    "water": (0.011, 0.014, 0.034, 0.023, 0.004, 0.0006, 0.0004, 0.0004),
+    "water": _WATER,
+    "water_edge": tuple(round(0.7 * v, 4) for v in _WATER),
     "gravel": (0.10, 0.14, 0.18, 0.21, 0.25, 0.30, 0.27, 0.24),
     "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),
@@ -72,22 +72,30 @@ DRAWN: dict[str, tuple[float, ...]] = {
 class Materials:
     """The materials table of a document, filled as roles are used.
 
-    ``overrides`` binds a surface family (``orss.services.osm_scene.paving``) to one material
+    ``overrides`` binds a surface family (``orss.scene.paving``) to one material
     class or spectral-library id, in place of the draw by age.
     """
 
-    def __init__(self, overrides: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        overrides: Mapping[str, str] | None = None,
+        merged: Mapping[str, str] | None = None,
+    ) -> None:
         self.table: dict[str, Any] = {}
         self.overrides = dict(overrides or {})
+        self.merged = dict(merged or {})
+        """Variants painted as another, so that the ground's layers fit (paving.fewer)."""
 
     def variant(self, seed: int, role: str, key: str) -> str:
         """The role to paint the surface called ``key`` with: a draw from the family ``role``."""
         if role in self.overrides:
             return role
-        return paving.draw(seed, role, key)
+        drawn = paving.draw(seed, role, key)
+        return self.merged.get(drawn, drawn)
 
     def __call__(self, role: str) -> str:
-        key = f"illustrative_{role}" if role in DRAWN else role
+        # a surface a person named is no hand-drawn one, whatever its role
+        key = f"illustrative_{role}" if role in DRAWN and role not in self.overrides else role
         if key not in self.table:
             spectrum: dict[str, Any]
             if role in self.overrides:

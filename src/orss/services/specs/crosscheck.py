@@ -45,6 +45,7 @@ from orss.errors import OrssError, RenderError, SpecError, SpecLoadError, SpecVa
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
+    FramingCamera,
     RegularBands,
     ResolvedBand,
     SensorSpec,
@@ -400,7 +401,7 @@ def _optical_range_issues(
 
 
 def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
-    if "dn" not in run.outputs or sensor.optics.aperture_diameter_mm is not None:
+    if "dn" not in run.outputs or sensor.has_digital_numbers:
         return []
     index = run.outputs.index("dn")
     return [
@@ -408,9 +409,9 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
             "run",
             f"/outputs/{index}",
             IssueCode.MISSING_DEPENDENCY,
-            "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
-            "add it to the sensor or remove 'dn' (the Sentinel-2, Landsat and WorldView presets "
-            "have none)",
+            "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons, "
+            "or its noise (published signal-to-noise ratios); add one to the sensor or remove "
+            "'dn' (the WorldView Legion preset has neither)",
             "dn",
         )
     ]
@@ -465,6 +466,30 @@ def _water_issues(
             "/water",
             IssueCode.UNSUPPORTED_BY_BACKEND,
             f"{what} to cover the sensor's bands: leave the shortest band out of the sensor",
+        )
+    ]
+
+
+def _image_size_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
+    """A run that asks for more of the sensor's image than there is."""
+    cut = None if run.acquisition is None else run.acquisition.image_size_px
+    if cut is None:
+        return []
+    camera = sensor.camera
+    if isinstance(camera, FramingCamera):
+        rows, columns = camera.rows, camera.columns
+    else:
+        rows, columns = camera.rows(), camera.columns()
+    if cut[0] <= rows and cut[1] <= columns:
+        return []
+    return [
+        Issue(
+            "run",
+            "/acquisition/image_size_px",
+            IssueCode.INVALID_RANGE,
+            f"asks for {cut[0]} rows by {cut[1]} columns of a sensor whose image has {rows} by "
+            f"{columns}: give at most that, or remove image_size_px",
+            f"{cut[0]} x {cut[1]}",
         )
     ]
 
@@ -535,6 +560,7 @@ def validate_run_documents(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m,
             ),
             *_acquisition_issues(run, scene, atmosphere),
+            *_image_size_issues(run, sensor),
             *_aerosol_profile_issues(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m, atmosphere
             ),

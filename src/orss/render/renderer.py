@@ -606,6 +606,8 @@ def estimate_render(
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
     peak = PROCESS_BYTES + geometry + ground + figures.total_bytes
     peak += figures.kept_bytes
+    if scene.dry is not None:  # the trees of the floating meshes, to find their insides
+        peak += scene.dry.triangles * _SHARED_TRIANGLE_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)
     if core_traces:
@@ -749,9 +751,10 @@ class Tile:
         symbol s (fraction, 0 to 1) and ``w_ps`` the mean over the pixel's samples that hit
         something of the share of that spectrum at the hit: the area fraction of a layer, the
         weight of a mixture, times the factor of a scale map. The samples are those of the
-        radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
-        part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
-        this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
+        radiance and the labels. It is the albedo of the materials (of coated paint, its whole
+        spectrum; for other gloss, the diffuse part; for a leaf, its reflectance; for glass and
+        bare metal, which have no albedo of this kind, the reflectance at normal incidence),
+        with no shadow, shading or slope in it.
         NaN where no sample hit anything, and where any sample met water, which has no such
         albedo. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
         """
@@ -996,6 +999,7 @@ class Renderer:
             layered=scene.layered,
             water=self._water,
             ground_z=level,
+            dry=scene.dry,
         )
         self._choose_loop()
 
@@ -1091,6 +1095,9 @@ class Renderer:
             np.ascontiguousarray(directions, np.float32),
         )
         wet[found.index[found.t < t[found.index]]] = False
+        if self.scene.dry is not None:
+            inside = found.index[wet[found.index]]
+            wet[inside[self.scene.dry.covers(point[inside, :2] + trace.origin_xy_m)]] = False
         if not wet.any():
             return
         walls = trace.bottom_point(point[wet], directions[wet])[1].wall
@@ -1619,7 +1626,7 @@ class Renderer:
 
     def _glint_provenance(self) -> dict[str, Any]:
         table = self.scene.materials
-        if not table.has_specular:
+        if not (table.has_specular or table.has_coat):
             return {}
         sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
         specular = [isinstance(m, Specular) for m in table.materials]
@@ -1630,6 +1637,7 @@ class Renderer:
                 "glass_by_diffuse": glass and not all(specular),
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
                 "limb_darkening": "none",
+                **({"coated": True} if table.has_coat else {}),
                 "caustic_alpha": CAUSTIC_ALPHA
                 if sharp and self.settings.caustic_roughening
                 else None,

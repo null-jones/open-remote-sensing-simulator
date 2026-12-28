@@ -224,10 +224,9 @@ test('every band of the sensor stands on the strip', async ({ page, request }) =
   await page.goto('/p/su-bands');
   await expect(page.getByRole('img', { name: '13 bands from 442.7 to 2202.4 nm' })).toBeVisible();
   await expect(page.locator('.setup-bands rect')).toHaveCount(13);
-  const strip = page.locator('.setup-strip');
   await expect(card(page, 'flat_site')).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
-  await expect(strip).toContainText('1 px = 10 m');
+  await expect(card(page, 'sentinel2a_msi')).toContainText('10 m');
 });
 
 test('the air, the sun and Simulate by keyboard alone', async ({ page, request }) => {
@@ -341,8 +340,10 @@ test('a sensor just chosen never shows the pixels of the one before', async ({ p
   await card(page, 'sentinel2a_msi').click();
   await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
   await expect(card(page, 'sentinel2a_msi')).toContainText('10 m');
-  await expect(card(page, 'sentinel2a_msi').locator('canvas')).toHaveAttribute('width', '5');
-  await expect(page.locator('.setup-strip')).toContainText('1 px = 10 m');
+  await expect(card(page, 'sentinel2a_msi').locator('canvas')).toHaveAttribute('width', '256');
+  await expect(page.getByRole('region', { name: 'Sensor' }).locator('header')).not.toContainText(
+    '33 cm',
+  );
   await still(page, '81-held');
   release();
 });
@@ -350,14 +351,18 @@ test('a sensor just chosen never shows the pixels of the one before', async ({ p
 test('each sensor card shows the ground at its own pixel size', async ({ page, request }) => {
   await flat(request, 'su-cards');
   await page.goto('/p/su-cards');
-  // 48 m of ground: 5 pixels of 10 m, 2 of 30 m, 48 of 1 m and all 420 the picture has at 8 cm.
+  // Each card: its sensor's whole image at its own pixel size, at most the 420 the picture has.
   for (const [file, columns] of [
     ['uav_multispectral', 420],
-    ['airborne_spectrometer', 48],
-    ['sentinel2a_msi', 5],
-    ['landsat8_oli', 2],
+    ['airborne_spectrometer', 420],
+    ['sentinel2a_msi', 256],
+    ['landsat8_oli', 256],
   ] as const)
     await expect(card(page, file).locator('canvas')).toHaveAttribute('width', `${columns}`);
+  await expect(card(page, 'sentinel2a_msi').locator('canvas')).toHaveAttribute(
+    'data-width-m',
+    '2560',
+  );
   await still(page, '73-cards');
   // That they are previews is said behind the information mark.
   await page.getByRole('button', { name: 'About Sensor' }).click();
@@ -384,7 +389,8 @@ test('choosing a sensor copies it in, writes the run, and Undo takes it back', a
   await expect(drone).toContainText('8 cm');
   await expect(page.locator('.setup-strip')).toContainText('1 px = 33 cm');
   await choose(page, 'Full');
-  await expect(page.locator('.setup-strip')).toContainText('1 px = 8 cm');
+  // at Full the card's figure is the run's: nothing is said twice
+  await expect(page.locator('.setup-strip')).not.toContainText('Quick:');
   await toast(page).getByRole('button', { name: 'Undo' }).click();
   await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
   expect((await run()).sensor).toMatchObject({ preset: 'sentinel2a_msi' });
@@ -599,7 +605,9 @@ test('a quality that cannot run is off, says why, and the other is chosen', asyn
   await still(page, '77-too-large');
 });
 
-test('Set up shows at most 45 words', async ({ page, request }) => {
+// 49, not 45: the crop line says what it is about and what the button does ("Scene ≈ …",
+// "Crop to scene"), decided by the orchestrator for WP-2.18b.
+test('Set up shows at most 49 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'su-words');
   await page.goto('/p/su-words');
@@ -621,7 +629,7 @@ test('Set up shows at most 45 words', async ({ page, request }) => {
     return seen;
   });
   console.log(`words on Set up: ${words.length}: ${words.join(' ')}`);
-  expect(words.length).toBeLessThanOrEqual(45);
+  expect(words.length).toBeLessThanOrEqual(49);
 });
 
 /** A run of the flat site lit by a time and a place. */
@@ -791,8 +799,8 @@ test('an empty project starts from a scene card; a scene of its own shows itself
     data: { content: scene.text, author: 'test', dry_run: false, text_format: 'yaml' },
   });
   expect(put.ok()).toBe(true);
-  const run = await document(request, 'su-empty', 'run', RUN);
-  await request.patch(`/api/v1/projects/su-empty/documents/run/${RUN}`, {
+  const run = await document(request, 'su-empty', 'run', 'flat_site');
+  await request.patch(`/api/v1/projects/su-empty/documents/run/flat_site`, {
     data: {
       patch: { scene: { path: 'scenes/mine.yaml' } },
       patch_format: 'merge_patch',
@@ -926,8 +934,9 @@ test('nothing starts while a field is refused', async ({ page, request }) => {
   await expect(simulate(page)).toBeEnabled();
   const zenith = page.getByRole('textbox', { name: 'Zenith' });
   await zenith.fill('99');
-  await simulate(page).click();
-  await expect(zenith).toBeFocused();
+  await zenith.press('Tab');
+  await expect(simulate(page)).toBeDisabled();
+  await expect(page.getByText('Check the zenith')).toBeVisible();
   await expect(zenith).toHaveAttribute('aria-invalid', 'true');
   await still(page, '79-refused');
   await expect(page).toHaveURL(/\/p\/su-refused(\/view3d)?$/);

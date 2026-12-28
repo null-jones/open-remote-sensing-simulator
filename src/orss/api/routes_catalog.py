@@ -13,11 +13,13 @@ from orss.services.catalog import (
     ExampleSummary,
     PresetInfo,
     PresetText,
+    SensorEntry,
     get_example,
     get_preset,
     get_schema,
     list_all_presets,
     list_examples,
+    list_sensors,
     schema_kinds,
 )
 from orss.services.renderer_state import renderer_state
@@ -61,6 +63,12 @@ def schemas() -> SchemaList:
 @router.get("/schemas/{kind}", operation_id="getSchema")
 def schema(kind: str) -> dict[str, Any]:
     return get_schema(kind)
+
+
+@router.get("/sensors", operation_id="listSensors")
+def sensors() -> tuple[SensorEntry, ...]:
+    """Every shipped sensor by name, for choosing one."""
+    return list_sensors()
 
 
 @router.get("/presets", operation_id="listPresets")

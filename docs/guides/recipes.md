@@ -30,6 +30,8 @@ amounts with no published source are marked "chosen".
 pack and draws the rest by hand; materials whose id starts with `illustrative_` are not
 measurements. `measured` uses measured asphalt and concrete too; `illustrative` uses none.
 
+**Car paint.** With `car_paint: coated` the body paint of vehicles shines under a clear coat ([coated paint](specs.md#coated-paint)): the materials end in `_coated`. Trim, containers, hulls and roofs stay matt. It is off by default, and the documents are then as before. The coat's 0.04 is that of a clear resin; its roughness 0.03 is a choice.
+
 **Glossy.** By default everything is matte. With `glossy: true` the recipes use physical glass for windows and car glass ([glass and bare metal](specs.md#glass-and-bare-metal)); a role you name in `classes` keeps your choice.
 
 | Role | Becomes | Roughness (GGX alpha) | Where the roughness comes from |

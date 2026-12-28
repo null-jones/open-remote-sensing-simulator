@@ -149,6 +149,8 @@ _OBJECT_TEXTURE_PX = 256
 _FINEST_TEXEL_M = 0.005
 _MEAN_SAMPLES = 16
 _MIN_GROUND_M = 20.0
+_SMALL = "smaller_than_a_pixel"
+"""The geometry check that a coarse sensor alone fires: said once and quietly."""
 _MIN_TERRAIN_M = 200.0
 """Least width and height of ground drawn on terrain: relief shows over more than a few posts."""
 _FRAMED_M = 150.0
@@ -1011,19 +1013,23 @@ def view_of(
     problem_of: dict[str, list[str]] = {}
     for p in report.problems:
         for n in p.objects:
-            problem_of.setdefault(n, []).append(p.message)
+            if p.code != _SMALL:
+                problem_of.setdefault(n, []).append(p.message)
+    # found by the too-small check alone: no fault of the scene, so not flagged
+    small = {n for n, codes in report.flagged_codes.items() if set(codes) == {_SMALL}}
     for object_id, obj in scene.objects.items():
         i = index_of.get(object_id)
         kind_entry = kinds.get(object_id)
         t = obj.transform
         flagged = tuple(problem_of.get(object_id, ()))
-        if not flagged and object_id in report.flagged:
+        if not flagged and object_id in report.flagged and object_id not in small:
             flagged = ("a geometry check names this object; see the run's checks",)
         scatter = _scatter_of(object_id, scatter_ids, table_ids)
         common: dict[str, object] = {
             "id": object_id,
             "scatter": scatter,
             "group": obj.group,
+            "floating": obj.floating,
             "instance_id": obj.instance_id,
             "semantic_class": obj.semantic_class,
             "material": _material_name(obj),
@@ -1166,6 +1172,7 @@ def view_of(
         stored_triangles=writer.stored,
         glb_bytes=len(glb),
         checks=_check_lines(report),
+        too_small=sum(p.count for p in report.problems if p.code == _SMALL),
         notes=tuple(said),
         material_notice=_material_notice(colours.stand_ins, pack_problem),
     )
@@ -1239,6 +1246,8 @@ def _check_lines(report: GeometryReport) -> tuple[ViewCheck, ...]:
     out."""
     found: list[ViewCheck] = []
     for problem in report.problems:
+        if problem.code == _SMALL:
+            continue  # said once, as `too_small`
         # a report made without lines: its headline
         lines = problem.lines or ((problem.message.split(": ")[0], problem.objects),)
         for number, (text, objects) in enumerate(lines):

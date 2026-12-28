@@ -439,7 +439,7 @@ What was compared with what, and the full list of what is not modelled:
   37 % (O2 A). At 5 nm these are 1 % or less.
 - Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
   bare metal ([Spec documents](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
-  damage) are rendered. Glossy paint cannot yet be written in a scene.
+  damage) are rendered. Paint shines only with a [`coat`](specs.md#coated-paint).
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([Spec documents](specs.md)).

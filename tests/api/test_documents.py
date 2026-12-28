@@ -301,3 +301,25 @@ bands:
 camera: {type: gsd, gsd_m: 5, swath_m: 100}
 platform: {altitude_m: 500000}
 """
+
+
+def test_projects_are_renamed_sized_reopened_and_deleted_over_http(client: httpx.Client) -> None:
+    body = {"slug": "a", "name": "Car park", "distinct_name": True}
+    assert client.post("/projects", json=body).status_code == 201
+    second = client.post("/projects", json=body | {"slug": "b"}).json()
+    assert second["name"] == "Car park 2"
+    assert client.patch("/projects/b", json={"name": "Car park"}).json()["name"] == "Car park 2"
+    assert client.patch("/projects/b", json={"name": "Quay"}).json()["name"] == "Quay"
+    assert client.patch("/projects/b", json={"name": ""}).status_code == 422
+
+    assert client.get("/unused-example", params={"which": "car-park"}).json() == {"slug": None}
+    assert client.post("/projects/a/examples/car-park").status_code == 201
+    assert client.get("/unused-example", params={"which": "car-park"}).json() == {"slug": "a"}
+    assert client.get("/unused-example", params={"which": "castle"}).status_code == 422
+
+    size = client.get("/projects/a/footprint").json()
+    assert (size["name"], size["documents"], size["outputs"]) == ("Car park", 3, 0)
+    assert size["bytes"] > 0
+    assert client.delete("/projects/a").status_code == 409  # not empty, and not agreed
+    assert client.delete("/projects/a", params={"force": True, "stop_jobs": True}).json()["deleted"]
+    assert client.get("/projects/a/footprint").status_code == 404

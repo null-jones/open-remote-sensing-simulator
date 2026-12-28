@@ -23,6 +23,7 @@ DIMENSIONLESS = {
     "from_rank",  # fraction 0-1 (WP-1.13p-3)
     "to_rank",  # fraction 0-1
     "roughness",  # GGX alpha (WP-1.15d)
+    "normal_reflectance",  # fraction (CR-1)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1
@@ -112,6 +113,9 @@ DIMENSIONLESS = {
     "test",
     "test_assets",
     "year",
+    "snr",  # signal over noise (CR-7)
+    "fixed_share",  # fraction 0-1 (CR-7)
+    "dn_per_unit_reflectance",  # digital numbers per unit of a fraction (CR-7)
 }
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)

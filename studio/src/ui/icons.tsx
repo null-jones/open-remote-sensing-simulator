@@ -28,6 +28,10 @@ export const AdjustIcon = icon(
     <path d="M8 2.500h3v4H8zM5 9.500h3v4H5z" />
   </>,
 );
+export const RenameIcon = icon(<path d="M10.500 2.500l3 3L6 13l-3.500.500L3 10zM9 4l3 3" />);
+export const DeleteIcon = icon(
+  <path d="M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.700 9h5.600l.700-9M7 7v4M9 7v4" />,
+);
 export const PlusIcon = icon(<path d="M8 2.500v11M2.500 8h11" />);
 export const ThemeIcon = icon(
   <>

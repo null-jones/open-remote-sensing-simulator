@@ -73,6 +73,8 @@ class KeyCaveat(BaseModel):
     code: str
     severity: Literal["note", "caution"]
     text: str
+    plain: str = ""
+    """``text`` in everyday words, for a viewer; empty where ``text`` already is."""
 
 
 class RenderRunResult(BaseModel):
@@ -216,7 +218,8 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         warning_count=len(made.warnings),
         key_warnings=made.notes,
         key_caveats=tuple(
-            KeyCaveat(code=c.code, severity=c.severity, text=c.text) for c in made.caveats
+            KeyCaveat(code=c.code, severity=c.severity, text=c.text, plain=c.plain)
+            for c in made.caveats
         ),
     )
 
@@ -274,6 +277,27 @@ def estimate_render_run(
     )
 
 
+def preflight_render_run(
+    parameters: RenderRunParameters, root: str, inputs: Sequence[JobInput]
+) -> None:
+    """Refuse at submit a run the atmosphere cannot compute (a sun more than 70 degrees from
+    the zenith, say), so that it does not fail after it has started.
+
+    Raises:
+        SpecValidationError: naming the document and field.
+    """
+    from orss.services.run.plan import refuse_atmosphere
+    from orss.services.run.project import load_project_bundle
+
+    try:
+        bundle, base = load_project_bundle(root, inputs)
+        refuse_atmosphere(bundle, base)
+    except SpecValidationError:
+        raise
+    except (OrssError, OSError):
+        return  # the job itself says what else is wrong
+
+
 def needs_thrift(
     parameters: Mapping[str, object], output_dir: str | None, inputs: Sequence[JobInput]
 ) -> bool:
@@ -306,6 +330,7 @@ RENDER_RUN_SPEC = OperationSpec(
         "only publishes pictures while the run works."
     ),
     needs_run=True,
+    preflight="orss.services.run.job:preflight_render_run",
 )
 
 

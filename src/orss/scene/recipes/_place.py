@@ -129,7 +129,10 @@ def mesh_object(
     for slot in asset.slots:
         painted = paint is not None and PAINT_VARIANTS in slot.variants
         role = paint if painted and paint else role_of(slot.material_class, asset.draws_as)
-        slots[slot.name] = use.foliage(role) if role in FOLIAGE else use(role)
+        if painted and paint:
+            slots[slot.name] = use.car_paint(role)
+        else:
+            slots[slot.name] = use.foliage(role) if role in FOLIAGE else use(role)
     transform: Document = {
         "translation_m": [mm(position[0]), mm(position[1]), mm(position[2])],
         "rotation_deg": [0.0, 0.0, round(heading_deg % 360.0, 2)],

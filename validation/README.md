@@ -162,6 +162,8 @@ The mast's values are not committed, because the two licences of the HYPERNETS f
 
 **How the air is given to ORSS.** An atmosphere document takes measured depths (`aod_measured`, [specs](../docs/guides/specs.md#air-that-was-measured)). The script uses the Python interface to the same fields: every AERONET depth of the hour, the Ångström exponent fitted to them, the AERONET water vapour and ozone, and ORSS's desert single-scattering albedo and asymmetry, which are assumed, not measured.
 
+The stored results were computed from radiance and reflectance without sensor noise or digital numbers: the Sentinel-2 presets' band shapes, blur and pixel sizes only. The presets' noise (added later, for `dn`) changes none of them.
+
 **The result, and only this strong.** At one bright, flat desert site on one day, ORSS's top-of-atmosphere reflectance was 0 to 4 % above Sentinel-2B's in ten bands, within the stated uncertainty. Water-vapour, cirrus and 2.2 um bands were not judged. Twice the uncertainty per band cannot see an error that all bands share. `stored/desert_results.json` holds only the verdicts, and the mean and range in whole percent.
 
 **Step B, the edge of Utrecht** (opened once, on 2026-12-24): six of the seven limits failed and one could not be computed. The [page](../docs/science/validation/sentinel2.md) has the pictures, the limits and how to repeat it; `l5/stored/utrecht_*` holds the choices, the measures, the results and the causes.
