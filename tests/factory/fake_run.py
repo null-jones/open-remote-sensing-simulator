@@ -10,6 +10,7 @@ import numpy as np
 
 from orss import rust_core
 from orss.core import SpectralGrid
+from orss.factory.chip import BandFacts
 from orss.factory.documents import SceneDocuments
 from orss.instrument import band_set_from_spec, detector_parameters_from_spec, signal_electrons
 from orss.instrument.spec.models import SensorSpec
@@ -97,15 +98,19 @@ def fake_render(
     blocks = rng.uniform(0.01, 0.06, (8, 8, len(table)))
     radiance = np.kron(blocks, np.ones((rows // 8, columns // 8, 1))).astype(np.float32)
 
-    grid = SpectralGrid.regular(350.0, 1000.0, 1.0)
-    params = detector_parameters_from_spec(sensor)
-    flat = np.ones((1, grid.size))
-    per_radiance = np.asarray(
-        signal_electrons(flat, grid, band_set_from_spec(sensor, grid), params)
-    )[0]
-    assert params.gain_electrons_per_dn is not None
-    assert params.bias_dn is not None
-    dn = np.rint(radiance * per_radiance / params.gain_electrons_per_dn + params.bias_dn)
+    digital = "dn" in documents.run["outputs"]  # a sensor without noise gives none
+    dn = np.zeros(radiance.shape, np.uint16)
+    if digital:
+        grid = SpectralGrid.regular(350.0, 1000.0, 1.0)
+        params = detector_parameters_from_spec(sensor)
+        flat = np.ones((1, grid.size))
+        per_radiance = np.asarray(
+            signal_electrons(flat, grid, band_set_from_spec(sensor, grid), params)
+        )[0]
+        assert params.gain_electrons_per_dn is not None
+        assert params.bias_dn is not None
+        counts = radiance * per_radiance / params.gain_electrons_per_dn + params.bias_dn
+        dn = np.rint(counts).astype(np.uint16)
 
     instance = np.zeros((rows, columns), np.int32)
     vehicles = [o.instance_id for o in scene.objects.values() if o.semantic_class == "vehicle"]
@@ -119,8 +124,14 @@ def fake_render(
     bands = BandTable(centres, tuple(b.fwhm_nm for b in table), tuple(b.id for b in table))
     layers: list[tuple[str, np.ndarray[Any, Any], str, str, BandTable | None]] = [
         ("radiance", radiance, "radiance", "W m-2 sr-1 nm-1", bands),
-        ("dn", dn.astype(np.uint16), "digital_number", "DN", bands),
-        ("saturated", np.zeros(radiance.shape, bool), "mask", "1", bands),
+        *(
+            [
+                ("dn", dn, "digital_number", "DN", bands),
+                ("saturated", np.zeros(radiance.shape, bool), "mask", "1", bands),
+            ]
+            if digital
+            else []
+        ),
         ("toa_reflectance", radiance * 5, "reflectance", "1", bands),
         ("surface_reflectance", radiance * 4, "reflectance", "1", bands),
         ("abundance", abundance, "truth", "1", None),
@@ -185,4 +196,9 @@ def fake_render(
     write_zarr(product, run, "product.zarr")
     (run / "ATTRIBUTION.md").write_text("# Attribution\n")
     folder = None if documents.site is None else documents.site.folder
-    return Rendered(run, scene, sensor, input_hash, assets_dir=folder)
+    facts = None
+    if documents.named_sensor:  # half the light arrives, all of it in the first band
+        share = np.full(len(table), 0.5)
+        share[0] = 1.0
+        facts = BandFacts(share, np.full(len(table), 3.0))
+    return Rendered(run, scene, sensor, input_hash, assets_dir=folder, bands=facts)

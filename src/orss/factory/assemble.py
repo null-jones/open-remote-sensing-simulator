@@ -447,6 +447,12 @@ def _sensor_lines(
     named = spec.named_sensor()
     if named is None or not records:
         return []
+    # the set's manifest keeps only part of a chip's record
+    records = {
+        key: json.loads((folder / "chip.json").read_text(encoding="utf-8"))
+        | {"split": records[key]["split"]}
+        for key, folder in sorted(chips.items())
+    }
     first = next(iter(records.values()))
     wavelengths, fwhm = first["bands_nm"], first["fwhm_nm"]
     gsd = spec.gsd_range()
