@@ -422,8 +422,9 @@ def marina(folder: Path, seed: int = 6) -> None:
         ("boat_cabin_cruiser", 6.0, -2.4, 5),
     ]
     for i, (boat, x, y, heading) in enumerate(boats):
-        # z = 0 is the model's waterline: deeper, and the water would fill the open cockpits
+        # z = 0 is the model's waterline
         place.add(f"boat_{i}", boat, x, y, heading, "vehicle", z=0.0)
+        place.objects[f"boat_{i}"]["floating"] = True  # no water inside a hull
     trees = ["broadleaf_tree_small", "broadleaf_tree_island", "conifer_fir_young"]
     spots = [
         (-17, 24),

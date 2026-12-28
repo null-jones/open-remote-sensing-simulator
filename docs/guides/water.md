@@ -147,6 +147,27 @@ level and may lie over a slope.
 
 </details>
 
+## Boats
+
+Water fills everything below its level, also the inside of an open boat. Say that a boat floats
+and the water stays out of its hull:
+
+```yaml
+objects:
+  dinghy:
+    geometry: {type: mesh, path: dinghy.glb}
+    transform: {translation_m: [0, 0, 0]}   # library boats have their waterline at z = 0
+    floating: true
+    material: hull
+    semantic_class: boat
+    instance_id: 1
+```
+
+It does not move the boat: set its height so that its waterline is at the water's level. A box
+open at the top, or a group of parts that close round a space, works too. A run warns when a
+hull lets water in (a hole, a rim under water) or does not reach the water. Scatter choices take
+`floating` too.
+
 ## What is in the water
 
 Choose a preset, say what is in the water, or both. What you write stays; a preset only fills

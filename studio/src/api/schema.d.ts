@@ -5487,6 +5487,11 @@ export interface components {
              * @description False: its size is unknown, only its place.
              */
             drawn: boolean;
+            /**
+             * Floating
+             * @description It floats: the water stays out of its hull.
+             */
+            floating: boolean;
             /** Group */
             group: string | null;
             /**

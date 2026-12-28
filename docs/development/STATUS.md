@@ -188,6 +188,7 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-8.2b | Mirrored sky without steps | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review. With a gas table the reflected sky is still off at some wavelengths (WP-1.4o) and over bright ground (WP-1.4p) |
 | WP-8.9a | Side walls and sloping bottoms of water | **Merged** 2026-12-24 | `integrate/sixth` | Scientific review by an independent simulation; fixes rechecked. Light on walls is approximate: about 10 % on walls facing the sun, up to 40 % too dark near their foot, not reliable on walls turned away |
 | WP-8.5b | Water in Set up and as presets: visibility, algae, bottom | **Merged** 2026-12-24 | `integrate/sixth` | Browser journeys; used by the orchestrator |
+| WP-8.9c | Hulls in water: a floating boat is dry inside | Built, in review | wp/8.9c-hulls | An object says `floating`; box floor under water reads as on land; the library dinghy shows no water inside; Python tracer only, as all water |
 | WP-8.4a | Reference solution for scattering water | **Merged** 2026-12-24 | `integrate/sixth` | |
 | WP-1.4n | Aerosol albedo and asymmetry per wavelength, as measured air gives them; the US Standard's gas shapes from AFGL table 1f | **Merged** 2026-12-24 | `integrate/sixth` | |
 | WP-2.4g5 to g7 | The Datasets page: choose, preview, make, pause, resume; Quick and Full | **Merged** 2026-12-24 | `integrate/sixth` | Combined review, findings done. Full quality not yet checked on a whole finished set |

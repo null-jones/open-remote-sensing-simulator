@@ -8705,6 +8705,11 @@
             "title": "Drawn",
             "type": "boolean"
           },
+          "floating": {
+            "description": "It floats: the water stays out of its hull.",
+            "title": "Floating",
+            "type": "boolean"
+          },
           "group": {
             "anyOf": [
               {
@@ -8843,6 +8848,7 @@
           "id",
           "scatter",
           "group",
+          "floating",
           "instance_id",
           "semantic_class",
           "material",

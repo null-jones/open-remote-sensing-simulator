@@ -575,6 +575,8 @@ def estimate_render(
     peak = PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
     peak += figures.kept_bytes
     peak += read * _MESH_TRIANGLE_BYTES
+    if scene.dry is not None:  # the trees of the floating meshes, to find their insides
+        peak += scene.dry.triangles * _SHARED_TRIANGLE_BYTES
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)
@@ -966,6 +968,7 @@ class Renderer:
             layered=scene.layered,
             water=self._water,
             ground_z=level,
+            dry=scene.dry,
         )
         self._choose_loop()
 
@@ -1061,6 +1064,9 @@ class Renderer:
             np.ascontiguousarray(directions, np.float32),
         )
         wet[found.index[found.t < t[found.index]]] = False
+        if self.scene.dry is not None:
+            inside = found.index[wet[found.index]]
+            wet[inside[self.scene.dry.covers(point[inside, :2] + trace.origin_xy_m)]] = False
         if not wet.any():
             return
         walls = trace.bottom_point(point[wet], directions[wet])[1].wall
