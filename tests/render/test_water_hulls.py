@@ -175,6 +175,55 @@ def test_wp89c_1_the_floor_under_water_reads_as_on_land(view: float) -> None:
     assert wet == pytest.approx(dry, rel=0.02, abs=0)
 
 
+@pytest.mark.parametrize(
+    ("rim", "roll_deg", "point"),
+    [(0.45, 0.0, (-0.567, 0.0, -0.1)), (0.6, 7.0, (-0.612, 0.0, -0.063))],
+    ids=["tumblehome", "heeled"],
+)
+def test_wp89c_1_sides_that_lean_out_below_the_water(
+    tmp_path: Path, rim: float, roll_deg: float, point: tuple[float, float, float]
+) -> None:
+    """A rim narrower than the bottom, and a heeled box: ``point`` of the inner wall lies under
+    the water level and outside the waterline, and takes sun and sky as the same box on land.
+    Eight independent renders each, |z| < 5 and 2 %."""
+    write_box(tmp_path / "box.obj", rim=rim)
+    turn = {"rotation_deg": [0, roll_deg, 0]}
+    raised = 0.3  # clear of the ground on land
+    seeds = np.random.SeedSequence(8940 + int(roll_deg)).generate_state(16)
+    wet = compiled(document({"a": mesh_box(**turn)}), tmp_path)
+    dry = compiled(
+        document({"a": mesh_box((0, 0, raised), floating=False, **turn)}, water=False), tmp_path
+    )
+    assert wet.dry is not None
+    assert not wet.dry.covers(np.array([point[:2]]))[0]
+    means = []
+    for scene, lift, chosen in ((wet, 0.0, seeds[:8]), (dry, raised, seeds[8:])):
+        found = []
+        for seed in chosen:
+            r = Renderer(
+                scene,
+                Camera(
+                    4,
+                    4,
+                    0.01,
+                    view_zenith_deg=30.0,
+                    view_azimuth_deg=90.0,
+                    target_m=(point[0], point[1], point[2] + lift),
+                    projection="orthographic",
+                ),
+                *SUN,
+                settings=settings(samples_per_pixel=32, seed=int(seed)),
+            )
+            out = layers(r)
+            assert (out["instance"] == 1).all()
+            assert (out["water"] == 0).all()
+            found.append(out["light"].mean(axis=(0, 1)))
+        means.append(mean_and_error(found))
+    (afloat, afloat_error), (land, land_error) = means
+    assert (np.abs(afloat - land) < 5 * np.hypot(afloat_error, land_error)).all()
+    assert afloat == pytest.approx(land, rel=0.02, abs=0)
+
+
 def test_wp89c_1_water_share_depth_and_labels_at_the_edge() -> None:
     """Pixels of 0.1 m whose edges are 0.025 m off the outer walls: of the column and row at
     each edge a quarter or three quarters is water, to one sub-sample (1/16 of the pixel)."""
@@ -235,10 +284,15 @@ def test_wp89c_3_a_box_wholly_under_water_is_refused_as_before() -> None:
 # -- acceptance 2 and 5: meshes -----------------------------------------------------------------
 
 
-def write_box(path: Path, *, leave_out: tuple[str, ...] = ()) -> None:
-    """An open box of single faces, 1.2 m square, from 0.2 m under its origin to 0.25 above."""
-    h, low, high = 0.6, -0.2, 0.25
-    corners = [(x, y, z) for z in (low, high) for x, y in ((-h, -h), (h, -h), (h, h), (-h, h))]
+def write_box(path: Path, *, leave_out: tuple[str, ...] = (), rim: float = 0.6) -> None:
+    """An open box of single faces, 1.2 m square at the bottom and ``2 * rim`` at the top, from
+    0.2 m under its origin to 0.25 above."""
+    low, high = -0.2, 0.25
+    corners = [
+        (x * h, y * h, z)
+        for z, h in ((low, 0.6), (high, rim))
+        for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+    ]
     faces = {
         "floor": (1, 2, 3, 4),
         "south": (1, 2, 6, 5),

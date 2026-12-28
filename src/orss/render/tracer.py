@@ -432,8 +432,13 @@ class _Tracer:
         at = np.flatnonzero(np.isfinite(to_ground) & np.isfinite(distance) & ~up)
         at = at[distance[at] > to_ground[at]]
         if len(at):
-            xy = origin[at, :2].astype(np.float64) + to_ground[at, None] * direction[at, :2]
-            to_ground[at[self.scene.dry.covers(xy + self.scene.geometry.origin_m[:2])]] = np.inf
+            to_ground[at[self.dry_crossing(origin[at], direction[at], to_ground[at])]] = np.inf
+
+    def dry_crossing(self, origin: Float32, direction: Float32, t: np.ndarray) -> np.ndarray:
+        """Whether each ray, at distance ``t``, crosses the level where the water is kept out."""
+        assert self.scene.dry is not None  # noqa: S101
+        xy = origin[:, :2].astype(np.float64) + t[:, None] * direction[:, :2]
+        return self.scene.dry.covers(xy + self.scene.geometry.origin_m[:2])
 
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
@@ -1207,10 +1212,13 @@ def _visible(
         elif ground_above:
             under = origin[:, 2] < tracer.scene.ground_z
             dry = tracer.scene.dry
-            if dry is not None and under.any():  # but not in a hull that keeps the water out
-                at = np.flatnonzero(under)
-                xy = origin[at, :2] + tracer.scene.geometry.origin_m[:2]
-                under[at] = ~dry.covers(xy)
+            if dry is not None and under.any():  # but not out of a hull that keeps water out
+                at = np.flatnonzero(under & (direction[:, 2] > 0))
+                under[at] = ~tracer.dry_crossing(
+                    origin[at],
+                    direction[at],
+                    (tracer.scene.ground_z - origin[at, 2]) / direction[at, 2],
+                )
             blocked |= under
         lit[need] = ~blocked
     return np.flatnonzero(lit), lit
