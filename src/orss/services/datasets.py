@@ -50,7 +50,7 @@ from orss.factory.checks import (
 )
 from orss.factory.chip import export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
-from orss.factory.draws import SceneDraw, draw_facts, draw_scene, split_and_recipe
+from orss.factory.draws import SceneDraw, draw_facts, draw_scene, fill_warning, split_and_recipe
 from orss.factory.noise import HELD, SAMPLES_NEEDED, region_name
 from orss.factory.site import SiteModel
 from orss.factory.spec import DatasetSpec
@@ -296,6 +296,8 @@ def plan_dataset(
             from orss.services.dataset_site import open_site, site_summary
 
             lines, said = site_summary(open_site(spec, folder, scene_text=scene_text))
+    if warning := fill_warning(spec):
+        said = (*said, warning)
     if library is not None:
         check_held_out(spec, library)
     # a very large set is judged by its first scenes: drawing them all takes minutes
@@ -1137,6 +1139,7 @@ def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
         report["stopped"] = str(marker.get("stopped", ""))
     except (OSError, ValueError, AttributeError, TypeError):
         report["warnings"], report["stopped"] = [], ""
+    report["fill_warning"] = fill_warning(spec) or ""  # not a fault: it may be released
     fails = report["fails"]
     fails += _manifest_problems(folder, chips)
     fails += _split_file_problems(folder, chips)

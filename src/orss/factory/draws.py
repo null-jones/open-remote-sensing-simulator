@@ -185,6 +185,23 @@ def _filling(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
     }
 
 
+def fill_warning(spec: DatasetSpec) -> str | None:
+    """Why some car parks of ``fill_image`` will not fill their image: a lot is at most
+    ``MOST_SIDE_M`` a side, and an image can show more ground than that. ``None`` if none."""
+    if not spec.car_park.fill_image or spec.recipe == "site":
+        return None
+    side_m = spec.sensor.chip_px * spec.view.gsd_m.max
+    seen_m = side_m / math.cos(math.radians(spec.view.off_nadir_deg.max))
+    if seen_m <= MOST_SIDE_M:
+        return None
+    return (
+        f"car_park.fill_image cannot fill the largest images: a car park is at most "
+        f"{MOST_SIDE_M:g} m a side, but sensor.chip_px x view.gsd_m.max is {side_m:.0f} m of "
+        f"ground ({seen_m:.0f} m at view.off_nadir_deg.max). Open ground will show round it; "
+        f"to avoid that, lower sensor.chip_px or view.gsd_m.max"
+    )
+
+
 def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
     if spec.car_park.fill_image:
         return _filling(spec, index, split)

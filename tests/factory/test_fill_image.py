@@ -8,12 +8,15 @@ import pytest
 from tests.scene.recipes.parking.geometry import Point, inside
 
 from orss.errors import OrssError
+from orss.factory.assemble import card
+from orss.factory.checks import set_report
 from orss.factory.chip import _refuse_other_documents
 from orss.factory.documents import _centre, _footprint, scene_documents
 from orss.factory.draws import SceneDraw, draw_scene
 from orss.factory.labels import CLASSES, surface_index
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.parking.large import make_large
+from orss.services.datasets import plan_dataset
 
 
 def dataset(chip_px: int = 256, fill: bool | None = True, **fields: object) -> DatasetSpec:
@@ -168,3 +171,25 @@ def test_wp211l_c2_every_material_of_a_lot_has_a_surface_group() -> None:
                 surface_index(material)  # raises for one without a group
         seen |= set(scene["materials"])
     assert "illustrative_asphalt_section_old" in seen
+
+
+@pytest.mark.parametrize(
+    ("chip_px", "gsd_m", "warns"), [(512, 0.3, False), (1024, 0.3, True), (512, 1.0, True)]
+)
+def test_wp211l_c1_a_set_whose_images_no_car_park_fills_says_so(
+    chip_px: int, gsd_m: float, warns: bool
+) -> None:
+    spec = DatasetSpec.model_validate(
+        {
+            "kind": "dataset",
+            "schema_version": 0,
+            "seed": 1,
+            "car_park": {"fill_image": True},
+            "view": {"gsd_m": {"min": 0.1, "max": gsd_m}},
+            "sensor": {"chip_px": chip_px},
+        }
+    )
+    said = plan_dataset(spec).site_warnings
+    assert [("sensor.chip_px" in w and "view.gsd_m.max" in w) for w in said] == [True] * warns
+    text = card(spec, {}, set_report(spec, {}) | {"complete": True}, {})
+    assert ("car_park.fill_image cannot fill" in text) is warns
