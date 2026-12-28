@@ -121,7 +121,7 @@ class BandFacts:
 
 
 def _load(
-    run_dir: Path, digital: bool
+    run_dir: Path, digital: bool = True
 ) -> tuple[dict[str, NDArray[Any]], dict[str, Any], list[float], dict[str, Any]]:
     with read_zarr(run_dir / "product.zarr") as product:
         wanted = (*_LAYERS, *(_DN_LAYERS if digital else ()))
@@ -245,16 +245,21 @@ def _noise_layer(
 def _noise(
     layers: Mapping[str, NDArray[Any]],
     signal_e: NDArray[np.float64] | None,
-    sensor: NDArray[np.float64] | None,
-    fwhms: Sequence[float | None],
+    params: Any,
     centres: list[float],
     vehicle_ids: list[int],
     classes: NDArray[np.uint8],
+    *,
+    own: NDArray[np.float64] | None = None,
+    fwhms: Sequence[float | None] | None = None,
 ) -> dict[str, Any]:
     """Median noise of a pixel of each region (:mod:`orss.factory.noise`), as a fraction of
     its signal: the sensor's own (from the noise budget) and the renderer's (the run's
-    measurement, corrected for the median). ``signal_e``: electrons, None without a detector;
-    ``sensor``: the sensor's noise over the signal, None for a sensor without noise."""
+    measurement, corrected for the median). ``signal_e``: electrons, None without a detector,
+    and ``params`` the detector's; ``own``: else the sensor's noise over the signal, if it
+    states one; ``fwhms``: of a named sensor, whose noise layers are near its bands."""
+    if own is None and params is not None and signal_e is not None:
+        own = 1.0 / np.asarray(analytic_snr(signal_e, params).snr)
     shadow = layers["shadow_fraction"]
     instance = layers["instance_mask"]
     ground, vehicle = instance == 0, np.isin(instance, vehicle_ids)
@@ -274,11 +279,11 @@ def _noise(
         chosen = where[name]
         record: dict[str, Any] = {"pixels": int(chosen.sum()), "bands": {}}
         for i, centre in enumerate(centres):
-            layer = _noise_layer(layers, centre, fwhms[i])
+            layer = _noise_layer(layers, centre, None if fwhms is None else fwhms[i])
             render = None if layer is None else _median(layer, chosen)
             record["bands"][f"{centre:g}"] = {
                 "electrons": None if signal_e is None else _median(signal_e[:, :, i], chosen),
-                "sensor": None if sensor is None else _median(sensor[:, :, i], chosen),
+                "sensor": None if own is None else _median(own[:, :, i], chosen),
                 "render": None if render is None else round(render / MEDIAN_OF_TRUE, 5),
                 "render_rms": None if layer is None else _rms(layer, chosen),
             }
@@ -524,7 +529,6 @@ def export_chip(
         image = (radiance_from_dn(layers["dn"], found) * factor).astype(np.float32)
         assert params.gain_electrons_per_dn is not None  # noqa: S101 - resolved on creation
         signal = radiance * params.gain_electrons_per_dn / per_dn
-        own = 1.0 / np.asarray(analytic_snr(signal, params).snr)
 
     labels = extra["labels"]
     ground = layers["instance_mask"] == 0
@@ -607,11 +611,12 @@ def export_chip(
         "noise": _noise(
             layers,
             signal,
-            own,
-            [None] * len(centres) if fwhm is None else fwhm,
+            params,
             centres,
             [v["scene_instance_id"] for v in vehicles],
             classes,
+            own=own,
+            fwhms=fwhm,
         ),
         # radiance.tif and image.tif have it; surface_reflectance.tif and the labels do not
         "blur": _blur(sensor),
