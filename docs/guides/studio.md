@@ -31,7 +31,7 @@ The large view shows the scene in 3D. It is a drawing, not a simulation.
 | Control | What you choose |
 |---|---|
 | **Scene** cards | what is on the ground |
-| **Sensor** cards | the camera. Each card shows how large its pixels are. The **Preview** picture has no air, blur or noise |
+| **Sensor** cards | the camera. Each card shows how large its pixels are and how wide its picture is. **+** lists every sensor by name, with a search. The **Preview** picture has no air, blur or noise |
 | **Light** | the time, date and place, or the two angles of the sun. Drag the sun on the dial |
 | **Air** | how clear the air is |
 | **Bands** | the colours the sensor records |
@@ -39,9 +39,13 @@ The large view shows the scene in 3D. It is a drawing, not a simulation.
 
 A choice is saved at once. **Undo** takes it back, and so does Ctrl and Z (Cmd and Z on a Mac). Another sensor flies at its own height, and a satellite looks straight down. A minus sign in latitude or longitude means south or west.
 
+With a satellite and a small scene, the scene is only a few pixels of the picture. Set up says how many, for example "Car park: about 9 × 8 px". **Crop to scene** keeps the sensor's pixel size and simulates only the ground around the scene (`acquisition.image_size_px` in the run). **Whole image** goes back.
+
+The atmosphere cannot simulate a sun lower than 20° above the horizon. **Simulate** is then off, and a button offers the nearest time that day when the sun is high enough. It is also off while a field holds something it cannot use.
+
 ## 2. Simulate
 
-Choose **Quick** or **Full**, each with the time it is expected to take, and press **Simulate**. It is off while the sun is below the horizon or your changes are still being saved. The picture appears in pieces. **Stop** ends the run and keeps nothing.
+Choose **Quick** or **Full**, each with the time it is expected to take, and press **Simulate**. It is off while the sun is too low or your changes are still being saved. The picture appears in pieces. **Stop** ends the run and keeps nothing.
 
 When a quick picture is finished, **Full quality** makes the same run at full size. Earlier runs are small pictures below; you can remove one there, and its files stay. If a run fails, the page says why and leads you to what to change ([Fix a problem](troubleshooting.md)).
 

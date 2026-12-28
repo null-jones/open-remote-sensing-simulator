@@ -1068,7 +1068,12 @@ acquisition:
   image_top_azimuth_deg: 30            # compass direction of the image's top
   sensor_altitude_m: 180
   scene_centre_offset_m: [20, -5]      # [east, north]
+  image_size_px: [64, 64]              # [rows, columns] of the sensor's image to simulate
 ```
+
+`image_size_px` cuts the sensor's image to this many rows and columns around the point it is centred on, and keeps the pixel size. It may not exceed the sensor's own image, nor go with `map_grid`.
+
+A sun more than 70° from the zenith is refused with a scattering atmosphere, when a run is submitted or started.
 
 `map_grid` puts the image on a given UTM grid instead (see [products](products.md#put-the-image-on-a-map-grid)).
 
