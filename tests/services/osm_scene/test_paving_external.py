@@ -133,7 +133,8 @@ def test_water_lies_among_the_measured_lake_pixels(in_use: dict[str, np.ndarray]
     low, high = np.percentile(in_use["Lake/pond"], [5, 95], axis=0)
     median = np.median(in_use["Lake/pond"], axis=0)
     drawn = np.array(DRAWN["water"][1:7])
-    assert (low < drawn).all() and (drawn < high).all()
+    assert (low < drawn).all()
+    assert (drawn < high).all()
     # the written figures are the medians, to two or three figures (460 nm stands for 450)
     assert drawn[1:] == pytest.approx(median[1:], abs=6e-4)
 

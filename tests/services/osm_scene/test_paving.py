@@ -6,8 +6,6 @@ from collections import Counter
 import pytest
 from pydantic import ValidationError
 
-from orss.render.water_constituents import Constituents, constituent_optics
-from orss.scene.spec.water import PRESET_CONTENT
 from orss.scene import paving
 from orss.services.osm_scene import BuilderOptions
 from orss.services.osm_scene.materials import DRAWN
@@ -15,7 +13,11 @@ from orss.services.osm_scene.materials import DRAWN
 from .test_rules import Map, built, layers
 
 LAKES = (  # 5th and 95th percentile at 450, 550, 650, 850, 1650 and 2200 nm
-    (0.0182, 0.029), (0.0381, 0.0497), (0.0218, 0.0261), (0.0118, 0.0187), (0.0071, 0.0103),
+    (0.0182, 0.029),
+    (0.0381, 0.0497),
+    (0.0218, 0.0261),
+    (0.0118, 0.0187),
+    (0.0071, 0.0103),
     (0.004, 0.0065),
 )
 SHIPPED_PALE = ("slum:G001_sw", "slum:G005_sw")

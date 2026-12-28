@@ -425,10 +425,10 @@ def build_scene(
             step, merged,
         )  # fmt: skip
         layers = built.document["materials"]["ground_surface"]["layers"]
-        if len(layers) > MAX_LAYERS:
-            if more := paving.fewer(_variants_used(built.document), len(layers) - MAX_LAYERS):
-                merged = {k: more.get(v, v) for k, v in merged.items()} | more
-                continue
+        over = len(layers) - MAX_LAYERS
+        if over > 0 and (more := paving.fewer(_variants_used(built.document), over)):
+            merged = {k: more.get(v, v) for k, v in merged.items()} | more
+            continue
         step("checking it against the limits of a scene")
         issues = check_data(built.document, "scene").issues
         errors = [i for i in issues if i.severity == "error"]

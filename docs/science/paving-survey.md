@@ -12,7 +12,7 @@ are recomputed from the pack by `tests/services/osm_scene/test_paving_external.p
 | Lawrence Berkeley National Laboratory, Heat Island Group, [Cool Pavements](https://heatisland.lbl.gov/node/21) | solar reflectance of asphalt: new about 0.05, aged 0.10 to 0.20; cement concrete: new 0.30 to 0.50, aged 0.20 to 0.35 |
 | NCAT and Iowa State for the FHWA, [Quantifying pavement albedo](https://www.eng.auburn.edu/research/centers/ncat/newsroom/2016-fall/pavement-albedo.html) (2016) | asphalt brightens with age, concrete darkens; the two converge after 10 to 15 years; aggregate colour drives the asphalt |
 | Herold and Roberts, *Applied Optics* 44 (2005) 4327 (abstract read) | asphalt goes from hydrocarbon to mineral absorption and gets brighter with age |
-| DLR German urban library (Heiden et al. 2007; Jilge et al. 2017; CC BY 4.0, in the OpenSpecLib release) | airborne HyMap pixels of sunlit surfaces in use in Dresden, Potsdam and Munich, a second measurement independent of the two above |
+| DLR German urban library (Heiden et al. 2007; Jilge et al. 2017; CC BY 4.0, in the OpenSpecLib release) | airborne HyMap pixels of sunlit surfaces in use in Dresden, Potsdam and Munich. The asphalt shares were chosen to match its mean, so it is **no independent check of asphalt**: LBNL's range is the only one |
 
 DLR pixels, reflectance (mean; 5th to 95th percentile at 650 nm). They cannot be in the pack (no
 value below 455 nm), so they are only the yardstick.
@@ -36,7 +36,7 @@ tracks are soil. No pale stone is a default.
 | Family | Shares | Mean at 650 nm (spread) | Solar-weighted mean |
 |---|---|---|---|
 | asphalt | new 15 % (A009), worn 65 % (A006, A008, A010, USGS old black road), old 20 % (A002, A004, A005) | 0.123 (0.037) | 0.128 |
-| concrete | weathered rough 50 % (C008), new 20 % (C002), runway, 30 years old, 30 % | 0.247 (0.034) | 0.258 |
+| concrete | new (C002) and weathered rough (C008), equally | 0.222 (0.006) | 0.232 |
 | paving stones | concrete slabs 50 % (C008, C002), weathered red block 20 %, dark paving bricks 30 % | 0.183 (0.054) | 0.184 |
 | bricks | the four USGS paving bricks, equally | 0.137 (0.037) | 0.121 |
 | setts | two grey granites and two grey limestones, 80 % stone and 20 % joint dirt | 0.16 stone only (0.031) | 0.17 stone only |
@@ -52,8 +52,10 @@ Limits:
 - No spectrum of new road asphalt or of compacted soil exists in the release; the darkest
   asphalt (0.08 at 650 nm, against about 0.05 for fresh) stands in.
 - No spectrum records an age in years: "new", "worn" and "old" are ORSS's reading of the
-  descriptions and brightness, and the shares are chosen so that the mean of roads matches the
-  DLR pixels and the range of LBNL.
+  descriptions and brightness, and the asphalt shares are chosen to match the DLR mean.
+- Misses that no spectrum of the pack mends: concrete is 0.22 at 650 nm against 0.19 in the DLR
+  pixels (the pale runway concrete is left out for this reason), and soil is 0.34 and 0.32 at 1650
+  and 2200 nm against 0.25 and 0.23 (dry laboratory soil against soil in use).
 - Laboratory samples of soil are oven dry; the darkest is used (at 850 nm still 0.04 above the DLR
   mean), not a moisture model.
 - No open in-use measurement of setts was found: their shares are a choice.
@@ -72,14 +74,21 @@ pale new shingle and bright concrete tile (R008) stay possible as class draws.
 
 ## Water in map scenes
 
-Canals, rivers and lakes are still a painted surface, now with the spectrum the water model gives
-for a turbid inland lake (the `green_lake` preset: 8 mg/L minerals, 25 mg/m³ chlorophyll,
-dissolved matter 0.8 m⁻¹), deep, plus the sky mirrored in the surface (Fresnel 0.0204 times the
-sky's share of the light, assumed 0.4 at 350 nm to 0.02 at 2200 nm). It gives 0.014, 0.034, 0.023
-and 0.004 at 450, 550, 650 and 850 nm (before, drawn by hand: 0.025, 0.045, 0.035, 0.012). A
-`water` block ([water guide](../guides/water.md)) is not used: it renders in Python, much slower,
-and needs a bottom under every body. The model's absorption below 700 nm is itself illustrative.
-No sun glint, waves or clouds in the mirror.
+Canals, rivers and lakes are a painted surface with the median of the 183 DLR `Lake/pond` pixels
+(above; 0.023, 0.044, 0.024 and 0.016 at 450, 550, 650 and 850 nm, 0.009 and 0.005 at 1650 and
+2200 nm; 350 and 2600 nm assumed). Before, drawn by hand: 0.025, 0.045, 0.035, 0.012 at the first
+four. The pixels hold the sky in the surface and whatever the atmospheric correction left, so the
+infrared is above what pure water gives. The DLR stream pixels are brighter in red (0.065) and are
+not used. A pond's darker edge is 0.7 of the spectrum (assumed). A `water` block
+([water guide](../guides/water.md)) is not used: it renders in Python, much slower, and needs a
+bottom under every body. No sun glint, waves or clouds in the mirror.
+
+## Fitting the layers of the ground
+
+A surface holds at most 64 layers, and each variant of a family is its own layer. A map that
+would pass the limit has its least painted variants merged into the most painted of their family,
+until it fits; the report says how many. Ways of one kind and surface that only continue one
+another draw one surface, so a street split by the map does not change colour.
 
 ## The spectra surveyed
 

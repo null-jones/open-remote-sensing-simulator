@@ -1,6 +1,7 @@
 """WP-2.10q: a dense town keeps within the ground's 64 layers, and the drawn surfaces are
 labelled, lie and wear as their family."""
 
+import itertools
 import json
 
 import pytest
@@ -67,7 +68,9 @@ def test_every_drawn_surface_has_the_surface_label_of_its_family(variant: str) -
 
 
 def test_the_rim_of_a_pond_is_darker_than_its_water_at_every_wavelength() -> None:
-    assert all(edge < open_ for edge, open_ in zip(DRAWN["water_edge"], DRAWN["water"], strict=True))
+    assert all(
+        edge < open_ for edge, open_ in zip(DRAWN["water_edge"], DRAWN["water"], strict=True)
+    )
     assert surface_index("illustrative_water_edge") == SURFACES.index("water")
     made = Map()
     made.box(-30, -30, 30, 30, natural="water")
@@ -159,7 +162,7 @@ def test_a_drawn_variant_still_counts_as_paving(shape: str) -> None:
 def test_a_street_split_into_ways_keeps_one_surface_and_a_junction_ends_the_run() -> None:
     made = Map()
     corners = [-90, -60, -30, 0, 30, 60, 90]
-    for a, b in zip(corners, corners[1:], strict=False):
+    for a, b in itertools.pairwise(corners):
         made.way([(a, 0), (b, 0)], highway="residential")
     for seed in (1, 2, 3, 4):
         found = [x for x in layers(built(made, seed=seed)) if x["name"].startswith("road_")]
