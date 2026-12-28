@@ -199,6 +199,9 @@ _VALUE_BYTES = 20
 _SEEN_BYTES = 24
 #: a record of a path while it waits to be merged, and the copies merging makes of it
 _RECORD_BYTES = 270
+#: per pixel and material or class of the truth layers: the sum as a double, the same again
+#: while a batch is added or the layer is finished, the result kept and its float32 copies
+_TRUTH_BYTES = 28
 #: per spectrum a camera hit is split into, sample of a batch and pixel: its share of the
 #: hit, a float32 (:class:`~orss.render.split.FirstHitSplit`)
 _SPLIT_SHARE_BYTES = 4
@@ -336,6 +339,7 @@ def tile_bytes(
     n_wavelengths: int,
     spectra_per_hit: int = 0,
     specular: bool = False,
+    truth_names: int = 0,
 ) -> int:
     """Most memory one tile takes while traced and turned into its block, bytes, without its
     path histories (:func:`history_bytes`): what follows from the settings.
@@ -353,7 +357,8 @@ def tile_bytes(
     ``spectra_per_hit`` is what a camera hit of a layered surface is split into
     (:func:`~orss.render.split.spectra_per_hit`): its share of each spectrum is held for the
     samples of a batch. The histories of the split spectra are histories like any other, and
-    are counted by :func:`history_bytes`.
+    are counted by :func:`history_bytes`. ``truth_names`` is the materials and classes of the
+    scene: the truth layers hold a share of each for every pixel (:data:`_TRUTH_BYTES`).
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
     points = 1 << max(settings.samples_per_pixel - 1, 0).bit_length()
@@ -371,7 +376,8 @@ def tile_bytes(
     seen = _SEEN_BYTES * settings.samples_per_pixel
     values = channels * n_wavelengths
     traced = trace + sampler + split + 4 * values
-    return pixels * (noise + seen + max(traced, _VALUE_BYTES * values))
+    truth = _TRUTH_BYTES * truth_names
+    return pixels * (noise + seen + truth + max(traced, _VALUE_BYTES * values))
 
 
 @dataclass(frozen=True)
@@ -490,6 +496,7 @@ def tile_figures(
     specular: bool = False,
     water_bytes: int = 0,
     rays: Rays | None = None,
+    truth_names: int = 0,
 ) -> TileFigures:
     """The tiles of a ``rows`` by ``cols`` image traced at once and their memory.
 
@@ -498,7 +505,14 @@ def tile_figures(
     :func:`history_budget`: where that is less, a tile that needs more waits.
     """
     fixed = water_bytes + tile_bytes(
-        settings, rows, cols, n_sky_bases, n_wavelengths, spectra_per_hit, specular
+        settings,
+        rows,
+        cols,
+        n_sky_bases,
+        n_wavelengths,
+        spectra_per_hit,
+        specular,
+        truth_names,
     )
     size = settings.tile_size
     tiles = -(-rows // size) * -(-cols // size)
@@ -566,6 +580,10 @@ def geometry_bytes(
     return found + shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
 
 
+def _truth_names(scene: RenderScene) -> int:
+    return len(scene.labels.materials) + len(scene.labels.classes)
+
+
 def estimate_render(
     scene: RenderScene,
     camera: Camera,
@@ -596,6 +614,7 @@ def estimate_render(
         scene.materials.has_specular,
         scene_water_bytes(scene, n_wavelengths),
         scene_rays(scene, waiting=not core_traces),
+        _truth_names(scene),
     )
     in_flight = figures.in_flight
     geometry = geometry_bytes(
@@ -1463,6 +1482,7 @@ class Renderer:
             self.scene.materials.has_specular,
             scene_water_bytes(self.scene, n_wavelengths),
             scene_rays(self.scene, waiting=self._compiled is None),
+            _truth_names(self.scene),
         )
 
     def tiles_in_flight(self, n_wavelengths: int = 0) -> int:
@@ -1492,6 +1512,7 @@ class Renderer:
             n_wavelengths,
             _split_spectra(self.scene),
             self.scene.materials.has_specular,
+            _truth_names(self.scene),
         )
         water = scene_water_bytes(self.scene, n_wavelengths)
         rays = scene_rays(self.scene, waiting=self._compiled is None)
