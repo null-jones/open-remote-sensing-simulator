@@ -184,8 +184,8 @@ KNOWN_GAPS: dict[tuple[str, str], str] = {
 CONDITIONAL_GAPS = frozenset({("pyarrow", "msvcp140_atomic_wait")})
 #: Those that a passing Windows build of the release workflow has shown to be closed. The
 #: release is then drafted: its Windows build fails unless it replaces the file
-#: (``ORSS_REQUIRE_MSVC_REDIST``). Empty until such a build has passed.
-GAPS_CLOSED_BY_BUILD: frozenset[tuple[str, str]] = frozenset()
+#: (``ORSS_REQUIRE_MSVC_REDIST``). Shown on 2026-12-28, for pyarrow 26.0.1.
+GAPS_CLOSED_BY_BUILD: frozenset[tuple[str, str]] = frozenset({("pyarrow", "msvcp140_atomic_wait")})
 
 
 @dataclass(frozen=True)

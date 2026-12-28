@@ -149,12 +149,12 @@ The text of each release page says how to check a download: `gh attestation veri
 A release is drafted only when no entry of `KNOWN_GAPS` in `scripts/notices.py` is open; a new entry is
 a decision, recorded here and in the ADR. A bundled library that no text names still fails the build.
 
-**Open: pyarrow's `msvcp140_atomic_wait`.** pyarrow's wheel holds a copy that its repair tool changed, and
+**Closed by the build: pyarrow's `msvcp140_atomic_wait`.** pyarrow's wheel holds a copy that its repair tool changed, and
 Microsoft allows passing on only unmodified files. A Windows build now takes the original from Visual
 Studio's redistributable folder (with `msvcp140.dll`, which the original imports), checks every Microsoft
 file it ships with `Get-AuthenticodeSignature`, and checks that pyarrow loads. In the release workflow it
-fails if it cannot. **This has not run on Windows yet.** When a Windows build of the workflow has passed,
-add the entry to `GAPS_CLOSED_BY_BUILD`; until then `release.py` refuses to draft. A build on a computer
+fails if it cannot. The rehearsal of 2026-12-28 did so: all seven Microsoft files had a valid signature,
+and the smoke test passed. The entry is therefore in `GAPS_CLOSED_BY_BUILD`. A build on a computer
 without that folder keeps the changed file, says so, and lists the gap.
 
 ### The libraries in the private Python

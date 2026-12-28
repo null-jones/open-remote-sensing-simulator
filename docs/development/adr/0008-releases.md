@@ -241,8 +241,8 @@ libcrc32c and the source of libquadmath, and shipping Microsoft's runtime with a
 - Microsoft's runtime files (`msvcp140*`, `vcruntime140*`): a notice in ORSS's words names them, the
   package that brought each and Microsoft's list and terms. Conditions of those terms that a notice may
   not meet are in [releases.md](../releases.md#open-licence-points). pyarrow's changed
-  `msvcp140_atomic_wait` **stays an open gap** until a Windows build has shown that it puts Microsoft's
-  original in its place and that every shipped Microsoft file has a valid signature.
+  `msvcp140_atomic_wait` is replaced by Microsoft's original in the Windows build, which fails unless every
+  shipped Microsoft file has a valid signature (first shown on 2026-12-28).
 - The private Python's libraries: their texts, from the `full` archives of python-build-standalone
   20261215, are in `third_party/licences/python/` and in the notices of each platform.
 - Python's `_dbm` module, which holds Berkeley DB (copyleft) on Linux, is left out of the folder.
