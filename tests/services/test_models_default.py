@@ -113,7 +113,7 @@ def test_a_run_of_a_scene_without_its_models_names_both_ways_out(fresh: Path, co
     )
     extra = ["--preview"] if command == "run" else []
     said = orss(command, "run.yaml", *extra, code=1)
-    assert "MB to download" in said
+    assert "MB to download" in said, said
     assert "`orss data get models --scene scene.json` gets them" in said
     assert "without a network: ORSS_PUBLISHED_MODELS=off uses simple shapes" in said
 

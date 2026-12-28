@@ -84,6 +84,7 @@ models can bring glass or gloss that these scenes lack.
 | `car_park layout=ring` | yes |  |
 | `car_park layout=strip` | yes |  |
 | `car_park layout=roadside` | yes |  |
+| `car_park layout=large` | yes |  |
 | `car_park glazing=False` | yes |  |
 | `car_park ball_trees=False` | yes |  |
 | `container_terminal` | yes |  |

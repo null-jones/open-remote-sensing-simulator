@@ -256,7 +256,9 @@ class SpecError(OrssError):
         self.issues: tuple[Issue, ...] = tuple(issues)
         count = len(self.issues)
         lines = [f"{count} problem{'s' if count != 1 else ''} found:"]
-        lines += [f"  - {issue}" for issue in self.issues[:20]]
+        # errors first: a list cut short must not hide them behind warnings
+        listed = sorted(self.issues, key=lambda i: getattr(i, "severity", "error") != "error")
+        lines += [f"  - {issue}" for issue in listed[:20]]
         if count > 20:
             lines.append(f"  ... and {count - 20} more")
         super().__init__("\n".join(lines))

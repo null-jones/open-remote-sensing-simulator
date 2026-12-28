@@ -79,6 +79,12 @@ def _recipe(name: str, **values: object) -> tuple[SceneSpec, Path | None]:
     return SceneSpec.model_validate(RECIPES[name].build(None, **values)), None
 
 
+#: what a choice cannot stand without
+NEEDS: dict[tuple[str, object], dict[str, object]] = {
+    ("layout", "large"): {"lot_width_m": 120.0, "lot_depth_m": 100.0},
+}
+
+
 def _example(path: Path) -> tuple[SceneSpec, Path | None]:
     return SceneSpec.model_validate(yaml.safe_load(path.read_text("utf-8"))), path.parent
 
@@ -98,7 +104,9 @@ def scenes() -> dict[str, Callable[[], tuple[SceneSpec, Path | None]]]:
             else:
                 continue
             for value in others:
-                found[f"{name} {key}={value}"] = functools.partial(_recipe, name, **{key: value})
+                found[f"{name} {key}={value}"] = functools.partial(
+                    _recipe, name, **{key: value}, **NEEDS.get((key, value), {})
+                )
     for path in sorted(EXAMPLES.glob("*.yaml")):
         found[f"example {path.stem}"] = functools.partial(_example, path)
     return found

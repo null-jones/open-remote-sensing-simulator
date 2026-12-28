@@ -188,7 +188,11 @@ def build_tile(
     terraces: Mapping[Any, Any],
     rows: Mapping[Any, Any],
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
-    """The scene document of one tile and what the importer gave up to fit its limits."""
+    """The scene document of one tile and what the importer gave up to fit its limits.
+
+    Known fault (WP-2.10s): the trees of a wood across a border differ between its tiles, as
+    they are drawn over the ground each scene shows. Houses, roads and ground agree.
+    """
     options = BuilderOptions(pixel_m=layout.pixel_m, allow_empty=True)
     built = build_scene(
         select(extract, layout, row, column),

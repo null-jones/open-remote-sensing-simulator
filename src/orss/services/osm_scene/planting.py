@@ -1152,6 +1152,8 @@ def plant(
             hedged = _front_hedges(features, plan, options, rect_m, seed, taken, doors, use)
     # in this order: woods, street trees, gardens, whole hedges, then what grows under woods
     strewn = scattered_woods and wanted_wood > room.plants()
+    # whether any of the woods, rows and hedges did not fit
+    short = assumed_share < 1.0 or wanted_wood > room.plants()
     found: list[_Invented] = []
     wanted = wanted_wood + len(streets) + len(hedged)
     if strewn:
@@ -1161,14 +1163,16 @@ def plant(
             _plant_stands(ground, canopy, models, seed, taken, room.plants(), woods),
             assumed_share,
         )
-    found += room.take(streets, assumed_share)
+    found += (kept := room.take(streets, assumed_share))
+    short |= len(kept) < len(streets)
     gardens: list[_Invented] = []
     crowded_out = 0
     if plan is not None:
         limit = int(room.plants() * assumed_share)
         gardens, crowded_out = _gardens(ground, plan, models, seed, taken, limit, radii)
     found += room.take(gardens)
-    found += room.take(hedged, assumed_share)
+    found += (kept := room.take(hedged, assumed_share))
+    short |= len(kept) < len(hedged)
     if not strewn:
         found += room.take(
             _plant_stands(ground, under, models, seed, taken, room.plants(), woods),
@@ -1176,7 +1180,7 @@ def plant(
         )
     for name, entry, source_, assumed in found:
         out.add(name, entry, source_, assumed)
-    _note_left_out(out, report, wanted, found, assumed_share, crowded, crowded_out)
+    _note_left_out(out, report, wanted, found, short, assumed_share, crowded, crowded_out)
     said: list[str] = []
     if plan is not None and before is not None:
         said = _built_shares(plan, before, found, radii)
@@ -1263,18 +1267,22 @@ def _note_left_out(
     report: BuildReport,
     wanted: int,
     found: Sequence[_Invented],
+    short: bool,
     assumed_share: float,
     hedges_dropped: bool,
     gardens: int,
 ) -> None:
     """Say how much of the woods, rows and hedges did not fit."""
     kept = sum(not name.startswith(("garden_plant", "understorey")) for name, *_ in found)
-    # wood estimates are about, so a few short of them is not a thinning
-    thinned = not out.scatter and wanted > 0 and (assumed_share < 1.0 or kept <= 0.9 * wanted)
+    # wood estimates are about: fewer than estimated is a thinning only where room ran out
+    thinned = (
+        short and not out.scatter and wanted > 0 and (assumed_share < 1.0 or kept <= 0.9 * wanted)
+    )
     if not (thinned or hedges_dropped or gardens):
         return
+    lost = max(wanted - kept, 0) if short else 0
     line = (
-        f"about {wanted - kept} of {wanted} assumed tree(s) and shrub(s) left out of woods, "
+        f"about {lost} of {wanted} assumed tree(s) and shrub(s) left out of woods, "
         "rows and hedges, evenly: a scene holds only so many objects and values"
     )
     if hedges_dropped:

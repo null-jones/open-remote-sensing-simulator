@@ -158,6 +158,7 @@ A critical review of the whole project ([docs/development/reviews/2026-12-21-cri
 | WP-2.10p Greenery where there is some | Mapped woods are closed in leaf season with a shaded floor (today half is sunlit litter); trees in streets and gardens from open tree-cover data or typical shares of towns | 2.16d | A |
 | WP-2.10q Road surfaces as measured | Paving from measured surfaces in use with a range of ages, no pale granite by default; then water with mirrored sky and a darker body | 2.16d | A |
 | WP-2.10r Plants in a table beside the scene | Assumed plants fill the scene document (5,000 objects), so that a town of 800 m keeps about 1,600 trees and no garden plant. Written as a table beside the document, like other large sets of objects, with density falling away from houses | 2.10p | B |
+| WP-2.10s The same trees in neighbouring tiles | Since WP-2.10p the plants of woods and gardens are drawn over the ground a scene shows and stop at the stated cover, so that two scenes of neighbouring tiles place different trees in a wood they share (validation/l5 tiles its pictures so). Each place decided from its own seeded numbers and its neighbours within one spacing (a hard-core process), cover as now; the expected failure in tests/validation/test_l5_synthetic.py goes | 2.10r | A |
 
 ### Public project (owner's request, 2026-12-22)
 
