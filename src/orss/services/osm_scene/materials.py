@@ -50,9 +50,14 @@ SPECTRA: dict[str, tuple[str, ...]] = {
     "window_pane": ("usgs_splib07:splib07a_Plastic_PETE_GDS382_Black_ASDFRa_AREF",),
 }
 
-# Drawn by hand, not measured: turbid green-brown water, loose stone, cracks, sealant, oil, moss.
+# Drawn by hand, not measured: loose stone, cracks, sealant, oil, moss. Water is not measured
+# either: it is what the water model gives for a turbid inland lake (the water preset
+# 'green_lake': 8 mg/L minerals, 25 mg/m3 chlorophyll, dissolved matter 0.8 m^-1), seen from
+# above, deep, plus the sky in its surface (Fresnel 0.0204, the sky's share of the light 0.4 at
+# 350 nm to 0.02 at 2200 nm, assumed). Gordon's ratio with Lee et al.'s (2002) coefficients.
+# No sun glint, waves or bottom; canals, rivers and lakes are painted alike.
 DRAWN: dict[str, tuple[float, ...]] = {
-    "water": (0.018, 0.025, 0.045, 0.035, 0.012, 0.006, 0.005, 0.004),
+    "water": (0.011, 0.014, 0.034, 0.023, 0.004, 0.0006, 0.0004, 0.0004),
     "gravel": (0.10, 0.14, 0.18, 0.21, 0.25, 0.30, 0.27, 0.24),
     "crack": (0.025, 0.028, 0.030, 0.032, 0.035, 0.045, 0.045, 0.040),
     "sealant": (0.035, 0.040, 0.042, 0.042, 0.044, 0.060, 0.074, 0.070),

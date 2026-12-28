@@ -169,6 +169,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 - Trees in woods and gardens.
 - Roof shapes, windows, doors, chimneys and wall colours of houses.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
+- Which measured surface each road and area has: asphalt new, worn or old, concrete, paving stones, bricks, setts and soil, drawn road by road ([the survey](../science/paving-survey.md)). The scene file names each spectrum, so you can change it there.
 - Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
 
