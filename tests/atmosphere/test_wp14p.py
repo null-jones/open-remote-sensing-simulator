@@ -158,8 +158,8 @@ def test_wp14p_1_the_ground_lit_sky_against_a_solve_over_that_ground(
 ) -> None:
     """Criterion 1. The light the ground adds, direction by direction to 85 degrees, is within
     3 % (stated limit of the four shapes and of the interpolation between anchors), and the
-    black-ground sky under it is no worse than it was. The irradiance on level ground is within 0.1 % and that on walls within 1 % of all the light
-    a wall receives."""
+    black-ground sky under it is no worse than it was. The irradiance on level ground is within
+    0.1 % and that on walls within 1 % of all the light a wall receives."""
     solution, gas = points(aod, sza, wavelength_nm, depth)
     black, _, black_walls = full_solve(aod, sza, wavelength_nm, gas, 0.0)
     over, down, walls = full_solve(aod, sza, wavelength_nm, gas, rho)

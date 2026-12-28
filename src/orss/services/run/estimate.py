@@ -122,9 +122,14 @@ def first_pass_size(rows: int, columns: int, spp: int, glint: bool) -> tuple[int
 
 
 #: Sky bases of the multiple-scattering atmosphere without a gas table, at most: isotropic,
-#: eight shapes and the four of the ground-lit sky. A gas table adds two shapes of its own,
-#: which this count does not hold.
+#: eight shapes and the four of the ground-lit sky.
 SKY_BASES = 13
+
+
+def sky_bases(gas_table_used: bool) -> int:
+    """:data:`SKY_BASES`, and the two shapes a gas table adds to it."""
+    return SKY_BASES + (2 if gas_table_used else 0)
+
 
 _ATMOSPHERE_S = 4.0
 _BUILD_S = 2.5
@@ -533,7 +538,7 @@ def estimate_run(
     nodes = max(math.ceil((grid[-1] - grid[0]) / step - 1e-9), 1) + 1
     bands = len(bundle.sensor.band_table())
     clear = bundle.atmosphere.model.type == "none"
-    bases = 1 if clear else SKY_BASES
+    bases = 1 if clear else sky_bases(bool(os.environ.get("ORSS_GAS_TABLE")))
     materials = len(used_materials(bundle.expanded_scene))
     outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
 
