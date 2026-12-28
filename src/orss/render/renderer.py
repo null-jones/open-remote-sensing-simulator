@@ -199,9 +199,9 @@ _VALUE_BYTES = 20
 _SEEN_BYTES = 24
 #: a record of a path while it waits to be merged, and the copies merging makes of it
 _RECORD_BYTES = 270
-#: what the histories of one spectrum that a camera hit is split into take, per pixel: bytes,
-#: and bytes per channel (measured with 8 to 68 spectra, 2 and 10 channels)
-_SPLIT_BYTES, _SPLIT_CHANNEL_BYTES = 700, 130
+#: per spectrum a camera hit is split into, sample of a batch and pixel: its share of the
+#: hit, a float32 (:class:`~orss.render.split.FirstHitSplit`)
+_SPLIT_SHARE_BYTES = 4
 #: each written-out copy of a triangle in the scene arrays and the intersector, bytes; and each
 #: triangle of a written-out mesh once more, for the mesh as read. Together 550 for a mesh placed
 #: once: 526 measured as the peak of building ``Geometry`` and Embree for 1 002 528 triangles
@@ -340,10 +340,20 @@ def tile_bytes(
     """Most memory one tile takes while traced and turned into its block, bytes, without its
     path histories (:func:`history_bytes`): what follows from the settings.
 
-    The block is ``pixels * (1 + bases) * wavelengths`` values; the bytes per value and per
-    pixel were measured on macOS with 9 channels and 405 wavelengths. ``spectra_per_hit`` is
-    what a camera hit of a layered surface is split into
-    (:func:`~orss.render.split.spectra_per_hit`).
+    A tile is first traced and shaded, then turned into its block; the two are never alive
+    together, so the figure is the larger of them:
+
+    - traced: the state of the paths, the nets, the sums of the noise estimate, the camera
+      samples kept, the shares of a split camera hit and the shaded values, ``pixels * (1 +
+      bases) * wavelengths`` floats;
+    - as a block: those values again as doubles and the temporaries (``_VALUE_BYTES`` a
+      value, measured on macOS with 9 channels and 405 wavelengths), with the sums and
+      samples still held.
+
+    ``spectra_per_hit`` is what a camera hit of a layered surface is split into
+    (:func:`~orss.render.split.spectra_per_hit`): its share of each spectrum is held for the
+    samples of a batch. The histories of the split spectra are histories like any other, and
+    are counted by :func:`history_bytes`.
     """
     pixels = min(settings.tile_size, rows) * min(settings.tile_size, cols)
     points = 1 << max(settings.samples_per_pixel - 1, 0).bit_length()
@@ -351,16 +361,17 @@ def tile_bytes(
     # for layered ground
     sampler = 2 * (3 + specular + bool(spectra_per_hit)) * points
     channels = 1 + n_sky_bases
-    values = _VALUE_BYTES * channels * n_wavelengths
-    split = spectra_per_hit * (_SPLIT_BYTES + _SPLIT_CHANNEL_BYTES * channels)
+    batch = min(settings.samples_per_pixel, settings.samples_per_batch)
+    split = _SPLIT_SHARE_BYTES * spectra_per_hit * batch
     # as if every camera hit of a batch were in shadow and so followed ``shadow_splits`` ways
-    paths = min(settings.samples_per_pixel, settings.samples_per_batch) * settings.shadow_splits
-    trace = max(_TRACE_BYTES_PER_PIXEL, _TRACE_BYTES_PER_PATH * paths)
+    trace = max(_TRACE_BYTES_PER_PIXEL, _TRACE_BYTES_PER_PATH * batch * settings.shadow_splits)
     trace += _NET_BUILD_BYTES * points  # one net is built at a time
     # the noise estimate's sums and the estimates made of them
     noise = 2 * 8 * NOISE_GROUPS * channels * len(settings.noise_wavelength_nm)
     seen = _SEEN_BYTES * settings.samples_per_pixel
-    return pixels * (trace + sampler + split + values + noise + seen)
+    values = channels * n_wavelengths
+    traced = trace + sampler + split + 4 * values
+    return pixels * (noise + seen + max(traced, _VALUE_BYTES * values))
 
 
 @dataclass(frozen=True)
@@ -427,7 +438,19 @@ def history_bytes(settings: RenderSettings, pixels: int, n_sky_bases: int, rays:
     else:  # what the answer to one batch of rays may add to the core's table
         batch = pixels * min(settings.samples_per_pixel, settings.samples_per_batch)
         waiting = (24 + 8 * (1 + n_sky_bases)) * min(pairs, batch * settings.shadow_splits)
-    return _HISTORY_COPIES * min(TABLE_LIMIT_BYTES, table) + waiting
+    table = min(TABLE_LIMIT_BYTES, table)
+    if settings.samples_per_pixel >= _MANY_SAMPLES:  # measured only as a sum there
+        return _HISTORY_COPIES * table + waiting
+    return _history_peak(_HISTORY_COPIES, table, waiting)
+
+
+def _history_peak(copies: int, table: int, waiting: int) -> int:
+    """The most of ``table`` bytes of histories and ``waiting`` bytes of records at once.
+
+    Records wait only while paths are traced, when the table is merged with them (the table
+    there before and the new one). It is shaded, ``copies`` times the table, after the last
+    merge, when none waits."""
+    return max(copies * table, (copies - 1) * table + waiting)
 
 
 @dataclass(frozen=True)
@@ -524,6 +547,25 @@ def scene_rays(scene: RenderScene, *, waiting: bool) -> Rays:
     )
 
 
+def geometry_bytes(
+    face_counts: Sequence[int],
+    mesh_of: Sequence[int],
+    linear: NDArray[np.float64],
+) -> int:
+    """What a scene's meshes take, bytes, from their triangles and where each is placed
+    (arguments as :func:`~orss.render.intersect.plan_storage`)."""
+    plan = plan_storage(face_counts, mesh_of, linear)
+    flat, shared, placements = plan.flat_triangles, plan.shared_triangles, plan.placements
+    if placements and embree_c.problem() is not None:  # every copy will be written out
+        flat, shared, placements = plan.placed_triangles, 0, 0
+    written = set(mesh_of)
+    if placements:  # an instanced mesh is in ``shared``, which includes it as read
+        written = {i for i, one in zip(mesh_of, plan.instanced, strict=True) if not one}
+    read = sum(face_counts[i] for i in written)
+    found = flat * _TRIANGLE_BYTES + read * _MESH_TRIANGLE_BYTES
+    return found + shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
+
+
 def estimate_render(
     scene: RenderScene,
     camera: Camera,
@@ -557,25 +599,14 @@ def estimate_render(
         scene_rays(scene, waiting=not core_traces),
     )
     in_flight = figures.in_flight
-    plan = plan_storage(
+    geometry = geometry_bytes(
         [len(m.faces) for m in scene.meshes],
         [i.mesh for i in scene.instances],
         np.array([i.matrix[:, :3] for i in scene.instances]).reshape(-1, 3, 3),
     )
-    flat, shared, placements = plan.flat_triangles, plan.shared_triangles, plan.placements
-    if placements and embree_c.problem() is not None:  # every copy will be written out
-        flat, shared, placements = plan.placed_triangles, 0, 0
-    written = {i.mesh for i in scene.instances}
-    if placements:  # an instanced mesh is in ``shared``, which includes it as read
-        written = {
-            i.mesh for i, one in zip(scene.instances, plan.instanced, strict=True) if not one
-        }
-    read = sum(len(scene.meshes[m].faces) for m in written)
     ground = 0 if terrain is None else terrain.triangle_count * _TERRAIN_TRIANGLE_BYTES
-    peak = PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
+    peak = PROCESS_BYTES + geometry + ground + figures.total_bytes
     peak += figures.kept_bytes
-    peak += read * _MESH_TRIANGLE_BYTES
-    peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)
     if core_traces:
@@ -1228,7 +1259,10 @@ class Renderer:
                 _RECORD_BYTES * min(waiting_records, self.settings.buffer_limit) + coming_bytes
             )
             # no more than a tile may take: a table past its limit is given up at once
-            counted = copies * table_bytes + waiting
+            if self.settings.samples_per_pixel < _MANY_SAMPLES:
+                counted = _history_peak(copies, table_bytes, waiting)
+            else:
+                counted = copies * table_bytes + waiting
             if counted > share.limit_bytes:  # it should not: the plan is then too low
                 _LOG.warning(
                     "orss: a tile holds %d bytes of path histories, more than the %d planned",

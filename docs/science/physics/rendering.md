@@ -167,7 +167,10 @@ fewest used.
 ## Memory
 
 A tile's memory has two parts. The fixed part follows from the settings (`tile_bytes`,
-`scene_water_bytes`): `settings.memory_budget_bytes` (default: a third of the machine's memory,
+`scene_water_bytes`). A tile is traced and shaded, and then turned into its block; the two are
+never alive together, so the fixed part is the larger of them, not their sum. What a camera hit
+of a layered surface is split into adds its share of each spectrum (a float32 a sample of a
+batch); the histories of those spectra are histories like any other. `settings.memory_budget_bytes` (default: a third of the machine's memory,
 at most 2.5 GiB) limits it, and with the processors it gives the tiles in flight
 (`renderer.tiles_in_flight`). The path histories depend on the scene, so they are counted as they
 grow: the bytes of the merged table, from the numbers of (pixel, history) pairs and histories,
@@ -178,6 +181,10 @@ working copies are larger, 123 MiB in the Python tracer and 216 MiB in the Rust 
 quarters under the same rule, down to one pixel; a pixel alone over the limit is traced whole and
 `renderer.issues` says so. The limit is a constant (in the provenance, `table_limit_bytes`), so
 which tiles are split depends on the scene, the view, the seed and the settings alone.
+
+Records wait only while paths are traced, and the table is shaded only after the last merge,
+so below 256 samples a pixel the most is `max(3 T, 2 T + W)` (T the table limit, W the waiting
+records), not `3 T + W`. From 256 samples the two were only measured together and are added.
 
 **Freed memory.** macOS keeps large blocks that a process has freed, so its memory can pass the
 histories by up to 0.6 of them. A run is planned with that on top, and runs as it is if it fits
@@ -202,8 +209,8 @@ the Python tracer where the scene's documents do not show what the core can trac
 figure is the fixed parts and, at most, B; less for a small run, by its samples (`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
 all of an image (macOS arm64; not checked on Linux).
 
-**A given limit** (`ORSS_MEMORY_BUDGET_GB`). The run is planned as above; where that is within
-the limit, nothing changes. Where it is not, the tiles in flight n go down from the plan's and
+**A limit** (`ORSS_MEMORY_BUDGET_GB`, else 80 % of the machine's memory). The run is planned as
+above; where that is within the limit, nothing changes. Where it is not, the tiles in flight n go down from the plan's and
 the histories get B bytes (`orss.services.run.estimate.in_memory_mode`):
 
     rest + n F + B (+ 0.6 B where freed blocks are kept) <= limit
@@ -215,7 +222,10 @@ further tiles' histories, so that they do not only wait. Where a program that ke
 blocks can be had, such a run uses it. Samples, tile size and table limit do not change, so the
 result is the same to the bit. No such n: the run is refused with the figure for n = 1, B = L,
 which is the smallest limit that would do. The live preview does not refine under such a plan.
-Without the variable, nothing here applies.
+The check made before a run counts a spectrum for each material of the surface that has most
+(`surface_spectra`), not two for every material of the scene, and the triangles of glTF meshes
+from their headers, costed as below (another mesh file: 20 bytes a byte). What a run holds to put
+its picture together comes after its tiles, so only what it needs beyond them is added.
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
