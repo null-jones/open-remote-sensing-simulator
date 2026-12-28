@@ -66,6 +66,16 @@ def _describe(source: SpectrumSpec) -> str:
     return f"library: {', '.join(source.spectrum_ids)} of the material pack"
 
 
+def _describe_coat(material: Material) -> str:
+    coat = material.coat
+    if coat is None:
+        return ""
+    return (
+        f"; under a clear coat (normal reflectance {coat.normal_reflectance:g}, "
+        f"roughness {coat.roughness:g}), taken out of the spectrum, not added"
+    )
+
+
 def _describe_smooth(material: GlassMaterial | MetalMaterial) -> str:
     what = NAMED_CONSTANTS[constants_name(material)].label
     if isinstance(material, GlassMaterial):
@@ -79,7 +89,7 @@ def material_sources(bundle: RunBundle) -> dict[str, str]:
     """What the reflectance of every material in use (and of the surroundings) is."""
     scene = bundle.expanded_scene
     found = {
-        name: _describe(material.reflectance)
+        name: _describe(material.reflectance) + _describe_coat(material)
         for name in used_materials(scene)
         if isinstance(material := scene.materials[name], Material)
     }

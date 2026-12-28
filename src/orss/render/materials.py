@@ -216,6 +216,11 @@ class Gloss:
     alpha: float
     #: a map over the substrate only; the lobe is not changed by it
     scale: Texture | None = None
+    #: what the surface-reflectance truth reads, if not the substrate: of a coated paint its
+    #: whole reflectance (:mod:`orss.render.coat`)
+    albedo: Curve | None = None
+    #: the factor on the lobe: the share of the surface that no dirt covers
+    clear: float = 1.0
 
 
 @dataclass(frozen=True, eq=False)
@@ -363,6 +368,8 @@ class MaterialTable:
         self.first = np.zeros(n, np.int64)
         self.second = np.full(n, NO_SYMBOL, np.int64)
         self.alpha = np.zeros(n, np.float32)
+        self.lobe = np.ones(n, np.float32)  # gloss: the factor on the lobe
+        self.has_coat = any(isinstance(m, Gloss) and m.albedo is not None for m in packed)
         self.mix = np.zeros(n, np.float32)
         self.mix_texture = np.full(n, -1, np.int64)
         self.scale_texture = np.full(n, -1, np.int64)
@@ -409,6 +416,11 @@ class MaterialTable:
                 self.gloss_row[i] = len(tables)
                 tables.append(g)
                 norms.append(norm)
+        #: the symbol the surface-reflectance truth reads as each material's first spectrum
+        self.truth_first = self.first.copy()
+        for i, material in enumerate(packed):
+            if isinstance(material, Gloss) and material.albedo is not None:
+                self.truth_first[i] = self._symbol(i, "reflectance", material.albedo)
         self.gloss_g = np.array(tables).reshape(len(tables), TABLE_SIZE)
         self.gloss_norm = np.array(norms)
 
@@ -523,6 +535,9 @@ class MaterialTable:
             self.first[i] = self._symbol(i, "diffuse reflectance", material.diffuse)
             self.second[i] = self._symbol(i, "f0", material.f0)
             self.alpha[i] = material.alpha
+            if not 0 <= material.clear <= 1:
+                raise RenderError(f"gloss clear must lie in [0, 1]: {material.clear}")
+            self.lobe[i] = material.clear
             if material.scale is not None:
                 self.tint_texture[i] = self._texture(material.scale)
         else:

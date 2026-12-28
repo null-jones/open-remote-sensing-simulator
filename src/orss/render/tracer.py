@@ -1247,7 +1247,7 @@ def _light_records(
             table.alpha[material[glossy]],
             vertex.cos_o[index][glossy],
         )
-        value = value * vertex.weight[index][glossy]
+        value = value * vertex.weight[index][glossy] * table.lobe[material[glossy]]
         part = paths.take(glossy)
         f0 = table.second[material[glossy]]
         white = np.full(len(glossy), NO_SYMBOL)
@@ -1499,6 +1499,7 @@ def _sample_gloss(
     cos_i = _dot(normal, wi)
     pdf = _bsdf_density(table, material[index], normal, out, wi, cos_o[index])
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
+    value = value * table.lobe[material[index]]
     ok = cos_i > 0
     substrate = _substrate(table, material[index], cos_o[index], cos_i)
     diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
@@ -1675,13 +1676,13 @@ class _TruthSums:
                 keys.append(where[there] * self.n_symbols + symbols)
                 values.append(share[there].astype(np.float64))
 
-        add(pixel, table.first[material], first)
+        add(pixel, table.truth_first[material], first)
         add(pixel, table.second[material], second)
         for at, rows, fractions, _, _ in parts:
             where = pixel[at]
             for row, fraction in zip(rows, fractions, strict=True):
                 mix = table.mix[row]
-                add(where, table.first[row], fraction * (1 - mix))
+                add(where, table.truth_first[row], fraction * (1 - mix))
                 if mix > 0:
                     add(where, table.second[row], fraction * mix)
         assert self.shares is not None  # noqa: S101

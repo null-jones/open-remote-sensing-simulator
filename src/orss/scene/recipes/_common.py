@@ -94,6 +94,11 @@ class RecipeParams(BaseModel):
         description="Glass windows that reflect sun and sky, from tables of optical constants. "
         "Slower; off, they are matte.",
     )
+    car_paint: Literal["matte", "coated"] = Field(
+        default="matte",
+        description="'coated': the paint of vehicles shines under a clear coat (glints and sky "
+        "reflections). Slower; off, it is matt.",
+    )
     classes: dict[str, str] | None = Field(
         default=None,
         description="With spectra='measured': bind a role to another material class "
@@ -354,6 +359,7 @@ class Materials:
                 f"has no role {unknown[0][:40]!r}; the roles are {', '.join(sorted(roles))}",
             )
         self._glossy = params.glossy
+        self._coated = params.car_paint == "coated"
         self._measured = params.spectra == "measured"
         self._drawn = params.spectra == "illustrative"
         self._roles = {
@@ -465,6 +471,19 @@ class Materials:
             self._ids[role] = role
             return role
         return self._add(role, role)
+
+    def car_paint(self, role: str) -> str:
+        """The id of the material of a vehicle's body paint: that of ``role``, under a clear
+        coat with ``car_paint='coated'``. The matt one stays for what else takes the role."""
+        base = self(role)
+        if not self._coated:
+            return base
+        name = f"{base}_coated"
+        if name not in self.table:
+            self.table[name] = {**self.table[base], "coat": {}}
+            if base in self.illustrative:
+                self.illustrative.append(name)
+        return name
 
     def glazed(self, role: str) -> bool:
         """Whether the role's material is glass, which has no reflectance to map."""

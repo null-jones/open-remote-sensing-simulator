@@ -869,7 +869,8 @@ def _object(
     if paint is not None and "/" in paint:
         paint = _container_paint(use, paint)
     elif paint is not None:
-        paint = use(paint)
+        vehicle = place.label in ("vehicle", "truck")
+        paint = use.car_paint(paint) if vehicle else use(paint)
     if asset is None:
         length, width, height = _SIZES[place.asset]
         material = roof or paint or use(_STAND_IN[place.label])

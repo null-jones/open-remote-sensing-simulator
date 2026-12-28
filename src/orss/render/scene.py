@@ -21,6 +21,7 @@ from orss.errors import RenderError, SpecValidationError
 from orss.geo import TerrainSurface
 from orss.render import intersect
 from orss.render.assets import AssetFiles
+from orss.render.coat import opaque_surface
 from orss.render.detail import MapFiles, texel_problem
 from orss.render.geometry import (
     Geometry,
@@ -37,7 +38,6 @@ from orss.render.mapped import MappedSlots, mixed_curve
 from orss.render.materials import (
     BiLambertian,
     Curve,
-    Lambertian,
     Material,
     MaterialTable,
     Mixture,
@@ -506,7 +506,11 @@ def compile_scene(
         key = (name, curve.key, through is not None)
         if key not in material_index:
             material_index[key] = len(materials)
-            materials.append(Lambertian(curve) if through is None else BiLambertian(curve, through))
+            materials.append(
+                opaque_surface(scene, name, curve, notes)
+                if through is None
+                else BiLambertian(curve, through)
+            )
             names.append(name)
         return material_index[key]
 
@@ -557,7 +561,7 @@ def compile_scene(
         key = (found.material_id, curve.key, False)
         if key not in material_index:
             material_index[key] = len(materials)
-            materials.append(Lambertian(curve))
+            materials.append(opaque_surface(scene, found.material_id, curve, notes))
             names.append(found.material_id)
         # the entry may be one a plain use of the material made, which noted no curve
         curves[material_index[key]] = curve
@@ -597,7 +601,10 @@ def compile_scene(
             table = materials[rows[0]]
             if mixed and len(rows) == 2 and all(r in curves for r in rows):
                 amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
-                table = Lambertian(mixed_curve(curves[rows[0]], curves[rows[1]], amount))
+                both = mixed_curve(curves[rows[0]], curves[rows[1]], amount)
+                under = names[rows[0]]
+                assert isinstance(under, str)  # noqa: S101 - a part has one material
+                table = opaque_surface(scene, under, both, notes, cover=amount)
             materials.append(table)
             names.append(names[rows[0]])
             labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]

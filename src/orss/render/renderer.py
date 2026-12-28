@@ -717,9 +717,10 @@ class Tile:
         symbol s (fraction, 0 to 1) and ``w_ps`` the mean over the pixel's samples that hit
         something of the share of that spectrum at the hit: the area fraction of a layer, the
         weight of a mixture, times the factor of a scale map. The samples are those of the
-        radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
-        part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
-        this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
+        radiance and the labels. It is the albedo of the materials (of coated paint, its whole
+        spectrum; for other gloss, the diffuse part; for a leaf, its reflectance; for glass and
+        bare metal, which have no albedo of this kind, the reflectance at normal incidence),
+        with no shadow, shading or slope in it.
         NaN where no sample hit anything, and where any sample met water, which has no such
         albedo. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
         """

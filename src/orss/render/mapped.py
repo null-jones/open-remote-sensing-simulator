@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from orss.errors import RenderError
+from orss.render.coat import is_coated, opaque_surface
 from orss.render.detail import (
     MAX_UV,
     MIX_TABLE,
@@ -18,7 +19,7 @@ from orss.render.detail import (
 )
 from orss.render.geometry import TriangleMesh
 from orss.render.layered import SurfaceEntry
-from orss.render.materials import Curve, Lambertian, Material, Mixture
+from orss.render.materials import Curve, Material, Mixture
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface
 from orss.scene.spec.models import GlassMaterial, MetalMaterial, SceneObject, SceneSpec, slot_maps
 from orss.scene.spec.surfaces import LayeredMaterial
@@ -116,11 +117,16 @@ class MappedSlots:
         self._uvs: dict[tuple[int, int], np.ndarray] = {}  # per (mesh, slot), checked
         self._caps: dict[int, _Cap] = {}  # by table entry
         self._matt = False
+        self._coat_notes: list[str] = []
 
     def notes(self) -> list[str]:
         """What the user should be told about the entries made."""
         matt = [MATT_MAPS_NOTE] if self._matt else []
-        return matt + [n for cap in self._caps.values() if (n := cap.note()) is not None]
+        return (
+            matt
+            + self._coat_notes
+            + [n for cap in self._caps.values() if (n := cap.note()) is not None]
+        )
 
     def _whole(self, curve: Curve) -> Curve:
         """``curve`` over all its spectrum was measured on, whatever the run asks for."""
@@ -231,9 +237,19 @@ class MappedSlots:
                 weight = maps.texture(detail.mix.map.sha256, MIX_TABLE)
                 made = Mixture(curves_used[0], curves_used[1], weight, factor)
                 self._matt = True
+                if is_coated(self.scene, name):
+                    note = (
+                        f"material {name!r}: slots with a map that mixes in a second material "
+                        "are drawn without the coat"
+                    )
+                    if note not in self._coat_notes:
+                        self._coat_notes.append(note)
             else:
                 assert factor is not None  # noqa: S101
-                made = Lambertian(curves_used[0], factor)
+                cover = 0.0 if dirt is None else dirt[1]
+                made = opaque_surface(
+                    self.scene, name, curves_used[0], self._coat_notes, cover=cover, scale=factor
+                )
             self._index[key] = len(self.materials)
             self.materials.append(made)
             self.names.append((name, second) if second is not None else name)

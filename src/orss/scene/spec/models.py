@@ -28,9 +28,11 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     Tag,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -112,6 +114,7 @@ __all__ = [
     "MESH_EXTENSIONS",
     "Box",
     "ClassSpectrum",
+    "Coat",
     "ConstantSpectrum",
     "Cylinder",
     "ElevationFile",
@@ -480,6 +483,27 @@ class LambertianBrdf(SpecModel):
     )
 
 
+class Coat(SpecModel):
+    """A clear, glossy coat over a paint, as on a car body. ``reflectance`` stays the whole
+    reflectance of the coated paint: the coat's own reflection is taken out of it, not added."""
+
+    normal_reflectance: float = Field(
+        default=0.04,
+        ge=0.0,
+        le=0.2,
+        allow_inf_nan=False,
+        description="The coat's reflectance at normal incidence, a fraction: 0.04 for a clear "
+        "coat of refractive index 1.5.",
+    )
+    roughness: float = Field(
+        default=0.03,
+        ge=0.01,
+        le=1.0,
+        allow_inf_nan=False,
+        description="GGX roughness alpha of the coat, from 0.01 (nearly a mirror) to 1.",
+    )
+
+
 class Material(SpecModel):
     """A surface material: a reflectance spectrum and an angular (BRDF) model."""
 
@@ -491,6 +515,18 @@ class Material(SpecModel):
     brdf: LambertianBrdf = Field(
         default=LambertianBrdf(), title="BRDF", description="Angular reflectance model; Lambertian."
     )
+    coat: Coat | None = Field(
+        default=None,
+        description="A clear coat that shines, over the reflectance: {} for a car's. Without it "
+        "the surface is matt.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _without_no_coat(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("coat") is None:  # documents without one keep their bytes
+            out.pop("coat", None)
+        return out
 
 
 Roughness = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
