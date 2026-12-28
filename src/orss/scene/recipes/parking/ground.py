@@ -195,7 +195,9 @@ def walkway_layers(params: CarParkParams, site: Site, use: Materials) -> list[Do
 
 
 def _older(use: Materials, ageing: float) -> str:
-    return use.tone("section_old", "asphalt_dark", "asphalt_aged", min(1.0, ageing + 0.25), 1.04)
+    return use.tone(
+        "asphalt_section_old", "asphalt_dark", "asphalt_aged", min(1.0, ageing + 0.25), 1.04
+    )
 
 
 def zone_surfaces(params: CarParkParams, site: Site, use: Materials) -> list[Document]:

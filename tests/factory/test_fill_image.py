@@ -11,7 +11,7 @@ from orss.errors import OrssError
 from orss.factory.chip import _refuse_other_documents
 from orss.factory.documents import _centre, _footprint, scene_documents
 from orss.factory.draws import SceneDraw, draw_scene
-from orss.factory.labels import CLASSES
+from orss.factory.labels import CLASSES, surface_index
 from orss.factory.spec import DatasetSpec
 from orss.scene.recipes.parking.large import make_large
 
@@ -155,3 +155,16 @@ def test_wp211l_c2_a_run_may_name_a_group_after_any_of_its_parts() -> None:
     check("shelter_1")
     with pytest.raises(OrssError, match="object names differ"):
         check("kerbs")
+
+
+def test_wp211l_c2_every_material_of_a_lot_has_a_surface_group() -> None:
+    """A chip is refused otherwise, after it was rendered."""
+    spec = dataset(1024)
+    seen: set[str] = set()
+    for i in range(6):
+        scene = scene_documents(spec, draw_scene(spec, i), None).scene
+        for material, made in scene["materials"].items():
+            if "base" not in made:  # the layered pavement is seen as what it is made of
+                surface_index(material)  # raises for one without a group
+        seen |= set(scene["materials"])
+    assert "illustrative_asphalt_section_old" in seen
