@@ -515,7 +515,7 @@ class Material(SpecModel):
     brdf: LambertianBrdf = Field(
         default=LambertianBrdf(), title="BRDF", description="Angular reflectance model; Lambertian."
     )
-    coat: Coat | None = Field(
+    coat: Annotated[Coat | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="A clear coat that shines, over the reflectance: {} for a car's. Without it "
         "the surface is matt.",
