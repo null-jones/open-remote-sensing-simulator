@@ -149,7 +149,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             use,
             library,
             seed=params.seed,
-            parked=len(cars),
+            parked=parked.shapes,
             condition=params.condition,
             pixel_m=params.pixel_m,
             car_dirt=params.car_dirt,

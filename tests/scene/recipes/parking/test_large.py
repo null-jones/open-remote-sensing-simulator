@@ -2,6 +2,7 @@
 
 import itertools
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -13,7 +14,11 @@ from tests.scene.recipes.parking.geometry import box, inside, shared_area
 
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes import car_park
+from orss.scene.recipes._common import Materials
+from orss.scene.recipes._parking import CarParkParams
+from orss.scene.recipes.parking import cars as cars_module
 from orss.scene.recipes.parking.boxes import Box, inscribed
+from orss.scene.recipes.parking.cars import driving_cars, place_cars
 from orss.scene.recipes.parking.geometry import Polygon
 from orss.scene.recipes.parking.large import make_large
 from orss.scene.recipes.parking.site import Site
@@ -157,18 +162,12 @@ def _bay_beside(bays: list[Polygon], place: Box, theta: float, within_m: float) 
 
 
 def _vehicles(document: dict, driving: bool = False) -> list[Points]:  # type: ignore[type-arg]
-    out = []
-    for name, entry in document["objects"].items():
-        if entry["semantic_class"] not in ("vehicle", "truck"):
-            continue
-        if name.startswith("driving_") != driving:
-            continue
-        x, y, _ = entry["transform"]["translation_m"]
-        turn = math.radians(entry["transform"]["rotation_deg"][2])
-        length, width, _ = entry["geometry"]["size_m"]
-        dx, dy = math.cos(turn) * length / 2, math.sin(turn) * length / 2
-        out.append(box((x - dx, y - dy), (x + dx, y + dy), width))
-    return out
+    return [
+        _box_of(entry)
+        for name, entry in document["objects"].items()
+        if entry["semantic_class"] in ("vehicle", "truck")
+        and name.startswith("driving_") == driving
+    ]
 
 
 @pytest.mark.parametrize(
@@ -332,3 +331,40 @@ def test_wp211l_c2_angled_rows_are_whole_rows() -> None:
         assert all(count >= 5 for count in rows.values()), rows
         leaning += len(rows)
     assert leaning > 10
+
+
+def test_wp211l_c2_no_car_reaches_into_a_shelter_or_another_car(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With cars as long and wide as the largest vehicle models of the asset library that
+    fit a bay (5.77 x 2.3 m), every one careless, over many lots."""
+    large_types = tuple(replace(t, size=(5.77, 2.3, t.size[2])) for t in cars_module.CAR_TYPES)
+    monkeypatch.setattr(cars_module, "CAR_TYPES", large_types)
+    shelters = moving = 0
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        width, depth = (float(v) for v in rng.uniform(60.0, 110.0, 2))
+        standard = ("us", "uk")[seed % 2]
+        site = make_large(width, depth, standard, seed)
+        use = Materials(CarParkParams(layout="large", lot_width_m=width, lot_depth_m=depth))
+        parked = place_cars(site, use, None, seed=seed, occupancy=1.0, careless_share=1.0)
+        driving, _ = driving_cars(site, use, None, seed=seed, parked=parked.shapes)
+        under_way = [_box_of(entry) for _, entry in driving]
+        standing = [_box_of(entry) for _, entry in parked.objects]
+        shelters += len(site.shelters)
+        moving += len(under_way)
+        for car, shelter in itertools.product(standing, site.shelters):
+            assert shared_area(car, shelter) < _TOUCH_M2, seed
+        for car, other in itertools.product(under_way, standing):
+            if math.dist(car[0], other[0]) < 14.0:
+                assert shared_area(car, other) < _TOUCH_M2, seed
+    assert shelters > 100
+    assert moving > 100
+
+
+def _box_of(entry: dict) -> Points:  # type: ignore[type-arg]
+    x, y, _ = entry["transform"]["translation_m"]
+    turn = math.radians(entry["transform"]["rotation_deg"][2])
+    length, width, _ = entry["geometry"]["size_m"]
+    dx, dy = math.cos(turn) * length / 2, math.sin(turn) * length / 2
+    return box((x - dx, y - dy), (x + dx, y + dy), width)
