@@ -60,6 +60,12 @@ async function still(page: Page, name: string) {
   await shot(page, name);
 }
 
+/** A dialog fades in: a picture taken before the end shows the page through it. */
+const faded = (page: Page) =>
+  page.evaluate(() =>
+    Promise.all(window.document.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
+
 const noSideScroll = async (page: Page) =>
   expect(
     await page.evaluate(() => {
@@ -88,6 +94,7 @@ test('a sensor is chosen by its name, by keyboard, and stays a card', async ({ p
   await expect(picker(page).locator('li')).toHaveCount(listed.length);
   await expect(picker(page)).toContainText('31 bands');
   await expect(picker(page).getByRole('link', { name: 'Write your own' })).toBeVisible();
+  await faded(page);
   await shot(page, 'wp218b-picker');
 
   await search.fill('dragonette-003');
@@ -126,7 +133,7 @@ test('a small scene is said before the run, and one button cuts the image to it'
   await flat(request, 'wp-small');
   await page.goto('/p/wp-small');
   const note = page.locator('[data-framing]');
-  await expect(note).toContainText('Flat site: about 10 × 2 px');
+  await expect(note).toContainText('Flat site: about ≈ 10 × 2 px');
   // the card shows the whole image: 256 pixels of 10 m
   await expect(card(page, 'sentinel2a_msi')).toContainText('10 m · 2560 m');
   await expect(card(page, 'sentinel2a_msi').locator('canvas')).toHaveAttribute(
@@ -145,19 +152,20 @@ test('a small scene is said before the run, and one button cuts the image to it'
   await still(page, 'wp218b-cropped');
   // Another sensor takes its whole image; back again, the cut is there.
   await card(page, 'landsat8_oli').click();
-  await expect(note).toContainText('about 3 × 1 px');
+  await expect(note).toContainText('≈ 3 × 1 px');
   await card(page, 'sentinel2a_msi').click();
   await expect(note).toContainText('Image cut to 32 × 32 px');
   await note.getByRole('button', { name: 'Whole image' }).click();
-  await expect(note).toContainText('about 10 × 2 px');
+  await expect(note).toContainText('≈ 10 × 2 px');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(note.getByRole('button', { name: 'Crop to scene' })).toBeVisible();
   await noSideScroll(page);
   await shot(page, 'wp218b-small-390');
-  await page.getByRole('button', { name: /^Sensor/ }).click();
+  await page.getByRole('button', { name: /^Sensor Sentinel/ }).click();
   await page.getByRole('button', { name: 'Add a sensor' }).click();
   await expect(picker(page)).toBeVisible();
   await noSideScroll(page);
+  await faded(page);
   await shot(page, 'wp218b-picker-390');
 });
 
@@ -208,8 +216,14 @@ test('a sun by angles is held to the same height', async ({ page, request }) => 
   await expect(page.getByText('Zenith must be at most 70°')).toBeVisible();
   await expect(simulate(page)).toBeDisabled();
   await page.getByRole('button', { name: 'Use 70°' }).click();
-  await expect(page.getByRole('textbox', { name: 'Zenith' })).toHaveValue('70');
+  const zenith = page.getByRole('textbox', { name: 'Zenith' });
+  await expect(zenith).toHaveValue('70');
   await expect(simulate(page)).toBeEnabled();
+  await zenith.fill('99');
+  await zenith.press('Tab');
+  await expect(simulate(page)).toBeDisabled();
+  await expect(page.getByText('Check the zenith')).toBeVisible();
+  await shot(page, 'wp218b-bad-zenith');
 });
 
 test('a value a field cannot use is said at the field and stops Simulate', async ({
@@ -248,6 +262,12 @@ test('a value a field cannot use is said at the field and stops Simulate', async
   await latitude.press('Enter');
   await shot(page, 'wp218b-bad-latitude');
   await latitude.press('Escape');
+  const date = page.getByLabel('Date', { exact: true });
+  await date.fill('1800-01-01');
+  await date.press('Enter');
+  await expect(page.getByText('A date from 1900')).toBeVisible();
+  await expect(simulate(page)).toBeDisabled();
+  await date.press('Escape');
   const time = page.getByRole('textbox', { name: 'Time (UTC)' });
   await time.fill('99:99');
   await time.press('Tab');

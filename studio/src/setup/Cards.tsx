@@ -418,6 +418,16 @@ export function Cards(props: {
     (sensorGsd !== undefined && flown && sensorAltitude
       ? (sensorGsd * flown) / sensorAltitude
       : sensorGsd);
+  // The card says the sensor's pixel; the header only what differs from it.
+  const quick =
+    gsd !== undefined &&
+    props.shownGsdM !== undefined &&
+    sizeText(props.shownGsdM) !== sizeText(gsd);
+  const measure =
+    gsd === undefined
+      ? undefined
+      : inPixels(props.shownGsdM ?? gsd, (fresh && props.view?.classes) || []);
+  const header = quick ? `Quick: ${measure}` : measure?.startsWith('1 car') ? measure : undefined;
 
   return (
     <div className="ui setup-strip">
@@ -471,15 +481,9 @@ export function Cards(props: {
                 <Link to={projectHref(slug, 'documents', 'run', props.run)}>Open the run</Link>
               </p>
             </Info>
-            {gsd !== undefined && (
-              <span>
-                {/* A quick picture's pixels are larger than the sensor's on the card. */}
-                {props.shownGsdM !== undefined && sizeText(props.shownGsdM) !== sizeText(gsd)
-                  ? 'Quick: '
-                  : ''}
-                {inPixels(props.shownGsdM ?? gsd, (fresh && props.view?.classes) || [])}
-              </span>
-            )}
+            {/* Said only where it adds to the card's own figure: a quick picture's larger
+             * pixels, or how many a car takes. */}
+            {header && <span>{header}</span>}
           </header>
           <div className="setup-cards">
             {sensors.map((choice, i) => {
@@ -494,7 +498,8 @@ export function Cards(props: {
                 i === at
                   ? data.acquisition?.image_size_px
                   : (before?.image_size_px as [number, number] | null | undefined);
-              const columns = i === at ? props.imageColumns : (cut?.[1] ?? fact?.columns);
+              // Until the check of the saved run arrives, the sensor's own figure.
+              const columns = (i === at && props.imageColumns) || (cut?.[1] ?? fact?.columns);
               const widthM = size && columns ? size * columns : undefined;
               return (
                 <Card

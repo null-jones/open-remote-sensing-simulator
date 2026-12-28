@@ -213,12 +213,12 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await expect(page.getByRole('radio', { name: 'True colour' })).toBeChecked();
     // What it was made with, from the run's own record, and three pixels picked from its labels.
     // The example gives the sun by its angles, so there is no clock time to show.
-    for (const text of ['Flat calibration site', 'Sentinel-2A', 'Sun 55° high', 'clear'])
+    for (const text of ['Flat calibration site', 'Drone camera', 'Sun 55° high', 'clear'])
       await expect(page.getByTestId('settings')).toContainText(text);
     await expect(page.locator('.look-pins tr')).toHaveCount(3);
     await expect(page.locator('.chart g[data-curve]')).toHaveCount(3);
     // Two panels are told apart by what they reflect.
-    for (const name of ['Panel 60 %', 'Panel 5 %'])
+    for (const name of ['Panel 60 %', 'Panel 30 %'])
       await expect(page.locator('.look-pins')).toContainText(name);
     // Its spectra were typed into the scene: each pin says so, by its name where no numbers fit.
     for (const row of await page.locator('.look-pins tr').all())

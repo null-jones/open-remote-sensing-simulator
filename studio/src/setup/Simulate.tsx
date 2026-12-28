@@ -99,11 +99,18 @@ export function Simulate(props: {
       )}
       {framing && (
         <div className="setup-advice" data-framing>
-          <span>
-            {framing.cropped
-              ? `Image cut to ${framing.image_px[0]} × ${framing.image_px[1]} px`
-              : `${props.sceneLabel}: about ${framing.scene_px[0]} × ${framing.scene_px[1]} px`}
-          </span>
+          {framing.cropped ? (
+            <span>
+              Image cut to {framing.image_px[0]} × {framing.image_px[1]} px
+            </span>
+          ) : (
+            <span>
+              {/* In full for a reader; short on screen. */}
+              <span className="ui-sr">{props.sceneLabel}: about </span>
+              <span aria-hidden="true">≈ </span>
+              {framing.scene_px[0]} × {framing.scene_px[1]} px
+            </span>
+          )}
           {framing.cropped ? (
             <Button disabled={props.blocked} onClick={() => props.onCrop(null)}>
               Whole image
@@ -111,10 +118,11 @@ export function Simulate(props: {
           ) : (
             framing.crop_image_size_px && (
               <Button
+                aria-label="Crop to scene"
                 disabled={props.blocked}
                 onClick={() => props.onCrop(framing.crop_image_size_px as [number, number])}
               >
-                Crop to scene
+                Crop
               </Button>
             )
           )}
@@ -122,7 +130,7 @@ export function Simulate(props: {
             <p>
               {framing.cropped
                 ? 'Only the middle of the sensor’s image is simulated.'
-                : `The image is ${framing.image_px[0]} × ${framing.image_px[1]} pixels. Cropping keeps the sensor’s pixel size and simulates less ground around the scene.`}
+                : `${props.sceneLabel} is about ${framing.scene_px[0]} × ${framing.scene_px[1]} of the image’s ${framing.image_px[0]} × ${framing.image_px[1]} pixels. Cropping keeps the sensor’s pixel size and simulates less ground around the scene.`}
             </p>
           </Info>
         </div>

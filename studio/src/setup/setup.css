@@ -142,6 +142,11 @@ main > .setup {
   & .setup-angle {
     display: inline-flex;
     flex-direction: column;
+    & .ui-problem {
+      position: static;
+      padding: 0;
+      background: none;
+    }
   }
   & .setup-angle input {
     width: 6ch;
