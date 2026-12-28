@@ -586,7 +586,7 @@ def test_sky_bases_are_isotropic_first_with_exact_irradiance_factors() -> None:
     tables = BACKEND.compute(state(), view, SpectralGrid.regular(400.0, 2500.0, 25.0))
     bases = tables.sky_bases
     assert bases[0] == IsotropicSky()
-    assert len(bases) == 9
+    assert len(bases) == 1 + 8 + 4  # level, the sun's shapes, the ground-lit ones
     for basis in bases[1:]:
         assert isinstance(basis, TabulatedSky)
         assert basis.horizontal_irradiance_factor == pytest.approx(math.pi, rel=1e-12, abs=0)
@@ -598,7 +598,7 @@ def test_sky_bases_are_isotropic_first_with_exact_irradiance_factors() -> None:
     few = DiscreteOrdinatesBackend(SUN, sky_shapes=2).compute(
         state(), view, SpectralGrid.regular(400.0, 2500.0, 25.0)
     )
-    assert len(few.sky_bases) == 3
+    assert len(few.sky_bases) == 1 + 2 + 4
 
 
 def test_tabulated_sky_bins() -> None:

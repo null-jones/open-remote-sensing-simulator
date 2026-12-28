@@ -116,7 +116,7 @@ _SKY_ERROR_TEXT = (
     "about 15 percent outside the gases' absorption bands, 60 percent and more inside the water "
     "vapour bands with a low sun; shaded walls mostly within 8 percent of their light, 50 "
     "percent off in deep bands; level ground within 1 percent); light thrown back by the ground "
-    "is added as a level sky"
+    "has its own shape, over a uniform ground"
 )
 
 # US Standard Atmosphere 1976: base geopotential height (m) and lapse rate (K/m) of each layer.

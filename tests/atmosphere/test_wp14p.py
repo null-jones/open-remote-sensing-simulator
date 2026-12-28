@@ -293,9 +293,7 @@ def test_wp14p_2_the_bounce_is_seen_through_the_shape(tables: AtmosphereTables) 
     env_old = assembly.environment_from(plain, grey, image_shape=(3, 4))
     old = assembly.assemble_block(block, plain, env_old).radiance_w_m2_sr_nm
     bounce = np.einsum("jn,jrcn->rcn", tables.sky_bounce_weights, block.k_sky)
-    expected = (
-        tables.transmittance_up * env.sky_increment_w_m2_sr_nm * (bounce - block.k_sky[0])
-    )
+    expected = tables.transmittance_up * env.sky_increment_w_m2_sr_nm * (bounce - block.k_sky[0])
     np.testing.assert_allclose(new - old, expected, rtol=1e-9, atol=1e-12)
     assert assembly.largest_bounced(block, tables) == pytest.approx(bounce.max(), rel=1e-12)
 
@@ -306,7 +304,7 @@ def test_wp14p_the_weights_are_part_of_the_tables(tables: AtmosphereTables) -> N
     )
     assert again == tables
     assert again.content_hash() == tables.content_hash()
-    assert pickle.loads(pickle.dumps(tables)) == tables
+    assert pickle.loads(pickle.dumps(tables)) == tables  # noqa: S301 - our own bytes
     assert level_tables(tables) != tables
     assert level_tables(tables).content_hash() != tables.content_hash()
     with pytest.raises(TableValueError, match="add up to 1"):

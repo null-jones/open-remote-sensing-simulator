@@ -194,6 +194,9 @@ False`); that constructor is correct only for such a backend, and assembly must 
 two-way fields.
 
 The isotropic sky basis has `horizontal_irradiance_factor = π sr`, so `E_diff = π · coeff`.
+`sky_bounce_weights` (optional, one row per basis, each column summing to 1) says which bases make
+up the light the ground throws back (§7, "The sky lit by the ground"); without it that light is
+level.
 
 ## 5. The analytic backend (`analytic.py`)
 
@@ -935,27 +938,77 @@ band with a low sun, so their figures understate what a band can do.
 * **Around the sun** there is no special failure: at asymmetry to 0.76 the error without gas is
   2 to 3 % at every angle from the sun, from 0 to 180 degrees.
 
-*Light the ground throws back* is not in the shapes. The renderer adds it as a level sky,
-`s rho E / (pi (1 - rho s))` for surroundings of reflectance `rho` (`E` the irradiance of black
-ground, `s` the spherical albedo of the air). The true bounce is several times brighter towards
-the horizon than overhead. Error of the whole sky against a solve over that ground, without
-gas, sun 35 and 60 degrees, to 60 degrees from the zenith / from 60 to 80, in percent:
+**The sky lit by the ground** (WP-1.4p). Over a uniform, endless Lambertian ground of
+reflectance `rho` under a plane-parallel atmosphere, the ground's radiance is the same
+everywhere, `L_g = rho E / pi`, `E` the irradiance on it. The radiance the atmosphere sends back
+down is then `L_g` times what it sends down when lit from below by a unit isotropic radiance,
+`I_1(zenith)`, whose irradiance is `s pi` (`s` the spherical albedo). With `E0` the irradiance
+of black ground, the multiple bounces sum to `E = E0 / (1 - rho s)`, so
 
-| ground | AOD | 450 nm | 560 | 865 | 1640 |
-|---|---|---|---|---|---|
-| 0 | 0.1 | 0.8 / 1.7 | 1.0 / 2.9 | 1.1 / 1.2 | 1.1 / 1.4 |
-| 0.05 (water, asphalt) | 0.1 | 3 / 5 | 5 / 8 | 6 / 10 | 7 / 13 |
-| 0.25 (soil) | 0.1 | 12 / 18 | 16 / 24 | 22 / 31 | 32 / 38 |
-| 0.5 (vegetation beyond 750 nm) | 0.1 | 20 / 28 | 27 / 35 | 39 / 43 | 56 / 50 |
-| 0.8 (snow) | 0.1 | 28 / 35 | 36 / 42 | 54 / 51 | 78 / 58 |
-| 0.05 | 0.4 | 2 / 4 | 3 / 7 | 4 / 10 | 6 / 13 |
-| 0.25 | 0.4 | 8 / 16 | 12 / 22 | 19 / 31 | 28 / 37 |
-| 0.5 | 0.4 | 15 / 26 | 21 / 33 | 33 / 43 | 49 / 50 |
-| 0.8 | 0.4 | 22 / 33 | 30 / 41 | 47 / 51 | 69 / 57 |
+```
+L_down(direction) = L_down,black(direction) + [s rho E0 / (pi (1 - rho s))] b(zenith)
+b(zenith)         = I_1(zenith) / s,       integral over the half sky of b cos(zenith) = pi
+```
 
-The diffuse irradiance on level ground is not affected (the level sky carries the right flux);
-reflections of the sky, and the light on surfaces that see only part of it, are. Work package
-WP-1.4p gives the bounce its own shape.
+This is exact for that ground. The amplitude in brackets is the `ΔL_sky` of
+[the assembly](assembly.md) that was added as a level sky (`b = 1`) before: the light on level
+ground is the same, its distribution over the sky is not. `b` rises from the zenith towards the
+horizon, about as `1 / cos(zenith)` where the air is thin (2200 nm) and more gently where it is
+thick (440 nm). `b` depends on the wavelength and the air, not on the sun or the ground.
+
+*The shapes.* One solve from below is made already at every solve (it gives `s` and `t_d`), and
+`b` is read from it at 35 zenith angles to 85 degrees. It is written as a sum of the level sky
+and four fixed shapes,
+
+```
+g_a(zenith) = N_a / (cos(zenith) + a),   N_a = 1 / (2 (1 - a ln(1 + 1/a))),   a = 0.003, 0.03, 0.15, 0.6
+b = w_0 + sum_a w_a g_a,                 w_0 + sum_a w_a = 1
+```
+
+so that each has `integral g_a cos = pi` and the sum has it exactly. The weights of each
+wavelength are a least-squares fit of the relative radiance, and of the light on an upright
+wall; some are negative, their sum of shapes is not. The four shapes are further sky bases of
+the tables, with no sky of their own: `AtmosphereTables.sky_bounce_weights` says how much of
+each makes the bounce, and the assembly uses `K_bounce = sum_j w_j K_sky_j` where it used the
+level sky's `K_sky_iso` (the pixel's light, the surroundings' and the gain of further bounces).
+They take no part in the sampling of the sky, so every other transfer of a render is as it was,
+to the bit. With a gas table the profile `b` of each point is the 8-stream solve's, corrected
+by the ratio to the full solve at the anchors like the other quantities (interpolating the
+profile between anchors instead was off by up to 8 % near the horizon), and the weights of a
+bin are averaged with the light each point throws back.
+
+A bin of the sky table holds one value. These shapes' bins are means weighted by
+`sin(zenith)`, as an upright wall weighs them, then scaled so that level ground gets exactly
+`pi`; weighted by `cos(zenith)` like the other shapes' they would leave a wall up to a quarter
+short of the bounce where the air is thin. Mirrors read the functions themselves.
+
+*Error against a solve over that ground* (PythonicDISORT with its own Lambertian surface, 32
+streams, which shares only the layers' optics with the tables), sky radiance in 17 zenith angles
+to 85 degrees by 9 azimuths, sun 0, 30, 45, 60 and 70 degrees, AOD 0.05 and 0.4, ground 0.05,
+0.3 and 0.6. Without gas: 440, 550, 670, 865, 1240, 1640 and 2200 nm. With gas: one
+monochromatic point of the gas table in each of the cells nearest 720, 760, 820, 940, 1130,
+1400, 1900 and 2050 nm, those where the black sky is brighter than 1 % of that at 865 nm.
+
+| | without gas | with gas |
+|---|---|---|
+| the bounced light alone, worst direction | 2.5 % | 1.5 % |
+| downward irradiance | 0.004 % | 0.05 % |
+| whole sky, ground 0.6, worst case (before: level sky) | 4.7 % (73 %) | 48 % (64 %) |
+| whole sky, ground 0.6, median case (before) | 1.3 % (54 %) | 9 % (48 %) |
+| cases over 3 %, ground 0.6 | 5 of 70 | 38 of 44 |
+| light on the worst upright wall, of all it receives, ground 0.6 (before) | 2.2 % (62 %) | 5.5 % (35 %) |
+
+**What is over 3 % (sky) or 1 % (walls) is the black-ground sky's error, not the bounce's.**
+Without gas, the five cases over 3 % at ground 0.6 are sun 60 or 70 degrees at 550 or 670 nm,
+where the sky over black ground alone is off by 3.4 to 7.0 % near the horizon; with the bounce
+added they are off by 3.0 to 4.7 %. Walls over 1 % (up to 2.2 %) are those states too and
+865 nm with sun 70 (black ground: 2.1 to 3.4 %). With gas the black-ground shapes are far less
+good to 85 degrees at single points inside bands (up to 64 %; see above for 60 and 80 degrees);
+over bright ground the whole sky is now nearer than over black.
+
+The backend refuses a sun below 70 degrees from the zenith, so 75 degrees was not run; the
+shapes do not depend on the sun. The ground is uniform and endless here: what a real scene's
+ground throws back varies across it, and the tables use its mean, as before.
 
 *The step at roughness 0.1.* A lobe below 0.1 looks up the samples and one from 0.1 up the
 bins, so the sky that a surface reflects jumps between roughness 0.0999 and 0.1: by -3.4 to
