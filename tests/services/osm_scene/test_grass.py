@@ -198,3 +198,15 @@ def test_wp210o_c2_gardens_take_the_likeliest_state_whatever_the_seed() -> None:
 
     assert {lawn(seed, "summer", 52.0) for seed in range(20)} == {"green"}
     assert lawn(0, "winter", 30.0) == "dry"
+
+
+def test_wp210o_c5_a_dense_town_of_lawns_adds_no_layer() -> None:
+    town = Map()
+    for i in range(12):
+        for j in range(12):
+            town.box(-90 + 15 * i, -90 + 15 * j, -80 + 15 * i, -80 + 15 * j, landuse="grass")
+    built = town.build(seed=1)
+    valid(built)
+    ground = built.document["materials"]["ground_surface"]
+    assert [(x["name"], len(x["areas"])) for x in ramps(built)] == [("grass", 144)]
+    assert len(ground["layers"]) == 1  # however many areas and states
