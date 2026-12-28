@@ -304,7 +304,13 @@ class GetSpectrum(_Args):
     class_name: str | None = Field(
         default=None,
         max_length=200,
-        description="Instead of a place: all pixels of a class, such as vegetation.grass.",
+        description="Instead of a place: all pixels of a class, such as grass.",
+    )
+    materials: list[str] | None = Field(
+        default=None,
+        max_length=60,
+        description="Instead of a place: all pixels mainly of these materials (of the "
+        "material_id layer), for what has no class of its own, such as the grass of a car park.",
     )
     wavelengths_nm: list[float] | None = Field(
         default=None, max_length=200, description="Only the bands nearest these."
@@ -919,7 +925,12 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
     if status.state == "succeeded" and status.operation == "dataset.build":
         data["next_step"] = f"get_dataset_report(job_id={args.job_id!r})"
     if status.state == "succeeded":
-        data["result"] = context.runner.result(args.job_id).result
+        result = dict(context.runner.result(args.job_id).result or {})
+        if status.operation == "render.run":
+            # said already: the log repeats the warnings, key_caveats the key_warnings
+            data.pop("log_tail")
+            result.pop("key_caveats", None)
+        data["result"] = result
         if status.operation == "render.run" and status.project and status.output_path:
             picture = job_picture(context.workspace.path(status.project), status.output_path)
             if picture is not None and len(picture) <= results.MAX_IMAGE_BYTES:
@@ -933,8 +944,9 @@ def _cancel_job(context: Context, args: CancelJob) -> types.CallToolResult:
 
 def _get_spectrum(context: Context, args: GetSpectrum) -> types.CallToolResult:
     asked = args.model_dump(exclude={"project"})
-    if args.wavelengths_nm is not None:
-        asked["wavelengths_nm"] = tuple(args.wavelengths_nm)
+    for name in ("wavelengths_nm", "materials"):
+        if asked[name] is not None:
+            asked[name] = tuple(asked[name])
     numbers = read_numbers(context.workspace.path(args.project), **asked)
     return results.result(numbers.model_dump(mode="json", exclude_none=True))
 
@@ -1311,8 +1323,9 @@ TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "get_spectrum",
         "Numbers from a rendered image, with units and wavelengths: the spectrum at a pixel, "
-        "or the mean, spread and count over a region or a class. With only the project it lists "
-        "the image size, layers and classes. NDVI = (nir - red) / (nir + red).",
+        "or the mean, spread and count over a region, a class or materials. With only the "
+        "project it lists the image size, layers, classes and materials. "
+        "NDVI = (nir - red) / (nir + red).",
         GetSpectrum,
         _get_spectrum,
     ),

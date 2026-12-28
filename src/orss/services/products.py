@@ -600,26 +600,30 @@ def class_spectrum(
     project: str | os.PathLike[str],
     product_id: str,
     layer: str,
-    class_name: str,
+    class_name: str | Sequence[str],
     *,
     mask: str = "class_mask",
 ) -> ClassSpectrum:
     """Mean and standard deviation per band over the pixels that the label layer ``mask`` gives
-    to ``class_name`` (its names are those of :func:`label_legend`; case is ignored).
+    to ``class_name``, or to any of several names (those of :func:`label_legend`; case is
+    ignored).
 
     Raises:
         ProductNotFoundError, InvalidProductError (no pixel of that class; the message lists
         the classes there are), LimitExceededError (as :func:`region_spectrum`).
     """
     legend = label_legend(project, product_id, mask)
-    wanted = class_name.casefold()
-    found = [c for c in legend.classes if c.name is not None and c.name.casefold() == wanted]
-    if not found:
+    asked = [class_name] if isinstance(class_name, str) else list(class_name)
+    have = {c.name.casefold() for c in legend.classes if c.name}
+    unknown = [n for n in asked if n.casefold() not in have]
+    if unknown or not asked:
         names = sorted({c.name for c in legend.classes if c.name})
         raise InvalidProductError(
-            f"no class {escape_text(repr(class_name), 100)} in this image's {mask}; classes "
-            f"there are {names[:50]}"
+            f"no class {escape_text(repr((unknown or [''])[0]), 100)} in this image's {mask}; "
+            f"names there are {names[:50]}"
         )
+    wanted = {n.casefold() for n in asked}
+    found = [c for c in legend.classes if c.name is not None and c.name.casefold() in wanted]
     with open_product(Path(project), product_id) as product:
         cube = _cube(product, layer)
         height, width, bands = cube.shape
@@ -639,7 +643,7 @@ def class_spectrum(
         return ClassSpectrum(
             layer=layer,
             unit=cube.unit,
-            class_name=found[0].name or class_name,
+            class_name=", ".join(dict.fromkeys(c.name or "" for c in found)),
             pixels=int(chosen.sum()),
             wavelength_nm=_wavelengths(cube),
             mean=_optional(mean, keep),
@@ -653,7 +657,7 @@ def renderer_noise(
     product_id: str,
     *,
     region: tuple[int, int, int, int] | None = None,
-    class_name: str | None = None,
+    class_name: str | Sequence[str] | None = None,
     mask: str = "class_mask",
 ) -> tuple[tuple[float, float], ...]:
     """``(wavelength_nm, mean relative standard error of one pixel)`` for each noise layer of
@@ -664,8 +668,9 @@ def renderer_noise(
         chosen = None
         if class_name is not None and names:
             table = _class_names(product.provenance.extra, mask)
-            wanted = class_name.casefold()
-            ids = [int(k) for k, v in table.items() if str(v).casefold() == wanted]
+            asked = [class_name] if isinstance(class_name, str) else class_name
+            wanted = {n.casefold() for n in asked}
+            ids = [int(k) for k, v in table.items() if str(v).casefold() in wanted]
             chosen = np.isin(_label_plane(_layer(product, mask), None), ids)
         found = []
         for name in names:

@@ -29,6 +29,8 @@ __all__ = ["DEFAULT_BANDS", "read_numbers"]
 DEFAULT_BANDS = 40
 """Most bands in an answer unless all, or particular wavelengths, are asked for."""
 _DEFAULT_LAYERS = ("surface_reflectance", "radiance")
+_MOST_NAMES = 60
+"""Most materials the overview lists, the largest ones."""
 _SPREAD_NOTE = "std is the spread between pixels, not noise."
 
 
@@ -69,6 +71,7 @@ class Numbers(_Model):
     image_cols: int | None = None
     layers: dict[str, str] | None = None
     classes: dict[str, int] | None = None
+    materials: dict[str, int] | None = None
 
 
 def _product_id(project: Path, product: str | None) -> str:
@@ -116,10 +119,12 @@ def _chosen(
 def _overview(project: Path, product_id: str) -> Numbers:
     details = describe_product(project, product_id)
     names = [layer.name for layer in details.layers]
-    classes = None
-    if "class_mask" in names:
-        legend = label_legend(project, product_id, "class_mask")
-        classes = {c.name or str(c.value): c.pixel_count for c in legend.classes}
+    counts: dict[str, dict[str, int]] = {}
+    for mask in ("class_mask", "material_id"):
+        if mask in names:
+            legend = label_legend(project, product_id, mask)
+            largest = sorted(legend.classes, key=lambda c: -c.pixel_count)[:_MOST_NAMES]
+            counts[mask] = {c.name or str(c.value): c.pixel_count for c in largest}
     return Numbers(
         product_id=product_id,
         partial=details.partial or None,
@@ -130,8 +135,10 @@ def _overview(project: Path, product_id: str) -> Numbers:
             for layer in details.layers
             if layer.bands is not None and not layer.is_label
         },
-        classes=classes,
-        notes="Ask with row and col (a pixel), also rows and cols (a region), or class_name.",
+        classes=counts.get("class_mask"),
+        materials=counts.get("material_id"),
+        notes="Ask with row and col (a pixel), also rows and cols (a region), class_name or "
+        "materials.",
     )
 
 
@@ -145,12 +152,14 @@ def read_numbers(
     rows: int | None = None,
     cols: int | None = None,
     class_name: str | None = None,
+    materials: tuple[str, ...] | None = None,
     wavelengths_nm: tuple[float, ...] | None = None,
     all_bands: bool = False,
 ) -> Numbers:
     """The spectrum of a pixel (``row``, ``col``), or the statistics of a region (also ``rows``
-    and ``cols``) or of the pixels of ``class_name`` in ``class_mask``; with none of these, what
-    the product holds.
+    and ``cols``), of the pixels of ``class_name`` in ``class_mask``, or of the pixels whose
+    main material (``material_id``) is one of ``materials``; with none of these, what the
+    product holds.
 
     ``layer`` defaults to the surface reflectance, else the radiance. At most
     :data:`DEFAULT_BANDS` bands are given unless ``all_bands`` or ``wavelengths_nm`` asks.
@@ -161,14 +170,17 @@ def read_numbers(
     """
     root = Path(project)
     place = (row, col, rows, cols)
-    if class_name is not None and any(v is not None for v in place):
-        raise InvalidProductError("give class_name or a place (row, col), not both")
+    by_name = [v for v in (class_name, materials) if v is not None]
+    if by_name and (len(by_name) > 1 or any(v is not None for v in place)):
+        raise InvalidProductError(
+            "give one of class_name, materials or a place (row, col), not both"
+        )
     if (row is None) != (col is None) or (rows is None) != (cols is None):
         raise InvalidProductError("row and col go together, and so do rows and cols")
     if rows is not None and row is None:
         raise InvalidProductError("a region needs row and col as well as rows and cols")
     product_id = _product_id(root, product)
-    if row is None and class_name is None:
+    if row is None and not by_name:
         return _overview(root, product_id)
     details = describe_product(root, product_id)
     names = [found.name for found in details.layers]
@@ -178,8 +190,10 @@ def read_numbers(
     of_class = None
     region: tuple[int, int, int, int] | None = None
     source: ClassSpectrum | Spectrum | RegionSpectrum
-    if class_name is not None:
-        source = of_class = class_spectrum(root, product_id, layer, class_name)
+    mask = "class_mask" if materials is None else "material_id"
+    asked = materials if class_name is None else class_name
+    if asked is not None:
+        source = of_class = class_spectrum(root, product_id, layer, asked, mask=mask)
     else:
         assert row is not None  # noqa: S101 - checked above
         assert col is not None  # noqa: S101
@@ -199,7 +213,7 @@ def read_numbers(
         return None if found is None else tuple(found[i] for i in keep)
 
     count = kept("count")
-    noise = renderer_noise(root, product_id, region=region, class_name=class_name)
+    noise = renderer_noise(root, product_id, region=region, class_name=asked, mask=mask)
     return Numbers(
         product_id=product_id,
         partial=details.partial or None,

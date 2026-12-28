@@ -20,7 +20,7 @@ from tests.services.run.conftest import plate_scene, sensor_document
 from mcp import Client
 from orss.api import ServerSettings
 from orss.core import SpectralGrid
-from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
+from orss.io import BandTable, Layer, LayerKind, Product, Provenance, read_zarr, write_zarr
 from orss.mcp.server import build_server
 from orss.services.jobs import JobRunner, OperationRegistry
 from orss.services.projects import Workspace, save_document
@@ -155,6 +155,7 @@ def test_at_most_40_bands_and_6000_characters_unless_all_are_asked_for(
         assert data["wavelength_nm"][-1] == 2500.0
     assert len(everything[1]["wavelength_nm"]) == BANDS
     assert overview[1]["classes"] == {"ground": 201, "vegetation.grass": 399}
+    assert "materials" not in overview[1]
     assert (overview[1]["image_rows"], overview[1]["image_cols"]) == (ROWS, COLS)
 
 
@@ -186,6 +187,46 @@ def test_a_class_has_the_statistics_and_noise_of_its_pixels(
     # 200 ground pixels at 0.03 and one at 0.01
     assert ground["renderer_noise"][0]["relative_standard_error"] == pytest.approx(
         (200 * 0.03 + 0.01) / 201, rel=1e-6, abs=0
+    )
+
+
+def test_materials_are_asked_like_classes(
+    workspace: Workspace, runner: JobRunner, product: str, cube: np.ndarray[Any, Any]
+) -> None:
+    """What has no class of its own (a car park's grass is "ground") is named by material."""
+    found = workspace.path("survey") / "outputs" / "job-1" / "cube.zarr"
+    ids = np.zeros((ROWS, COLS), dtype=np.int32)
+    ids[20:, :] = 1
+    ids[25:, :] = 2
+    layers = list(read_zarr(found).load().layers)
+    made = Product(
+        (*layers, Layer("material_id", ids, LayerKind.MASK, "1", nodata=-1)),
+        Provenance(
+            renderer_name="analytic",
+            renderer_version="0.1",
+            input_documents_hash="sha256:" + "ab" * 32,
+            seed=7,
+            extra={"class_names": {"material_id": {"0": "soil", "1": "lush", "2": "dry"}}},
+        ),
+    )
+    directory = workspace.path("survey") / "outputs" / "job-2"
+    directory.mkdir()
+    write_zarr(made, directory, "cube.zarr")
+    (_, overview, _), (_, grass, _) = _talk(
+        workspace,
+        runner,
+        [
+            ("get_spectrum", {"project": product, "product": "job-2"}),
+            (
+                "get_spectrum",
+                {"project": product, "product": "job-2", "materials": ["lush", "Dry"]},
+            ),
+        ],
+    )
+    assert overview["materials"] == {"soil": 400, "lush": 100, "dry": 100}
+    assert grass["pixels"] == 200
+    assert grass["mean"][0] == pytest.approx(
+        cube[20:, :, 0].astype(np.float64).mean(), rel=1e-12, abs=0
     )
 
 
@@ -244,7 +285,7 @@ def test_a_session_answers_what_the_ndvi_of_the_grass_is_without_files(
     """Criterion 6, played by the test: build, run, find the grass, read two bands. The scene's
     own reflectances are 0.05 in red and 0.5 in near infrared, so NDVI = 0.45 / 0.55."""
     scene = plate_scene()
-    scene["ground"]["semantic_class"] = "vegetation.grass"
+    scene["ground"]["semantic_class"] = "grass"
     scene["materials"]["grey"] = {"reflectance": GRASS}
     documents = {
         "scene": scene,
@@ -278,6 +319,7 @@ def test_a_session_answers_what_the_ndvi_of_the_grass_is_without_files(
                 reply = await client.call_tool(tool, arguments)
                 texts = [b.text for b in reply.content if b.type == "text"]
                 assert not reply.is_error, texts
+                assert json.loads(texts[0]).get("valid", True), texts
                 return json.loads(texts[0]), sum(map(len, texts))
 
             for tool, arguments in calls:
@@ -350,3 +392,6 @@ def test_a_run_that_had_its_pack_does_not_say_ids_cannot_be_checked(
     assert "unverified_reference" not in said
     assert "cannot be checked" not in said
     assert len(said) <= LIMIT
+    # each thing once: not again as the log, nor the key warnings again with their codes
+    assert "log_tail" not in json.loads(said)
+    assert "key_caveats" not in json.loads(said)["result"]
