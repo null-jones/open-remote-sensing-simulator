@@ -263,3 +263,20 @@ def test_cr2_a3_the_band_facts_mark_the_bands_the_air_closes(tmp_path: Path) -> 
     assert closed < OPAQUE_GROUND_SHARE / 5
     assert np.isfinite(facts.reflectance_per_radiance).all()
     assert (facts.reflectance_per_radiance > 0).all()
+
+
+@pytest.mark.parametrize(
+    ("path", "said"),
+    [
+        ("missing.yaml", "there is no sensor document"),
+        ("../outside.yaml", "it may not leave"),
+    ],
+)
+def test_cr2_a1_a_sensor_document_that_cannot_be_read_names_its_field(
+    tmp_path: Path, path: str, said: str
+) -> None:
+    (tmp_path / "set").mkdir()
+    (tmp_path / "outside.yaml").write_text(SWIR)
+    with pytest.raises(SpecValidationError, match=said) as found:
+        load_dataset(HEAD + f"sensor: {{document: {path}}}\n", tmp_path / "set")
+    assert [i.path for i in found.value.issues] == ["/sensor/document"]
