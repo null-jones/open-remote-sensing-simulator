@@ -1,0 +1,134 @@
+"""WP-1.4p: the renderer under the shapes of the sky the ground lights.
+
+The expected transfers are written out: a level plate under a sky of horizontal irradiance pi
+has ``K = rho``; an upright wall has ``rho / pi`` times the integral of the sky's bins against
+its cosine, taken here by quadrature; a level mirror shows ``N_a / (cos(zenith) + a)`` in its
+own direction.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+from numpy.polynomial.legendre import leggauss
+from tests.render.render_helpers import WL, curve, parts_scene, plane, renders, small_camera
+
+from orss import rust_core
+from orss.atmosphere._ground_lit import GROUND_SHAPE_OFFSETS, ground_lit_skies
+from orss.atmosphere.model import IsotropicSky
+from orss.render.camera import Camera
+from orss.render.materials import ANGLE_NODES, Lambertian, Specular
+from orss.render.renderer import Renderer, RenderSettings
+from orss.render.scene import RenderScene
+
+pytest.importorskip("embreex", reason="the 'render' extra is not installed")
+
+SUN_AZIMUTH = 180.0
+REFLECTANCE = 0.6
+BASES = (IsotropicSky(), *ground_lit_skies(SUN_AZIMUTH))
+RENDERS = 24
+
+
+def plate() -> RenderScene:
+    return parts_scene(
+        [(*plane(20.0, 0.01), [0])], [Lambertian(curve("grey", *[REFLECTANCE] * 3))]
+    )
+
+
+def wall() -> RenderScene:
+    """An upright wall facing south, standing on black ground."""
+    return parts_scene(
+        [(*plane(40.0, 20.0, rotation=(90.0, 0.0, 0.0)), [0])],
+        [Lambertian(curve("grey", *[REFLECTANCE] * 3))],
+    )
+
+
+def mirror() -> RenderScene:
+    nodes = np.full((ANGLE_NODES, len(WL)), 0.9)
+    return parts_scene([(*plane(20.0, 0.01), [0])], [Specular("level", WL, nodes, 0.0)])
+
+
+def maker(scene: RenderScene, camera: Camera, sampling: bool | None = None):
+    def make(seed: int) -> Renderer:
+        options = RenderSettings(
+            samples_per_pixel=64, max_depth=8, sky_sampling=sampling, seed=seed
+        )
+        return Renderer(scene, camera, 40.0, SUN_AZIMUTH, BASES, options)
+
+    return make
+
+
+def on_wall(basis: object) -> float:
+    """``1 / pi`` times the integral over the half sky in front of an upright wall of the
+    basis's bins times the cosine to the wall."""
+    x, w = leggauss(8)
+    edges = np.radians([0, 10, 20, 30, 40, 50, 60, 68, 74, 79, 83, 86, 88, 90])
+    rows = basis.table[:, 0]  # the same at every azimuth
+    total = 0.0
+    for value, low, high in zip(rows, edges[:-1], edges[1:], strict=True):
+        z = 0.5 * (low + high) + 0.5 * (high - low) * x
+        # integral of cos over the front half of the azimuths is 2
+        total += value * float(np.sum(0.5 * (high - low) * w * 2.0 * np.sin(z) ** 2))
+    return total / math.pi
+
+
+def assert_unbiased(values: np.ndarray, expected: np.ndarray) -> None:
+    """``values`` ``(renders, bases)``: the mean within 5 standard errors and within 1 %."""
+    error = values.std(0, ddof=1) / math.sqrt(len(values))
+    z = (values.mean(0) - expected) / np.maximum(error, 1e-12)
+    exact = np.abs(values.mean(0) - expected) <= 1e-6 * expected
+    assert np.all(exact | (np.abs(z) < 5.0)), z
+    np.testing.assert_allclose(values.mean(0), expected, rtol=0.01, atol=0)
+
+
+@pytest.mark.parametrize("sampling", [True, False])
+def test_wp14p_3_a_level_plate(sampling: bool) -> None:
+    """Criterion 3: a level plate gets the level sky's irradiance from each shape."""
+    _, sky = renders(maker(plate(), small_camera(), sampling), RENDERS, 1401)
+    assert_unbiased(sky[:, :, :, :, 0].mean(axis=(2, 3)), np.full(len(BASES), REFLECTANCE))
+
+
+@pytest.mark.parametrize("sampling", [True, False])
+def test_wp14p_3_an_upright_wall(sampling: bool) -> None:
+    """Criterion 3: an upright wall gets the integral of each shape against its cosine."""
+    camera = small_camera(
+        view_zenith_deg=60.0, view_azimuth_deg=180.0, target_m=(0.0, 0.0, 20.0)
+    )
+    _, sky = renders(maker(wall(), camera, sampling), RENDERS, 1402)
+    expected = REFLECTANCE * np.array([0.5, *(on_wall(b) for b in BASES[1:])])
+    assert expected[1] > 1.5 * expected[0]  # the wall tells the shapes from a level sky
+    assert_unbiased(sky[:, :, :, :, 0].mean(axis=(2, 3)), expected)
+
+
+@pytest.mark.parametrize("sampling", [True, False])
+def test_wp14p_3_a_mirror_shows_the_shape_in_its_direction(sampling: bool) -> None:
+    """Criterion 3: a level mirror shows the shape's radiance at the reflected zenith angle."""
+    camera = small_camera(view_zenith_deg=70.0, projection="orthographic")
+    _, sky = renders(maker(mirror(), camera, sampling), RENDERS, 1403)
+    mu = math.cos(math.radians(70.0))
+    radiance = [
+        0.5 / (1.0 - a * math.log1p(1.0 / a)) / (mu + a) for a in GROUND_SHAPE_OFFSETS
+    ]
+    expected = 0.9 * np.array([1.0, *radiance])
+    values = sky[:, :, :, :, 0].mean(axis=(2, 3))
+    np.testing.assert_allclose(values.mean(0), expected, rtol=2e-3, atol=0)
+
+
+@pytest.mark.parametrize("scene", [plate, wall])
+def test_wp14p_4_the_rust_loop_gives_the_same_bytes(
+    scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Criterion 4: the core's loop takes the shapes as tables and gives Python's bytes."""
+    if rust_core.module() is None:
+        pytest.skip("the Rust core is not installed")
+    camera = small_camera(view_zenith_deg=50.0, view_azimuth_deg=180.0, target_m=(0, 0, 10.0))
+    results = {}
+    for choice in ("python", "rust"):
+        monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
+        renderer = maker(scene(), camera)(7)
+        assert renderer.tracer_name == choice
+        blocks = list(renderer.transfer_blocks(WL))
+        results[choice] = [(b.k_dir.tobytes(), b.k_sky.tobytes()) for b in blocks]
+    assert results["rust"] == results["python"]
