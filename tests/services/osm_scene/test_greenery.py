@@ -336,3 +336,19 @@ def test_greenery_adds_few_ground_layers_however_many_areas() -> None:
     assert len(green) <= len(plain) + 8, [x["name"] for x in green]
     woods = [x["name"] for x in green if x["name"].startswith(("wood_", "orchard"))]
     assert len(woods) <= 8, woods
+
+
+def test_layers_are_saved_by_merging_paving_and_never_the_planting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from orss.services.osm_scene import builder
+
+    made = _dense_town()
+    full = [x["name"] for x in ground(build(made, 100.0))]
+    paving = [n for n in full if n.startswith(("road_", "pavements"))]
+    monkeypatch.setattr(builder, "MAX_LAYERS", len(full) - 2)
+    fewer = [x["name"] for x in ground(build(made, 100.0))]
+    assert len(fewer) <= len(full) - 2
+    planted = ("garden_ground", "door_paths", "leisure", "orchard", "wood_", "grass")
+    assert [n for n in fewer if n.startswith(planted)] == [n for n in full if n.startswith(planted)]
+    assert len([n for n in fewer if n.startswith(("road_", "pavements"))]) <= len(paving) - 2
