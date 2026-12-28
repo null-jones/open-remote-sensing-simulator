@@ -889,7 +889,7 @@ def plan_run(
     )
     estimate = estimate_run(bundle, preview=preview, settings=settings)
     noise_nm = noise_wavelengths(grid.wavelength_nm, samples) if run.noise_estimate else ()
-    traced, kept = backend.memory_bytes(
+    traced, figures = backend.memory_bytes(
         compiled,
         traced_image,
         samples,
@@ -953,4 +953,4 @@ def plan_run(
         views, _ = frame_views(plan)
         count = 0 if views is None else len(views.nodes)
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm, count)
-    return replace(plan, estimate=in_memory_mode(estimate, kept))
+    return replace(plan, estimate=in_memory_mode(estimate, figures))

@@ -224,9 +224,10 @@ def test_the_rising_snow_tail_is_missing(pack: MaterialPack, number: str) -> Non
 
 def test_the_map_builders_named_spectra_are_in_the_starter_pack(pack: MaterialPack) -> None:
     """WP-2.10b: a scene built from a map names spectra by id."""
+    from orss.services.osm_scene import paving
     from orss.services.osm_scene.materials import SPECTRA
 
-    named = {i for ids in SPECTRA.values() for i in ids}
+    named = {i for ids in SPECTRA.values() for i in ids} | set(paving.SPECTRA.values())
     assert named <= set(pack.ids)
 
 

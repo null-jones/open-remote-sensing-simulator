@@ -217,11 +217,11 @@ def _build(
 ) -> BuiltScene:
     step("ground and roads")
     report = copy.deepcopy(prepared)
-    use = Materials()
+    use = Materials(options.materials)
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
     ground, layer_sources, layer_assumed, gardens = build_ground(
         features, rect_m, options, use, report, detail.tolerance_m, shared,
-        underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches,
+        underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches, seed=seed,
     )  # fmt: skip
     if not detail.pitched:
         solids = [

@@ -1,0 +1,608 @@
+{
+ "darwin": {
+  "_bz2": {
+   "licences": [
+    "bzip2"
+   ],
+   "links": [
+    [
+     "bz2",
+     "brought"
+    ]
+   ]
+  },
+  "_ctypes": {
+   "licences": [
+    "libffi"
+   ],
+   "links": [
+    [
+     "dl",
+     "system"
+    ],
+    [
+     "ffi",
+     "brought"
+    ]
+   ]
+  },
+  "_curses": {
+   "licences": [
+    "ncurses"
+   ],
+   "links": [
+    [
+     "ncurses",
+     "system"
+    ]
+   ]
+  },
+  "_curses_panel": {
+   "licences": [
+    "ncurses"
+   ],
+   "links": [
+    [
+     "ncurses",
+     "system"
+    ],
+    [
+     "panel",
+     "system"
+    ]
+   ]
+  },
+  "_decimal": {
+   "licences": [
+    "mpdecimal"
+   ],
+   "links": [
+    [
+     "mpdec",
+     "brought"
+    ]
+   ]
+  },
+  "_hashlib": {
+   "licences": [
+    "openssl-3"
+   ],
+   "links": [
+    [
+     "crypto",
+     "brought"
+    ]
+   ]
+  },
+  "_lzma": {
+   "licences": [
+    "liblzma"
+   ],
+   "links": [
+    [
+     "lzma",
+     "brought"
+    ],
+    [
+     "pthread",
+     "system"
+    ]
+   ]
+  },
+  "_sqlite3": {
+   "licences": [
+    "sqlite",
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "sqlite3",
+     "brought"
+    ],
+    [
+     "z",
+     "system"
+    ]
+   ]
+  },
+  "_ssl": {
+   "licences": [
+    "openssl-3"
+   ],
+   "links": [
+    [
+     "crypto",
+     "brought"
+    ],
+    [
+     "ssl",
+     "brought"
+    ]
+   ]
+  },
+  "_tkinter": {
+   "licences": [
+    "tcl",
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "CoreFoundation",
+     "system"
+    ],
+    [
+     "pthread",
+     "system"
+    ],
+    [
+     "tcl9.0",
+     "system"
+    ],
+    [
+     "tcl9tk9.0",
+     "system"
+    ],
+    [
+     "tclstub",
+     "brought"
+    ],
+    [
+     "tkstub",
+     "brought"
+    ],
+    [
+     "z",
+     "system"
+    ]
+   ]
+  },
+  "_uuid": {
+   "licences": [
+    "libuuid"
+   ],
+   "links": [
+    [
+     "uuid",
+     "brought"
+    ]
+   ]
+  },
+  "binascii": {
+   "licences": [
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "z",
+     "system"
+    ]
+   ]
+  },
+  "pyexpat": {
+   "licences": [
+    "expat"
+   ],
+   "links": [
+    [
+     "expat",
+     "brought"
+    ]
+   ]
+  },
+  "readline": {
+   "licences": [
+    "libedit"
+   ],
+   "links": [
+    [
+     "edit",
+     "system"
+    ]
+   ]
+  },
+  "zlib": {
+   "licences": [
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "z",
+     "system"
+    ]
+   ]
+  }
+ },
+ "linux": {
+  "_bz2": {
+   "licences": [
+    "bzip2"
+   ],
+   "links": [
+    [
+     "bz2",
+     "brought"
+    ]
+   ]
+  },
+  "_ctypes": {
+   "licences": [
+    "libffi"
+   ],
+   "links": [
+    [
+     "dl",
+     "system"
+    ],
+    [
+     "ffi",
+     "brought"
+    ]
+   ]
+  },
+  "_curses": {
+   "licences": [
+    "ncurses"
+   ],
+   "links": [
+    [
+     "ncursesw",
+     "brought"
+    ]
+   ]
+  },
+  "_curses_panel": {
+   "licences": [
+    "ncurses"
+   ],
+   "links": [
+    [
+     "ncursesw",
+     "brought"
+    ],
+    [
+     "panelw",
+     "brought"
+    ]
+   ]
+  },
+  "_dbm": {
+   "licences": [
+    "bdb"
+   ],
+   "links": [
+    [
+     "db",
+     "brought"
+    ]
+   ]
+  },
+  "_decimal": {
+   "licences": [
+    "mpdecimal"
+   ],
+   "links": [
+    [
+     "mpdec",
+     "brought"
+    ]
+   ]
+  },
+  "_hashlib": {
+   "licences": [
+    "openssl-3"
+   ],
+   "links": [
+    [
+     "crypto",
+     "brought"
+    ]
+   ]
+  },
+  "_lzma": {
+   "licences": [
+    "liblzma"
+   ],
+   "links": [
+    [
+     "lzma",
+     "brought"
+    ],
+    [
+     "pthread",
+     "system"
+    ]
+   ]
+  },
+  "_sqlite3": {
+   "licences": [
+    "sqlite"
+   ],
+   "links": [
+    [
+     "dl",
+     "system"
+    ],
+    [
+     "m",
+     "system"
+    ],
+    [
+     "pthread",
+     "system"
+    ],
+    [
+     "sqlite3",
+     "brought"
+    ]
+   ]
+  },
+  "_ssl": {
+   "licences": [
+    "openssl-3"
+   ],
+   "links": [
+    [
+     "crypto",
+     "brought"
+    ],
+    [
+     "ssl",
+     "brought"
+    ]
+   ]
+  },
+  "_tkinter": {
+   "licences": [
+    "expat",
+    "fontconfig",
+    "freetype",
+    "libX11",
+    "libXau",
+    "libXft",
+    "libXrender",
+    "libxcb",
+    "tcl",
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "X11",
+     "brought"
+    ],
+    [
+     "Xau",
+     "brought"
+    ],
+    [
+     "Xft",
+     "brought"
+    ],
+    [
+     "Xrender",
+     "brought"
+    ],
+    [
+     "dl",
+     "system"
+    ],
+    [
+     "expat",
+     "brought"
+    ],
+    [
+     "fontconfig",
+     "brought"
+    ],
+    [
+     "freetype",
+     "brought"
+    ],
+    [
+     "m",
+     "system"
+    ],
+    [
+     "pthread",
+     "system"
+    ],
+    [
+     "tcl9.0",
+     "system"
+    ],
+    [
+     "tcl9tk9.0",
+     "system"
+    ],
+    [
+     "tclstub",
+     "brought"
+    ],
+    [
+     "tkstub",
+     "brought"
+    ],
+    [
+     "xcb",
+     "brought"
+    ],
+    [
+     "z",
+     "brought"
+    ]
+   ]
+  },
+  "_uuid": {
+   "licences": [
+    "libuuid"
+   ],
+   "links": [
+    [
+     "uuid",
+     "brought"
+    ]
+   ]
+  },
+  "binascii": {
+   "licences": [
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "z",
+     "brought"
+    ]
+   ]
+  },
+  "pyexpat": {
+   "licences": [
+    "expat"
+   ],
+   "links": [
+    [
+     "expat",
+     "brought"
+    ]
+   ]
+  },
+  "readline": {
+   "licences": [
+    "libedit",
+    "ncurses"
+   ],
+   "links": [
+    [
+     "edit",
+     "brought"
+    ],
+    [
+     "ncursesw",
+     "brought"
+    ]
+   ]
+  },
+  "zlib": {
+   "licences": [
+    "zlib",
+    "zlib-ng"
+   ],
+   "links": [
+    [
+     "z",
+     "brought"
+    ]
+   ]
+  }
+ },
+ "note": "Names only, from python/PYTHON.json of the full archives of python-build-standalone 20261215, Python 3.12.16: for each extension module the licence files it lists and the libraries it links ('system' ones are the computer's own).",
+ "win32": {
+  "_bz2": {
+   "licences": [
+    "bzip2"
+   ],
+   "links": []
+  },
+  "_ctypes": {
+   "licences": [
+    "libffi"
+   ],
+   "links": [
+    [
+     "libffi-8",
+     "brought"
+    ]
+   ]
+  },
+  "_hashlib": {
+   "licences": [
+    "openssl-3"
+   ],
+   "links": [
+    [
+     "ws2_32",
+     "system"
+    ],
+    [
+     "libcrypto-3-x64",
+     "brought"
+    ]
+   ]
+  },
+  "_lzma": {
+   "licences": [
+    "liblzma"
+   ],
+   "links": []
+  },
+  "_sqlite3": {
+   "licences": [
+    "sqlite"
+   ],
+   "links": [
+    [
+     "sqlite3",
+     "brought"
+    ]
+   ]
+  },
+  "_ssl": {
+   "licences": [
+    "openssl-3"
+   ],
+   "links": [
+    [
+     "crypt32",
+     "system"
+    ],
+    [
+     "ws2_32",
+     "system"
+    ],
+    [
+     "libcrypto-3-x64",
+     "brought"
+    ],
+    [
+     "libssl-3-x64",
+     "brought"
+    ]
+   ]
+  },
+  "_tkinter": {
+   "licences": [
+    "tcl",
+    "tix"
+   ],
+   "links": [
+    [
+     "tcl86t",
+     "brought"
+    ],
+    [
+     "tk86t",
+     "brought"
+    ],
+    [
+     "zlib1",
+     "brought"
+    ]
+   ]
+  },
+  "_uuid": {
+   "licences": [
+    "libuuid"
+   ],
+   "links": [
+    [
+     "rpcrt4",
+     "system"
+    ]
+   ]
+  }
+ }
+}

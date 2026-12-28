@@ -202,6 +202,21 @@ the Python tracer where the scene's documents do not show what the core can trac
 figure is the fixed parts and, at most, B; less for a small run, by its samples (`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
 all of an image (macOS arm64; not checked on Linux).
 
+**A given limit** (`ORSS_MEMORY_BUDGET_GB`). The run is planned as above; where that is within
+the limit, nothing changes. Where it is not, the tiles in flight n go down from the plan's and
+the histories get B bytes (`orss.services.run.estimate.in_memory_mode`):
+
+    rest + n F + B (+ 0.6 B where freed blocks are kept) <= limit
+    B <= min(B_plan, n L),   B >= min(B_plan, n L, (n + 1) L / 2)
+
+with F the fixed part of a tile, L the most one tile may take, B_plan the budget above and rest
+what does not depend on n. The largest such n is taken; the lower bound on B leaves room for the
+further tiles' histories, so that they do not only wait. Where a program that keeps no freed
+blocks can be had, such a run uses it. Samples, tile size and table limit do not change, so the
+result is the same to the bit. No such n: the run is refused with the figure for n = 1, B = L,
+which is the smallest limit that would do. The live preview does not refine under such a plan.
+Without the variable, nothing here applies.
+
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
 (1.2e-7 relative seen) and the noise estimate within 2e-5, since a history's spectra are
