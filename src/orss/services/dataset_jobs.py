@@ -483,7 +483,9 @@ def admit_build_dataset(
     if estimate.time_s is None or estimate.disk_bytes is None:
         return  # the dataset cannot be read; the job says why
     free = shutil.disk_usage(root).free
-    if estimate.disk_bytes > free:
+    # A resumed build has its made images on disk already, which the figure does not take off,
+    # so it is not held to it: if there is no room after all, the job stops and says so.
+    if parameters.resume_of is None and estimate.disk_bytes > free:
         raise InvalidJobParametersError(
             _why_no_room(estimate.disk_bytes, free, 0),
             field_errors=[("count", "too many images for the free disk")],

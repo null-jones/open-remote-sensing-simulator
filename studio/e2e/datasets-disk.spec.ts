@@ -21,7 +21,7 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   await page.goto(`${real.url}/p/d1/datasets?new`);
   await expect(page.getByRole('radio', { name: '20', exact: true })).toBeChecked();
   await expect(page.getByRole('radio', { name: 'Quick' })).toBeChecked();
-  await expect(page.locator('.datasets-cost')).toContainText(/[MG]B of [\d.]+ [MG]B free/);
+  await expect(page.locator('.datasets-cost')).toContainText(/[MG]B · [\d.]+ [MG]B free/);
   await expect(button(page, /^Lawns\s*20%/)).toBeVisible();
   // the time says which images it is for
   await expect(page.locator('.datasets-mix')).toContainText('20 images');
@@ -63,7 +63,7 @@ test('13 a set that will not fit is refused, with a way out', async ({ page, rea
     },
   });
   await go(page, real, 'd2', 'cars');
-  await expect(page.getByRole('alert')).toContainText('Will not fit', { timeout: LONG });
+  await expect(page.getByRole('alert')).toContainText('Not enough free space', { timeout: LONG });
   await expect(button(page, 'Make 100000 images')).toBeDisabled();
   await within(page, 40, 'refused');
   for (const [width, height] of WIDTHS) {

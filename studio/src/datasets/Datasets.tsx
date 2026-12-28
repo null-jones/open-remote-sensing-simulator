@@ -381,7 +381,7 @@ function Page(props: {
   const full = disk != null && free != null && disk > free;
   const [diskUse, setDiskUse] = useState(false);
   // how many of each the set holds, where it has more than one kind of scene
-  const mix = info && mixOf(info.recipes);
+  const lawns = info && lawnsOf(info.recipes);
 
   const [fraction, setFraction] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -687,7 +687,7 @@ function Page(props: {
         <div className="datasets-next">
           {/* which images the figures are for: a preview's time left stands on the same screen */}
           <p className="ui-label datasets-mix">
-            {count} images{mix && ` · ${mix}`}
+            {count} images{lawns != null && ` · ${lawns} lawns`}
           </p>
           <div className="datasets-cost">
             <span>
@@ -702,7 +702,7 @@ function Page(props: {
               {disk != null && (
                 <span>
                   {size(disk)}
-                  {free != null && ` of ${size(free)} free`}
+                  {free != null && ` · ${size(free)} free`}
                 </span>
               )}
             </span>
@@ -723,7 +723,7 @@ function Page(props: {
           {full && (
             <div className="datasets-full">
               <p role="alert" className="datasets-problem">
-                Will not fit
+                Not enough free space
               </p>
               {!!info?.fits_count && info.fits_count < count && (
                 <Button onClick={() => change({ count: info.fits_count })}>
@@ -871,15 +871,9 @@ function Page(props: {
 }
 
 /** Why a press did nothing, without words about a terminal. */
-const MIXED = { car_park: 'car parks', lawn: 'lawns', terminal: 'terminals' } as const;
-
-/** "17 car parks · 3 lawns", or nothing where every image is of one kind of scene. */
-function mixOf(recipes: Record<string, number>) {
-  const some = Object.entries(recipes).filter(([, n]) => n > 0);
-  if (some.length < 2) return undefined;
-  return some
-    .map(([recipe, n]) => `${n} ${MIXED[recipe as keyof typeof MIXED] ?? recipe}`)
-    .join(' · ');
+/** How many of a car park set's images are lawns without vehicles, where both are made. */
+function lawnsOf(recipes: Record<string, number>) {
+  return recipes['car_park'] && recipes['lawn'] ? recipes['lawn'] : undefined;
 }
 
 function Problem({ error }: { error: unknown }) {

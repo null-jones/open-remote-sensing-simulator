@@ -123,6 +123,9 @@ def test_wp218e_2_no_room_is_refused_even_when_confirmed(
         admit_build_dataset(
             BuildDatasetParameters(dataset="d", confirm_long=confirmed), estimate, str(tmp_path)
         )
+    # a resumed build is not refused: what it has made is on disk already
+    again = BuildDatasetParameters(dataset="d", confirm_long=True, resume_of="earlier")
+    admit_build_dataset(again, estimate, str(tmp_path))
 
 
 def test_wp218e_2_sets_show_what_removing_frees_and_removing_frees_it(
