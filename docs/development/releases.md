@@ -146,8 +146,23 @@ The text of each release page says how to check a download: `gh attestation veri
 
 ## Open licence points
 
-`KNOWN_GAPS` of `scripts/notices.py` is empty. A release is drafted only while it is; a new entry is a
-decision, recorded here and in the ADR. A bundled library that no text names still fails the build.
+A release is drafted only when no entry of `KNOWN_GAPS` in `scripts/notices.py` is open; a new entry is
+a decision, recorded here and in the ADR. A bundled library that no text names still fails the build.
+
+**Open: pyarrow's `msvcp140_atomic_wait`.** pyarrow's wheel holds a copy that its repair tool changed, and
+Microsoft allows passing on only unmodified files. A Windows build now takes the original from Visual
+Studio's redistributable folder (with `msvcp140.dll`, which the original imports), checks every Microsoft
+file it ships with `Get-AuthenticodeSignature`, and checks that pyarrow loads. In the release workflow it
+fails if it cannot. **This has not run on Windows yet.** When a Windows build of the workflow has passed,
+add the entry to `GAPS_CLOSED_BY_BUILD`; until then `release.py` refuses to draft. A build on a computer
+without that folder keeps the changed file, says so, and lists the gap.
+
+### The libraries in the private Python
+
+The notices of each download name the libraries built into its Python and hold their texts, taken unchanged
+from the `full` archives of python-build-standalone 20261215 (`third_party/licences/python/ORIGIN.txt`).
+The list per system is `PYTHON_COMPONENTS` in `scripts/notices.py`. **When the Python release changes**,
+update the texts, that list and `tests/fixtures/python_components.json` from the new `PYTHON.json`.
 
 ### The source of libquadmath
 
@@ -168,9 +183,9 @@ A developer's reading, not legal advice.
 | Point | What is open |
 |---|---|
 | Exact sources of the Linux and macOS libquadmath | The archive holds the official GCC releases, not the patched packages the builders used. Homebrew's patch changes build files only; the AlmaLinux and CentOS source packages (66 and 79 MB, addresses in `ORIGIN.txt`) are not fetched |
-| `msvcp140_atomic_wait-*.dll` in pyarrow | **changed**: delvewheel rewrote the DLL names it imports and Microsoft's signature is gone. Microsoft allows passing on only unmodified files. The notice says it was changed |
 | Microsoft's other conditions | The terms ask that users and distributors **agree** to terms that protect the files (a notice says it but cannot collect agreement), that the distributor **indemnifies** Microsoft, and allow distribution to licensed Visual Studio users; the files reach ORSS inside wheels |
-| The private Python's libraries | Its `LICENSE.txt` covers Python (on Windows also bzip2, Tcl/Tk and Microsoft's runtime), not OpenSSL, SQLite, libffi, zlib, xz, expat, mpdecimal and, on Linux and macOS, bzip2, ncurses, libedit and libuuid. The texts are in [python-build-standalone](https://github.com/astral-sh/python-build-standalone/tree/20261215) (`LICENSE.*.txt`, 1 to 10 KB each); fetching them needs approval |
+| Embree and oneTBB | ORSS adds the Apache-2.0 text; their copyright notices and Embree's third-party notices are in neither wheel and are not fetched |
+| The AlmaLinux, CentOS and Homebrew files | The patched source packages and formula that the builders used are not fetched (see the first row) |
 | `CLAUDE.md` | Its SciPy exception says ORSS does not redistribute libquadmath; a download does |
 
 ## Open points of ADR-0008

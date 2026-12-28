@@ -132,8 +132,10 @@ def test_a_known_gap_passes_and_is_listed_only_for_its_own_package(
 
 
 def test_the_gaps_are_exactly_these() -> None:
-    """A new gap is a decision: it is added here and to the ADR, not slipped in."""
-    assert notices.KNOWN_GAPS == {}
+    """WP-2.14q: one point is open, and only a Windows build can close it."""
+    assert set(notices.KNOWN_GAPS) == {("pyarrow", "msvcp140_atomic_wait")}
+    assert set(notices.KNOWN_GAPS) == notices.CONDITIONAL_GAPS
+    assert notices.GAPS_CLOSED_BY_BUILD <= notices.CONDITIONAL_GAPS
 
 
 @pytest.mark.parametrize(
@@ -585,5 +587,69 @@ def test_the_private_pythons_runtime_files_are_named(tmp_path: Path) -> None:
     (python / "vcruntime140_1.dll").write_bytes(_pe(signed=True))
     found = notices.interpreter_package(python / "Lib", "3.12.16")
     assert found.libraries == ("vcruntime140.dll", "vcruntime140_1.dll")
-    assert "vcruntime140_1.dll: carries Microsoft's signature" in found.texts[1][1]
+    said = " ".join(text for _, text in found.texts)
+    assert "vcruntime140_1.dll: carries Microsoft's signature" in said
     assert notices.problems([found]) == []
+
+
+_WAIT = "msvcp140_atomic_wait-0123abcd.dll"
+
+
+@pytest.mark.parametrize("signed", [True, False])
+def test_the_atomic_wait_gap_holds_only_for_a_changed_file(tmp_path: Path, signed: bool) -> None:
+    """WP-2.14q: the gap goes when the build has put Microsoft's own file there."""
+    (tmp_path / _WAIT).write_bytes(_pe(signed))
+    changed = notices.changed_files("pyarrow", {_WAIT: tmp_path / _WAIT})
+    assert changed == (() if signed else (_WAIT,))
+    package = _package("pyarrow", libraries=(_WAIT,), changed=changed)
+    assert len(notices.known_gaps([package])) == (0 if signed else 1)
+
+
+def test_another_changed_microsoft_file_fails_the_build() -> None:
+    package = _package(
+        "numpy",
+        texts=(("LICENSE", "msvcp140-0a.dll"),),
+        libraries=("msvcp140-0a.dll",),
+        changed=("msvcp140-0a.dll",),
+    )
+    (problem,) = notices.problems([package])
+    assert "changed Microsoft file" in problem
+
+
+@pytest.mark.parametrize("system", ["darwin", "linux", "win32"])
+def test_each_library_built_into_the_private_python_has_its_text(system: str) -> None:
+    """WP-2.14q: the lists against what python-build-standalone says each platform holds."""
+    given = json.loads((_ROOT / "tests/fixtures/python_components.json").read_text())[system]
+    # Not in the downloads: Tk (all), _dbm (Linux) -- see build_release.py.
+    expected = {
+        licence
+        for module, entry in given.items()
+        if module not in ("_tkinter", "_dbm")
+        for licence in entry["licences"]
+    }
+    # macOS uses the computer's own ncurses, libedit and zlib; pyexpat and _decimal of the
+    # Windows build are part of python312.dll, which the file does not list.
+    if system == "darwin":
+        for entry in given.values():
+            if any(name == "z" and how == "system" for name, how in entry["links"]):
+                expected -= {"zlib", "zlib-ng"}
+        expected -= {"libedit", "ncurses"}
+    if system == "win32":
+        expected |= {"expat", "mpdecimal", "zlib"}
+        expected -= {"libuuid"}  # its _uuid is Windows's rpcrt4, whatever the file lists
+    assert set(notices.PYTHON_COMPONENTS[system]) == expected
+
+    python = notices.interpreter_package(version="3.12.16", system=system)
+    named = [
+        name.removeprefix("added by ORSS: ").removesuffix(" (in Python)")
+        for name, _ in python.texts
+        if name.endswith(" (in Python)")
+    ]
+    assert sorted(named) == sorted(expected)
+    assert all(len(text) > 500 for name, text in python.texts if name.endswith(" (in Python)"))
+
+
+def test_no_text_of_the_private_python_is_unused() -> None:
+    held = {p.name for p in (_ROOT / "third_party/licences/python").glob("LICENSE.*.txt")}
+    used = {c for names in notices.PYTHON_COMPONENTS.values() for c in names}
+    assert held == {f"LICENSE.{c}.txt" for c in used}

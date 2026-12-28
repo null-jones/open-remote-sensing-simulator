@@ -240,7 +240,11 @@ libcrc32c and the source of libquadmath, and shipping Microsoft's runtime with a
   `third_party/licences/`.
 - Microsoft's runtime files (`msvcp140*`, `vcruntime140*`): a notice in ORSS's words names them, the
   package that brought each and Microsoft's list and terms. Conditions of those terms that a notice may
-  not meet are in [releases.md](../releases.md#open-licence-points).
+  not meet are in [releases.md](../releases.md#open-licence-points). pyarrow's changed
+  `msvcp140_atomic_wait` **stays an open gap** until a Windows build has shown that it puts Microsoft's
+  original in its place and that every shipped Microsoft file has a valid signature.
+- The private Python's libraries: their texts, from the `full` archives of python-build-standalone
+  20261215, are in `third_party/licences/python/` and in the notices of each platform.
 - Python's `_dbm` module, which holds Berkeley DB (copyleft) on Linux, is left out of the folder.
 
 | Where | GCC | How it is known |
@@ -255,8 +259,9 @@ SciPy's OpenBLAS there are built [without it](https://github.com/MacPython/openb
 (the build fails if it is linked in); for SciPy's own extension modules this rests on their licence
 file not naming it, not on a proof.
 
-Still open: the Embree and oneTBB copyright notices (above), and the licence texts of the libraries
-built into the private Python ([releases.md](../releases.md#open-licence-points)).
+Still open: pyarrow's Microsoft file (above) until a Windows build passes, the Embree and oneTBB
+copyright notices, and the AlmaLinux, CentOS and Homebrew source packages
+([releases.md](../releases.md#open-licence-points)).
 
 ## 5. Trust
 

@@ -227,6 +227,7 @@ jobs:
       sha256: ${{ steps.archive.outputs.sha256 }}
     env:
       ORSS_REQUIRE_RUST: "1"
+      ORSS_REQUIRE_MSVC_REDIST: "1"  # see build_release.py
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -97,7 +97,8 @@ def changelog_entry(version: str, root: Path = ROOT) -> str:
 
 
 def open_licence_gaps() -> dict[tuple[str, str], str]:
-    """``KNOWN_GAPS`` of the notices: what is not decided about the licences of a download."""
+    """``KNOWN_GAPS`` of the notices, without those a passing build has closed: what is open
+    about the licences of a download."""
     spec = importlib.util.spec_from_file_location("release_notices", ROOT / "scripts/notices.py")
     assert spec is not None  # noqa: S101 - a file of the repository
     assert spec.loader is not None  # noqa: S101
@@ -105,7 +106,7 @@ def open_licence_gaps() -> dict[tuple[str, str], str]:
     sys.modules[spec.name] = module  # dataclasses look their module up
     spec.loader.exec_module(module)
     gaps: dict[tuple[str, str], str] = module.KNOWN_GAPS
-    return gaps
+    return {key: why for key, why in gaps.items() if key not in module.GAPS_CLOSED_BY_BUILD}
 
 
 def check_version(expect: str, *, publish: bool, ref: str = "", root: Path = ROOT) -> None:

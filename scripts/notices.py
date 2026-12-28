@@ -145,12 +145,47 @@ MICROSOFT = frozenset(
         ("pyarrow", "msvcp140_atomic_wait"),
     }
 )
+#: The libraries built into the private Python (python-build-standalone), by ``sys.platform``,
+#: after what ``build_release.py`` leaves out (Tk and ``_dbm``). From the ``PYTHON.json`` of
+#: that release; on Windows also expat and libmpdec, which CPython builds into its own library.
+#: Each names a text in ``third_party/licences/python/``.
+_EVERYWHERE = ("bzip2", "libffi", "liblzma", "openssl-3", "sqlite")
+PYTHON_COMPONENTS = {
+    "darwin": (*_EVERYWHERE, "expat", "libuuid", "mpdecimal"),
+    "linux": (
+        *_EVERYWHERE,
+        "expat",
+        "libedit",
+        "libuuid",
+        "mpdecimal",
+        "ncurses",
+        "zlib",
+        "zlib-ng",
+    ),
+    "win32": (*_EVERYWHERE, "expat", "mpdecimal", "zlib"),
+}
+_PYTHON_TEXTS = Path("third_party/licences/python")
+_PBS = "https://github.com/astral-sh/python-build-standalone/releases/tag/20261215"
 _MICROSOFT_LIST = "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution"
 _MICROSOFT_TERMS = "https://visualstudio.microsoft.com/license-terms/"
 #: Bundled libraries that may, for now, be distributed without a text that names them or without
 #: the text of their licence: (package, library stem) to why. Each is an open point before a
 #: download is offered (ADR-0008, 4), and no release is drafted while there is one.
-KNOWN_GAPS: dict[tuple[str, str], str] = {}
+KNOWN_GAPS: dict[tuple[str, str], str] = {
+    # delvewheel rewrote the DLL names that pyarrow's msvcp140_atomic_wait imports, which
+    # took Microsoft's signature off.
+    ("pyarrow", "msvcp140_atomic_wait"): (
+        "the wheel's repair tool changed this Microsoft file, and only unmodified files may be "
+        "passed on; a Windows build replaces it with the original and checks the signatures"
+    ),
+}
+#: Gaps that the release build itself closes: they hold only for a file that is not signed by
+#: Microsoft. A build that replaced the file does not list them.
+CONDITIONAL_GAPS = frozenset({("pyarrow", "msvcp140_atomic_wait")})
+#: Those that a passing Windows build of the release workflow has shown to be closed. The
+#: release is then drafted: its Windows build fails unless it replaces the file
+#: (``ORSS_REQUIRE_MSVC_REDIST``). Empty until such a build has passed.
+GAPS_CLOSED_BY_BUILD: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -164,6 +199,8 @@ class Package:
     texts: tuple[tuple[str, str], ...]
     libraries: tuple[str, ...] = ()
     """Native libraries bundled with it, by file name."""
+    changed: tuple[str, ...] = ()
+    """Microsoft's runtime files among them that do not carry Microsoft's signature."""
 
 
 class NoticesError(Exception):
@@ -227,13 +264,19 @@ def _gap(package: Package, library: str) -> str | None:
     return KNOWN_GAPS.get((package.name.lower(), library_stem(library)))
 
 
+def _holds(package: Package, library: str) -> bool:
+    """Whether a gap for ``library`` is used: a conditional one only for a changed file."""
+    key = (package.name.lower(), library_stem(library))
+    return key not in CONDITIONAL_GAPS or library in package.changed
+
+
 def known_gaps(packages: Iterable[Package]) -> list[str]:
     """The entries of :data:`KNOWN_GAPS` that these packages use, for a person to see."""
     return [
         f"{p.name} {p.version}: {library}: {reason}"
         for p in packages
         for library in p.libraries
-        if (reason := _gap(p, library))
+        if (reason := _gap(p, library)) and _holds(p, library)
     ]
 
 
@@ -252,6 +295,11 @@ def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str
         if not libraries:
             continue
         texts = " ".join(text for _, text in p.texts).lower()
+        found += [
+            f"{label}: {library} is a changed Microsoft file and may not be passed on"
+            for library in p.changed
+            if _gap(p, library) is None
+        ]
         for library in p.libraries:
             if not _named(library, texts) and _gap(p, library) is None:
                 found.append(f"{label}: bundles {library} and no licence text names it")
@@ -477,6 +525,13 @@ def microsoft_texts(name: str, libraries: Mapping[str, Path | None]) -> list[tup
             None: "a Microsoft file",
         }[signed]
         lines.append(f"  {library}: {state}")
+    if name.lower() == "pyarrow" and "msvcp140.dll" in files:
+        lines += [
+            "",
+            "ORSS's build took msvcp140.dll, and Microsoft's own msvcp140_atomic_wait (under",
+            "the name pyarrow's libraries ask for), unchanged from the redistributable folder",
+            "of Visual Studio on the computer that built this download.",
+        ]
     lines += [
         "",
         "For these files, by using or passing on this download you agree not to:",
@@ -489,6 +544,30 @@ def microsoft_texts(name: str, libraries: Mapping[str, Path | None]) -> list[tup
         "linked above, say what else holds.",
     ]
     return [("added by ORSS: Microsoft Visual C++ Runtime", "\n".join(lines))]
+
+
+def changed_files(name: str, libraries: Mapping[str, Path | None]) -> tuple[str, ...]:
+    """The Microsoft files of :data:`MICROSOFT` among ``libraries`` without a signature."""
+    return tuple(
+        x
+        for x, path in sorted(libraries.items())
+        if (name.lower(), library_stem(x)) in MICROSOFT
+        and path is not None
+        and _signed(path) is False
+    )
+
+
+def python_texts(system: str) -> list[tuple[str, str]]:
+    """The licence texts of the libraries built into the private Python of ``system``."""
+    found = []
+    for component in PYTHON_COMPONENTS.get(system, ()):
+        note = (
+            f"The private Python (python-build-standalone) holds {component}. ORSS adds its "
+            f"text, as the full archive of {_PBS} has it."
+        )
+        text = _read(ROOT / _PYTHON_TEXTS / f"LICENSE.{component}.txt")
+        found.append((f"added by ORSS: {component} (in Python)", f"{note}\n\n{text}"))
+    return found
 
 
 def _is_library(package: str, file: metadata.PackagePath) -> bool:
@@ -506,6 +585,7 @@ def _is_library(package: str, file: metadata.PackagePath) -> bool:
 def installed_package(name: str, path: list[str] | None = None) -> Package:
     """The installed distribution ``name`` with the licence files it shipped, from the
     environment that runs this, or from the ``site-packages`` folders in ``path``."""
+    found: metadata.Distribution | None
     try:
         if path is None:
             found = metadata.distribution(name)
@@ -522,9 +602,9 @@ def installed_package(name: str, path: list[str] | None = None) -> Package:
         in_info = any(part.endswith(".dist-info") for part in parts)
         licence = _LICENCE_FILE.match(file.name) or (in_info and "licenses" in parts)
         if licence and file.suffix not in (".py", ".pyc"):
-            path = Path(str(file.locate()))
-            if path.is_file():
-                texts.append((file.as_posix(), _read(path)))
+            where = Path(str(file.locate()))
+            if where.is_file():
+                texts.append((file.as_posix(), _read(where)))
         elif _is_library(name, file) and Path(str(file.locate())).exists():
             libraries.append(file.name)
             located[file.name] = Path(str(file.locate()))
@@ -541,10 +621,11 @@ def installed_package(name: str, path: list[str] | None = None) -> Package:
             *microsoft_texts(name, located),
         ),
         tuple(sorted(libraries)),
+        changed_files(name, located),
     )
 
 
-def interpreter_package(stdlib: Path | None = None, version: str = "") -> Package:
+def interpreter_package(stdlib: Path | None = None, version: str = "", system: str = "") -> Package:
     """Python itself, which the folder of a download holds, with Microsoft's runtime files
     that a Windows interpreter has at its top."""
     stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
@@ -557,8 +638,18 @@ def interpreter_package(stdlib: Path | None = None, version: str = "") -> Packag
     version = version or platform.python_version()
     found = sorted(stdlib.parent.glob("vcruntime*.dll"))
     runtime = {path.name: path for path in found}
-    texts += microsoft_texts("CPython", runtime)
-    return Package("interpreter", "CPython", version, "PSF-2.0", tuple(texts), tuple(runtime))
+    if texts:  # without Python's own licence the package stays without a text, and fails
+        texts += python_texts(system or sys.platform)
+        texts += microsoft_texts("CPython", runtime)
+    return Package(
+        "interpreter",
+        "CPython",
+        version,
+        "PSF-2.0",
+        tuple(texts),
+        tuple(runtime),
+        changed_files("CPython", runtime),
+    )
 
 
 # ------------------------------------------------------------------ writing
