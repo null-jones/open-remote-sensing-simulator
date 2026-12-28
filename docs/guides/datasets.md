@@ -45,8 +45,9 @@ car_park:
 each car park is made to the size of its image, 1.05 to 1.35 times its side each way (32 to
 260 m): a store along one edge with a road before it, drive-throughs with planted strips from
 the street, cross aisles, a loop round a big lot, and sections that each draw their own row
-direction (or angled rows), islands, occupancy, paint wear and surface; trolley shelters,
-crossings, charging posts, yellow bays near the door and accessible bays. `bays` is then not
+direction (or angled rows), islands, occupancy, paint wear and surface; a walkway from the store
+to the street with crossings, trolley shelters, charging posts, yellow bays near the door,
+accessible bays and a few cars under way in the lanes (labelled as vehicles like the others). `bays` is then not
 used, and every chip has a layout of its own. Over 60 seeds the car park's paving covers a
 median of 0.86 of the image at 256 and 512 pixels and 0.85 at 1024 (without: 0.86, 0.37 and
 0.09). All of it is chosen, not surveyed. The Studio's car park sets switch it on (**Fill

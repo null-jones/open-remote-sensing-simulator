@@ -221,6 +221,29 @@ def zone_surfaces(params: CarParkParams, site: Site, use: Materials) -> list[Doc
         ]
         if strokes:
             out += markings_layers(name, material, strokes, strength)
+    joints = _joints(params.seed, [*new, *old])
+    if joints:  # where the new surface was sealed to the old: narrow, not quite straight
+        out += markings_layers("section_joints", use("sealant"), joints, 1.0)
+    return out
+
+
+def _joints(seed: int, polygons: list[Polygon]) -> list[Document]:
+    rng = stream(seed, "section_joints")
+    out = []
+    for polygon in polygons:
+        for a, b in zip(polygon, (*polygon[1:], polygon[0]), strict=True):
+            length = math.dist(a, b)
+            count = max(1, round(length / 4.0))
+            across = left_of(unit(a, b))
+            points = [
+                add(
+                    add(a, unit(a, b), length * i / count),
+                    across,
+                    float(rng.normal(0.0, 0.07)) if 0 < i < count else 0.0,
+                )
+                for i in range(count + 1)
+            ]
+            out += [paint_segment(p, q, 0.07) for p, q in itertools.pairwise(points)]
     return out
 
 

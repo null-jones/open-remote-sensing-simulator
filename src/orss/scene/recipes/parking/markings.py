@@ -18,6 +18,7 @@ from orss.scene.recipes._parking import (
 )
 from orss.scene.recipes.parking.boxes import markings_layers
 from orss.scene.recipes.parking.geometry import (
+    Polygon,
     add,
     left_of,
     unit,
@@ -81,6 +82,23 @@ def _bay_line_layers(site: Site, white: str, left: float) -> list[Document]:
     for number, (factor, bays) in enumerate(sorted(strengths.items()), start=1):
         kept = round(min(1.0, max(0.17, left * factor)), 4)
         out += markings_layers(f"bay_lines_{number}", white, bay_lines(site, tuple(bays)), kept)
+    return out
+
+
+def zebra(crossing: Polygon) -> list[Document]:
+    """The stripes of a zebra crossing: each as long as the crossing is wide, lying along the
+    traffic, 0.5 m broad with 0.5 m between (chosen). ``crossing`` is a rectangle whose first
+    and third edges are its two ends."""
+    a, b, c, d = crossing
+    length = math.dist(a, d)
+    count = max(1, int((length + 0.5) // 1.0))
+    first = (length - (count - 1.0)) / 2
+    out = []
+    for k in range(count):
+        share = (first + k) / length
+        start = (a[0] + (d[0] - a[0]) * share, a[1] + (d[1] - a[1]) * share)
+        end = (b[0] + (c[0] - b[0]) * share, b[1] + (c[1] - b[1]) * share)
+        out.append(paint_segment(start, end, 0.5))
     return out
 
 
@@ -150,14 +168,7 @@ def paint_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
 
     for q in site.marked:  # the three sides that are not on the lane
         yellow += [paint_segment(a, b, 0.14) for a, b in ((q[1], q[2]), (q[2], q[3]), (q[3], q[0]))]
-    crossings = [
-        paint_segment(
-            ((a[0] + d[0]) / 2, (a[1] + d[1]) / 2),
-            ((b[0] + c[0]) / 2, (b[1] + c[1]) / 2),
-            math.dist(a, d),
-        )
-        for a, b, c, d in site.crossings
-    ]
+    crossings = [s for q in site.crossings for s in zebra(q)]
 
     return [
         *_bay_line_layers(site, white, left),

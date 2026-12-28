@@ -24,6 +24,7 @@ from orss.scene.recipes.parking.geometry import (
     Polygon,
     add,
     left_of,
+    overlaps,
     segment_box,
     unit,
 )
@@ -222,3 +223,85 @@ def place_cars(
         surfaces |= glazed
         objects.append((name, entry))
     return ParkedCars(tuple(objects), surfaces, tuple(stains))
+
+
+_DRIVING_SHARE = (0.01, 0.03)
+"""Cars under way, as a share of the parked ones (chosen)."""
+
+
+def driving_cars(
+    site: Site,
+    use: Materials,
+    library: AssetLibrary | None,
+    *,
+    seed: int,
+    parked: int,
+    condition: float = 0.5,
+    pixel_m: float = 0.1,
+    car_dirt: float | None = None,
+) -> tuple[tuple[tuple[str, Document], ...], dict[str, Document]]:
+    """``(objects, surfaces)`` of a few cars under way in the lanes of a large lot, facing the
+    way they travel. On a two-way lane a car keeps to its side (left for ``uk``), so half the
+    lane stays open; none stands where lanes meet or on a crossing."""
+    rng = stream(seed, "driving")
+    wanted = round(parked * float(rng.uniform(*_DRIVING_SHARE)))
+    standard = "uk" if site.standard == "nl" else site.standard
+    keeps_left = DIMS[site.standard].keeps_left
+    fit = Standard(_PARALLEL_FIT_M, DIMS[site.standard].bay_depth_m, 0.0, 0.0, keeps_left)
+    models = vehicle_models(library, fit, pixel_m)
+    fleet = [a for found in models.values() for a in found]
+    edges = np.asarray(np.cumsum(model_shares(models, FLEET_MIX[standard]) if fleet else []))
+    paints = FLEET_PAINTS[standard]
+    most = car_dirt if car_dirt is not None else curve(condition, 0.12, 0.3)
+    lanes = [segment_box(a.a, a.b, a.width_m) for a in site.aisles]
+    taken = Occupied()
+    for polygon in site.crossings:
+        taken.add(polygon)
+    long = [i for i, a in enumerate(site.aisles) if math.dist(a.a, a.b) >= 20.0]
+    objects: list[tuple[str, Document]] = []
+    surfaces: dict[str, Document] = {}
+    for _ in range(wanted * 20 if long else 0):
+        if len(objects) >= wanted:
+            break
+        number = long[int(rng.integers(len(long)))]
+        aisle = site.aisles[number]
+        kind = CAR_TYPES[int(rng.choice(len(CAR_TYPES), p=[t.share for t in CAR_TYPES]))]
+        length, width, height = kind.size
+        asset = None
+        if fleet:
+            found = int(np.searchsorted(edges, rng.random()))
+            asset = fleet[min(found, len(fleet) - 1)]
+            length, width, height = asset.length_m, asset.width_m, asset.height_m
+        t = unit(aisle.a, aisle.b)
+        s = float(rng.uniform(8.0, math.dist(aisle.a, aisle.b) - 8.0))
+        forward = aisle.one_way or bool(rng.random() < 0.5)
+        ahead = t if forward else (-t[0], -t[1])
+        side = 0.0
+        if not aisle.one_way:
+            side = aisle.width_m / 4 * (1.0 if keeps_left else -1.0)
+        middle = add(add(aisle.a, t, s), left_of(ahead), side)
+        shape = segment_box(add(middle, ahead, -length / 2), add(middle, ahead, length / 2), width)
+        clear = segment_box(
+            add(middle, ahead, -length), add(middle, ahead, length), width
+        )  # with room before and behind
+        if width > aisle.width_m / 2 or taken.hits(clear):
+            continue
+        if any(overlaps(shape, q) for i, q in enumerate(lanes) if i != number):
+            continue
+        taken.add(clear)
+        name = f"driving_car_{len(objects) + 1:03d}"
+        entry, glazed = parked_car(
+            pixel_m,
+            False,
+            use,
+            name,
+            (middle[0], middle[1], round(math.degrees(math.atan2(ahead[1], ahead[0])) % 360.0, 2)),
+            kind.name,
+            (length, width, height),
+            asset,
+            paints[int(rng.choice(len(paints), p=[p for _, p in paints]))][0],
+            round(float(most * rng.random()), 3),
+        )
+        surfaces |= glazed
+        objects.append((name, entry))
+    return tuple(objects), surfaces

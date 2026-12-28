@@ -19,6 +19,7 @@ import numpy as np
 
 from orss.scene.recipes._common import stream
 from orss.scene.recipes._parking import accessible_bays
+from orss.scene.recipes.parking.boxes import inscribed
 from orss.scene.recipes.parking.build import (
     _FAR_M,
     _chamfer_free,
@@ -33,7 +34,6 @@ from orss.scene.recipes.parking.build import (
 )
 from orss.scene.recipes.parking.geometry import (
     Occupied,
-    Point,
     Polygon,
     add,
     bounds,
@@ -70,6 +70,12 @@ rows, and 260 m square holds some 2,000 bays."""
 _MARGIN_M = 0.3
 _LOOP_FROM_M = 58.0
 """A lot whose sides are both this long has a loop road with bays round the edge."""
+_WALK_WIDE_M = 2.6
+_CROSSING_WIDE_M = 3.0
+_WALK_COLUMN_M = 8.0
+"""The narrowest column of sections that can have the walkway."""
+_MEDIAN_FROM_M = 9.0
+"""The shortest island that may stand by a lane with no bay against its side."""
 _STRIPS_FROM_M = 50.0
 """Drive-throughs of a lot this wide have planted strips beside them."""
 
@@ -187,10 +193,7 @@ def _fill_cell(
         inner = (lo + 0.3, hi - 0.3)
         if gap >= 1.0 and i > 0:
             box = _box_of(cell, along_x, *inner, v + 0.1, v + gap - 0.1)
-            if gap >= 2.2 and rng.random() < 0.4:
-                draft.paths.append(box)
-            else:
-                draft.islands.append(Island(box, planting))
+            draft.islands.append(Island(box, planting))
         v += gap
         single = i == single_at
         first_side = (rng.random() < 0.5) if single else True
@@ -229,6 +232,46 @@ def _fill_cell(
                 spacing, wide, planting,
             )  # fmt: skip
         v = line + a / 2 + (deep if 1 in rows else 0.0)
+
+
+def _walk_x(columns: list[tuple[float, float]], door_x: float) -> float | None:
+    """Where the walkway runs from the store to the street: in the column of sections before
+    the door if it is wide enough, else in the widest; ``None`` if none is."""
+    wide = [c for c in columns if c[1] - c[0] >= _WALK_COLUMN_M]
+    if not wide:
+        return None
+    x0, x1 = next((c for c in wide if c[0] <= door_x <= c[1]), max(wide, key=lambda c: c[1] - c[0]))
+    return min(max(door_x, x0 + 3.5), x1 - 3.5)
+
+
+def _walk(aisles: list[Aisle], x: float, top: float) -> tuple[list[Polygon], list[Polygon]]:
+    """``(strips, crossings)`` of a walkway along ``x`` from the lot's south edge to ``top``:
+    a strip between each two lanes and a crossing over each lane, so that every strip and
+    crossing ends on another, on the store's footway or at the edge of the lot by the street.
+
+    A crossing is a rectangle whose first edge and third edge are its two ends."""
+    half = _WALK_WIDE_M / 2
+    spans: list[tuple[float, float]] = []
+    for aisle in aisles:
+        (ax, ay), (bx, by) = aisle.a, aisle.b
+        if abs(ay - by) < 1e-6 and min(ax, bx) - half <= x <= max(ax, bx) + half:
+            spans.append((ay - aisle.width_m / 2, ay + aisle.width_m / 2))
+    merged: list[tuple[float, float]] = []
+    for low, high in sorted(spans):
+        if merged and low < merged[-1][1] + 0.6:
+            merged[-1] = (merged[-1][0], max(high, merged[-1][1]))
+        else:
+            merged.append((low, high))
+    strips: list[Polygon] = []
+    crossings: list[Polygon] = []
+    at = 0.05  # just on the paving
+    for low, high in merged:
+        strips.append(rectangle(x - half, at, x + half, low))
+        wide = _CROSSING_WIDE_M / 2
+        crossings.append(((x - wide, high), (x + wide, high), (x + wide, low), (x - wide, low)))
+        at = high
+    strips.append(rectangle(x - half, at, x + half, top))
+    return strips, crossings
 
 
 def _ways_of(cells: list[_Cell], rng: np.random.Generator) -> list[str]:
@@ -277,6 +320,8 @@ class _Lot:
     bay_depth_m: float
     drives: int
     """The drive-throughs: the aisles after the first, this many."""
+    walk_x: float | None
+    crossings: list[Polygon]
 
 
 def _through(aisles: list[Aisle]) -> list[Aisle]:
@@ -374,7 +419,16 @@ def _layout(seed: int, width_m: float, depth_m: float, dims: Dims) -> _Lot:
             y0 = ya if south_of is None else ya + a / 2 + 0.2
             y1 = yb if north_of is None else yb - a / 2 - 0.2
             cells.append(_Cell(x0, x1, y0, y1, west_of, east_of, south_of, north_of))
+    store_wide = min(width, float(rng.uniform(0.45, 0.95)) * width)
+    store_deep = float(rng.uniform(14.0, max(15.0, min(34.0, 0.3 * height))))
+    left = float(rng.uniform(0.0, width - store_wide))
+    walk = float(rng.uniform(3.0, 4.5))
+    door_x = left + store_wide * float(rng.uniform(0.3, 0.7))
+    walk_x = _walk_x(sorted({(c.x0, c.x1) for c in cells}), door_x)
     ways = _ways_of(cells, rng)
+    for i, cell in enumerate(cells):
+        if walk_x is not None and cell.x0 <= walk_x <= cell.x1 and ways[i] == "ns":
+            ways[i] = "ew"  # a lane along the walkway would leave no room for it
     for zone, (cell, way) in enumerate(zip(cells, ways, strict=True)):
         _fill_cell(
             draft, zone, cell, way, dims, a, one_way, d, w, stream(seed, f"large_cell_{zone}")
@@ -413,13 +467,15 @@ def _layout(seed: int, width_m: float, depth_m: float, dims: Dims) -> _Lot:
                 outline, corner, float(rng.uniform(5.0, 12.0)), draft.aisles
             )  # fmt: skip
 
-    store_wide = min(width, float(rng.uniform(0.45, 0.95)) * width)
-    store_deep = float(rng.uniform(14.0, max(15.0, min(34.0, 0.3 * height))))
-    left = float(rng.uniform(0.0, width - store_wide))
-    walk = float(rng.uniform(3.0, 4.5))
     building = rectangle(left, height + walk, left + store_wide, height + walk + store_deep)
-    draft.paths.append(rectangle(left - 1.0, height + 0.05, left + store_wide + 1.0, height + walk))
-    door_x = left + store_wide * float(rng.uniform(0.3, 0.7))
+    reach = (left - 1.0, left + store_wide + 1.0)
+    strips: list[Polygon] = []
+    crossings: list[Polygon] = []
+    if walk_x is not None:  # the store's footway reaches the walkway
+        reach = (min(reach[0], walk_x - 2.0), max(reach[1], walk_x + 2.0))
+        strips, crossings = _walk(draft.aisles, walk_x, height - 0.05)
+    draft.paths += strips
+    draft.paths.append(rectangle(reach[0], height + 0.05, reach[1], height + walk))
     door = (door_x, height)
 
     roads = [((spines[0], y_lo), (0.0, -1.0), a, 0)]
@@ -432,7 +488,9 @@ def _layout(seed: int, width_m: float, depth_m: float, dims: Dims) -> _Lot:
             if rng.random() < (0.45 if len(roads) > 1 else 0.7):
                 y = float(rng.choice(crosses)) if crosses else float(rng.uniform(y_lo, front))
                 roads.append(((x, y), (way_out, 0.0), a, 0))
-    return _Lot(outline, draft, cells, roads, [building], door, w, d, len(spines))
+    return _Lot(
+        outline, draft, cells, roads, [building], door, w, d, len(spines), walk_x, crossings
+    )
 
 
 def _spread(
@@ -448,23 +506,18 @@ def _spread(
     return sorted(out)
 
 
-def _crossing(aisle: Aisle, at: tuple[float, float]) -> list[Polygon]:
-    """The stripes of a zebra crossing over ``aisle`` at ``at``."""
-    t = unit(aisle.a, aisle.b)
-    n = left_of(t)
-    out: list[tuple[Point, ...]] = []
-    half = aisle.width_m / 2 - 0.15
-    for k in range(-3, 4):
-        base = add(at, t, k * 0.9 - 0.25)
-        out.append(
-            (
-                add(base, n, -half),
-                add(add(base, t, 0.5), n, -half),
-                add(add(base, t, 0.5), n, half),
-                add(base, n, half),
-            )
-        )
-    return out
+def _has_its_place(island: Polygon, rows: Occupied, sides: Occupied) -> bool:
+    """Whether an island ends or parts a row, its long side by a bay, or is a median of some
+    length along a main lane or the edge of the lot."""
+    box = inscribed(island)
+    theta = math.radians(box.angle_deg)
+    across = (-math.sin(theta), math.cos(theta))
+    middle = (box.x, box.y)
+    reach = box.width_m / 2 + 0.8
+    probe = segment_box(add(middle, across, -reach), add(middle, across, reach), box.length_m * 0.6)
+    if rows.hits(probe):
+        return True
+    return box.length_m >= _MEDIAN_FROM_M and sides.hits(shrunk(island, -0.6))
 
 
 def make_large(
@@ -495,9 +548,8 @@ def make_large(
     paths: list[Polygon] = []
     walk = draft.paths[-1]  # before the store, off the lot
     for path in draft.paths[:-1]:
-        if not taken.hits(path) and all(contains_point(lot.outline, p) for p in shrunk(path, 0.1)):
-            paths.append(path)
-            taken.add(path)
+        paths.append(path)
+        taken.add(path)
     for island in draft.islands:
         if not taken.hits(island.polygon) and all(
             contains_point(lot.outline, p) for p in shrunk(island.polygon, 0.05)
@@ -573,7 +625,8 @@ def make_large(
             Zone(
                 rectangle(cell.x0, cell.y0, cell.x1, cell.y1),
                 occupancy=float(draw.uniform(0.45, 1.5)),
-                paint=float(draw.uniform(0.7, 1.12)),
+                # a section surfaced again has its lines painted again
+                paint=float(draw.uniform(1.02, 1.12) if kind < 0.16 else draw.uniform(0.7, 1.0)),
                 surface="new" if kind < 0.16 else ("old" if kind < 0.34 else "as the rest"),
             )
         )
@@ -584,24 +637,14 @@ def make_large(
     kept = tuple(replace(b, kind="car") if i in set(spare) else b for i, b in enumerate(kept))
     of_bay = tuple(zone_of(b) for b in kept)
 
-    crossings: list[Polygon] = []
-    front = draft.aisles[0]
-    crossings += _crossing(front, (lot.door[0], front.a[1]))
-    for aisle in draft.aisles[1 : 1 + lot.drives]:  # one over each drive-through
-        if math.dist(aisle.a, aisle.b) > 40.0:
-            at = math.dist(aisle.a, aisle.b) * float(rng.uniform(0.3, 0.75))
-            crossings += _crossing(aisle, add(aisle.a, unit(aisle.a, aisle.b), at))
-    crossings = [
-        c for c in crossings
-        if all(contains_point(lot.outline, p) for p in shrunk(c, 0.05))
-    ]  # fmt: skip
-
     point, way = _street(lot, 6.6, float(stream(seed, "layout_street").uniform(4.0, 10.0)))
     across = (-way[1], way[0])
     street = Aisle(add(point, across, -_FAR_M), add(point, across, _FAR_M), 6.6)
     road_boxes = [segment_box(r.a, r.b, r.width_m + 0.4) for r in (*rays, street)]
     building = lot.buildings
     footpaths = _footpaths(building, lot.outline)
+    if lot.walk_x is not None and point[1] < -3.6:  # on from the walkway to the street's footway
+        footpaths.append(segment_box((lot.walk_x, point[1] + 3.4), (lot.walk_x, 0.1), 2.2))
     blocked = [*road_boxes, *building, walk, *(shrunk(q, -0.4) for q in footpaths)]
     islands += _edge_planting(seed, lot.outline, blocked)
     driven = [*road_boxes, *(segment_box(x.a, x.b, x.width_m) for x in draft.aisles)]
@@ -620,9 +663,20 @@ def make_large(
     )
     clear: list[Island] = []
     taken = Occupied()
-    for polygon in (*paths, *shelter_shapes):
+    for polygon in (*paths, *shelter_shapes, *footpaths, *lot.crossings):
         taken.add(polygon)
+    main = [  # the lanes round the lot and the drive-throughs, along which a median may run
+        segment_box(x.a, x.b, x.width_m + 2.0) for x in draft.aisles[: 1 + lot.drives]
+    ]
+    bound = [segment_box(a, b, 3.0) for a, b in itertools.pairwise((*lot.outline, lot.outline[0]))]
+    rows, sides = Occupied(), Occupied()
+    for bay in kept:
+        rows.add(bay.polygon)
+    for polygon in (*bound, *main):
+        sides.add(polygon)
     for island in islands:
+        if not _has_its_place(island.polygon, rows, sides):
+            continue  # alone in open paving
         if not taken.hits(island.polygon):
             taken.add(island.polygon)
             clear.append(island)
@@ -643,7 +697,7 @@ def make_large(
         shelters=tuple(shelter_shapes),
         chargers=tuple(chargers),
         marked=tuple(marked),
-        crossings=tuple(crossings),
+        crossings=tuple(lot.crossings),
         zones=tuple(zones),
         bay_zones=of_bay,
     )

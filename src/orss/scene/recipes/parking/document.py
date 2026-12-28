@@ -26,7 +26,7 @@ from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.recipes.parking.boxes import within_budget
 from orss.scene.recipes.parking.build import choose, make_site
 from orss.scene.recipes.parking.buildings import flat_buildings, library_houses
-from orss.scene.recipes.parking.cars import place_cars
+from orss.scene.recipes.parking.cars import driving_cars, place_cars
 from orss.scene.recipes.parking.ground import (
     footways,
     site_dirt,
@@ -142,6 +142,19 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         weights=[site.zones[z].occupancy if z >= 0 else 1.0 for z in site.bay_zones] or None,
     )
     cars, stains = parked.objects, list(parked.stains)
+    driving_surfaces: dict[str, Document] = {}
+    if params.layout == "large":
+        driving, driving_surfaces = driving_cars(
+            site,
+            use,
+            library,
+            seed=params.seed,
+            parked=len(cars),
+            condition=params.condition,
+            pixel_m=params.pixel_m,
+            car_dirt=params.car_dirt,
+        )
+        cars = (*cars, *driving)
 
     layers = wear_layers(params, site, use)
     layers += oil_drips(params, use, stains)
@@ -213,12 +226,19 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     extra = {}
     if any(o.get("material") == "island_surface" for o in objects.values()):
         extra["island_surface"] = surface
-    materials = {**use.table, "pavement": pavement, **extra, **roofs, **parked.surfaces}
+    materials = {
+        **use.table,
+        "pavement": pavement,
+        **extra,
+        **roofs,
+        **parked.surfaces,
+        **driving_surfaces,
+    }
     accessible = sum(bay.kind == "accessible" for bay in site.bays)
     text = description(
         [
             f"A {params.standard.upper()} car park of {len(site.bays)} bays ({accessible} "
-            f"accessible), layout '{kind}', {len(cars)} occupied, condition "
+            f"accessible), layout '{kind}', {len(parked.objects)} occupied, condition "
             f"{params.condition:g}, seed {params.seed}.",
             f"Scene about {x1 - x0:.1f} m by {y1 - y0:.1f} m. "
             "Written by the car_park recipe; edit freely.",

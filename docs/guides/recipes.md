@@ -400,9 +400,11 @@ of a large lot can bring back something another setting left out.
 `large` is not in `any` and takes no `bays`: give `lot_width_m` and `lot_depth_m` (32 to 260 m)
 and it holds what fits. A store stands beyond one edge with a road and a footway before it,
 drive-throughs run from the street with planted strips, cross aisles part the lot into sections
-with their own row direction, occupancy, paint and surface, lots of 58 m and more have a loop
-round the edge, and there are trolley shelters, crossings, charging posts and yellow-marked bays
-near the door. A lot of some hundred bays gives up, after the list above and only as needed,
+with their own row direction, occupancy, paint and surface (a section surfaced again has a
+sealed joint and newer lines), lots of 58 m and more have a loop round the edge. A walkway runs
+from the store to the street with a zebra crossing over every lane it meets; there are trolley
+shelters, charging posts, yellow-marked bays near the door and 1 to 3 % as many cars under way in
+the lanes as are parked. A lot of some hundred bays gives up, after the list above and only as needed,
 footway cracks and darker slabs, the drip line, leaves under trees and the paving strips. It is
 what a dataset uses with [`fill_image`](datasets.md#car-parks-that-fill-the-image).
 

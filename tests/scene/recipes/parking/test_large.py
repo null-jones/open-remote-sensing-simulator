@@ -11,6 +11,7 @@ from tests.scene.recipes.parking.geometry import box, inside, shared_area
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes import car_park
 from orss.scene.recipes.parking.large import make_large
+from orss.scene.recipes.parking.site import Site
 
 SIZES = [
     (32.0, 32.0, "uk"),
@@ -67,10 +68,83 @@ def test_wp211l_c2_sections_differ() -> None:
         assert site.crossings
 
 
-def _vehicles(document: dict) -> list[list[tuple[float, float]]]:  # type: ignore[type-arg]
+Points = list[tuple[float, float]]
+
+
+def _ends(rectangle: tuple[tuple[float, float], ...], out_m: float) -> Points:
+    """The middles of the first and third edges, ``out_m`` beyond them."""
+    a, b, c, d = rectangle
+    first = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+    third = ((c[0] + d[0]) / 2, (c[1] + d[1]) / 2)
+    long = math.dist(first, third)
+    step = ((third[0] - first[0]) / long * out_m, (third[1] - first[1]) / long * out_m)
+    return [(first[0] - step[0], first[1] - step[1]), (third[0] + step[0], third[1] + step[1])]
+
+
+def _lots() -> list[Site]:
+    return [
+        make_large(w, d, standard, seed)
+        for w, d, standard in SIZES
+        for seed in range(3 if w * d > 20_000 else 12)
+    ]
+
+
+def test_wp211l_c2_every_crossing_joins_two_things_people_walk_on() -> None:
+    crossings = 0
+    for site in _lots():
+        paved = [*site.walkways, *site.paths]
+        for crossing in site.crossings:
+            crossings += 1
+            a, b, _, _ = crossing
+            assert math.dist(a, b) == pytest.approx(3.0, abs=0.01)
+            for end in _ends(crossing, 0.2):
+                assert any(inside(q, end) for q in paved), end
+    assert crossings > 50
+
+
+def test_wp211l_c2_every_walkway_strip_begins_and_ends_somewhere() -> None:
+    """At a crossing, at the store's or the street's footway, never loose in the lot."""
+    strips = 0
+    for site in _lots():
+        for strip in site.walkways:
+            strips += 1
+            for end in _ends(strip, 0.2):
+                assert any(inside(q, end) for q in (*site.crossings, *site.paths)), end
+            for other in (*(b.polygon for b in site.bays), *(i.polygon for i in site.islands)):
+                assert shared_area(strip, other) < _TOUCH_M2
+    assert strips > 50
+
+
+def test_wp211l_c2_no_island_stands_alone_in_open_paving() -> None:
+    for site in _lots():
+        near = [
+            *(b.polygon for b in site.bays),
+            *(box(a.a, a.b, a.width_m + 2.4) for a in site.aisles),
+            *(
+                box(p, q, 3.2)
+                for p, q in itertools.pairwise((*site.outline, site.outline[0]))
+            ),
+        ]
+        for island in site.islands:
+            assert any(shared_area(_grown(island.polygon, 0.8), q) > 0.0 for q in near)
+
+
+def _grown(polygon: tuple[tuple[float, float], ...], by_m: float) -> Points:
+    x = sum(p[0] for p in polygon) / len(polygon)
+    y = sum(p[1] for p in polygon) / len(polygon)
     out = []
-    for entry in document["objects"].values():
+    for px, py in polygon:
+        far = math.dist((x, y), (px, py))
+        out.append((px + (px - x) / far * by_m, py + (py - y) / far * by_m))
+    return out
+
+
+def _vehicles(document: dict, driving: bool = False) -> list[Points]:  # type: ignore[type-arg]
+    out = []
+    for name, entry in document["objects"].items():
         if entry["semantic_class"] not in ("vehicle", "truck"):
+            continue
+        if name.startswith("driving_") != driving:
             continue
         x, y, _ = entry["transform"]["translation_m"]
         turn = math.radians(entry["transform"]["rotation_deg"][2])
@@ -107,6 +181,23 @@ def test_wp211l_c2_the_document_has_its_cars_in_its_bays(
         if o["semantic_class"] not in ("vehicle", "truck")
     }
     assert not others & set(ids)
+    # the few under way: in a lane, facing along it, on nothing, at most a few in a hundred
+    moving = _vehicles(document, driving=True)
+    assert len(moving) <= 0.04 * len(cars)
+    headings = [
+        o["transform"]["rotation_deg"][2]
+        for name, o in document["objects"].items()
+        if name.startswith("driving_")
+    ]
+    for shape, heading in zip(moving, headings, strict=True):
+        middle = (sum(p[0] for p in shape) / 4, sum(p[1] for p in shape) / 4)
+        lane = [a for a in site.aisles if inside(box(a.a, a.b, a.width_m), middle)]
+        assert lane
+        along = math.degrees(math.atan2(lane[0].b[1] - lane[0].a[1], lane[0].b[0] - lane[0].a[0]))
+        assert abs((heading - along + 90.0) % 180.0 - 90.0) < 0.1
+        assert on_paving(site.outline, shape)
+        for other in (*cars, *site.crossings, *(i.polygon for i in site.islands)):
+            assert shared_area(shape, other) < _TOUCH_M2
     near: dict[tuple[int, int], list[int]] = {}
     for n, car in enumerate(cars):
         x = sum(p[0] for p in car) / 4
