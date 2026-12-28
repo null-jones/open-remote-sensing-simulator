@@ -7,7 +7,6 @@ import { api, ApiFailure, failure, send, unwrap } from '../api/client';
 import { describe, Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { DataInfo, GetData } from '../getdata/GetData';
 import { useNeeded, useRunScene } from '../getdata/models';
-import { Info as InfoMark } from '../ui';
 import { documentsQuery } from '../lib/documents';
 import { navigate } from '../lib/router';
 import { defaultSource } from '../lib/sources';
@@ -727,9 +726,9 @@ function Details(props: {
           <>
             <dt>
               Floating{' '}
-              <InfoMark title="floating">
+              <About label="About floating">
                 Water stays out of its hull. The run says so if a hull lets water in.
-              </InfoMark>
+              </About>
             </dt>
             <dd>yes</dd>
           </>
