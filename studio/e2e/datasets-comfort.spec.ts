@@ -142,31 +142,32 @@ test('2 4 5 a finished quick set: its folder, what is in it, box colours, the wa
   expect(problems).toEqual([]);
 });
 
-test('3 a new set is full; size and quality are chosen and the figures follow', async ({
+test('3 a new set is quick; size and quality are chosen and the figures follow', async ({
   page,
   real,
 }) => {
   const problems = watch(page);
   await page.request.post(`${real.url}${api}/projects`, { data: { slug: 'new', name: 'new' } });
   await page.goto(`${real.url}/p/new/datasets?new`);
-  await expect(page.getByRole('radio', { name: 'Full' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: 'Quick' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: '20', exact: true })).toBeChecked();
   await expect(page.getByText(/\d+ px · \d+–\d+ m wide/)).toHaveText('256 px · 26–38 m wide');
   await page.getByRole('radio', { name: '512' }).check({ force: true });
   await expect(page).toHaveURL(/\/datasets\/car-parks$/);
   await expect(page.getByText(/\d+ px · \d+–\d+ m wide/)).toHaveText('512 px · 51–77 m wide');
   const doc = () => stored(page, real, 'new', 'car-parks');
   await expect.poll(async () => (await doc()).sensor.chip_px).toBe(512);
-  expect((await doc()).samples_per_pixel.car_park).toBe(192);
+  expect((await doc()).samples_per_pixel.car_park).toBe(32);
   const disk = page.locator('.datasets-cost > span > span').last();
   const big = await disk.textContent();
   await page.getByRole('radio', { name: '256' }).check({ force: true });
   await expect.poll(async () => disk.textContent()).not.toBe(big);
   const time = page.locator('.datasets-cost b');
   await expect(time).not.toHaveText('–');
-  const full = await time.textContent();
-  await page.getByRole('radio', { name: 'Quick' }).check({ force: true });
-  await expect.poll(async () => (await doc()).samples_per_pixel.car_park).toBe(32);
-  await expect.poll(async () => time.textContent()).not.toBe(full);
+  const quick = await time.textContent();
+  await page.getByRole('radio', { name: 'Full' }).check({ force: true });
+  await expect.poll(async () => (await doc()).samples_per_pixel.car_park).toBe(192);
+  await expect.poll(async () => time.textContent()).not.toBe(quick);
   await pictures(page, 'comfort-choices');
   // other numbers are neither choice
   await patch(page, real, 'new', { samples_per_pixel: { car_park: 50 } }, 'car-parks');

@@ -123,9 +123,13 @@ for (const by of ['mouse', 'keyboard'] as const)
     expect(
       (await get(page.request, `${real.url}${api}/projects/${slug}/datasets`)).datasets,
     ).toHaveLength(0);
-    if (by === 'mouse') await page.getByRole('radio', { name: '20', exact: true }).click();
-    else {
-      await tabTo(page, '100', 'radio'); // the one checked is the group's stop
+    // away from the default of 20 and back: a choice that leaves the journey's number
+    if (by === 'mouse') {
+      await page.getByRole('radio', { name: '100', exact: true }).click();
+      await page.getByRole('radio', { name: '20', exact: true }).click();
+    } else {
+      await tabTo(page, '20', 'radio'); // the one checked is the group's stop
+      await page.keyboard.press('ArrowRight');
       await page.keyboard.press('ArrowLeft');
     }
     await expect(page).toHaveURL(/\/datasets\/[^/]+$/);
