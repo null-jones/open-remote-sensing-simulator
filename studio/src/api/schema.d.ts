@@ -572,7 +572,8 @@ export interface paths {
         delete: operations["deleteProject"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Project */
+        patch: operations["renameProject"];
         trace?: never;
     };
     "/api/v1/projects/{slug}/datasets": {
@@ -881,6 +882,23 @@ export interface paths {
          * @description Files under ``documents/`` that do not hold their document's current revision.
          */
         get: operations["listFileEdits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/footprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Footprint */
+        get: operations["getProjectFootprint"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1495,6 +1513,23 @@ export interface paths {
         };
         /** Path */
         get: operations["getSunPath"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/unused-example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find Unused Example */
+        get: operations["findUnusedExample"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2896,6 +2931,22 @@ export interface components {
             stop_nm: number;
         };
         /**
+         * GroundFrame
+         * @description Where each pixel is on the ground, for carrying a pixel from one image to another.
+         *
+         *     ``x = transform[0] + transform[1] * u + transform[2] * v`` and
+         *     ``y = transform[3] + transform[4] * u + transform[5] * v`` for the point ``u`` pixels right
+         *     and ``v`` down from the image's upper left corner (a pixel's centre is at half units),
+         *     metres. Only images with the same ``crs`` share positions. It is of the flat ground the camera
+         *     looks at: things raised above it lean away from the image centre.
+         */
+        GroundFrame: {
+            /** Crs */
+            crs: string;
+            /** Transform */
+            transform: number[];
+        };
+        /**
          * HandEdit
          * @description One changed file, as needed to decide what to do with it.
          */
@@ -4228,6 +4279,8 @@ export interface components {
             georeference: {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
+            /** @description Null where it is not known where the pixels lie. */
+            ground?: components["schemas"]["GroundFrame"] | null;
             /** Layers */
             layers: components["schemas"]["LayerInfo"][];
             /** Partial */
@@ -4256,6 +4309,11 @@ export interface components {
         };
         /** ProductSummary */
         ProductSummary: {
+            /**
+             * Air
+             * @description Title of the atmosphere.
+             */
+            air?: string | null;
             /** Cols */
             cols?: number | null;
             /**
@@ -4283,6 +4341,11 @@ export interface components {
              * @description Path below outputs/ with '/' written as '~'.
              */
             product_id: string;
+            /**
+             * Quick
+             * @description A preview: coarse and noisy.
+             */
+            quick?: boolean | null;
             /** Rows */
             rows?: number | null;
             /**
@@ -4290,6 +4353,21 @@ export interface components {
              * @description Title of the scene it pictures.
              */
             scene?: string | null;
+            /**
+             * Sensor
+             * @description Title of the sensor.
+             */
+            sensor?: string | null;
+            /**
+             * Sun Elevation Deg
+             * @description Height of the sun above the horizon, degrees.
+             */
+            sun_elevation_deg?: number | null;
+            /**
+             * Time Utc
+             * @description Time the sun was computed for.
+             */
+            time_utc?: string | null;
         };
         /**
          * ProjectCreate
@@ -4304,6 +4382,12 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Distinct Name
+             * @description Number the name where another project has it: 'Car park 2'.
+             * @default false
+             */
+            distinct_name: boolean;
             /** Name */
             name: string;
             /** Slug */
@@ -4434,6 +4518,34 @@ export interface components {
             slug?: string | null;
         };
         /**
+         * ProjectFootprint
+         * @description What deleting a project would remove.
+         */
+        ProjectFootprint: {
+            /**
+             * Bytes
+             * @description Their total size; a link counts as itself.
+             */
+            bytes: number;
+            /**
+             * Documents
+             * @description Saved documents (scene, sensor, atmosphere, run).
+             */
+            documents: number;
+            /**
+             * Files
+             * @description Files in the project, links not followed.
+             */
+            files: number;
+            /** Name */
+            name: string;
+            /**
+             * Outputs
+             * @description Entries of outputs/: one for each run that wrote files.
+             */
+            outputs: number;
+        };
+        /**
          * ProjectList
          * @description A page of the projects directly inside a directory or a workspace, and entries that look
          *     like projects but are unreadable (with the reason, as :class:`Problem`).
@@ -4505,6 +4617,19 @@ export interface components {
              * @constant
              */
             schema_version: 0;
+        };
+        /**
+         * ProjectRename
+         * @example {
+         *       "name": "Harbour"
+         *     }
+         */
+        ProjectRename: {
+            /**
+             * Name
+             * @description One line. A name another project has gets a number.
+             */
+            name: string;
         };
         /**
          * ProjectSummary
@@ -5324,6 +5449,14 @@ export interface components {
              * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
              */
             share: number | null;
+        };
+        /** UnusedExample */
+        UnusedExample: {
+            /**
+             * Slug
+             * @description An example project that nothing has been done with, to open again.
+             */
+            slug: string | null;
         };
         /** UploadPiece */
         UploadPiece: {
@@ -7174,6 +7307,7 @@ export interface operations {
         parameters: {
             query?: {
                 force?: boolean;
+                stop_jobs?: boolean;
             };
             header?: never;
             path: {
@@ -7190,6 +7324,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteResult"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    renameProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"];
                 };
             };
             /** @description The request was refused. */
@@ -8060,6 +8238,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileEdit"][];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getProjectFootprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFootprint"];
                 };
             };
             /** @description The request was refused. */
@@ -9680,6 +9898,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SunPath"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    findUnusedExample: {
+        parameters: {
+            query: {
+                which: "car-park" | "flat-site";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnusedExample"];
                 };
             };
             /** @description The request was refused. */

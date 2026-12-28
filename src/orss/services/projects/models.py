@@ -427,6 +427,16 @@ class ProjectSummary(_Model):
     )
 
 
+class ProjectFootprint(_Model):
+    """What deleting a project would remove."""
+
+    name: str
+    documents: int = Field(description="Saved documents (scene, sensor, atmosphere, run).")
+    outputs: int = Field(description="Entries of outputs/: one for each run that wrote files.")
+    files: int = Field(description="Files in the project, links not followed.")
+    bytes: int = Field(description="Their total size; a link counts as itself.")
+
+
 class ProjectList(_Model):
     """A page of the projects directly inside a directory or a workspace, and entries that look
     like projects but are unreadable (with the reason, as :class:`Problem`).

@@ -73,6 +73,8 @@ class KeyCaveat(BaseModel):
     code: str
     severity: Literal["note", "caution"]
     text: str
+    plain: str = ""
+    """``text`` in everyday words, for a viewer; empty where ``text`` already is."""
 
 
 class RenderRunResult(BaseModel):
@@ -216,7 +218,8 @@ def render_run(parameters: RenderRunParameters, context: JobContext) -> RenderRu
         warning_count=len(made.warnings),
         key_warnings=made.notes,
         key_caveats=tuple(
-            KeyCaveat(code=c.code, severity=c.severity, text=c.text) for c in made.caveats
+            KeyCaveat(code=c.code, severity=c.severity, text=c.text, plain=c.plain)
+            for c in made.caveats
         ),
     )
 

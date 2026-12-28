@@ -2898,6 +2898,31 @@
         "title": "Grid",
         "type": "object"
       },
+      "GroundFrame": {
+        "additionalProperties": false,
+        "description": "Where each pixel is on the ground, for carrying a pixel from one image to another.\n\n``x = transform[0] + transform[1] * u + transform[2] * v`` and\n``y = transform[3] + transform[4] * u + transform[5] * v`` for the point ``u`` pixels right\nand ``v`` down from the image's upper left corner (a pixel's centre is at half units),\nmetres. Only images with the same ``crs`` share positions. It is of the flat ground the camera\nlooks at: things raised above it lean away from the image centre.",
+        "properties": {
+          "crs": {
+            "title": "Crs",
+            "type": "string"
+          },
+          "transform": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 6,
+            "minItems": 6,
+            "title": "Transform",
+            "type": "array"
+          }
+        },
+        "required": [
+          "crs",
+          "transform"
+        ],
+        "title": "GroundFrame",
+        "type": "object"
+      },
       "HandEdit": {
         "additionalProperties": false,
         "description": "One changed file, as needed to decide what to do with it.",
@@ -5922,6 +5947,17 @@
             ],
             "title": "Georeference"
           },
+          "ground": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GroundFrame"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null where it is not known where the pixels lie."
+          },
           "layers": {
             "items": {
               "$ref": "#/components/schemas/LayerInfo"
@@ -6008,6 +6044,18 @@
       "ProductSummary": {
         "additionalProperties": false,
         "properties": {
+          "air": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Title of the atmosphere.",
+            "title": "Air"
+          },
           "cols": {
             "anyOf": [
               {
@@ -6054,6 +6102,18 @@
             "title": "Product Id",
             "type": "string"
           },
+          "quick": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A preview: coarse and noisy.",
+            "title": "Quick"
+          },
           "rows": {
             "anyOf": [
               {
@@ -6076,6 +6136,42 @@
             ],
             "description": "Title of the scene it pictures.",
             "title": "Scene"
+          },
+          "sensor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Title of the sensor.",
+            "title": "Sensor"
+          },
+          "sun_elevation_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Height of the sun above the horizon, degrees.",
+            "title": "Sun Elevation Deg"
+          },
+          "time_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Time the sun was computed for.",
+            "title": "Time Utc"
           }
         },
         "required": [
@@ -6099,6 +6195,12 @@
             "default": "",
             "title": "Description",
             "type": "string"
+          },
+          "distinct_name": {
+            "default": false,
+            "description": "Number the name where another project has it: 'Car park 2'.",
+            "title": "Distinct Name",
+            "type": "boolean"
           },
           "name": {
             "title": "Name",
@@ -6347,6 +6449,45 @@
         "title": "ProjectDescription",
         "type": "object"
       },
+      "ProjectFootprint": {
+        "additionalProperties": false,
+        "description": "What deleting a project would remove.",
+        "properties": {
+          "bytes": {
+            "description": "Their total size; a link counts as itself.",
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "documents": {
+            "description": "Saved documents (scene, sensor, atmosphere, run).",
+            "title": "Documents",
+            "type": "integer"
+          },
+          "files": {
+            "description": "Files in the project, links not followed.",
+            "title": "Files",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "outputs": {
+            "description": "Entries of outputs/: one for each run that wrote files.",
+            "title": "Outputs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "documents",
+          "outputs",
+          "files",
+          "bytes"
+        ],
+        "title": "ProjectFootprint",
+        "type": "object"
+      },
       "ProjectList": {
         "additionalProperties": false,
         "description": "A page of the projects directly inside a directory or a workspace, and entries that look\nlike projects but are unreadable (with the reason, as :class:`Problem`).\n\nAt most ``limit`` entries are listed, counted *after* directories that are not projects\nare skipped; ``total`` counts every project directory. When ``has_more`` is true,\n``next_cursor`` (opaque) goes in ``cursor`` for the next page. ``parent`` is the listed\ndirectory for ``list_projects`` and the empty string for a workspace.",
@@ -6465,6 +6606,26 @@
           "created_utc"
         ],
         "title": "ProjectManifest",
+        "type": "object"
+      },
+      "ProjectRename": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "name": "Harbour"
+          }
+        ],
+        "properties": {
+          "name": {
+            "description": "One line. A name another project has gets a number.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ProjectRename",
         "type": "object"
       },
       "ProjectSummary": {
@@ -8333,6 +8494,28 @@
           "materials"
         ],
         "title": "TypedShare",
+        "type": "object"
+      },
+      "UnusedExample": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An example project that nothing has been done with, to open again.",
+            "title": "Slug"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "title": "UnusedExample",
         "type": "object"
       },
       "UploadPiece": {
@@ -11323,6 +11506,16 @@
               "title": "Force",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "stop_jobs",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Stop Jobs",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -11408,6 +11601,66 @@
           }
         },
         "summary": "Get Project",
+        "tags": [
+          "projects"
+        ]
+      },
+      "patch": {
+        "operationId": "renameProject",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Rename Project",
         "tags": [
           "projects"
         ]
@@ -12929,6 +13182,58 @@
         "summary": "Edits",
         "tags": [
           "checks"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/footprint": {
+      "get": {
+        "operationId": "getProjectFootprint",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectFootprint"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Project Footprint",
+        "tags": [
+          "projects"
         ]
       }
     },
@@ -16000,6 +16305,62 @@
         "summary": "Path",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/api/v1/unused-example": {
+      "get": {
+        "operationId": "findUnusedExample",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "which",
+            "required": true,
+            "schema": {
+              "enum": [
+                "car-park",
+                "flat-site"
+              ],
+              "title": "Which",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnusedExample"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Find Unused Example",
+        "tags": [
+          "projects"
         ]
       }
     },

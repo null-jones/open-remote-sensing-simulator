@@ -124,6 +124,11 @@ from orss.services.run.notes import (
     material_sources,
     opaque_vegetation,
     opaque_vegetation_text,
+    plain_blur,
+    plain_fills,
+    plain_names,
+    plain_noise,
+    plain_terrain,
 )
 from orss.services.run.output import (
     MARKER,
@@ -181,6 +186,13 @@ LAYER_NOTES = {
         "reflectance of the image: shadow, shading and slopes are not in it. On glass and bare "
         "metal it is the reflectance at normal incidence (glass: pane and interior), not an "
         "albedo."
+    ),
+}
+#: The same in everyday words, for a viewer.
+PLAIN_LAYER_NOTES = {
+    "surface_reflectance": (
+        "Reflectance is what each surface itself reflects, without shadow, shading or slope. On "
+        "glass and bare metal it is the value seen straight on."
     ),
 }
 
@@ -738,20 +750,31 @@ def _describe(
         caveats = (*caveats, Caveat("assumed_heights", heights))
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
         text = opaque_vegetation_text(opaque)
-        caveats = (*caveats, Caveat("opaque_leaves", text, "caution"))
+        plain = (
+            f"Leaves that have made-up colours let no light through, so they look too dark in "
+            f"near infrared: {plain_names(opaque)}."
+        )
+        caveats = (*caveats, Caveat("opaque_leaves", text, "caution", plain))
         warnings.append(opaque_vegetation_text(opaque))
     if surroundings_note is not None:
-        caveats = (*caveats, Caveat("surroundings_first_pass", surroundings_note, "caution"))
+        plain = surroundings_note.replace(
+            "State `surroundings` in the run to avoid it.",
+            "Naming the surroundings in the run avoids it.",
+        )
+        caveats = (
+            *caveats,
+            Caveat("surroundings_first_pass", surroundings_note, "caution", plain),
+        )
         warnings.append(surroundings_note)
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         angle = view_angle_text(off_axis).capitalize() + "."
         caveats = (*caveats, Caveat("one_view_angle", angle))
     sampling_noise, noisy = _sampling_noise(plan, made.noise_nm, noise_split)
     if noisy:
-        caveats = (*caveats, Caveat("noise", noisy))
+        caveats = (*caveats, Caveat("noise", noisy, plain=plain_noise(noisy)))
     bands = plan.bundle.sensor.band_table()
     if filled := fill_note(plan.gap_fills, bands, plan.camera.altitude_m):
-        caveats = (*caveats, Caveat("filled_spectra", filled))
+        caveats = (*caveats, Caveat("filled_spectra", filled, plain=plain_fills(filled)))
     brief = brief_notes(
         filled=fill_brief(plan.gap_fills, bands),
         preview=plan.preview,
@@ -781,19 +804,28 @@ def _describe(
         brief = (*brief, swallowed)
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
-        caveats = (*caveats, Caveat("blur", f"Sharpness: {sharper}."))
+        caveats = (
+            *caveats,
+            Caveat("blur", f"Sharpness: {sharper}.", plain=plain_blur(f"Sharpness: {sharper}.")),
+        )
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
     if glint is not None:
         full, short = glint_notes(glint)
         caveats = (*caveats, Caveat("glint", full))
         brief = (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in layer_names}
-    caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
+    caveats = (
+        *caveats,
+        *(Caveat(f"layer_{n}", t, plain=PLAIN_LAYER_NOTES[n]) for n, t in layer_notes.items()),
+    )
     # which elevation the ground is, then shadows that may be missing, where the user looks first
     elevation = getattr(plan.bundle.scene.ground, "elevation", None)
     if plan.ground is not None and elevation is not None:
         said = resolution_statement(plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m)
-        caveats = (*caveats, Caveat("terrain_elevation", said))
+        plain = resolution_statement(
+            plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m, name_file=False
+        )
+        caveats = (*caveats, Caveat("terrain_elevation", said, plain=plain))
         brief = (*brief, said)
     if plan.ground is not None:
         for code, note in (
@@ -801,7 +833,7 @@ def _describe(
             ("terrain_heights", plan.ground.height_note),
         ):
             if note is not None:
-                caveats = (*caveats, Caveat(code, note, "caution"))
+                caveats = (*caveats, Caveat(code, note, "caution", plain_terrain(note)))
                 brief = (*brief, note)
     if surroundings_note is not None:
         brief = (*brief, surroundings_note)
