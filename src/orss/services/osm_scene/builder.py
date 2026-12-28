@@ -59,6 +59,9 @@ from orss.specs.issues import Issue
 
 _TOLERANCES_M = (0.1, 0.3)
 _SIZE_CODES = frozenset([IssueCode.TOO_LARGE, IssueCode.TOO_MANY, IssueCode.TOO_DEEP])
+_ASSUMED_SHARES = (0.5, 0.25)
+"""Steps down in assumed planting before any of it is dropped altogether: a document holds
+only so many values, and 5 000 planted objects with their provenance already fill them."""
 _MARGIN_M = assumptions.MAX_LINE_M / 2
 """Half the widest line: a road whose centre is this far outside can reach in."""
 _MOST_METRES = 50_000.0
@@ -85,6 +88,8 @@ class _Detail:
     kerbs: bool = True
     scatter: bool = True
     understorey: bool = True
+    assumed_share: float = 1.0
+    """Part of the assumed trees and shrubs that are placed."""
     pitched: bool = True
     parts: bool = True
     openings: bool = True
@@ -107,6 +112,11 @@ class _Detail:
             if self.wear and worn:
                 return dataclasses.replace(self, wear=False), "the roads' wear is left out"
             return None
+        fewer = next((s for s in _ASSUMED_SHARES if s < self.assumed_share), None)
+        if self.scatter and fewer is not None:
+            return dataclasses.replace(
+                self, assumed_share=fewer
+            ), f"only {fewer:.0%} of the assumed trees and shrubs are placed"
         if self.scatter and self.understorey:
             return dataclasses.replace(
                 self, understorey=False
@@ -268,6 +278,7 @@ def _build(
     planted, dropped = plant(
         features, rect_m, seed, library, options.pixel_m, recipe, parks, plan, ground["layers"],
         objects, options, added.objects, len(objects), detail.scatter, detail.understorey,
+        detail.assumed_share,
         options.assume_planting, report, drawn, use,
     )  # fmt: skip
     if dropped:

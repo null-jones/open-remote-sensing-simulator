@@ -26,6 +26,7 @@ from orss.services.osm_scene import (
     scene_from_extract,
 )
 from orss.services.osm_scene.unmapped import Raster
+from orss.services.specs import serialization
 
 SEEDS = (1, 2, 3, 4, 5)
 
@@ -352,3 +353,27 @@ def test_layers_are_saved_by_merging_paving_and_never_the_planting(
     planted = ("garden_ground", "door_paths", "leisure", "orchard", "wood_", "grass")
     assert [n for n in fewer if n.startswith(planted)] == [n for n in full if n.startswith(planted)]
     assert len([n for n in fewer if n.startswith(("road_", "pavements"))]) <= len(paving) - 2
+
+
+def _values(value: object) -> int:
+    """Values of a document as its limit counts them: scalars, lists and mappings."""
+    if isinstance(value, dict):
+        return 1 + sum(_values(v) for v in value.values())
+    if isinstance(value, list | tuple):
+        return 1 + sum(_values(v) for v in value)
+    return 1
+
+
+def test_a_document_that_is_too_large_gets_fewer_assumed_plants_and_not_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = build(town(), 50)
+    bare = build(town(), 50, greenery="off")
+    planted = len(full.document["objects"]) - len(bare.document["objects"])
+    values, without = _values(full.document), _values(bare.document)
+    # room for about four fifths of what planting adds: the first step down (50 %) fits
+    monkeypatch.setattr(serialization, "MAX_NODES", without + (values - without) * 4 // 5)
+    built = build(town(), 50)
+    kept = len(built.document["objects"]) - len(bare.document["objects"])
+    assert 0.4 * planted < kept < 0.6 * planted
+    assert any("of the assumed trees and shrubs" in line for line in built.given_up)

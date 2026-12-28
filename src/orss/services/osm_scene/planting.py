@@ -919,6 +919,7 @@ def plant(
     built: int,
     scatter: bool,
     understorey: bool,
+    assumed_share: float,
     assume_planting: bool,
     report: BuildReport,
     drawn: Footprints,
@@ -930,7 +931,7 @@ def plant(
     ``objects`` the buildings.
 
     ``built`` is how many objects the scene has without this and the cars; ``scatter`` false
-    leaves the assumed trees out."""
+    leaves the assumed trees out, and ``assumed_share`` below 1 places that part of them."""
     bare = greenery.leaf_off(options.month, features.origin_latitude_deg)
     models = _Models(library, pixel_m, recipe, bare)
     assets = meshes(library)
@@ -1030,12 +1031,14 @@ def plant(
             for kind, share in shares.items()
         ]
     room = max(MAX_OBJECTS - built - len(cars) - len(out.objects), 0)
+    if assumed_share < 1.0:  # of what would have been placed, which the object limit may cap
+        room = int(min(room, len(invented)) * assumed_share)
     if len(invented) > room:
         hedged = any(name.startswith("front_hedge") for name, *_ in invented)
         pieces = " (hedge pieces among them)" if hedged else ""
         line = (
             f"{len(invented) - room} of {len(invented)} assumed tree(s) and shrub(s) left out"
-            f"{pieces}, evenly: a scene holds only so many objects"
+            f"{pieces}, evenly: a scene holds only so many objects and values"
         )
         report.note(line)
         out.given_up = (line,)

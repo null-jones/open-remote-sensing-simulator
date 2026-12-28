@@ -69,7 +69,17 @@ Of the builder (`BuilderOptions`):
 
 The invented plants are objects of the scene, and the build report gives the shares per kind of
 area. A scene holds 5,000 objects: in a large box, woods and orchards become scatter entries, and
-street, garden and hedge plants are thinned evenly (the report says how many).
+street, garden and hedge plants are thinned evenly (the report says how many). A scene still
+too large for a document gets half, then a quarter, of them before they are dropped.
+
+At 800 m of the local test extract (10,992 objects would be needed) about 6,000 of 6,910 assumed
+garden shrubs, trees and hedge pieces are left out. The 5,000 limit is not what binds: an object
+takes about 24 values and its provenance 7, so 5,000 of them already fill the 200,000 values (and
+about half of the 4 MiB) a document may have, which are safety limits for untrusted text
+([large scenes](../../development/design/large-scenes.md)). Checking is cheap (2.5 s and 0.2 GB
+at 5,000 objects, 5 s and 0.5 GB at 50,000), and the 3D view draws what is beyond its budget as
+boxes (16 s, 30 s and 72 s for 5,000, 20,000 and 50,000). Placing assumed plants from a table
+beside the document would lift the limit without loosening it. On an invented town of 800 m that is wholly residential, under 3 % of the assumed plants fit.
 
 ## References
 
