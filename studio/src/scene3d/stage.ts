@@ -870,7 +870,11 @@ export class Stage {
     const mode = this.mode;
     this.setMode('natural');
     // A wide image reaches past where the surroundings have faded out; the ground has no end.
-    const beyond = this.endlessGround(widthM, centre, box.min.y - 1);
+    // Under the bottom of water and valleys too, or it would hide them.
+    const under = toWorld([0, 0, this.lowest()], info.origin_m)[1] - 1;
+    const beyond = this.endlessGround(widthM, centre, under);
+    camera.far = Math.max(camera.far, camera.position.y - under + 1);
+    camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(width, height, false);
     this.renderer.render(this.scene, camera);
@@ -977,6 +981,15 @@ export class Stage {
     this.render();
   }
 
+  /** The height of the lowest thing there is, metres: an object, the ground or the bottom of
+   * the water. */
+  private lowest() {
+    const { water, terrain, bounds_min_m } = this.info!;
+    const depths = water?.zones.map((z) => z.depth_m) ?? [];
+    const deepest = water ? water.level_m - Math.max(...depths, 0) : 0;
+    return Math.min(bounds_min_m[2], terrain?.lowest_m ?? 0, deepest, 0);
+  }
+
   /**
    * Near and far planes. The near plane is as far out as it can be without cutting anything
    * off, for the depth buffer's steps grow as it comes closer: nothing in the picture is
@@ -990,8 +1003,7 @@ export class Stage {
     const [w, s, e, n] = info.ground.extent_m;
     const reach = SKIRT * Math.max(e - w, n - s);
     const [west, south, east, north] = [w - reach, s - reach, e + reach, n + reach];
-    const deepest = info.water ? info.water.level_m - info.water.zones[0]!.depth_m : 0;
-    const bottom = Math.min(info.bounds_min_m[2], info.terrain?.lowest_m ?? 0, deepest, 0);
+    const bottom = this.lowest();
     const top = Math.max(info.bounds_max_m[2], info.terrain?.highest_m ?? 0, 0);
     const forward = camera.getWorldDirection(new Vector3());
     let nearest = Infinity;
