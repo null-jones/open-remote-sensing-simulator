@@ -6,7 +6,7 @@ leaving the pixel as :func:`~orss.render.assembly.assemble_block` forms it for t
 divided by the centre's ``T_up``::
 
     L(pixel) = G(pixel) S(pixel) + D(pixel)
-    S        = (A_c K_dir + sum_j B_c,j K_sky_j + C_c K_sky_iso) / T_up,c
+    S        = (A_c K_dir + sum_j B_c,j K_sky_j + C_c K_bounce) / T_up,c
     G        = T_up(pixel) q(pixel),  q = (A / T_up) / (A_c / T_up,c)
 
 ``A``, ``B_j`` are the two-way fields, ``C`` the sky returned by the surroundings and seen
@@ -30,7 +30,13 @@ from numpy.typing import NDArray
 
 from orss.atmosphere.model import AtmosphereTables
 from orss.atmosphere.views import ViewNode, view_stencil
-from orss.render.assembly import Environment, _adjacency_products, _coupling, _to_tables_grid
+from orss.render.assembly import (
+    Environment,
+    _adjacency_products,
+    _bounced,
+    _coupling,
+    _to_tables_grid,
+)
 from orss.render.transfer import TransferBlock
 
 __all__ = ["ViewAssembler"]
@@ -106,7 +112,9 @@ class ViewAssembler:
             up = tables.transmittance_up
             _, seen_diffuse = _coupling(tables, environment)
             adjacent_direct, adjacent_sky = _adjacency_products(tables)
-            around = adjacent_direct * environment.k_dir + seen_diffuse * environment.k_sky[0]
+            around = adjacent_direct * environment.k_dir + seen_diffuse * _bounced(
+                environment.k_sky, tables
+            )
             for product, mean in zip(adjacent_sky, environment.k_sky, strict=True):
                 around = around + product * mean
             ratio = np.divide(
@@ -157,7 +165,7 @@ class ViewAssembler:
         out: FloatArray = k_dir * self._leaving[0]
         for k, leaving in zip(k_sky, self._leaving[1:-1], strict=True):
             out += k * leaving
-        out += k_sky[0] * self._leaving[-1]
+        out += _bounced(k_sky, self._tables) * self._leaving[-1]
         across, part_u = _lines(block.col_offset + np.arange(cols) + 0.5, self._u)
         down, part_v = _lines(block.row_offset + np.arange(rows) + 0.5, self._v)
         for cell in np.unique(down):

@@ -58,6 +58,8 @@ What this does not show:
 
 ORSS built a square of 2.44 km at the edge of Utrecht from OpenStreetMap, before anyone looked at Sentinel-2A's image of it. **Six of the seven limits set beforehand failed, and the seventh could not be computed.** Red light came out 56 % too bright and near infrared 21 % too dark: A later estimate blames mainly grass drawn too dry, paving, roofs and soil too bright, and greenery missing in town. [The pictures, every limit and the causes](validation/sentinel2.md).
 
+The two satellite comparisons above were computed before ORSS gave the light that the ground and the air pass back and forth its own direction, and have not been recomputed: no change is expected for the desert, which is uniform level ground, and a small change is expected in the town, not computed.
+
 ## Which wavelengths can I trust?
 
 Gases absorb some colours of light. A band there is less exact. The *air mass* is how much air the light crosses, 1 straight down.
