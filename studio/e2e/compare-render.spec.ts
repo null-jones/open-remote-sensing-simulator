@@ -92,14 +92,20 @@ test('results that differ in sun and height are named, kept and compared', async
     await expect(pins).toHaveCount(3);
     expect(await pins.locator('.ui-sr').allTextContents()).toEqual(before);
     await expect(page.getByRole('radio', { name: 'Radiance' })).toBeChecked();
+    await expect(page.getByText('Rendering…')).toHaveCount(0, { timeout: 60_000 });
     await shot(page, '87-look-kept');
 
     // Caveats in plain words; codes and paths behind "Technical details".
     await page.getByRole('button', { name: /caveats?, worst/ }).click();
     const caveats = page.getByRole('group', { name: 'Caveats' });
     await expect(caveats).toBeVisible();
-    const shown = await caveats.innerText();
-    expect(shown).not.toMatch(/\[[a-z_]+\]|run:\/|illustrative_|gap_fills/);
+    // One note is open at a time: each is opened and read, its technical part left closed.
+    const notes = caveats.locator('details:not(.technical) > summary');
+    expect(await notes.count()).toBeGreaterThan(5);
+    for (const note of await notes.all()) {
+      await note.click();
+      expect(await caveats.innerText()).not.toMatch(/\[[a-z_]+\]|run:\/|illustrative_|gap_fills/);
+    }
     await shot(page, '88-caveats');
     await page.keyboard.press('Escape');
 
@@ -107,6 +113,7 @@ test('results that differ in sun and height are named, kept and compared', async
     await expect(page.getByRole('heading', { name: 'Compare' })).toBeVisible();
     await expect(page.locator('.compare .chart g[data-curve]')).toHaveCount(6);
     await expect(page.getByRole('status').filter({ hasText: 'not linked' })).toHaveCount(0);
+    await expect(page.getByText('Rendering…')).toHaveCount(0, { timeout: 60_000 });
     await shot(page, '89-compare-suns');
   } finally {
     await server.stop();
