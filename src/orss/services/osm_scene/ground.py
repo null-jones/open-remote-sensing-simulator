@@ -68,7 +68,7 @@ _MIXES: dict[str, tuple[tuple[str, float], ...]] = {
     "rough": (("pasture", 0.4), ("lawn", 0.3), ("soil", 0.3)),
     "earth": (("soil", 0.55), ("loam", 0.3), ("dry_grass", 0.15)),
     # in leaf season the floor of a wood is shaded and largely green; in winter it is litter
-    "floor": (("leaves", 0.5), ("litter", 0.3), ("soil", 0.2)),
+    "floor": (("leaves", 0.75), ("litter", 0.1), ("loam", 0.15)),
     "bare_floor": (("litter", 0.65), ("soil", 0.35)),
     # mostly tiles and grass with a little sand: all dry sand would be the brightest in view
     "playground": (("concrete_paver", 0.65), ("lawn", 0.3), ("sand", 0.05)),
