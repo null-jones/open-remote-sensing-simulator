@@ -43,6 +43,8 @@ GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(3
 LOOPS = ["python", "rust"]
 #: a limit at which the tiles of :func:`_renderer` split once or twice
 SMALL = 80_000
+#: the same for the glass scene, whose tables are far larger: four parts, not 1600
+GLASS_SMALL = 24_000_000
 
 
 def _loop(loop: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,8 +142,11 @@ def _leaf_count(renderer: Renderer) -> int:
     return len(renderer.trace_tile(renderer.blocks()[0]).parts)
 
 
-@pytest.mark.parametrize("loop", LOOPS)
-@pytest.mark.parametrize("scene", ["leaves", "ramp", "mixed", "glass"])
+@pytest.mark.parametrize(
+    ("scene", "loop"),
+    # glass is traced in Python whichever is asked for, so it is run once
+    [(s, loop) for s in ("leaves", "ramp", "mixed") for loop in LOOPS] + [("glass", "python")],
+)
 def test_c2_tile_sizes_splits_and_workers_give_the_same_bytes(
     scene: str, loop: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -156,7 +161,9 @@ def test_c2_tile_sizes_splits_and_workers_give_the_same_bytes(
     tiled = _renderer(built, tile_size=16, workers=3)
     assert len(tiled.blocks()) > 1
     assert _bytes(_image(tiled, backwards=True)) == one
-    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
+    # glass is slow to trace: a higher limit, which still splits it in four
+    limit = GLASS_SMALL if scene == "glass" else SMALL
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", limit)
     split = _renderer(built, workers=8)
     assert _leaf_count(split) >= 4
     assert split.tracer_name == ("python" if split.unsupported else loop)

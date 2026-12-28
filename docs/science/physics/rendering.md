@@ -279,9 +279,12 @@ result is the same to the bit. No such n: the run is refused with the figure for
 which is the smallest limit that would do. The live preview does not refine under such a plan.
 The check made before a run counts a spectrum for each material of the surface that has most
 (`surface_spectra`), not two for every material of the scene, and the triangles of glTF meshes
-from their headers, costed as below (another mesh file: 20 bytes a byte). What a run holds to put
-its picture together comes after its tiles, so the figure counts the larger of it and the tiles
-actually planned, never their sum; the picture is made by strips of rows. The check decides which loop will trace from the materials that
+from their headers, costed as below (another mesh file: 20 bytes a byte). A run that is not streamed
+maps its arrays from scratch files, whose pages stay resident while memory allows (about
+108 bytes a pixel for one band, measured 112): all of them count under a given limit, else no
+more than the budget has room for (`mapped_bytes`). What the run then holds to put its picture
+together comes after its tiles, so the figure counts the larger of it and the tiles actually
+planned, never their sum; the picture is made by strips of rows. The check decides which loop will trace from the materials that
 are drawn, as the plan does from the compiled scene.
 
 **Measured against planned** (WP-1.16k; macOS arm64, `MallocLargeCache=0`, peak resident size of

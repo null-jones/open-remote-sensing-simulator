@@ -236,9 +236,11 @@ def test_wp116k_a_large_picture_is_counted_however_few_the_tiles(
 ) -> None:
     """What puts the picture together is never taken off for tiles that are then not traced."""
     path = write_run(plate_scene(), sensor_document(pixels=3072), samples_per_pixel=1)
-    least = renderer.PROCESS_BYTES + estimate_module.memory_beside_renderer(3072**2)
     checked = _smallest(path, monkeypatch)
     assert not checked.streamed
+    # the scratch files it maps, and beside them what puts the picture together
+    least = renderer.PROCESS_BYTES + checked.scratch_bytes
+    least += estimate_module.memory_beside_renderer(3072**2)
     assert checked.memory_bytes >= least
     assert plan_run(load_run_bundle(path), path.parent).estimate.memory_bytes >= least
 
@@ -332,3 +334,16 @@ def test_wp116j_the_measured_peak_keeps_to_the_limit(
     peak, tiles = int(found[0]), int(found[1])
     assert tiles >= 1
     assert peak < 1.1 * limit, (peak, limit)
+
+
+def test_wp116k_without_a_limit_mapped_scratch_counts_only_where_there_is_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The system writes mapped files out where memory is short, so without a given limit they
+    never make a run be refused; under a limit all of them count."""
+    budget = estimate_module.memory_budget_bytes()
+    assert estimate_module.mapped_bytes(10**9, 10**9) == 10**9
+    assert estimate_module.mapped_bytes(10**12, 10**9) == budget - 10**9
+    assert estimate_module.mapped_bytes(10**9, budget + 1) == 0
+    _limit(monkeypatch, 1e9)
+    assert estimate_module.mapped_bytes(10**12, 10**9) == 10**12

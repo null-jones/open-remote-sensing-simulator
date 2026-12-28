@@ -214,8 +214,9 @@ class RunEstimate:
     streamed: bool = False
     """The image is assembled and written as its tiles come, with no scratch files."""
     beside_bytes: int = 0
-    """Part of ``memory_bytes`` the run holds while it traces: for a streamed run its blocks in
-    work, its unfinished chunks and what it holds for each pixel."""
+    """Part of ``memory_bytes`` the run holds while it traces: its mapped scratch files
+    (:func:`mapped_bytes`), or for a streamed run its blocks in work, its unfinished chunks and
+    what it holds for each pixel."""
     after_bytes: int = 0
     """What a run that is not streamed holds to put its picture together once its tiles are
     done. ``memory_bytes`` counts the larger of it and the tiles, never both."""
@@ -270,9 +271,24 @@ def _duration(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h"
 
 
+#: the 8-bit picture and the arrays made while the layers are written, per pixel
+_AFTER_BYTES_PER_PIXEL = 16
+
+
 def memory_beside_renderer(pixels: int) -> int:
-    """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
-    return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+    """Bytes the run takes after its tiles to put a picture together, besides its mapped
+    scratch files: assembly strips, and the picture and what is read of the layers."""
+    return 4 * STRIP_BYTES + pixels * _AFTER_BYTES_PER_PIXEL
+
+
+def mapped_bytes(scratch_bytes: int, other_bytes: int) -> int:
+    """Bytes of the scratch files of a run that is not streamed that stay in its resident size:
+    all of them under a given limit, which the peak is to keep to. Without one, the system
+    writes them out where memory runs short, so no more than the budget has room for beside
+    ``other_bytes``."""
+    if given_memory_limit_bytes() is not None:
+        return scratch_bytes
+    return min(scratch_bytes, max(memory_budget_bytes() - other_bytes, 0))
 
 
 def _unfinished_chunk_bytes(
@@ -794,6 +810,9 @@ def estimate_run(
     memory += follow_bytes
     if scene_dir is not None:
         memory += mesh_memory_bytes(bundle, scene_dir, core_traces)
+    if not streamed:  # the scratch files mapped while it traces are resident too
+        beside = mapped_bytes(pixels * scratch, memory)
+        memory += beside
     estimate = RunEstimate(
         camera.rows,
         camera.columns,
