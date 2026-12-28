@@ -1,11 +1,14 @@
 """WP-2.11l: dataset car parks that fill their images."""
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from tests.scene.recipes.parking.geometry import Point, inside
 
+from orss.errors import OrssError
+from orss.factory.chip import _refuse_other_documents
 from orss.factory.documents import _centre, _footprint, scene_documents
 from orss.factory.draws import SceneDraw, draw_scene
 from orss.factory.labels import CLASSES
@@ -135,3 +138,20 @@ def test_wp211l_c2_every_class_of_a_lot_is_one_a_dataset_labels() -> None:
     for i in (0, 1):
         scene = scene_documents(spec, draw_scene(spec, i), None).scene
         assert {o["semantic_class"] for o in scene["objects"].values()} <= set(CLASSES)
+
+
+def test_wp211l_c2_a_run_may_name_a_group_after_any_of_its_parts() -> None:
+    """A large lot's shelters and a house's roof are several objects with one instance id."""
+    part = SimpleNamespace(instance_id=1, group="shelter_1")
+    scene = SimpleNamespace(objects={"shelter_1_a": part, "shelter_1_b": part}, scatter={})
+    sensor = SimpleNamespace(band_table=list, camera=None)
+    extra = {"camera": {}, "labels": {"instance_mask": {"1": "shelter_1_b"}}}
+
+    def check(name: str) -> None:
+        extra["labels"] = {"instance_mask": {"1": name}}
+        _refuse_other_documents(scene, sensor, extra, [], {}, None, False)  # type: ignore[arg-type]
+
+    check("shelter_1_b")
+    check("shelter_1")
+    with pytest.raises(OrssError, match="object names differ"):
+        check("kerbs")
