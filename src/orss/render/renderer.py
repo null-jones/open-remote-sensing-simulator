@@ -538,7 +538,6 @@ def estimate_render(
     terrain = terrain or scene.terrain
     core_traces = rust_loop.would_trace(
         scene.materials,
-        scene.layered,
         terrain is not None,
         settings.samples_per_pixel,
         scene.water is not None,

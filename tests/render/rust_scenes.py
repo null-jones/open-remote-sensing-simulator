@@ -1,0 +1,90 @@
+"""Every recipe and example, and which of them the Rust loop does not trace (WP-1.16d3, CR-4).
+
+``python -m tests.render.rust_scenes --write`` writes the table of docs/development/rust.md from
+:data:`NOT_IN_THE_LOOP`; tests/render/test_rust_scenes.py fails where either is stale.
+"""
+
+from __future__ import annotations
+
+import functools
+import sys
+import typing
+from collections.abc import Callable
+from pathlib import Path
+
+import yaml
+from tests.render.test_scene import Resolver
+
+from orss.render.scene import RenderScene, compile_scene
+from orss.scene.spec.models import SceneSpec
+from orss.services.recipes import RECIPES
+from orss.services.specs.crosscheck import expand_scene
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLES = ROOT / "examples" / "scenes"
+PAGE = ROOT / "docs" / "development" / "rust.md"
+BEGIN = "<!-- rust-scenes: begin (python -m tests.render.rust_scenes --write) -->\n"
+END = "<!-- rust-scenes: end -->\n"
+
+#: The scenes of :func:`scenes` that the Python tracer traces whole, and why
+#: (``rust_loop.UNSUPPORTED_FEATURES``). Everything else is traced by the loop.
+NOT_IN_THE_LOOP: dict[str, tuple[str, ...]] = {}
+
+
+def _recipe(name: str, **values: object) -> tuple[SceneSpec, Path | None]:
+    return SceneSpec.model_validate(RECIPES[name].build(None, **values)), None
+
+
+def _example(path: Path) -> tuple[SceneSpec, Path | None]:
+    return SceneSpec.model_validate(yaml.safe_load(path.read_text("utf-8"))), path.parent
+
+
+def scenes() -> dict[str, Callable[[], tuple[SceneSpec, Path | None]]]:
+    """Name to (document, its folder): each recipe as it stands, with each other choice of each
+    of its parameters that is a choice or a switch, and each example scene. A new one of these
+    is here without being listed."""
+    found: dict[str, Callable[[], tuple[SceneSpec, Path | None]]] = {}
+    for name, recipe in RECIPES.items():
+        found[name] = functools.partial(_recipe, name)
+        for key, field in recipe.params.model_fields.items():
+            if typing.get_origin(field.annotation) is typing.Literal:
+                others = [v for v in typing.get_args(field.annotation) if v != field.default]
+            elif field.annotation is bool:
+                others = [not field.default]
+            else:
+                continue
+            for value in others:
+                found[f"{name} {key}={value}"] = functools.partial(_recipe, name, **{key: value})
+    for path in sorted(EXAMPLES.glob("*.yaml")):
+        found[f"example {path.stem}"] = functools.partial(_example, path)
+    return found
+
+
+@functools.lru_cache(maxsize=4)
+def compiled(name: str) -> RenderScene:
+    """The scene compiled with made-up spectra, without an asset library or material pack."""
+    document, folder = scenes()[name]()
+    expanded = expand_scene(document, folder or ROOT)
+    return compile_scene(expanded, seed=1, resolver=Resolver(), assets_dir=folder)
+
+
+def table() -> str:
+    """The table of docs/development/rust.md."""
+    rows = ["| Scene | In the Rust loop | Kept out by |", "|---|---|---|"]
+    for name in scenes():
+        why = NOT_IN_THE_LOOP.get(name, ())
+        rows.append(f"| `{name}` | {'no' if why else 'yes'} | {', '.join(why)} |")
+    return "\n".join(rows) + "\n"
+
+
+def written(page: str) -> str:
+    """``page`` with the table between its two marks replaced by :func:`table`."""
+    before, rest = page.split(BEGIN)
+    _, after = rest.split(END)
+    return f"{before}{BEGIN}{table()}{END}{after}"
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--write"]:
+        sys.exit("usage: python -m tests.render.rust_scenes --write")
+    PAGE.write_text(written(PAGE.read_text("utf-8")), "utf-8")

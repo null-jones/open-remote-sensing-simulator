@@ -91,7 +91,11 @@ def execute_run(
         elif kept := replace_output(staging, output, token, overwrite):
             late.append(kept)
         if late:
-            report = replace(report, warnings=(*report.warnings, *late), late_warnings=tuple(late))
+            report = replace(
+                report,
+                warnings=(*report.warnings, *late),
+                late_warnings=(*report.late_warnings, *late),
+            )
     if progress:
         progress(1.0, "done")
     return report

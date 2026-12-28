@@ -858,9 +858,19 @@ def _describe(
         clock.seconds,
         notes,
         brief,
+        late_warnings=_python_loop_line(made.renderer.provenance()),
         caveats=caveats,
         place="" if position is None else position.text,
     )
+
+
+def _python_loop_line(provenance: dict[str, Any]) -> tuple[str, ...]:
+    """One line for a terminal where ``ORSS_CORE=rust`` asked for the Rust loop and the run
+    was traced in Python. Under ``auto`` the Python tracer is expected, so nothing is said."""
+    needed = provenance.get("tracer", {}).get("not_in_the_rust_loop", [])
+    if not needed or rust_core.choice() != "rust":
+        return ()
+    return (f"Traced in Python: the Rust loop does not do {', '.join(needed)}.",)
 
 
 def _render(
