@@ -6078,7 +6078,7 @@
           "title": "Origin"
         },
         "objects": {
-          "description": "By object id.",
+          "description": "By object or scatter id.",
           "patternProperties": {
             "^[a-z][a-z0-9_-]{0,63}$": {
               "$ref": "#/$defs/ProvenanceEntry"
