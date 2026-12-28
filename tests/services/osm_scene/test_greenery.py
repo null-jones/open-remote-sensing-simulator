@@ -530,3 +530,11 @@ def test_a_large_town_with_woods_keeps_as_many_trees_as_before_the_planting() ->
     objects = build(made, 400.0, wear=0.3).document["objects"]
     assert sum(e["semantic_class"] == "tree" for e in objects.values()) >= 1527
     assert any(n.startswith("wood_") for n in objects)
+
+
+@pytest.mark.parametrize(("month", "said"), [(None, False), (6, False), (12, True)])
+def test_a_month_the_scenes_sun_cannot_occur_in_is_noted(month: int | None, said: bool) -> None:
+    # the box is at about 52 deg N: the noon sun of December is some 75 deg from overhead
+    built = build(wood(), 20.0, month=month)
+    assert any("never that high" in line for line in built.report) is said
+    assert built.document["sun"]["solar_zenith_deg"] == 40.0

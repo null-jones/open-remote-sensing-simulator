@@ -315,6 +315,13 @@ def _build(
         stains = name == "oil_stains" or name.startswith("drip_lines")
         layer_assumed[name] = {"cars"} if stains else {"bay positions"}
     _not_built(features, report)
+    latitude = features.origin_latitude_deg
+    month = options.month
+    if month and _lowest_zenith_deg(latitude, month) > _SUN_ZENITH_DEG:
+        report.note(
+            f"the scene's sun, {_SUN_ZENITH_DEG:g} deg from overhead, is never that high "
+            f"here in month {month}: give the run its own sun or time"
+        )
     report.extend(features.report())
     report.lost("with unusable geometry", len(features.skipped))
     report.lost("with tags ORSS does not draw", sum(u.count for u in features.unused))
@@ -360,7 +367,7 @@ def _build(
             "latitude_deg": features.origin_latitude_deg,
             "longitude_deg": features.origin_longitude_deg,
         },
-        "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 160.0},
+        "sun": {"type": "angles", "solar_zenith_deg": _SUN_ZENITH_DEG, "solar_azimuth_deg": 160.0},
         "seed": seed,
         "ground": {"material": "ground_surface", "semantic_class": "ground"},
         **_details(recipe, objects, planted.scatter),
@@ -390,6 +397,22 @@ def _by_class(
             label = choice["semantic_class"]
             found[label] = found.get(label, 0.0) + count * choice["weight"] / total
     return {label: round(n) for label, n in sorted(found.items()) if round(n)}
+
+
+_SUN_ZENITH_DEG = 40.0
+"""The sun of a built scene; a run brings its own."""
+
+
+def _lowest_zenith_deg(latitude_deg: float, month: int) -> float:
+    """The smallest solar zenith angle of any noon in ``month``: ``|latitude - declination|``,
+    with Cooper's declination, 23.45 deg x sin(360 (284 + day) / 365) (Cooper 1969, Solar
+    Energy 12, 333; good to about a degree)."""
+    first = sum((31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[: month - 1]) + 1
+    declinations = [
+        23.45 * math.sin(math.radians(360.0 * (284 + day) / 365.0))
+        for day in range(first, first + 31)
+    ]
+    return min(abs(latitude_deg - d) for d in declinations)
 
 
 _DOOR_PATH_M = (1.2, 4.0)
