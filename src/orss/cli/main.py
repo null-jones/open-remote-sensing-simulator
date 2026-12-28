@@ -1159,6 +1159,8 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo(f"not for release: {held_back}")
                 if report["warnings"]:
                     typer.echo("not for release: the inputs of every chip are limited")
+                if report["fill_warning"]:
+                    typer.echo(f"warning: {report['fill_warning']}")
                 if report["stopped"]:
                     typer.echo(f"the build stopped: {report['stopped']}")
                 both = list(report.get("objects_in_two_splits", {}).items())

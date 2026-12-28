@@ -146,17 +146,25 @@ to the street with crossings, trolley shelters, charging posts, yellow bays near
 accessible bays and a few cars under way in the lanes (labelled as vehicles like the others). `bays` is then not
 used, and every chip has a layout of its own. Over 60 seeds the car park's paving covers a
 median of 0.86 of the image at 256 and 512 pixels and 0.85 at 1024 (without: 0.86, 0.37 and
-0.09). All of it is chosen, not surveyed. The Studio's car park sets switch it on (**Fill
+0.09). These are medians: images differ, and about 1 in 100 is all car park. All of it is chosen,
+not surveyed. The Studio's car park sets switch it on (**Fill
 image**). A document without it draws exactly as before.
 
-Time and memory for one chip, on a busy 8-core Mac at 4 samples a pixel (so compare the two
+A car park is at most 260 m a side. Where `chip_px` times the largest `gsd_m` (more, seen at a
+tilt) is more ground than that, `orss dataset plan` and `check` and the set's `README.md` say that
+open ground will show round the largest ones; the set is still made.
+
+Time and memory for one chip at **4 samples a pixel**, on a busy 8-core Mac (so compare the two
 columns, not the figures with yours):
 
 | Image | With `fill_image` | Without |
 |---|---|---|
 | 256 px | 27 s, 2.9 GB | 29 s, 3.8 GB |
-| 512 px | 60 to 94 s, 3.7 to 4.6 GB | 59 to 78 s, 4.0 to 4.7 GB |
-| 1024 px | 163 to 198 s, 8.0 to 8.3 GB | 211 s, 8.9 GB |
+| 512 px | 56 to 71 s, about 4.5 GB | 59 to 78 s, 4.0 to 4.7 GB |
+| 1024 px | 180 s, 9.1 GB | 211 s, 8.9 GB |
+
+A chip to use needs many more samples, and takes longer in proportion: at 96 samples, two 512 px
+chips with `fill_image` took 365 and 495 s on a loaded Mac.
 
 ## Licence and credit
 

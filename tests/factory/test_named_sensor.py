@@ -22,7 +22,7 @@ from orss.core import SpectralGrid
 from orss.errors import OrssError, SpecValidationError
 from orss.factory.chip import OPAQUE_GROUND_SHARE
 from orss.factory.documents import scene_documents
-from orss.factory.draws import draw_scene
+from orss.factory.draws import draw_scene, fill_warning
 from orss.factory.sensor import preset_sensor
 from orss.factory.spec import DatasetSpec
 from orss.instrument import band_set_from_spec
@@ -658,3 +658,17 @@ def test_cr2_a2_bands_a_set_cannot_make_are_refused_at_load(
     with pytest.raises(SpecValidationError, match=said) as found:
         swir(tmp_path, SWIR.replace(old, new))
     assert [i.path for i in found.value.issues] == ["/sensor/document"]
+
+
+def test_cr2_a2_a_satellite_that_no_car_park_fills_is_said_so() -> None:
+    spec = dataset(
+        sensor={"preset": "sentinel2a_msi", "chip_px": 64},
+        car_park={"fill_image": True},
+        lawn={"share": 0},
+        held_out_assets=[],
+        splits={"train": 1, "val": 0, "test": 0, "test_assets": 0},
+        count=1,
+    )
+    said = fill_warning(spec)
+    assert said is not None
+    assert "the sensor's ground pixel is 640 m" in said

@@ -45,7 +45,13 @@ class Standard:
 class CarParkParams(RecipeParams):
     """Parameters of :func:`car_park`. ``None`` overrides follow ``condition``."""
 
-    bays: int = Field(default=60, ge=4, le=MAX_BAYS, description="Number of parking bays.")
+    bays: int = Field(
+        default=60,
+        ge=4,
+        le=MAX_BAYS,
+        description="Number of parking bays. Not used with "
+        "layout large, which fills lot_width_m x lot_depth_m.",
+    )
     rows: int | None = Field(
         default=None,
         ge=1,

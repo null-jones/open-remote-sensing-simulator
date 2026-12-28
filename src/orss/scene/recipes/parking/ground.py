@@ -202,6 +202,8 @@ def _older(use: Materials, ageing: float) -> str:
 
 def zone_surfaces(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """Sections of a large lot that were surfaced again, or never: newer or paler asphalt."""
+    if not site.zones:  # before any material is named: the other layouts' documents keep theirs
+        return []
     new = [z.polygon for z in site.zones if z.surface == "new"]
     old = [z.polygon for z in site.zones if z.surface == "old"]
     out: list[Document] = []

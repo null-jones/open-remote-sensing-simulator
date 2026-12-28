@@ -173,7 +173,8 @@ def paint_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
     return [
         *_bay_line_layers(site, white, left),
         *(markings_layers("crossings", white, crossings, left) if crossings else []),
-        *(markings_layers("accessible_marks", use("yellow_paint"), yellow, left) if yellow else []),
+        # the paint is named even where no bay needs it: the documents' hashes stay
+        *markings_layers("accessible_marks", use("yellow_paint"), yellow, left),
         *markings_layers("aisle_marks", white, arrows, traffic),
         # cast iron grates: dark
         *markings_layers("drains", use("sealant"), drains, 1.0),

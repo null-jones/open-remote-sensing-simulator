@@ -44,6 +44,8 @@ class ParkedCars:
     """Layered surfaces the objects name, to go into the scene's materials."""
     stains: tuple[list[float], ...]
     """``[east, north]`` of the oil stains under where engines stand, used bay or not."""
+    shapes: tuple[Polygon, ...] = ()
+    """The footprints of the cars, in the order of ``objects``."""
 
 
 def _car_shape(
@@ -152,6 +154,9 @@ def place_cars(
     raised = Occupied()
     for island in site.islands:
         raised.add(island.polygon)
+    for shelter in site.shelters:
+        raised.add(shelter)
+    shapes: list[Polygon] = []
     objects: list[tuple[str, Document]] = []
     surfaces: dict[str, Document] = {}
     for number, index in enumerate(used, start=1):
@@ -207,6 +212,7 @@ def place_cars(
             ):
                 middle, shape = other, over
         placed.add(shape)
+        shapes.append(shape)
         name = f"{prefix}car_{number:03d}"
         entry, glazed = parked_car(
             pixel_m,
@@ -222,7 +228,7 @@ def place_cars(
         )
         surfaces |= glazed
         objects.append((name, entry))
-    return ParkedCars(tuple(objects), surfaces, tuple(stains))
+    return ParkedCars(tuple(objects), surfaces, tuple(stains), tuple(shapes))
 
 
 _DRIVING_SHARE = (0.01, 0.03)
@@ -235,16 +241,18 @@ def driving_cars(
     library: AssetLibrary | None,
     *,
     seed: int,
-    parked: int,
+    parked: Sequence[Polygon],
     condition: float = 0.5,
     pixel_m: float = 0.1,
     car_dirt: float | None = None,
 ) -> tuple[tuple[tuple[str, Document], ...], dict[str, Document]]:
     """``(objects, surfaces)`` of a few cars under way in the lanes of a large lot, facing the
     way they travel. On a two-way lane a car keeps to its side (left for ``uk``), so half the
-    lane stays open; none stands where lanes meet or on a crossing."""
+    lane stays open; none stands where lanes meet, on a crossing or on a parked car.
+    ``parked`` are the footprints of the parked cars, a long one of which reaches into a
+    lane."""
     rng = stream(seed, "driving")
-    wanted = int(parked * float(rng.uniform(*_DRIVING_SHARE)))  # never more than the share
+    wanted = int(len(parked) * float(rng.uniform(*_DRIVING_SHARE)))  # never more than the share
     standard = "uk" if site.standard == "nl" else site.standard
     keeps_left = DIMS[site.standard].keeps_left
     fit = Standard(_PARALLEL_FIT_M, DIMS[site.standard].bay_depth_m, 0.0, 0.0, keeps_left)
@@ -255,7 +263,7 @@ def driving_cars(
     most = car_dirt if car_dirt is not None else curve(condition, 0.12, 0.3)
     lanes = [segment_box(a.a, a.b, a.width_m) for a in site.aisles]
     taken = Occupied()
-    for polygon in site.crossings:
+    for polygon in (*site.crossings, *parked):
         taken.add(polygon)
     long = [i for i, a in enumerate(site.aisles) if math.dist(a.a, a.b) >= 20.0]
     objects: list[tuple[str, Document]] = []

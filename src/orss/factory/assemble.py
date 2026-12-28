@@ -24,6 +24,7 @@ from orss.factory.checks import (
     set_report,
 )
 from orss.factory.chip import OPAQUE_GROUND_SHARE, draw_overlay
+from orss.factory.draws import fill_warning
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, SURFACES
 from orss.factory.noise import MIN_PIXELS, NOISE_LIMIT, region_name
 from orss.factory.sensor import preset_assumptions, preset_licence
@@ -779,6 +780,7 @@ def card(
         "",
         *[f"* {w}" for w in warnings],
         f"* {_blur_line(spec)}",
+        *[f"* {w}" for w in [fill_warning(spec)] if w],
         *[f"* {limit}" for limit in (_SITE_LIMITS if spec.recipe == "site" else LIMITS)],
         "",
         *(
