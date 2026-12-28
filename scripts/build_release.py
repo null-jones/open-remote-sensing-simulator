@@ -213,6 +213,9 @@ _UNWANTED = tuple(
         rf"{_EITHER_STDLIB}/turtle\.py",
         rf"{_STDLIB}/config-{PYTHON_SERIES}[^/]*",
         rf"{_STDLIB}/lib-dynload/_tkinter\.[^/]+",
+        # Holds Berkeley DB (the Sleepycat licence, copyleft) on Linux; ORSS does not use it,
+        # and Python's dbm falls back to dbm.dumb without it.
+        rf"{_STDLIB}/lib-dynload/_dbm\.[^/]+",
         r"python/lib/(lib)?(tcl|tk|itcl|tdbc|thread|sqlite3\.)[0-9.]*[^/]*",
         r"python/lib/(pkgconfig|libpython[^/]*\.a)",
         r"python/(include|share)",
@@ -234,6 +237,9 @@ _UNWANTED = tuple(
         rf"{_WINDOWS_SITE}/pywin32-[^/]+\.dist-info/licenses/(adodbapi|pythonwin|isapi)",
     )
 )
+#: The source of libquadmath (LGPL) that a release carries beside its downloads
+#: (``scripts/libquadmath_source.py``).
+SOURCE_ARCHIVE = "ORSS-libquadmath-source.tar.xz"
 #: Must not be in a download, whatever the patterns above do.
 _FORBIDDEN = "adodbapi"
 #: In ``python/bin`` only the interpreter stays: the scripts there name paths of the build.
@@ -257,7 +263,8 @@ def unwanted(path: str) -> bool:
 
 
 def check_forbidden(folder: Path) -> None:
-    """Fail a build that still holds :data:`_FORBIDDEN` (an LGPL package inside pywin32)."""
+    """Fail a build that still holds :data:`_FORBIDDEN` (an LGPL package inside pywin32) or
+    Python's ``_dbm`` (Berkeley DB)."""
     found = [
         path.relative_to(folder).as_posix()
         for path in archive_order(folder)
@@ -265,6 +272,8 @@ def check_forbidden(folder: Path) -> None:
     ]
     if found:
         raise ReleaseError(f"{_FORBIDDEN} (LGPL-2.1) is in the folder: {found[:5]}")
+    if dbm := sorted(folder.rglob("_dbm.*")):
+        raise ReleaseError(f"_dbm (Berkeley DB) is in the folder: {dbm[0].name}")
 
 
 def trim(folder: Path) -> list[str]:
@@ -834,6 +843,18 @@ def claim_output(out: Path) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
+def source_note(out: Path) -> str | None:
+    """What to say if the source of libquadmath, which a release carries beside its downloads,
+    is not in ``out``; a build does not fetch it (it is 240 MB of GCC)."""
+    name = SOURCE_ARCHIVE
+    if (out / name).is_file():
+        return None
+    return (
+        f"missing: {name} is not in {out.name}/. A release needs it beside the download "
+        "(LGPL); make it with `mise run libquadmath-source` (needs the network once)"
+    )
+
+
 def build(
     out: Path,
     cache: Path,
@@ -906,6 +927,8 @@ def build(
     partial.replace(packed)
     write_checksum(packed)
     _say(f"wrote {packed}")
+    if note := source_note(out):
+        _say(note)
     return packed
 
 

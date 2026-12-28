@@ -8,7 +8,8 @@
 ``--publish`` (a release that will be drafted, not a rehearsal) it also wants the main branch,
 a version that is no development version, an entry in ``CHANGELOG.md`` and no open licence gap
 (``KNOWN_GAPS`` of ``scripts/notices.py``). ``assemble`` wants
-the three archives of :data:`ARCHIVES` and nothing else but their ``.sha256`` files in ``DIR``,
+the three archives of :data:`ARCHIVES`, :data:`SOURCE_ARCHIVE` and nothing else but their
+``.sha256`` files in ``DIR``,
 compares each with its ``.sha256``, and writes ``SHA256SUMS``; with ``--no-windows`` the Windows
 archive is not wanted (and not accepted), and the notes say that there is none. ``--also``
 names another file of ``DIR`` that is released and summed (the list of packages), ``--expect``
@@ -31,6 +32,8 @@ ROOT = Path(__file__).resolve().parents[1]
 #: The files of one release, one for each system.
 ARCHIVES = ("ORSS-linux-x64.tar.gz", "ORSS-macos-arm64.dmg", "ORSS-windows-x64.zip")
 WINDOWS_ARCHIVE = "ORSS-windows-x64.zip"
+#: The source of libquadmath (LGPL), which every release carries beside its downloads.
+SOURCE_ARCHIVE = "ORSS-libquadmath-source.tar.xz"
 NO_WINDOWS = "There is no Windows file in this release."
 #: What the release page says about opening the macOS application while it is not signed.
 MACOS = (
@@ -46,6 +49,11 @@ MACOS = (
 MACOS_SIGNED = (
     "**macOS** (Apple silicon, 14 or later): open `ORSS-macos-arm64.dmg`, drag ORSS to "
     "Applications and open it."
+)
+SOURCE_NOTE = (
+    f"`{SOURCE_ARCHIVE}` is the source of libquadmath, a library under the LGPL that the "
+    "macOS and Linux downloads use (see their THIRD-PARTY-NOTICES.txt). Running ORSS does "
+    "not need it."
 )
 SUMS = "SHA256SUMS"
 #: What may be given as a version: it becomes part of a tag, a title and a file name.
@@ -132,9 +140,11 @@ def assemble(
     also: Sequence[str] = (),
     expected: Mapping[str, str] | None = None,
 ) -> Path:
-    """Compare every archive with its ``.sha256`` (and ``expected``, the sums the builds
-    stated) and write ``SHA256SUMS`` of the archives and the files ``also`` names."""
+    """Compare every archive, the source of libquadmath among them, with its ``.sha256`` (and
+    ``expected``, the sums the builds stated) and write ``SHA256SUMS`` of them and the files
+    ``also`` names."""
     archives = [name for name in ARCHIVES if windows or name != WINDOWS_ARCHIVE]
+    archives.append(SOURCE_ARCHIVE)
     wanted = {name for archive in archives for name in (archive, f"{archive}.sha256")}
     wanted.update(also)
     found = {path.name for path in folder.iterdir()} - {SUMS}
@@ -197,6 +207,7 @@ def notes(
     if not windows:
         head = f"{head}\n\n**{NO_WINDOWS}**"
     head = f"{head}\n\n{MACOS_SIGNED if mac_signed else MACOS}"
+    head = f"{head}\n\n{SOURCE_NOTE}"
     if repository:
         head = f"{head}\n\n{how_to_verify(repository)}"
     try:

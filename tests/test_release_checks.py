@@ -99,7 +99,7 @@ def test_the_version_of_this_checkout_is_accepted_for_a_rehearsal() -> None:
 
 def _downloads(folder: Path) -> Path:
     folder.mkdir()
-    for name in release.ARCHIVES:
+    for name in (*release.ARCHIVES, release.SOURCE_ARCHIVE):
         (folder / name).write_bytes(name.encode())
         digest = hashlib.sha256(name.encode()).hexdigest()
         (folder / f"{name}.sha256").write_text(f"{digest}  {name}\n")
@@ -109,10 +109,11 @@ def _downloads(folder: Path) -> Path:
 def test_assemble_writes_the_sums_of_the_three_downloads(tmp_path: Path) -> None:
     folder = _downloads(tmp_path / "r")
     sums = release.assemble(folder)
+    released = (*release.ARCHIVES, release.SOURCE_ARCHIVE)
     assert sums.read_text().splitlines() == [
-        f"{hashlib.sha256(name.encode()).hexdigest()}  {name}" for name in release.ARCHIVES
+        f"{hashlib.sha256(name.encode()).hexdigest()}  {name}" for name in released
     ]
-    assert sorted(p.name for p in folder.iterdir()) == sorted((*release.ARCHIVES, "SHA256SUMS"))
+    assert sorted(p.name for p in folder.iterdir()) == sorted((*released, "SHA256SUMS"))
 
 
 @pytest.mark.parametrize("fault", ["changed", "missing", "extra", "no_sum"])
@@ -142,10 +143,34 @@ def test_without_windows_there_is_no_windows_file_and_the_page_says_so(tmp_path:
         release.assemble(folder)
     sums = release.assemble(folder, windows=False).read_text()
     assert "windows" not in sums
-    assert len(sums.splitlines()) == 2
+    assert len(sums.splitlines()) == 3  # two downloads and the source
     root = _project(tmp_path / "p", "0.1.0", "## 0.1.0\n\n- first\n")
     assert release.NO_WINDOWS in release.notes("0.1.0", root, windows=False)
     assert release.NO_WINDOWS not in release.notes("0.1.0", root)
+
+
+@pytest.mark.parametrize("lost", ["ORSS-libquadmath-source.tar.xz", ".sha256", "changed"])
+def test_no_release_without_the_source_of_libquadmath(tmp_path: Path, lost: str) -> None:
+    """WP-2.14q: the LGPL's source goes beside the downloads, or there is no release."""
+    folder = _downloads(tmp_path / "r")
+    source = folder / release.SOURCE_ARCHIVE
+    if lost == "changed":
+        source.write_bytes(b"other")
+    elif lost == ".sha256":
+        (folder / f"{source.name}.sha256").unlink()
+    else:
+        source.unlink()
+    for windows in (True, False):
+        with pytest.raises(release.ReleaseError):
+            release.assemble(folder, windows=windows)
+    assert not (folder / "SHA256SUMS").exists()
+
+
+def test_the_source_is_the_one_the_notices_name_and_the_page_mentions_it(tmp_path: Path) -> None:
+    assert release.SOURCE_ARCHIVE == _script("notices").SOURCE_ARCHIVE
+    assert release.SOURCE_ARCHIVE == _script("build_release").SOURCE_ARCHIVE
+    root = _project(tmp_path, "0.1.0", "## 0.1.0\n\n- first\n")
+    assert release.SOURCE_ARCHIVE in release.notes("0.1.0", root)
 
 
 def test_the_changelog_of_this_checkout_has_an_unreleased_part() -> None:
@@ -592,7 +617,7 @@ def test_the_tolerance_of_the_reference_is_one_percent() -> None:
 def _sums(folder: Path, windows: bool = True) -> dict[str, str]:
     return {
         name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
-        for name in release.ARCHIVES
+        for name in (*release.ARCHIVES, release.SOURCE_ARCHIVE)
         if windows or name != release.WINDOWS_ARCHIVE
     }
 
@@ -649,11 +674,13 @@ def test_no_release_is_drafted_while_licence_points_are_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _project(tmp_path, "0.1.0", "## 0.1.0\n\nFirst.\n")
+    assert release.open_licence_gaps() == {}
+    release.check_version("0.1.0", publish=True, ref="refs/heads/main", root=root)
+    gap = {("made-up", "foo"): "needs the owner's decision"}
+    monkeypatch.setattr(release, "open_licence_gaps", lambda: gap)
     with pytest.raises(release.ReleaseError, match="licence points are open") as raised:
         release.check_version("0.1.0", publish=True, ref="refs/heads/main", root=root)
-    assert "libquadmath" not in str(raised.value)
-    assert "scipy, quadmath" in str(raised.value)
-    assert "needs the owner's decision" in str(raised.value)
+    assert "made-up, foo: needs the owner's decision" in str(raised.value)
     release.check_version("0.1.0", publish=False, root=root)  # a rehearsal is not refused
     monkeypatch.setattr(release, "open_licence_gaps", dict)
     release.check_version("0.1.0", publish=True, ref="refs/heads/main", root=root)

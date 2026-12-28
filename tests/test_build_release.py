@@ -764,3 +764,24 @@ def test_the_checksum_file_is_that_of_the_archive(tmp_path: Path) -> None:
     sums = release.write_checksum(archive)
     digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     assert sums.read_bytes() == f"{digest}  {archive.name}\n".encode()
+
+
+def test_pythons_dbm_module_with_berkeley_db_is_left_out(tmp_path: Path) -> None:
+    """WP-2.14q: on Linux ``_dbm`` holds Berkeley DB, which is copyleft."""
+    stdlib = f"python/lib/python{release.PYTHON_SERIES}/lib-dynload"
+    dbm = f"{stdlib}/_dbm.cpython-312-x86_64-linux-gnu.so"
+    assert release.unwanted(dbm)
+    assert not release.unwanted(f"{stdlib}/_bz2.cpython-312-x86_64-linux-gnu.so")
+    (tmp_path / stdlib).mkdir(parents=True)
+    release.check_forbidden(tmp_path)
+    (tmp_path / dbm).write_bytes(b"")
+    with pytest.raises(release.ReleaseError, match="Berkeley DB"):
+        release.check_forbidden(tmp_path)
+
+
+def test_a_build_says_when_the_source_of_libquadmath_is_missing(tmp_path: Path) -> None:
+    said = release.source_note(tmp_path)
+    assert said is not None
+    assert "mise run libquadmath-source" in said
+    (tmp_path / "ORSS-libquadmath-source.tar.xz").write_bytes(b"x")
+    assert release.source_note(tmp_path) is None
