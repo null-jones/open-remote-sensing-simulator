@@ -23,16 +23,28 @@ const ofProduct = (p: Product) => ({
   sunDeg: p.sun_elevation_deg,
   time: p.time_utc,
   quick: p.quick,
+  altitudeM: p.altitude_m,
+  tiltDeg: p.view_zenith_deg,
+  azimuthDeg: p.view_azimuth_deg,
 });
 
 /** Names by job id and by product id; a run and its picture have the same one. */
 export function runNames(jobs: readonly Job[], products: readonly Product[]): Map<string, string> {
   const taken = new Set<string>();
+  const inputOf = (job: Job, kind: string) => job.inputs.find((i) => i.kind === kind)?.name;
+  // The title of a scene, as the pictures of it have it.
+  const titles = new Map<string, string>();
+  for (const job of jobs) {
+    const title = products.find((p) => p.scene && jobOf([job], p.path))?.scene;
+    const document = inputOf(job, 'scene');
+    if (title && document) titles.set(document, title);
+  }
   const of: { ids: string[]; named: Named }[] = jobs.map((job) => {
     const made = products.filter((p) => jobOf([job], p.path));
     made.forEach((p) => taken.add(p.product_id));
     const picture = made.find((p) => !p.problem);
-    const input = (kind: string) => job.inputs.find((i) => i.kind === kind)?.name;
+    const input = (kind: string) => inputOf(job, kind);
+    const scene = input('scene');
     const sensor = input('sensor');
     return {
       ids: [job.job_id, ...made.map((p) => p.product_id)],
@@ -43,7 +55,7 @@ export function runNames(jobs: readonly Job[], products: readonly Product[]): Ma
         ...(picture?.sensor
           ? ofProduct(picture)
           : {
-              scene: picture?.scene ?? input('scene'),
+              scene: picture?.scene ?? (scene && (titles.get(scene) ?? said(scene))),
               sensor: sensor ? said(sensor) : said(input('run') ?? job.operation),
             }),
       },

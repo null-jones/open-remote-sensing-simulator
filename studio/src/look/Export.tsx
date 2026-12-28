@@ -1,9 +1,11 @@
 /** Get the picture and its numbers out: files other software opens, saved by the browser. */
 import { useMutation, useQuery } from '@tanstack/react-query';
+
 import { useEffect, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, Loading } from '../components/ui';
+import { useOnce } from '../lib/once';
 import { megabytes } from '../getdata/data';
 import { Button, Dialog, Info, Segmented, Select } from '../ui';
 
@@ -89,7 +91,9 @@ function Choices(props: {
   const cancelled = useRef(false);
   const cancel = (job: string) =>
     api.POST('/api/v1/jobs/{job_id}/cancel', { params: { path: { job_id: job } } });
+  const once = useOnce();
   const made = useMutation({
+    onSettled: once.done,
     mutationFn: async () => {
       cancelled.current = false;
       const started = await unwrap(
@@ -160,6 +164,7 @@ function Choices(props: {
     made.error ??
     show.error ??
     finished.error ??
+    (job.isError ? job.error : null) ??
     (state === 'failed'
       ? new Error(job.data?.error?.message)
       : ended
@@ -187,7 +192,7 @@ function Choices(props: {
               kind="main"
               data-autofocus
               disabled={running || bytes === 0}
-              onClick={() => made.mutate()}
+              onClick={() => once.start(() => made.mutate())}
             >
               Save files
             </Button>

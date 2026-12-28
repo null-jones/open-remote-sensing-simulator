@@ -120,3 +120,74 @@ test('results that differ in sun and height are named, kept and compared', async
     server.dispose();
   }
 });
+
+test('a tilted drone at two heights and a satellite are not linked by pixel number', async ({
+  page,
+}) => {
+  test.skip(!CAN_RENDER, 'needs Mitsuba and the OpenSpecLib release');
+  test.setTimeout(600_000);
+  const server = await served({ ORSS_OPENSPECLIB_DIR: RELEASE });
+  try {
+    const slug = await createExample(page.request, server.url);
+    const api = `${server.url}/api/v1/projects/${slug}`;
+    const runs = `${api}/documents/run`;
+    const made = await (await page.request.get(`${runs}/car_park_demo`)).json();
+    const tilted = made.text as string;
+    const variants = {
+      low: tilted.replace('sensor_altitude_m: 180', 'sensor_altitude_m: 90'),
+      orbit: tilted
+        .replace('{path: sensors/uav_multispectral.yaml}', '{preset: sentinel2a_msi}')
+        .replace(/ +sensor_altitude_m: 180\n/, '')
+        .replace('view_zenith_deg: 10', 'view_zenith_deg: 0'),
+      high: tilted,
+    };
+    const made_by: Record<string, string> = {};
+    for (const [name, content] of Object.entries(variants)) {
+      const target = name === 'high' ? 'car_park_demo' : name;
+      if (name !== 'high') {
+        const saved = await page.request.put(`${runs}/${target}`, {
+          data: { content, author: 'test' },
+        });
+        expect(saved.ok(), await saved.text()).toBe(true);
+      }
+      const job = await page.request.post(`${api}/jobs`, {
+        data: { operation: 'render.run', parameters: { preview: true }, run_name: target },
+      });
+      expect(job.status(), await job.text()).toBe(202);
+      const { job_id } = await job.json();
+      await expect
+        .poll(
+          async () =>
+            (await (await page.request.get(`${server.url}/api/v1/jobs/${job_id}`)).json()).state,
+          { timeout: 300_000 },
+        )
+        .toBe('succeeded');
+      const done = await (await page.request.get(`${server.url}/api/v1/jobs/${job_id}`)).json();
+      const { products } = await (await page.request.get(`${api}/products`)).json();
+      made_by[name] = (products as { product_id: string; path: string }[]).find((p) =>
+        p.path.startsWith(`${done.output_path}/`),
+      )!.product_id;
+    }
+
+    for (const [other, shot_name] of [
+      ['low', 'review-heights'],
+      ['orbit', 'review-satellite'],
+    ] as const) {
+      await page.goto(`${server.url}/p/${slug}/images/${made_by['high']}?with=${made_by[other]}`);
+      await expect(page.locator('.compare-note')).toHaveText('Not linked: ground position unknown');
+      await expect(page.locator('.compare .chart g[data-curve]')).toHaveCount(3);
+      await expect(page.getByText('Rendering…')).toHaveCount(0, { timeout: 60_000 });
+      await page.getByRole('figure', { name: 'Picture B' }).locator('canvas').click();
+      await expect(page.locator('.compare .chart g[data-curve]')).toHaveCount(4);
+      await shot(page, shot_name);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await shot(page, `${shot_name}-390`);
+      await page.setViewportSize({ width: 1440, height: 900 });
+    }
+    const options = page.getByRole('figure', { name: 'Picture B' }).locator('option');
+    await expect(options.filter({ hasText: '90 m' })).toHaveCount(1);
+  } finally {
+    await server.stop();
+    server.dispose();
+  }
+});

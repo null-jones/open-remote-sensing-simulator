@@ -23,6 +23,7 @@ import './look.css';
 import { PinPanel } from './PinPanel';
 import { placeOf, recall, remember, selectionAt, spotOf, type Gaze } from './place';
 import { useLinked } from './useLinked';
+import { useFocusNext } from '../lib/focusNext';
 import { useStartPins, usePinFacts, useTyped } from './pins';
 import { materialName, tellApart } from './names';
 import { creditsOf, extraOf, settingsOf } from './record';
@@ -101,6 +102,7 @@ function Loaded(props: {
       here,
       /** Pixels that were picked have no place on this picture. */
       lost,
+      byHand: !!found?.byHand,
       // Someone who cleared them all, on this ground, keeps it so.
       settled: same && lost === 0,
       curvesOf: found?.curvesOf,
@@ -113,6 +115,23 @@ function Loaded(props: {
     layer?.name === 'radiance' && reflectance ? [reflectance, layer] : layer ? [layer] : [];
   const curveLayer = choices.find((l) => l.name === curvesOf) ?? choices[0];
   const picked = useSelections(slug, id, curveLayer, from.here);
+  // The same, for what the person does: the pins a picture starts with are not theirs.
+  const byHand = useRef(from.byHand);
+  const theirs: typeof picked = {
+    ...picked,
+    select: (...what) => {
+      byHand.current = true;
+      picked.select(...what);
+    },
+    remove: (slot) => {
+      byHand.current = true;
+      picked.remove(slot);
+    },
+    clear: () => {
+      byHand.current = true;
+      picked.clear();
+    },
+  };
 
   const jobs = useJobs(slug).data?.jobs ?? [];
   const path = props.products.find((p) => p.product_id === id)?.path;
@@ -130,6 +149,7 @@ function Loaded(props: {
     { key_caveats?: KeyCaveat[]; key_warnings?: string[] } | undefined;
   const caveats = caveatsOf(run?.key_caveats, run?.key_warnings ?? [], product.partial);
 
+  useFocusNext();
   const picks = useStartPins(slug, id, picked, from.settled);
   const facts = usePinFacts(
     slug,
@@ -173,6 +193,7 @@ function Loaded(props: {
       gaze,
       curvesOf,
       chosen,
+      byHand: byHand.current,
     });
   }, [slug, place, picked.selections, found, gaze, curvesOf, chosen]);
   const [tool, setTool] = useState<Tool>('inspect');
@@ -292,6 +313,7 @@ function Loaded(props: {
           )}
           {other && (
             <Button
+              data-compare
               onClick={() =>
                 navigate(
                   `${projectHref(slug, 'images', id)}?with=${encodeURIComponent(other.product_id)}`,
@@ -329,7 +351,7 @@ function Loaded(props: {
             marks={marks}
             tool={tool}
             onSelect={(rect, area, add) => {
-              picked.select(rect, area, add || adding);
+              theirs.select(rect, area, add || adding);
               setAdding(false);
             }}
             onHover={setHover}
@@ -421,7 +443,7 @@ function Loaded(props: {
         layer={curveLayer}
         choices={choices}
         onLayer={setCurvesOf}
-        picked={picked}
+        picked={theirs}
         current={current?.slot}
         onCurrent={setChosen}
         finding={picks.finding}
@@ -432,7 +454,7 @@ function Loaded(props: {
         chips={chips.map((c, i) => (c === named[i] || c === '…' ? '' : c))}
         names={named}
         note={
-          from.lost > 0
+          from.lost > 0 && from.byHand
             ? `${from.lost} pixel${from.lost > 1 ? 's' : ''} not on this picture`
             : undefined
         }

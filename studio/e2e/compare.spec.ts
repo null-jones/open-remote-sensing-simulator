@@ -1,4 +1,5 @@
 /** WP-2.18c: two results side by side, names, and the first page. */
+import { record } from './record';
 import { createProject, expect, shot, test } from './server';
 
 test.describe.configure({ mode: 'serial' });
@@ -9,6 +10,10 @@ test.beforeAll(async ({ playwright, server }) => {
   server.sample('two', 'first', 192, 256);
   server.sample('two', 'second', 192, 256);
   server.sample('two', 'other', 96, 128);
+  // the first two are of one view of one scene
+  record(server.workspace, 'two', 'first');
+  record(server.workspace, 'two', 'second');
+  record(server.workspace, 'two', 'other', { altitude: 45 });
   await request.dispose();
 });
 
@@ -29,7 +34,7 @@ test('pixels and zoom stay when another result of the same frame is looked at', 
 }) => {
   const all = await listed(page);
   expect(new Set(all.map((o) => o.name)).size).toBe(all.length);
-  const id = (part: string) => all.find((o) => o.name.includes(part))!.id;
+  const id = (part: string) => `${part}~cube.zarr`;
   await page.goto(`/p/two/images/${id('first')}`);
   const pins = page.locator('.look-pins tr');
   await expect(pins).toHaveCount(3);
@@ -57,8 +62,8 @@ test('pixels and zoom stay when another result of the same frame is looked at', 
 });
 
 test('two results are compared side by side, linked, by keyboard', async ({ page }) => {
-  const all = await listed(page);
-  const id = (part: string) => all.find((o) => o.name.includes(part))!.id;
+  await listed(page);
+  const id = (part: string) => `${part}~cube.zarr`;
   await page.goto(`/p/two/images/${id('first')}`);
   await expect(page.locator('.look-pins tr')).toHaveCount(3);
   const compare = page.getByRole('button', { name: 'Compare' });

@@ -222,3 +222,23 @@ def test_wp218b_the_command_line_says_a_scene_is_small(tmp_path: Path) -> None:
     said = [line for line in result.output.splitlines() if "Scene is small" in line]
     assert len(said) == 1
     assert "about 10 x 2 of 256 x 256 pixels" in said[0]
+
+
+def test_wp218b_the_sun_limit_is_at_seventy_degrees_exactly(
+    client: httpx.Client, scene: None
+) -> None:
+    put(client, "run", "s2", the_run(solar_zenith_deg=70, solar_azimuth_deg=100))
+    assert client.get(f"{RUN}/check").json()["sun_limit"] is None
+    put(client, "run", "s2", the_run(solar_zenith_deg=70.1, solar_azimuth_deg=100), base=1)
+    limit = client.get(f"{RUN}/check").json()["sun_limit"]
+    assert limit["solar_zenith_deg"] == pytest.approx(70.1, abs=1e-9)
+
+
+def test_wp218b_the_crop_of_a_scene_off_the_centre_still_holds_all_of_it(
+    client: httpx.Client, scene: None
+) -> None:
+    put(client, "run", "s2", the_run(scene_centre_offset_m=[200, 0]))
+    framing = client.get(f"{RUN}/check").json()["framing"]
+    # The panels end at x = -50 m, 250 m from the image's centre: 25 pixels of 10 m, and the
+    # scene in the middle half of the image makes its side 4 x 25.
+    assert framing["crop_image_size_px"] == [100, 100]

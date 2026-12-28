@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react';
 
 import { Link, projectHref, when } from '../components/ui';
-import { EXAMPLES } from '../lib/example';
+import { useExamples } from '../lib/example';
 import { runNames } from '../lib/runNames';
 import { Button, icons, Info } from '../ui';
 import { Examples } from './Examples';
@@ -52,6 +52,7 @@ export function ProjectMenu({ slug, name }: { slug: string; name: string }) {
 }
 
 function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
+  const examples = useExamples();
   const [filter, setFilter] = useState('');
   const all = useProjects().data?.projects ?? [];
   const needle = filter.trim().toLowerCase();
@@ -81,8 +82,11 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
         <div className="ui-row frame-head">
           <h2>New</h2>
           <Info title="Examples">
-            <p>Car park: {EXAMPLES.carPark.description}</p>
-            <p>Flat site: {EXAMPLES.flatSite.description}</p>
+            {examples?.examples.map((e) => (
+              <p key={e.key}>
+                {e.name}: {e.description}
+              </p>
+            ))}
           </Info>
         </div>
         <div className="frame-new">

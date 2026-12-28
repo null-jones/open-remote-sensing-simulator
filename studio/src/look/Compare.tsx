@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, projectHref, when } from '../components/ui';
+import { focusNext, useFocusNext } from '../lib/focusNext';
 import { useJobs } from '../lib/jobs';
 import { navigate } from '../lib/router';
 import { runNames } from '../lib/runNames';
@@ -23,7 +24,7 @@ import {
 } from '../viewer/useSelections';
 import './look.css';
 import { materialName, tellApart } from './names';
-import { usePinFacts } from './pins';
+import { usePinFacts, useTyped } from './pins';
 import {
   placeOf,
   recall,
@@ -98,6 +99,8 @@ function follow(own: DisplayState, lead: DisplayState): DisplayState {
   };
 }
 
+type Held = Spot & { key: string };
+
 function Both(props: {
   slug: string;
   products: Summary[];
@@ -107,6 +110,7 @@ function Both(props: {
   second: Product;
 }) {
   const { slug, a, b, first, second, products } = props;
+  useFocusNext('.compare [data-stage-heading]');
   const places = useMemo(() => [placeOf(first), placeOf(second)] as const, [first, second]);
   const [placeA, placeB] = places;
   const linked = placeA.key === placeB.key;
@@ -115,12 +119,17 @@ function Both(props: {
     const found = recall(slug);
     return found?.key === placeA.key ? found : undefined;
   });
-  const [spots, setSpots] = useState<Spot[]>(from?.spots ?? []);
+  // A spot belongs to the positions it was picked in: where A and B are not linked, each has
+  // its own.
+  const [spots, setSpots] = useState<Held[]>(
+    () => from?.spots.map((s) => ({ ...s, key: from.key })) ?? [],
+  );
   const [gaze, setGaze] = useState<Gaze | null>(from?.gaze ?? null);
   const [ownGaze, setOwnGaze] = useState<Gaze | null>(null);
   const [curvesOf, setCurvesOf] = useState(from?.curvesOf);
   const [shared, setShared] = useState(true);
   const [adding, setAdding] = useState(false);
+  const byHand = useRef(!!from?.byHand);
 
   // With nothing picked before, the same three pixels as on Look.
   const picks = useQuery({
@@ -139,33 +148,37 @@ function Both(props: {
     if (started.current || !picks.data) return;
     started.current = true;
     setSpots(
-      picks.data.picks.map((p, slot) =>
-        spotOf({ row: p.row, col: p.col, rows: 1, cols: 1, slot, area: false }, placeA),
-      ),
+      picks.data.picks.map((p, slot) => ({
+        ...spotOf({ row: p.row, col: p.col, rows: 1, cols: 1, slot, area: false }, placeA),
+        key: placeA.key,
+      })),
     );
   }, [picks.data, placeA]);
   useEffect(() => {
     if (!started.current && !spots.length) return;
-    remember(slug, { key: placeA.key, spots, gaze, curvesOf });
+    const ofA = spots.filter((s) => s.key === placeA.key);
+    remember(slug, { key: placeA.key, spots: ofA, gaze, curvesOf, byHand: byHand.current });
   }, [slug, placeA, spots, gaze, curvesOf]);
 
   const selectionsA = useMemo(
-    () => spots.flatMap((s) => selectionAt(s, placeA) ?? []),
+    () => spots.flatMap((s) => (s.key === placeA.key ? (selectionAt(s, placeA) ?? []) : [])),
     [spots, placeA],
   );
   const selectionsB = useMemo(
-    () => (linked ? spots.flatMap((s) => selectionAt(s, placeB) ?? []) : []),
-    [spots, placeB, linked],
+    () => spots.flatMap((s) => (s.key === placeB.key ? (selectionAt(s, placeB) ?? []) : [])),
+    [spots, placeB],
   );
   const pick = useCallback(
     (place: Place, rect: Rect, area: boolean, add: boolean) => {
       started.current = true;
+      byHand.current = true;
       setSpots((now) => {
-        const kept = add || adding ? now : [];
+        // A plain click replaces the spots of the picture clicked, not the other one's own.
+        const kept = add || adding ? now : now.filter((s) => s.key !== place.key);
         let slot = 0;
         while (kept.some((s) => s.slot === slot)) slot += 1;
         if (slot >= MAX_PINS) return kept;
-        return [...kept, spotOf({ ...rect, area, slot }, place)];
+        return [...kept, { ...spotOf({ ...rect, area, slot }, place), key: place.key }];
       });
       setAdding(false);
     },
@@ -212,9 +225,17 @@ function Both(props: {
   const x = wavelengths.length ? wavelengths : Array.from({ length: any?.bands ?? 1 }, (_, i) => i);
   const times = (values: (number | null)[]) => values.map((v) => (v === null ? null : v * scale));
 
-  const facts = usePinFacts(slug, a, first.layers, undefined, {}, undefined, selectionsA);
+  // Each spot once, read from A where A has it, else from B.
+  const onlyB = useMemo(
+    () => selectionsB.filter((s) => !selectionsA.some((t) => t.slot === s.slot)),
+    [selectionsA, selectionsB],
+  );
+  const factsA = usePinFacts(slug, a, first.layers, undefined, {}, undefined, selectionsA);
+  const factsB = usePinFacts(slug, b, second.layers, undefined, {}, undefined, onlyB);
+  const pins = [...selectionsA, ...onlyB];
+  const facts = [...factsA, ...factsB];
   const names = tellApart(
-    selectionsA.map((s, i) => {
+    pins.map((s, i) => {
       const material = facts[i]?.material;
       return s.area
         ? `Area ${s.slot + 1}`
@@ -224,7 +245,13 @@ function Both(props: {
     }),
     facts.map((f) => f.level),
   );
-  const nameOf = new Map(selectionsA.map((s, i) => [s.slot, names[i]!]));
+  const nameOf = new Map(pins.map((s, i) => [s.slot, names[i]!]));
+
+  // As on Look: where much of a spot's spectrum was typed in, its values are estimates.
+  const approxOf = (selections: Selection[], typed: (readonly string[])[]) =>
+    new Set(selections.flatMap((s, i) => (typed[i]?.length ? [s.slot] : [])));
+  const approxA = approxOf(selectionsA, useTyped(slug, a, selectionsA));
+  const approxB = approxOf(selectionsB, useTyped(slug, b, selectionsB));
 
   const curves: Curve[] = [
     ...readA.curves.map((c) => ({ ...c, side: 'A', own: layerA?.wavelength_nm, dash: '' })),
@@ -235,6 +262,7 @@ function Both(props: {
     name: `${side} ${c.name}`,
     label: `${side} ${nameOf.get(c.slot) ?? ''}`,
     x: own ?? undefined,
+    approx: (side === 'A' ? approxA : approxB).has(c.slot),
     values: times(c.values),
     std: c.std && times(c.std),
     marked: true,
@@ -247,8 +275,10 @@ function Both(props: {
     value: p.product_id,
     label: called.get(p.product_id) ?? p.path,
   }));
-  const go = (one: string, two: string) =>
+  const go = (changed: 'A' | 'B', one: string, two: string) => {
+    focusNext(`figure[aria-label="Picture ${changed}"] select`);
     navigate(`${projectHref(slug, 'images', one)}?with=${encodeURIComponent(two)}`);
+  };
 
   const bandText = (band: number) =>
     wavelengths.length ? `${Math.round(wavelengths[band]!)} nm` : `band ${band}`;
@@ -270,7 +300,7 @@ function Both(props: {
       letter={letter}
       id={id}
       options={options.filter((o) => o.value !== other)}
-      onChoose={(next) => (letter === 'A' ? go(next, b) : go(a, next))}
+      onChoose={(next) => (letter === 'A' ? go('A', next, b) : go('B', a, next))}
       made={readable.find((p) => p.product_id === id)}
       jobs={jobs}
       product={letter === 'A' ? first : second}
@@ -284,7 +314,7 @@ function Both(props: {
       }))}
       place={place}
       gaze={view}
-      onSelect={(rect, area, add) => (letter === 'A' || linked) && pick(place, rect, area, add)}
+      onSelect={(rect, area, add) => pick(place, rect, area, add)}
       empty={!state.layer}
     />
   );
@@ -315,12 +345,21 @@ function Both(props: {
             Same stretch
           </Button>
           <Button onClick={() => setGaze(null)}>Fit</Button>
-          <Button onClick={() => navigate(projectHref(slug, 'images', a))}>Done</Button>
+          <Button
+            onClick={() => {
+              focusNext('[data-compare]');
+              navigate(projectHref(slug, 'images', a));
+            }}
+          >
+            Done
+          </Button>
         </div>
       </header>
       {!linked && (
         <p className="look-caution compare-note" role="status">
-          Different ground: not linked
+          {placeA.scene && placeB.scene && placeA.scene !== placeB.scene
+            ? 'Different ground: not linked'
+            : 'Not linked: ground position unknown'}
         </p>
       )}
       <div className="compare-sides">
@@ -366,7 +405,13 @@ function Both(props: {
               </Button>
             )}
             {spots.length > 0 && (
-              <Button kind="quiet" onClick={() => setSpots([])}>
+              <Button
+                kind="quiet"
+                onClick={() => {
+                  byHand.current = true;
+                  setSpots([]);
+                }}
+              >
                 Clear
               </Button>
             )}
@@ -389,18 +434,26 @@ function Both(props: {
           )}
         </div>
         <ul className="compare-pins" aria-label="Picked pixels">
-          {selectionsA.map((s, i) => (
+          {pins.map((s, i) => (
             <li key={s.slot}>
               <span className="ui-sr">{selectionName(s)}</span>
               <PinMark slot={s.slot} area={s.area} />
-              <span>{names[i]}</span>
+              <span>
+                {(approxA.has(s.slot) || approxB.has(s.slot)) && (
+                  <span className="look-caution">≈ </span>
+                )}
+                {names[i]}
+              </span>
               {linked && !selectionsB.some((t) => t.slot === s.slot) && (
                 <span className="look-muted">not on B</span>
               )}
               <IconButton
                 label={`Remove ${selectionName(s)}`}
                 icon={<icons.CloseIcon />}
-                onClick={() => setSpots((now) => now.filter((o) => o.slot !== s.slot))}
+                onClick={() => {
+                  byHand.current = true;
+                  setSpots((now) => now.filter((o) => o.slot !== s.slot));
+                }}
               />
             </li>
           ))}

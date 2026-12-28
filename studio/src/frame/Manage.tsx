@@ -80,6 +80,10 @@ export function Delete({ project, onClose }: { project: Project; onClose: () => 
       forget(slug);
       await client.invalidateQueries({ queryKey: ['projects'] });
       onClose();
+      // The button that opened this went with the project.
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>('[data-stage-heading]')?.focus(),
+      );
     },
   });
   const found = footprint.data;

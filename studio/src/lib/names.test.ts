@@ -40,6 +40,28 @@ describe('names of runs and pictures', () => {
     ]);
   });
 
+  it('tells apart the height and the tilt of the camera', () => {
+    const at = { altitudeM: 90, tiltDeg: 10, azimuthDeg: 180 };
+    expect(names([run('1', at), run('2', { ...at, altitudeM: 45 })])).toEqual([
+      'Drone · 90 m',
+      'Drone · 45 m',
+    ]);
+    expect(names([run('1', at), run('2', { ...at, tiltDeg: 0 })])).toEqual([
+      'Drone · tilted 10°',
+      'Drone · straight down',
+    ]);
+    expect(names([run('1', at), run('2', { ...at, azimuthDeg: 90 })])).toEqual([
+      'Drone · from 180°',
+      'Drone · from 90°',
+    ]);
+    expect(names([run('1', { altitudeM: 786_000 }), run('2', at)])[0]).toBe('Drone · 786 km');
+  });
+
+  it('is not made longer by a run that does not say', () => {
+    const bare = run('2', { air: undefined, sunDeg: undefined, scene: undefined });
+    expect(names([run('1'), bare])).toEqual(['Drone', 'Drone (2)']);
+  });
+
   it('tells apart the same height of sun at two times', () => {
     expect(
       names([

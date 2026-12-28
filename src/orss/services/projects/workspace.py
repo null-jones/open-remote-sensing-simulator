@@ -90,6 +90,27 @@ _LISTED_IN_ERRORS = 30
 _REMOVE_ATTEMPTS = 6
 
 
+def _contents(directory: Path) -> tuple[int, int, int]:
+    """Documents, entries of ``outputs/`` and entries of ``cache/``."""
+    layout = open_layout(directory)
+    documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
+    return documents, _count(directory / "outputs"), _count(directory / "cache")
+
+
+def _refuse_unless_empty(slug: str, directory: Path) -> tuple[int, int, int]:
+    documents, outputs, cache = _contents(directory)
+    by_hand = _files_by_hand(open_layout(directory))
+    if documents or outputs or cache or by_hand:
+        others = f" and {by_hand} file(s) ORSS did not write" if by_hand else ""
+        raise ProjectNotEmptyError(
+            f"project {slug!r} holds {documents} document(s), {outputs} entr(ies) in "
+            f"outputs/ and {cache} in cache/{others}; deleting it is permanent. "
+            "Nothing was deleted. Pass force=True (after the user has agreed) to "
+            "delete it anyway"
+        )
+    return documents, outputs, cache
+
+
 def check_slug(slug: object) -> str:
     """Return ``slug`` if it is a valid project slug.
 
@@ -291,7 +312,8 @@ class Workspace:
         return ProjectFootprint(
             name=layout.manifest.name,
             documents=documents,
-            outputs=_count(directory / "outputs"),
+            # a run's folder each; what was exported is no result of its own
+            outputs=_count(directory / "outputs") - (directory / "outputs" / "exports").is_dir(),
             files=files,
             bytes=size,
         )
@@ -328,6 +350,18 @@ class Workspace:
                 scope="workspace",
                 as_slugs=True,
             )
+
+    @public
+    def check_empty(self, slug: str) -> None:
+        """Refuse, changing nothing, what :meth:`delete` without ``force`` would refuse.
+
+        Raises:
+            ProjectNotEmptyError: the project has content.
+            InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        """
+        directory = self.path(slug)
+        with self._confined():
+            _refuse_unless_empty(slug, directory)
 
     @public
     def delete(
@@ -369,19 +403,9 @@ class Workspace:
         with self._confined():
             _os.rename(directory, trash)
             try:
-                layout = open_layout(trash)
-                documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
-                outputs = _count(trash / "outputs")
-                cache = _count(trash / "cache")
-                by_hand = _files_by_hand(layout)
-                if (documents or outputs or cache or by_hand) and not force:
-                    others = f" and {by_hand} file(s) ORSS did not write" if by_hand else ""
-                    raise ProjectNotEmptyError(
-                        f"project {slug!r} holds {documents} document(s), {outputs} entr(ies) in "
-                        f"outputs/ and {cache} in cache/{others}; deleting it is permanent. "
-                        "Nothing was deleted. Pass force=True (after the user has agreed) to "
-                        "delete it anyway"
-                    )
+                documents, outputs, cache = (
+                    _contents(trash) if force else _refuse_unless_empty(slug, trash)
+                )
                 if busy is not None and busy(slug):
                     raise ProjectBusyError(
                         f"project {slug!r} is in use (a job is running in it); nothing was "

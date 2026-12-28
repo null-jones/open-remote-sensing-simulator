@@ -2,16 +2,12 @@ import type { ReactNode } from 'react';
 
 import { Failure } from '../components/ui';
 import { useExample, type ExampleName } from '../components/useExample';
+import { exampleOf, useExamples } from '../lib/example';
 import { Button } from '../ui';
 
 // The one the getting-started guide uses comes first. Where its data is missing, Set up says so
 // and has the button that gets it, or the flat site.
 const ORDER: readonly ExampleName[] = ['carPark', 'flatSite'];
-
-const LINES: Record<ExampleName, string> = {
-  carPark: 'Parked cars, from a drone',
-  flatSite: 'Plain ground, from a satellite',
-};
 
 /** A button and, under it, what it opens. */
 export function Choice({ line, children }: { line?: string; children: ReactNode }) {
@@ -42,10 +38,11 @@ export function Examples({
   said?: boolean;
 }) {
   const example = useExample(taken);
+  const defined = useExamples();
   return (
     <>
       {ORDER.map((which, i) => (
-        <Choice key={which} line={said ? LINES[which] : undefined}>
+        <Choice key={which} line={said ? exampleOf(defined, which)?.line : undefined}>
           <Button
             kind={main && i === 0 ? 'main' : 'plain'}
             disabled={example.isPending}
