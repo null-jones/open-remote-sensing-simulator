@@ -58,9 +58,9 @@ EXAMPLE_NOTES: dict[str, str] = {
     "plan_dataset says what it would make, start_dataset renders it.",
     "run": _SHARED_NOTE
     + " To switch a run from a document to a preset with a merge patch, delete the path: "
-    '{"sensor": {"preset": "landsat8_oli", "path": null}}. The Sentinel-2, Landsat and '
-    "WorldView presets have no aperture, so a run using one cannot ask for dn; the Wyvern, "
-    "Safran and generic presets have one.",
+    '{"sensor": {"preset": "landsat8_oli", "path": null}}. Every preset but WorldView Legion '
+    "can give dn: Sentinel-2 and Landsat 8 as their data products (noise from published "
+    "signal-to-noise ratios), the Wyvern, Safran and generic presets from their aperture.",
 }
 
 GUIDE = """\

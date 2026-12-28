@@ -116,8 +116,8 @@ class _Run:
             name: empty(cube, np.float32)
             for name in ("radiance", "toa_reflectance", "surface_reflectance")
         }
-        if plan.detector is not None:
-            cubes["dn"] = empty(cube, run_pipeline._dn_type(plan.detector))
+        if plan.detector is not None or plan.ratio is not None:
+            cubes["dn"] = empty(cube, run_pipeline._dn_type(plan))
             cubes["saturated"] = empty(cube, np.bool_)
         truth = {}
         materials = len(plan.scene.labels.materials)

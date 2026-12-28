@@ -54,7 +54,7 @@ def product_layers(
     outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
     if materials is None:
         materials = len(used_materials(bundle.expanded_scene))
-    bit_depth = bundle.sensor.detector.bit_depth
+    bit_depth = bundle.sensor.dn_bit_depth
     declared: dict[str, tuple[tuple[int, ...], int]] = {
         "radiance": (cube, 4),
         "dn": (cube, 1 if bit_depth <= 8 else 2 if bit_depth <= 16 else 4),

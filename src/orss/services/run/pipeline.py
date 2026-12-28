@@ -34,13 +34,13 @@ from orss.core import SpectralGrid
 from orss.errors import ProductWriteError, RenderError, RunResourceError
 from orss.instrument import (
     NO_DATA_DN,
-    DetectorParameters,
     SensorBlur,
     band_photon_radiance,
     band_radiance,
     detector_pattern,
     pattern_record,
     simulate_dn_block,
+    simulate_ratio_dn,
 )
 from orss.io import (
     BandTable,
@@ -142,7 +142,13 @@ from orss.services.run.renderer import (
     Window,
     render_camera,
 )
-from orss.services.run.spatial import Frame, blur_bands, blur_noise, detect_blurred
+from orss.services.run.spatial import (
+    Frame,
+    blur_bands,
+    blur_noise,
+    detect_blurred,
+    detect_blurred_ratio,
+)
 from orss.services.run.terrain import credit_notice
 from orss.services.run.tiles import (
     TRUTH_DESCRIPTIONS,
@@ -838,6 +844,8 @@ def _describe(
         **({"streamed": True} if streamed else {}),
         # only for a detector with a fixed pattern, so that other summaries are as before
         **_fixed_pattern_record(plan),
+        # only with noise by ratio, so that other summaries are as before
+        **_ratio_record(plan, made.tables),
         **({"blur_mtf": list(plan.blur_mtf)} if plan.blur else {}),
         # exactly what --overwrite may remove
         "files": sorted([*written, SUMMARY_NAME]),
@@ -1050,7 +1058,7 @@ def _assemble(
         made = _strip_cubes(
             plan, block, tables, environment, assembler, seen, factor, set(cubes), dn_seed
         )
-        if plan.detector is not None and "dn" not in cubes:
+        if "dn" in made and "dn" not in cubes:
             cubes["dn"] = _memmap(scratch / "dn.npy", made["dn"].dtype, (rows, columns, bands))
             cubes["saturated"] = _memmap(
                 scratch / "saturated.npy", np.bool_, (rows, columns, bands)
@@ -1072,6 +1080,39 @@ def _fixed_pattern_record(plan: RunPlan) -> dict[str, Any]:
             "in_digital_numbers": True,
             "in_radiance_and_reflectance": False,
             "in_sampling_noise": False,
+        }
+    }
+
+
+def reflectance_per_radiance(plan: RunPlan, tables: AtmosphereTables) -> NDArray[np.float64]:
+    """Per band, the reflectance of the digital numbers per unit of radiance: ``pi / (E cos(sun
+    zenith))``, or ``pi / E`` for a product that leaves the sun angle out."""
+    assert plan.ratio is not None  # noqa: S101 - the caller looked
+    factor = irradiance_factor(plan, tables)
+    if plan.ratio.sun_zenith_in_reflectance:
+        return factor
+    return np.asarray(factor * tables.geometry.cos_solar_zenith, np.float64)
+
+
+def _ratio_record(plan: RunPlan, tables: AtmosphereTables) -> dict[str, Any]:
+    """The summary's ``digital_numbers``: how to turn a DN back into radiance."""
+    if plan.ratio is None:
+        return {}
+    per_dn = 1.0 / (plan.ratio.dn_per_unit_reflectance * reflectance_per_radiance(plan, tables))
+    return {
+        "digital_numbers": {
+            "noise": "signal_to_noise",
+            # as drawn: the published ratio, scaled where the pixel is of another size
+            "snr_at_reference": [round(float(v), 3) for v in plan.ratio.snr],
+            "scale": "top-of-atmosphere reflectance"
+            + ("" if plan.ratio.sun_zenith_in_reflectance else " times cos(sun zenith)"),
+            "bit_depth": plan.ratio.bit_depth,
+            "dn_per_unit_reflectance": plan.ratio.dn_per_unit_reflectance,
+            "offset_dn": plan.ratio.offset_dn,
+            "no_data_dn": 0,
+            "saturated_dn": plan.ratio.max_dn,
+            "radiance_w_m2_sr_nm_per_dn": [float(v) for v in per_dn],
+            "radiance_at_dn_0_w_m2_sr_nm": [float(-plan.ratio.offset_dn * v) for v in per_dn],
         }
     }
 
@@ -1110,6 +1151,15 @@ def _strip_cubes(
                 f"{block.row_offset + 1} to {block.row_offset + cube.shape[0]}; nothing was "
                 "written. This is a fault in the simulator."
             )
+    if plan.ratio is not None:
+        out["dn"], out["saturated"] = simulate_ratio_dn(
+            out["radiance"],
+            plan.ratio,
+            reflectance_per_radiance(plan, tables),
+            dn_seed,
+            row_start=block.row_offset,
+            column_start=block.col_offset,
+        )
     if plan.detector is not None:
         result = simulate_dn_block(
             radiance,
@@ -1211,10 +1261,24 @@ def _assemble_blurred(
             seen = truth["surface_reflectance"][where]
             cubes["surface_reflectance"][where] = _band_mean(_to_grid(seen, plan), plan)
             _require_finite(plan, "surface_reflectance", cubes["surface_reflectance"][where], start)
+    if plan.ratio is not None:
+        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan), size)
+        cubes["saturated"] = _memmap(scratch / "saturated.npy", np.bool_, size)
+        detect_blurred_ratio(
+            blur,
+            cubes["radiance"],
+            plan.ratio,
+            reflectance_per_radiance(plan, tables),
+            plan.bundle.run.seed,
+            cubes["dn"],
+            cubes["saturated"],
+            step,
+            blurring,
+        )
     if plan.detector is not None and photons is not None:
         light = _memmap(scratch / "photons.npy", np.float32, size)
         blur_bands(blur, photons, light, frame, blurring)
-        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan.detector), size)
+        cubes["dn"] = _memmap(scratch / "dn.npy", _dn_type(plan), size)
         cubes["saturated"] = _memmap(scratch / "saturated.npy", np.bool_, size)
         detect_blurred(
             blur,
@@ -1230,9 +1294,9 @@ def _assemble_blurred(
     return cubes
 
 
-def _dn_type(detector: DetectorParameters) -> type[np.unsignedinteger[Any]]:
-    """The type :func:`simulate_dn_block` gives digital numbers."""
-    bits = detector.bit_depth
+def _dn_type(plan: RunPlan) -> type[np.unsignedinteger[Any]]:
+    """The type the run's digital numbers have."""
+    bits = plan.bundle.sensor.dn_bit_depth
     return np.uint8 if bits <= 8 else np.uint16 if bits <= 16 else np.uint32
 
 
@@ -1439,7 +1503,10 @@ def _layers(
                 "DN",
                 bands,
                 NO_DATA_DN,
-                "Digital numbers of one exposure",
+                "Digital numbers of one exposure"
+                if plan.ratio is None
+                else "Digital numbers of a data product: noisy top-of-atmosphere reflectance, "
+                "scaled (summary: digital_numbers)",
                 copy=False,
             )
         )

@@ -1,7 +1,7 @@
 # A run with every option. Its scene, sensor and atmosphere are documents saved under the
 # name "main" (save the other full examples under that name, or change the paths).
 # samples_per_pixel, transfer_step_nm and spectral_grid may be omitted. "dn" needs a sensor
-# with optics.aperture_diameter_mm: the Sentinel-2, Landsat and WorldView presets have none.
+# with optics.aperture_diameter_mm or noise (every preset but worldview_legion has one).
 kind: run
 schema_version: 0
 metadata:
