@@ -1,6 +1,7 @@
 """The cars in the bays of a :class:`~.site.Site`, for any caller with materials of its own."""
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -70,6 +71,7 @@ def place_cars(
     car_dirt: float | None = None,
     oil_bay_share: float | None = None,
     prefix: str = "",
+    weights: Sequence[float] | None = None,
 ) -> ParkedCars:
     """Cars in the bays of ``site``, and the places of its oil stains.
 
@@ -91,6 +93,7 @@ def place_cars(
         car_dirt: most dirt on a car, 0 to 1.
         oil_bay_share: share of bays with a stain, 0 to 1.
         prefix: put before every object id, so that several sites fit in one scene.
+        weights: per bay, above 1 to be used sooner and below 1 later.
     """
     n = len(site.bays)
     dims = DIMS[site.standard]
@@ -127,6 +130,8 @@ def place_cars(
         weight = 0.25 + math.exp(-math.dist(bay.centre, site.door) / 20.0)
         if bay.kind == "accessible":
             weight *= 0.3
+        if weights is not None:
+            weight *= weights[i]
         order.append((-(keys[i] ** (1.0 / weight)), i))
     used = sorted(i for _, i in sorted(order)[: round(occupancy * n)])
 

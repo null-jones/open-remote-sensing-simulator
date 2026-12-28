@@ -4,6 +4,7 @@ import itertools
 import math
 from collections.abc import Callable
 from dataclasses import replace
+from typing import Any
 
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes._common import stream
@@ -29,12 +30,13 @@ from orss.scene.recipes.parking.site import (
     Island,
     Planting,
     Site,
+    _more,
     centred,
     fill,
     lanes,
     turned,
 )
-from orss.scene.recipes.parking.types import TYPES, Draws, Plan
+from orss.scene.recipes.parking.types import TYPES, Draws, Plan, _chamfer
 
 EDGE_M = 8.0
 """How far the scene reaches past the site; the access roads end there."""
@@ -59,7 +61,14 @@ _FAR_M = 2000.0
 """Longer than any scene: how far a road and the street run before they are cut to it."""
 
 
-def _street(plan: Plan, width_m: float, gap_m: float) -> tuple[Point, Point]:
+def _chamfer_free(outline: Polygon, corner: int, cut: float, aisles: list[Aisle]) -> Polygon:
+    """``outline`` (a rectangle from its south west corner) with a corner cut, no nearer to an
+    aisle than the bays of a row reach."""
+    return _chamfer(outline, [corner], 0, cut, [segment_box(a.a, a.b, a.width_m + 11.0)
+                                                for a in aisles])  # fmt: skip
+
+
+def _street(plan: Any, width_m: float, gap_m: float) -> tuple[Point, Point]:
     """A point of the street and the direction to it: straight out of the first way in, past
     everything."""
     start, way, _, _ = plan.roads[0]
@@ -91,9 +100,10 @@ def _foot(p: Point, line: Aisle) -> Point:
     return add(line.a, t, (p[0] - line.a[0]) * t[0] + (p[1] - line.a[1]) * t[1])
 
 
-def _cut(site: Site, flows: list[int]) -> Site:
+def _cut(site: Site, flows: list[int], edge_m: float = EDGE_M) -> Site:
     """The scene's edge round the site, and the roads and street cut to it: a road heading for
     the street ends on it, any other at the edge."""
+    edge_m = max(edge_m, EDGE_M)
     points = [*site.outline, *(p for q in (*site.buildings, *site.drives) for p in q)]
     street = site.street
     if street is not None:
@@ -101,7 +111,7 @@ def _cut(site: Site, flows: list[int]) -> Site:
         side = left_of(unit(street.a, street.b))
         points += [add(_foot(p, street), side, s) for p in list(points) for s in (-half, half)]
     x0, y0, x1, y1 = bounds(points)
-    extent = (x0 - EDGE_M, y0 - EDGE_M, x1 + EDGE_M, y1 + EDGE_M)
+    extent = (x0 - edge_m, y0 - edge_m, x1 + edge_m, y1 + edge_m)
     roads = []
     for road, flow in zip(site.roads, flows, strict=True):
         start, far = (road.b, road.a) if flow < 0 else (road.a, road.b)
@@ -546,4 +556,5 @@ def _mirrored(site: Site) -> Site:
         None if site.street is None else aisle(site.street),
         tuple(poly(d) for d in site.drives),
         tuple(poly(q) for q in site.paths),
+        **_more(site, p, poly),
     )

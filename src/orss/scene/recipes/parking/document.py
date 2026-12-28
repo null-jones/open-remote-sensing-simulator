@@ -32,11 +32,15 @@ from orss.scene.recipes.parking.ground import (
     site_dirt,
     tree_litter,
     verge_layers,
+    walkway_layers,
     wear_layers,
+    zone_surfaces,
 )
+from orss.scene.recipes.parking.large import make_large
 from orss.scene.recipes.parking.limits import within_triangles
 from orss.scene.recipes.parking.markings import paint_layers
 from orss.scene.recipes.parking.planting import kerb_solids, site_planting
+from orss.scene.recipes.parking.things import large_things
 from orss.scene.spec.surface_checks import (
     MAX_SECONDS_PER_MILLION,
     estimate_seconds_per_million,
@@ -46,6 +50,7 @@ from orss.scene.spec.surfaces import LayeredMaterial
 # --------------------------------------------------------------------------- the document
 
 
+_MOST_GLAZED = 700
 _TIME_MARGIN_S = 0.5
 """Left under the checker's limit on the estimated seconds per million points."""
 _LEAST_MISSED = {
@@ -60,7 +65,18 @@ contrast; without the dark bands its contrast at 96 cm falls from 0.037 to 0.024
 condition 0.5, three seeds of 'blocks' and 'ring'), so they go last."""
 
 
-def _within_time(pavement: Document) -> list[str]:
+_LEAST_MISSED_LARGE = {
+    "footway_cracks": "cracks in the footways",
+    "slab_dirtier": "dirtier footway slabs",
+    "slab_darker": "darker footway slabs",
+    "drip_line": "the line of drips in the lanes",
+    "tree_leaves": "dead leaves under the trees",
+    "paving_strips": "the paving strips",
+}
+"""What a large lot gives up beyond those, in this order."""
+
+
+def _within_time(pavement: Document, large: bool = False) -> list[str]:
     """Leave out what is least missed while the checker's estimate of the pavement is close to
     its limit; return what was left out, in words.
 
@@ -81,13 +97,32 @@ def _within_time(pavement: Document) -> list[str]:
         else:
             pavement["layers"] = [x for x in pavement["layers"] if x["name"] != name]
         left.append(words)
+    for name, words in _LEAST_MISSED_LARGE.items() if large else ():
+        estimate = estimate_seconds_per_million(LayeredMaterial.model_validate(pavement))
+        if estimate <= MAX_SECONDS_PER_MILLION - _TIME_MARGIN_S:
+            break
+        if any(layer["name"] == name for layer in pavement["layers"]):
+            pavement["layers"] = [x for x in pavement["layers"] if x["name"] != name]
+            left.append(words)
     return left
 
 
 def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Document:
     """The scene document of a car park whose ``layout`` is not ``rows``."""
-    kind = params.layout if params.layout != "any" else choose(params.bays, params.seed)
-    site = make_site(kind, params.bays, params.standard, params.seed, params.heading_deg)
+    if params.layout == "large":
+        assert params.lot_width_m is not None  # noqa: S101
+        assert params.lot_depth_m is not None  # noqa: S101
+        kind = "large"
+        site = make_large(
+            params.lot_width_m,
+            params.lot_depth_m,
+            params.standard,
+            params.seed,
+            params.heading_deg,
+        )
+    else:
+        kind = params.layout if params.layout != "any" else choose(params.bays, params.seed)
+        site = make_site(kind, params.bays, params.standard, params.seed, params.heading_deg)
     use = Materials(params)
     ageing = wear_ageing(params)
     base_role = asphalt_surface(use, ageing)
@@ -99,15 +134,20 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         occupancy=params.occupancy,
         condition=params.condition,
         pixel_m=params.pixel_m,
-        glazing=params.glazing,
+        # without models each glazed box car has a material of its own, of which a scene
+        # holds 1000
+        glazing=params.glazing and len(site.bays) * params.occupancy <= _MOST_GLAZED,
         car_dirt=params.car_dirt,
         oil_bay_share=params.oil_bay_share,
+        weights=[site.zones[z].occupancy if z >= 0 else 1.0 for z in site.bay_zones] or None,
     )
     cars, stains = parked.objects, list(parked.stains)
 
     layers = wear_layers(params, site, use)
     layers += oil_drips(params, use, stains)
+    layers += zone_surfaces(params, site, use)
     layers += footways(params, site, use)
+    layers += walkway_layers(params, site, use)
     layers += paint_layers(params, site, use)
     layers += site_dirt(params, site, use)
     layers += verge_layers(params, site, use)
@@ -119,7 +159,12 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
         built, roofs = flat_buildings(params, site, use)
     planting, crowns = site_planting(params, site, use, library)
     layers += tree_litter(params, site, use, crowns)
-    others = [*(("kerb", e) for e in kerb_solids(site, use)), *planting, *built]
+    others = [
+        *(("kerb", e) for e in kerb_solids(site, use)),
+        *planting,
+        *built,
+        *large_things(params, site, use),
+    ]
     objects: dict[str, Document] = {}
     for number, (name, entry) in enumerate(cars, start=1):
         entry["instance_id"] = number
@@ -129,12 +174,12 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
     for number, (name, entry) in enumerate(others, start=kerbs + 1):
         if name == "kerb":
             entry["instance_id"], entry["group"] = kerbs, "kerbs"
-        elif name.startswith("building_"):
+        elif name.startswith(("building_", "shelter_")):
             entry["instance_id"] = wholes.setdefault(name, number)
         else:
             entry["instance_id"] = number
         key = name
-        if name in ("kerb", "house") or name.startswith("building_"):
+        if name in ("kerb", "house", "charger") or name.startswith(("building_", "shelter_")):
             key = f"{name}_{number}"
         objects[key] = entry
 
@@ -154,7 +199,7 @@ def build_layout(params: CarParkParams, library: AssetLibrary | None) -> Documen
             "size_m": xy(x1 - x0, y1 - y0),
         },
     }
-    left_out = _within_time(pavement)
+    left_out = _within_time(pavement, large=kind == "large")
     island = verge_ground(params.condition, use, params.seed)
     surface: Document = {
         "type": "layered",

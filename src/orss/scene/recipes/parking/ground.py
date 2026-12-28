@@ -177,6 +177,51 @@ def slab_footprints(site: Site, seed: int) -> list[Document]:
     return slabs + [inscribed(d).footprint() for d in site.drives] + frontage(site)
 
 
+def walkway_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """The paved strips between the rows of a large lot (``footways`` keeps off the lot)."""
+    if not site.walkways:
+        return []
+    slabs = [inscribed(q).footprint() for q in site.walkways]
+    return [
+        _grass.noise(
+            "walkways",
+            use("concrete"),
+            1.0,
+            [1.0],
+            masks=[near_footprints(slabs)],
+            brightness=curve(params.condition, 0.02, 0.04, new=0.015),
+        )
+    ]
+
+
+def zone_surfaces(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """Sections of a large lot that were surfaced again, or never: newer or paler asphalt."""
+    new = [z.polygon for z in site.zones if z.surface == "new"]
+    old = [z.polygon for z in site.zones if z.surface == "old"]
+    out: list[Document] = []
+    ageing = wear_ageing(params)
+    if new:
+        strokes = []
+        for polygon in new:
+            a, b, c, d = polygon
+            strokes.append(
+                paint_segment(
+                    ((a[0] + d[0]) / 2, (a[1] + d[1]) / 2),
+                    ((b[0] + c[0]) / 2, (b[1] + c[1]) / 2),
+                    math.dist(a, d),
+                )
+            )
+        out += markings_layers("resurfaced", patch_asphalt(use, ageing), strokes, 1.0)
+    if old:
+        masks = [near_footprints([inscribed(q).footprint() for q in old])]
+        layer = _grass.noise(
+            "paler_sections", use("asphalt_aged"), 0.85, [14.0, 4.0, 0.6], softness=1.0, masks=masks
+        )
+        layer["strength"] = 0.35  # a difference between sections, not blotches
+        out.append(layer)
+    return out
+
+
 def footways(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """The footways: concrete slabs with their joints, a few of them darker."""
     slabs = slab_footprints(site, params.seed)
