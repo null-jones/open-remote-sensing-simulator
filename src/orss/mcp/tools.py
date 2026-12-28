@@ -953,6 +953,11 @@ class ExportRun(_Args):
     )
     labels: StrictBool = Field(default=False, description="Also the label layers.")
     picture: StrictBool = Field(default=False, description="Also the picture, as a PNG.")
+    other_layers: list[str] = Field(
+        default_factory=list,
+        description="Also these, such as abundance or height, as GeoTIFF.",
+        max_length=32,
+    )
 
 
 def _export_run(context: Context, args: ExportRun) -> types.CallToolResult:
@@ -961,7 +966,11 @@ def _export_run(context: Context, args: ExportRun) -> types.CallToolResult:
         raise InvalidJobRequestError("export_run needs a run of a project that succeeded")
     product_id = status.output_path.removeprefix("outputs/").replace("/", "~") + "~product.zarr"
     request = ExportRequest(
-        format=args.format, layer=args.layer, labels=args.labels, picture=args.picture
+        format=args.format,
+        layer=args.layer,
+        labels=args.labels,
+        picture=args.picture,
+        other_layers=tuple(args.other_layers),
     )
     started = begin_export(
         context.runner,

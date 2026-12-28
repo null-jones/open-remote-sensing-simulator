@@ -92,3 +92,15 @@ def test_a_server_that_asks_for_a_token_shows_no_folders(
     with other.client(base_url=other.url + "/api/v1", headers=headers) as client:
         assert client.post("/projects", json={"slug": "far", "name": "Far"}).status_code == 201
         assert client.post("/projects/far/exports/any/show").status_code == 403
+
+
+def test_a_server_that_asks_for_a_token_offers_no_show(
+    start_server: Callable[..., Server], tmp_path: Path
+) -> None:
+    other = start_server(token="t" * 32, workspace=tmp_path / "far")
+    headers = {"Authorization": "Bearer " + "t" * 32}
+    with other.client(base_url=other.url + "/api/v1", headers=headers) as client:
+        assert client.post("/projects", json={"slug": "survey", "name": "S"}).status_code == 201
+        job = tmp_path / "far" / "survey" / "outputs" / "job-1"
+        write_product(job, "cube.zarr", cube_layer(CUBE))
+        assert client.get(URL).json()["can_show"] is False
