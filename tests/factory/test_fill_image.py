@@ -10,7 +10,7 @@ import pytest
 from tests.scene.recipes.parking.geometry import Point, inside
 
 from orss.errors import OrssError
-from orss.factory.assemble import card
+from orss.factory.assemble import _layout_notes, card
 from orss.factory.checks import set_report
 from orss.factory.chip import _refuse_other_documents
 from orss.factory.documents import _centre, _extent_m, _footprint, scene_documents
@@ -222,3 +222,11 @@ def test_wp211l_c2_the_image_stays_on_the_lot_the_way_it_lies() -> None:
     wide, deep = draw.parameters["lot_width_m"], draw.parameters["lot_depth_m"]
     assert wide != deep
     assert _extent_m(draw) == (wide, deep)
+
+
+@pytest.mark.parametrize("own", [True, False])
+def test_wp211l_the_card_says_whether_layouts_repeat(own: bool) -> None:
+    """Only car parks of the standard layout share one grid of bays between the splits."""
+    said = " ".join(_layout_notes([{"recipe": "car_park"}], own_layouts=own))
+    assert ("no two scenes have the same layout" in said) is own
+    assert ("the same grid of bays" in said) is not own

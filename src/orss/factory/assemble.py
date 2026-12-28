@@ -442,8 +442,9 @@ def _class_counts(splits: Mapping[str, Mapping[str, Any]]) -> list[str]:
     ]
 
 
-def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
-    """How far val and test scenes are unseen layouts, for the recipes in the set."""
+def _layout_notes(records: Sequence[Mapping[str, Any]], *, own_layouts: bool) -> list[str]:
+    """How far val and test scenes are unseen layouts, for the recipes in the set;
+    ``own_layouts`` for car parks each drawn from its own seed (``car_park.fill_image``)."""
     recipes = {r["recipe"] for r in records}
     lines = []
     if "site" in recipes:
@@ -453,7 +454,14 @@ def _layout_notes(records: Sequence[Mapping[str, Any]]) -> list[str]:
             "nothing about places the set has not seen.",
             "",
         ]
-    if "car_park" in recipes:
+    if "car_park" in recipes and own_layouts:
+        lines += [
+            "Every car park is drawn from its own seed, so no two scenes have the same layout. "
+            "All follow the same rules: the scores say nothing about car parks laid out by "
+            "others.",
+            "",
+        ]
+    elif "car_park" in recipes:
         lines += [
             "Val, test and test_assets car parks are not unseen layouts: the recipe builds "
             "every car park from the same grid of bays, so every val and test car park has all "
@@ -562,7 +570,7 @@ def card(
         + (", ".join(spec.held_out_assets) or "none")
         + ".",
         "",
-        *(_layout_notes(records)),
+        *_layout_notes(records, own_layouts=bool(spec.car_park.fill_image)),
         *_quality(records, report),
         "## Labels",
         "",
