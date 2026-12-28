@@ -44,7 +44,8 @@ CHIP_FIXED_S = 19.0
 CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
 
 # A named sensor, beside the drone camera's figures above: its bands and the grid they need
-# cost the atmosphere, the assembly and the blur (8-core Mac, measured on chips of 128 px)
+# cost the atmosphere, the assembly and the blur. Rough figures, not calibrated: the chips
+# timed so far were made on a loaded computer.
 _ATMOSPHERE_S_PER_NM = 0.01
 _PIXEL_GRID_S = 1.0e-7
 _PIXEL_BAND_S = 4.0e-6
