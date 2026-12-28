@@ -10,6 +10,7 @@ from orss.render.scene import compile_scene
 from orss.scene.placement import seat_scene
 from orss.scene.spec.models import SceneSpec
 from orss.services.geometry.checks import check_geometry
+from orss.services.osm_scene import BuilderOptions
 
 
 def test_c1_imported_buildings_stand_on_plinths_and_raise_no_wall_of_warnings() -> None:
@@ -49,7 +50,7 @@ def test_h3_all_parts_of_one_building_share_one_seat_height_on_a_slope() -> None
     made.box(14, 2, 24, 18, building__part="yes", height="20", min_height="6")  # a tower
     made.box(26, 2, 38, 8, building__part="yes", height="8", roof__shape="gabled")
     made.box(26, 12, 38, 18, building__part="yes", height="14", min_height="6")
-    built = made.build()
+    built = made.build(options=BuilderOptions(greenery="off"))  # walls, not planting
     names = [n for n in built.document["objects"] if n.startswith(("building", "gable"))]
     assert len(names) >= 5
     document = copy.deepcopy(built.document)

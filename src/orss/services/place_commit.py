@@ -49,10 +49,12 @@ def _uninterrupted() -> Iterator[None]:
 
 def _said(kind: str, warnings: Sequence[Any]) -> list[str]:
     """One line for each sort of warning of a saved document: the first, and how many are like
-    it. A model that is not fetched yet is counted by the result, not warned of."""
+    it. A model that is not fetched yet is counted by the result, not warned of, and copies that
+    may overlap are meant to: the builder's woods have closed canopies."""
     sorts: dict[str, list[Any]] = {}
     for warning in warnings:
-        if warning.code != IssueCode.MESH_NOT_FOUND:
+        meant = warning.code == IssueCode.OVERLAP_POSSIBLE and warning.path.startswith("/scatter/")
+        if warning.code != IssueCode.MESH_NOT_FOUND and not meant:
             sorts.setdefault(warning.code, []).append(warning)
     return [
         f"{kind}: {first.path}: {first.message}" + (f" (and {len(rest)} more)" if rest else "")

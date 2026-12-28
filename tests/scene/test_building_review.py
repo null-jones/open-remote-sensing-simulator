@@ -21,6 +21,7 @@ from orss.scene.building import (
     triangle_bound,
 )
 from orss.scene.placement import footprint
+from orss.scene.scatter import expand_scatter
 from orss.scene.spec.models import MAX_SCENE_OPENINGS, ExtrudedPolygon, SceneSpec
 from orss.services import place_camera
 from orss.services.geometry.instances import instances_of
@@ -450,7 +451,8 @@ def test_a_default_map_scene_can_be_traced_by_the_rust_core_and_glass_cannot() -
         (BuilderOptions(glass_windows=True), ["glass or bare metal"]),
     ):
         built = _build(ways, options=options)
-        compiled = compile_scene(SceneSpec.model_validate(built.document), resolver=Resolver())
+        spec = expand_scatter(SceneSpec.model_validate(built.document))  # the planting
+        compiled = compile_scene(spec, resolver=Resolver())
         settings = type("Settings", (), {"samples_per_pixel": 64})()
         assert rust_loop.unsupported_features(compiled, [], settings) == wanted
     glass = [o["geometry"]["facade"] for o in _buildings(built).values()]

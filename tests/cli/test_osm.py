@@ -42,7 +42,7 @@ def test_it_writes_the_scene_of_the_service_and_says_what_was_assumed(name: str)
         assert json.loads(Path(name).read_text("utf-8")) == json.loads(
             json.dumps(expected.document)
         )
-    assert result.stdout.startswith("29 objects from 8 ways\n")
+    assert result.stdout.startswith("83 objects from 8 ways\n")
     for line in expected.report:
         assert line in result.stdout
     assert "Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/" in (

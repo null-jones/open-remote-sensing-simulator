@@ -1,0 +1,294 @@
+"""WP-2.10p: greenery where the map says nothing, and closed woods.
+
+Cover is counted from above on the built scene: scatter entries expanded, painted lawn by its
+share of the mix. Without an asset library the plants are balls, whose cover is exact; the tests
+marked ``external`` count the same on the library's meshes.
+"""
+
+import itertools
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from tests.services.osm_scene import cover
+from tests.services.osm_scene.test_builder import FRAME, Map, valid
+
+from orss.osm import parse_osm
+from orss.scene.recipes.assets import AssetLibrary
+from orss.services.osm_scene import (
+    BuilderOptions,
+    BuiltScene,
+    geometry,
+    greenery,
+    scene_from_extract,
+)
+from orss.services.osm_scene.unmapped import Raster
+
+SEEDS = (1, 2, 3, 4, 5)
+
+
+def build(
+    made: Map, half_m: float, seed: int = 1, root: Path | None = None, **options: Any
+) -> BuiltScene:
+    lat, lon = FRAME.from_local([-half_m, half_m], [-half_m, half_m])
+    bbox = (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1]))
+    library = None if root is None else AssetLibrary.open([root])
+    chosen = BuilderOptions(**{"wear": 0.0, **options})
+    return scene_from_extract(parse_osm(made.extract_xml()), bbox, seed, chosen, library)
+
+
+def wood(**tags: str) -> Map:
+    made = Map()
+    made.box(-140, -140, 140, 140, **(tags or {"natural": "wood"}))
+    return made
+
+
+def covers(made: Map, half_m: float, root: Path | None = None, **options: Any) -> np.ndarray:
+    """Cover from above of the middle of the box, one value a seed."""
+    raster = Raster.over((-half_m + 6, -half_m + 6, half_m - 6, half_m - 6), 0.25)
+    return np.array(
+        [
+            cover.crowns(build(made, half_m, seed, root, **options), raster, root).mean()
+            for seed in SEEDS
+        ]
+    )
+
+
+def z(values: np.ndarray, bound: float) -> float:
+    """How many standard errors of the mean the values lie above ``bound``."""
+    error = float(values.std(ddof=1)) / math.sqrt(len(values))
+    return (float(values.mean()) - bound) / max(error, 1e-9)
+
+
+@pytest.mark.parametrize("half_m", [25.0, 50.0, 100.0])
+def test_a_closed_wood_is_closed_in_leaf_season(half_m: float) -> None:
+    found = covers(wood(), half_m)
+    assert z(found, 0.80) > 5, found
+    assert found.mean() < 0.99, found  # gaps between crowns remain
+
+
+def test_an_open_wood_and_scrub_have_their_own_cover() -> None:
+    sparse = covers(wood(natural="wood", density="sparse"), 50.0)
+    assert z(sparse, 0.15) > 5, sparse
+    assert z(-sparse, -0.45) > 5, sparse
+    scrub = covers(wood(natural="scrub"), 50.0)
+    assert z(scrub, 0.45) > 5, scrub
+    assert z(-scrub, -0.75) > 5, scrub
+
+
+def test_a_deciduous_wood_is_bare_in_winter_and_a_conifer_wood_is_not() -> None:
+    assert covers(wood(), 50.0, month=1).max() < 0.02
+    assert covers(wood(natural="wood", leaf_type="needleleaved"), 50.0, month=1).min() > 0.8
+    assert covers(wood(), 50.0, month=7).min() > 0.8
+    built = build(wood(), 50.0, month=1)
+    (entry,) = built.document["scatter"].values()
+    assert [c["geometry"]["type"] for c in entry["choices"]] == ["cylinder"]
+
+
+@pytest.mark.parametrize(
+    ("month", "latitude", "bare"),
+    [(1, 52.0, True), (7, 52.0, False), (1, -40.0, False), (7, -40.0, True), (1, 10.0, False),
+     (None, 52.0, False)],
+)  # fmt: skip
+def test_leaf_season(month: int | None, latitude: float, bare: bool) -> None:
+    assert greenery.leaf_off(month, latitude) is bare
+
+
+def town(landuse: str = "residential") -> Map:
+    """Streets with pavements and rows of houses, nothing green mapped."""
+    made = Map()
+    for y in (-70, -20, 30, 80):
+        made.way([(-110, y), (110, y)], highway="residential", sidewalk="both")
+    for x in (-60, 60):
+        made.way([(x, -110), (x, 110)], highway="residential")
+    for y in (-70, -20, 30, 80):
+        for x0 in (-105, -50, -20, 10, 70):
+            for k in range(3):
+                x = x0 + k * 9
+                made.box(x, y + 9, x + 8, y + 18, building="house")
+                made.box(x, y - 18, x + 8, y - 9, building="house")
+    made.box(-150, -150, 150, 150, landuse=landuse)
+    return made
+
+
+def share(built: BuiltScene, half_m: float, root: Path | None = None) -> float:
+    """Vegetation seen from above of the whole box."""
+    raster = Raster.over((-half_m, -half_m, half_m, half_m), 0.25)
+    return float(cover.green(built, raster, root).mean())
+
+
+@pytest.mark.parametrize("half_m", [50.0, 100.0])
+def test_a_residential_town_is_as_green_as_published(half_m: float) -> None:
+    zone = greenery.ZONES["open_low"]
+    found = np.array([share(build(town(), half_m, seed), half_m) for seed in SEEDS])
+    assert z(found, zone.low) > 5, found
+    assert z(-found, -zone.high) > 5, found
+    report = " ".join(build(town(), half_m).report)
+    assert "open low-rise" in report
+    assert "aimed at 45%" in report
+
+
+def test_the_option_sets_the_share_or_switches_it_off() -> None:
+    made = town()
+    off = build(made, 100.0, greenery="off")
+    assert "scatter" not in off.document
+    assert not [n for n in off.document["objects"] if n.startswith(("street_", "front_"))]
+    assert not [x for x in ground(off) if x["name"].startswith("door_path")]
+    less, more = (share(build(made, 100.0, greenery=v), 100.0) for v in (0.2, 0.6))
+    assert less < share(build(made, 100.0), 100.0) < more
+    assert more - less > 0.2
+    desert = share(build(made, 100.0, climate="desert"), 100.0)
+    assert desert < less + 0.1
+
+
+@pytest.mark.parametrize("value", [-0.1, 0.9, "lush"])
+def test_a_share_out_of_range_is_refused(value: Any) -> None:
+    with pytest.raises(ValueError, match="greenery"):
+        BuilderOptions(greenery=value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "built", "height", "found"),
+    [
+        ("residential", 0.3, 6, "open_low"),
+        ("residential", 0.1, 6, "sparse"),
+        ("residential", 0.5, 6, "compact_low"),
+        ("central", 0.5, 15, "compact_mid"),
+        ("central", 0.3, 15, "open_mid"),
+        ("industrial", 0.3, 8, "large_low"),
+    ],
+)
+def test_the_zone_is_told_from_the_map(kind: str, built: float, height: float, found: str) -> None:
+    assert greenery.zone_type(kind, built, height) == found
+
+
+def test_industrial_ground_is_less_green_than_residential() -> None:
+    made = Map()
+    made.way([(-100, 0), (100, 0)], highway="residential")
+    for x in (-60, 0, 40):
+        made.box(x, 10, x + 30, 40, building="industrial")
+    made.box(-120, -120, 120, 120, landuse="industrial")
+    built = build(made, 100.0)
+    assert "large low-rise" in " ".join(built.report)
+    assert share(built, 100.0) < 0.25
+
+
+def ground(built: BuiltScene) -> list[dict[str, Any]]:
+    return list(built.document["materials"]["ground_surface"]["layers"])
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_nothing_invented_stands_on_a_road_in_a_house_or_before_a_door(seed: int) -> None:
+    built = build(town(), 100.0, seed)
+    valid(built)
+    objects = built.document["objects"]
+    houses = [o["geometry"] for n, o in objects.items() if n.startswith("building_")]
+    doors = [g["outer_m"][edge] for g in houses for edge, _ in g.get("facade", {}).get("doors", [])]
+    assert doors
+    roads = [
+        line
+        for layer in ground(built)
+        if layer["name"].startswith(("road_", "path_"))
+        for mask in layer["masks"]
+        for line in mask.get("lines", [])
+    ]
+    found = cover.expanded(built)
+    stems = {
+        n: o.transform.translation_m[:2]
+        for n, o in found.items()
+        if o.semantic_class in ("tree", "shrub") and o.geometry.type == "sphere"
+    }
+    assert any(n.startswith("street_tree") for n in stems)
+    assert any(n.startswith("garden_plants") for n in stems)
+    for name, at in stems.items():
+        for line in roads:
+            for a, b in itertools.pairwise(line["points_m"]):
+                assert geometry.distance_to_segment(at, a, b) > line["width_m"] / 2 - 0.02, name
+        assert not any(geometry.inside(at, g["outer_m"]) for g in houses), name
+    for entry in objects.values():  # hedges
+        if entry["semantic_class"] != "shrub" or entry["geometry"]["type"] != "extruded_polygon":
+            continue
+        for x, y in entry["geometry"]["outer_m"]:
+            assert not any(geometry.inside((x, y), g["outer_m"]) for g in houses)
+    # labels: every copy has its own instance id and its class
+    ids = [o.instance_id for n, o in found.items() if n.startswith("garden_plants")]
+    assert len(ids) == len(set(ids))
+
+
+def test_a_mapped_tree_wins_over_the_invented_row() -> None:
+    made = town()
+    made.node(0.0, 33.3)
+    xml = made.extract_xml().decode()
+    start = xml.index(f'<node id="{made.node(0.0, 33.3)}" ')
+    end = xml.index("/>", start)
+    xml = xml[:end] + '><tag k="natural" v="tree"/></node>' + xml[end + 2 :]
+    lat, lon = FRAME.from_local([-100, 100], [-100, 100])
+    bbox = (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1]))
+    built = scene_from_extract(parse_osm(xml.encode()), bbox, 1, BuilderOptions(wear=0))
+    objects = built.document["objects"]
+    assert len([n for n in objects if n.startswith("tree_n")]) == 1
+    for name, entry in objects.items():
+        if name.startswith("street_tree"):
+            assert math.dist(entry["transform"]["translation_m"][:2], (0, 33.3)) > 6.5
+
+
+def test_the_same_seed_gives_the_same_greenery_and_another_seed_another() -> None:
+    first, again, other = (build(town(), 100.0, seed) for seed in (7, 7, 8))
+    assert first.document == again.document
+    assert first.document["scatter"] != other.document["scatter"]
+    assert cover.expanded(first).keys() == cover.expanded(again).keys()
+
+
+def test_an_orchard_is_planted_in_rows() -> None:
+    made = Map()
+    made.box(-60, -60, 60, 60, landuse="orchard")
+    built = build(made, 50.0)
+    assert built.document["scatter"]["orchard"]["layout"]["type"] == "rows"
+    raster = Raster.over((-44, -44, 44, 44), 0.25)
+    assert cover.crowns(built, raster).mean() == pytest.approx(greenery.ORCHARD_COVER, abs=0.08)
+
+
+def test_between_a_house_and_paving_is_garden_and_beside_a_shop_paving() -> None:
+    made = Map()
+    made.box(-30, -30, 0, 30, amenity="parking", surface="asphalt")
+    made.box(8, -20, 20, 20, building="house")
+    names = [x["name"] for x in ground(build(made, 60.0))]
+    assert not [n for n in names if n.startswith("gap_")]
+    shop = Map()
+    shop.box(-30, -30, 0, 30, amenity="parking", surface="asphalt")
+    shop.box(8, -20, 20, 20, building="retail")
+    assert "gap_asphalt" in [x["name"] for x in ground(build(shop, 60.0))]
+
+
+def test_the_cost_of_a_town_box_is_small() -> None:
+    built = build(town(), 100.0)
+    total = len(cover.expanded(built))
+    assert total < 250_000
+    assert len(built.document["objects"]) < 5_000
+
+
+# --------------------------------------------------------------------------- the library
+
+LIBRARY = os.environ.get("ORSS_ASSET_LIBRARY", "")
+
+
+@pytest.mark.external
+@pytest.mark.skipif(not LIBRARY, reason="ORSS_ASSET_LIBRARY is not set")
+@pytest.mark.parametrize("half_m", [25.0, 50.0, 100.0])
+def test_a_wood_of_library_trees_is_closed(half_m: float) -> None:
+    found = covers(wood(), half_m, Path(LIBRARY))
+    assert z(found, 0.80) > 5, found
+    assert found.mean() < 0.99, found
+
+
+@pytest.mark.external
+@pytest.mark.skipif(not LIBRARY, reason="ORSS_ASSET_LIBRARY is not set")
+def test_a_town_of_library_plants_is_as_green_as_published() -> None:
+    zone = greenery.ZONES["open_low"]
+    root = Path(LIBRARY)
+    found = np.array([share(build(town(), 100.0, seed, root), 100.0, root) for seed in SEEDS])
+    assert z(found, zone.low) > 5, found
+    assert z(-found, -zone.high) > 5, found

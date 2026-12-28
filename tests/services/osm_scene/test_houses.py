@@ -71,7 +71,9 @@ FIXTURE: list[Way] = [
 ]
 
 #: the document the builder wrote before this package (integrate/sixth), floats to 6 places
-PLAIN_DIGEST = "efadc68add3a37ae1184f113ad21bae92fe61e5dcdfb5393f500917f87beefbe"
+# Before WP-2.10p it was efadc68a...; with greenery off the document differs from that one only
+# in the invented garden trees (gone), their leaf material and the sentence about plants.
+PLAIN_DIGEST = "6f34de73077251e884bb1d302c6376d8aaf2455171d8db2c39b504b60317bac7"
 
 
 def _rounded(value: Any) -> Any:
@@ -107,7 +109,8 @@ def _pinned_extract() -> bytes:
 
 def test_plain_gives_the_scene_of_before() -> None:
     """WP-2.10e: buildings: plain gives today's scene, identical."""
-    built = scene_from_extract(parse_osm(_pinned_extract()), BBOX, 3, PLAIN)
+    options = PLAIN.model_copy(update={"greenery": "off"})  # gardens came later (WP-2.10p)
+    built = scene_from_extract(parse_osm(_pinned_extract()), BBOX, 3, options)
     text = json.dumps(_rounded(built.document), sort_keys=True).encode()
     assert hashlib.sha256(text).hexdigest() == PLAIN_DIGEST
     geometries = [o["geometry"] for o in built.document["objects"].values()]

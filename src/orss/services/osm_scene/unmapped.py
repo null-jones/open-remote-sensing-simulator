@@ -2,8 +2,8 @@
 
 The mapped layers and the buildings are drawn on a raster, then every other cell is one of:
 
-* a gap, up to ``GAP_M`` wide between paving and a building or enclosed by paving: it takes the
-  paving beside it;
+* a gap, up to ``GAP_M`` wide between paving and a building that is not a house, or enclosed
+  by paving: it takes the paving beside it;
 * a yard, near a commercial building;
 * a garden, near any other building;
 * else it is left to the base of the ground (rough grass with bare patches).
@@ -51,7 +51,7 @@ class Raster:
         cell = max(cell_m, max(x1 - x0, y1 - y0) / _MOST_CELLS_ACROSS)
         return cls(x0, y0, cell, math.ceil((y1 - y0) / cell), math.ceil((x1 - x0) / cell))
 
-    def _window(self, box: Rectangle) -> tuple[slice, slice, npt.NDArray[Any], npt.NDArray[Any]]:
+    def window(self, box: Rectangle) -> tuple[slice, slice, npt.NDArray[Any], npt.NDArray[Any]]:
         """The cells whose centres may lie in ``box``, and their centres."""
         c = self.cell_m
         i0 = max(math.floor((box[1] - self.y0) / c), 0)
@@ -68,7 +68,7 @@ class Raster:
 
         A scanline fill: each edge is visited once for each row it crosses, not once for each
         cell of the window."""
-        i, j, gx, gy = self._window(geometry.bounds(rings[0]))
+        i, j, gx, gy = self.window(geometry.bounds(rings[0]))
         rows, columns = gx.shape
         if not rows or not columns:
             return i, j, np.zeros(gx.shape, bool)
@@ -98,7 +98,7 @@ class Raster:
         for a, b in itertools.pairwise(points):
             x0, x1 = sorted((a[0], b[0]))
             y0, y1 = sorted((a[1], b[1]))
-            i, j, gx, gy = self._window((x0 - half, y0 - half, x1 + half, y1 + half))
+            i, j, gx, gy = self.window((x0 - half, y0 - half, x1 + half, y1 + half))
             dx, dy = b[0] - a[0], b[1] - a[1]
             length = dx * dx + dy * dy or 1.0
             t = np.clip(((gx - a[0]) * dx + (gy - a[1]) * dy) / length, 0.0, 1.0)
@@ -136,6 +136,14 @@ class Raster:
         if not (0 <= i < self.rows and 0 <= j < self.columns):
             return _FREE
         return int(cover.codes[i, j])
+
+    def code_of(self, values: npt.NDArray[Any], at: Sequence[float]) -> int:
+        """The value of the cell at a point, 0 outside."""
+        i = math.floor((at[1] - self.y0) / self.cell_m)
+        j = math.floor((at[0] - self.x0) / self.cell_m)
+        if not (0 <= i < self.rows and 0 <= j < self.columns):
+            return 0
+        return int(values[i, j])
 
     def outlines(self, cells: Bools, hidden: Bools) -> list[Shape]:
         """Outlines with holes around ``cells``, smoothed: no stair steps.
@@ -302,6 +310,19 @@ def classify(
             lengths = np.hypot(*towards_paving) * np.hypot(*towards_wall)
             between = (towards_paving * towards_wall).sum(axis=0) <= 0.3 * lengths
             gap |= free & between & (to_paving + to_building <= assumptions.GAP_M.value)
+    # where houses stand, what lies between a house and paving is its garden, not paving
+    houses = built.copy()
+    for building, business in zip(buildings, commercial, strict=True):
+        if business:
+            for polygon in building.polygons:
+                outer = geometry.clean_ring(polygon.outer)
+                if len(outer) >= 3:
+                    i, j, cells = raster.polygon([outer])
+                    houses[i, j][cells] = False
+    gap &= ~(
+        (_distance(houses, raster.cell_m) <= assumptions.GARDEN_M.value)
+        & (_distance(near_commerce, raster.cell_m) > assumptions.YARD_M.value)
+    )
     rest = free & ~gap
     yards = rest & (_distance(near_commerce, raster.cell_m) <= assumptions.YARD_M.value)
     gardens = rest & ~yards & (to_building <= assumptions.GARDEN_M.value)

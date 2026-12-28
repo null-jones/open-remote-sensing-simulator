@@ -241,7 +241,8 @@ def test_provenance_lists_elements_and_what_was_assumed() -> None:
     found = valid(built).provenance
     assert found is not None
     assert found.licence == "ODbL 1.0"
-    assert set(found.objects) == set(built.document["objects"])
+    scattered = set(built.document.get("scatter", {}))  # listed by their scatter ids
+    assert set(found.objects) == set(built.document["objects"]) | scattered
     given = [k for k, v in buildings(built).items() if v["geometry"]["top_m"] == 9]
     assert "height" not in found.objects[given[0]].assumed
     assert found.objects[given[0]].elements[0].startswith("w")

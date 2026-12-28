@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from tests.scene.recipes.fake_library import make_library
+from tests.services.osm_scene.cover import expanded
 from tests.services.osm_scene.test_builder import FRAME, Map, valid
 
 from orss.errors import SceneTooLargeError
@@ -70,6 +71,13 @@ def named(scene: BuiltScene, prefix: str) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in scene.document["objects"].items() if k.startswith(prefix)}
 
 
+def copies(scene: BuiltScene, prefix: str) -> dict[str, tuple[float, float]]:
+    """Where the copies of the scatter entries named so stand."""
+    return {
+        k: v.transform.translation_m[:2] for k, v in expanded(scene).items() if k.startswith(prefix)
+    }
+
+
 def at(entry: dict[str, Any]) -> tuple[float, float]:
     x, y = entry["transform"]["translation_m"][:2]
     return x, y
@@ -81,7 +89,7 @@ def at(entry: dict[str, Any]) -> tuple[float, float]:
 def test_a_narrow_gap_between_paving_and_a_building_takes_the_paving() -> None:
     made = Map()
     made.box(-30, -30, 0, 30, amenity="parking", surface="asphalt")
-    made.box(8, -20, 20, 20, building="house")
+    made.box(8, -20, 20, 20, building="retail")
     scene = built(made)
     assert layer_at(scene, 4, 0) == "gap_asphalt"
     assert layer_at(scene, 60, 60) == "base"
@@ -97,7 +105,7 @@ def test_a_wide_gap_and_the_far_side_of_a_building_are_not_paved() -> None:
     made.box(-30, 40, -10, 50, building="house")  # behind: paving only to its south west
     scene = built(made)
     assert layer_at(scene, -10, 0) != "gap_asphalt"
-    assert layer_at(scene, 25, 0) == "garden_ground"
+    assert layer_at(scene, 25, 0) == "garden_ground_residential"
     assert layer_at(scene, 60, -60) == "base"
 
 
@@ -116,7 +124,7 @@ def test_the_yard_of_a_shop_is_not_the_garden_of_a_house() -> None:
     made.box(40, -5, 50, 5, building="house")
     scene = built(made)
     assert layer_at(scene, -30, 0) == "yard_ground"
-    assert layer_at(scene, 55, 0) == "garden_ground"
+    assert layer_at(scene, 55, 0) == "garden_ground_residential"
     assert layer_at(scene, 0, 50) == "base"
 
 
@@ -264,31 +272,32 @@ def test_woods_hold_trees_clear_of_the_water_and_the_shed_in_them() -> None:
     made.box(-10, -10, 10, 10, natural="water")
     made.box(20, 20, 30, 30, building="shed")
     scene = built(made)
-    trees = named(scene, "wood_")
-    assert 100 < len(trees) < 180
-    for entry in trees.values():
-        x, y = at(entry)
+    trees = copies(scene, "wood_")
+    assert 100 < len(trees) < 400
+    for x, y in trees.values():
         assert -40 <= x <= 40
         assert -40 <= y <= 40
         assert not (-11 < x < 11 and -11 < y < 11)
         assert not (19 < x < 31 and 19 < y < 31)
-    record = scene.document["provenance"]["objects"][next(iter(trees))]
-    assert record["assumed"] == ["position", "size", "species"]
-    assert record["elements"]
-    places = [at(e) for e in trees.values()]
-    assert min(math.dist(a, b) for a, b in itertools.combinations(places, 2)) > 0.69
+    record = scene.document["provenance"]["objects"]["wood_closed_broad"]
+    assert record["assumed"] == ["position", "size", "species", "trees"]
+    places = list(trees.values())
+    assert min(math.dist(a, b) for a, b in itertools.combinations(places, 2)) > 2.19
 
 
-def test_gardens_by_houses_hold_small_trees_and_the_same_in_a_larger_box() -> None:
+def test_gardens_by_houses_hold_small_trees_and_shrubs() -> None:
     made = Map()
     for x in (-30, 0, 30):
         made.box(x, 0, x + 8, 8, building="house")
     scene = built(made)
-    trees = named(scene, "garden_tree_")
-    assert trees
-    assert all(e["semantic_class"] == "tree" for e in trees.values())
-    larger = made.build(half_m=150, options=NO_WEAR)
-    assert set(trees) <= set(named(larger, "garden_tree_"))
+    plants = scene.document["scatter"]["garden_plants_residential"]
+    assert {c["semantic_class"] for c in plants["choices"]} == {"tree", "shrub"}
+    assert plants["on"] == ["garden_ground_residential"]
+    places = copies(scene, "garden_plants_")
+    assert places
+    houses = [(x, 0, x + 8, 8) for x in (-30, 0, 30)]
+    for x, y in places.values():
+        assert not any(a < x < c and b < y < d for a, b, c, d in houses)
 
 
 def test_no_car_stands_on_another_on_a_tree_or_in_water() -> None:
@@ -319,10 +328,9 @@ def test_library_trees_are_the_finer_level_at_every_pixel(tmp_path: Path) -> Non
     bbox = (float(lat[0]), float(lon[0]), float(lat[1]), float(lon[1]))
     for pixel_m in (0.05, 0.3):
         options = BuilderOptions(wear=0, pixel_m=pixel_m)
-        trees = named(
-            scene_from_extract(parse_osm(made.extract_xml()), bbox, 1, options, library), "wood_"
-        )
-        assert {e["geometry"]["path"].rsplit("/", 1)[1] for e in trees.values()} == {"l1.glb"}
+        scene = scene_from_extract(parse_osm(made.extract_xml()), bbox, 1, options, library)
+        choices = scene.document["scatter"]["wood_closed_broad"]["choices"]
+        assert {c["geometry"]["path"].rsplit("/", 1)[1] for c in choices} == {"l1.glb"}
 
 
 def test_a_hedge_is_solid_to_its_mapped_width_and_stops_at_a_building() -> None:

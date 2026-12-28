@@ -64,9 +64,32 @@ class BuilderOptions(BaseModel):
         default=False,
         description="Plant a strip between two rows of bays that touch back to back.",
     )
+    greenery: float | Literal["typical", "off"] = Field(
+        default="typical",
+        description="Gardens, hedges, shrubs and street trees where the map has none. typical: "
+        "the published share of vegetation for the kind of built-up area; a number from 0 to "
+        "0.8: that share instead; off: none are invented.",
+    )
+    climate: Literal["forest", "grassland", "desert"] = Field(
+        default="forest",
+        description="The natural cover of the region: towns in grassland or desert are less green.",
+    )
+    month: int | None = Field(
+        default=None,
+        ge=1,
+        le=12,
+        description="The month: deciduous trees are bare in winter. Unset: in leaf.",
+    )
     pixel_m: float = Field(
         default=0.2, ge=0.01, le=10, description="The ground pixel: level of detail of cars."
     )
+
+    @field_validator("greenery")
+    @classmethod
+    def _share(cls, value: float | str) -> float | str:
+        if isinstance(value, float) and not 0 <= value <= 0.8:
+            raise ValueError(f"must be from 0 to 0.8, or 'typical' or 'off', got {value!r}")
+        return value
 
     @field_validator("road_width_m")
     @classmethod

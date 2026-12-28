@@ -1,8 +1,11 @@
 """Trees, hedges and lamp posts: mapped ones at their places, and assumed planting.
 
 Mapped: ``natural=tree``, ``tree_row``, ``barrier=hedge`` and ``highway=street_lamp``. Assumed:
-trees in wooded areas and gardens and, when asked for, a strip between two rows of bays that
-touch back to back. Nothing stands on a car, in water, in a building or on another stem.
+trees in wooded areas and orchards, trees along streets, hedges, shrubs and small trees in
+gardens (see :mod:`~orss.services.osm_scene.greenery`) and, when asked for, a strip between two
+rows of bays that touch back to back. Nothing stands on a car, in water, in a building or on
+another stem. What is invented in rows is objects; what is strewn (woods, orchards, gardens) is
+scatter entries that stand only where their ground shows.
 """
 
 import itertools
@@ -12,27 +15,27 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
+from scipy import ndimage
 
-from orss.osm.features import Features, Source
+from orss.osm.features import Features, Road, Source
 from orss.scene.polygon import PolygonError, make_polygon
 from orss.scene.recipes._common import Materials as RecipeMaterials
 from orss.scene.recipes._place import matching, mesh_object
 from orss.scene.recipes.assets import Asset, AssetLibrary
 from orss.scene.spec.models import MAX_OBJECTS
-from orss.services.osm_scene import geometry, hedges
+from orss.services.osm_scene import geometry, greenery, hedges, unmapped
 from orss.services.osm_scene.buildings import element_key, element_rng
 from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
+from orss.services.osm_scene.ground import road_width
 from orss.services.osm_scene.materials import Materials
+from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.parking import CarPark
 from orss.services.osm_scene.report import BuildReport
-from orss.services.osm_scene.unmapped import Shape
 
 Point = tuple[float, float]
 Rectangle = tuple[float, float, float, float]
-WOOD_SPACING_M = 6.0
-GARDEN_SPACING_M = 14.0
 ROW_SPACING_M = 7.0
-_MOST_PLACES = 20_000
 _TRUNK_M = 0.35
 _CELL_M = 10.0
 _AISLE = frozenset(["aisle"])
@@ -95,6 +98,9 @@ class Planted:
     assumed: dict[str, set[str]] = field(default_factory=dict)
     given_up: tuple[str, ...] = ()
     """What was left out to fit the limits of a scene."""
+    scatter: dict[str, dict[str, Any]] = field(default_factory=dict)
+    copies: dict[str, int] = field(default_factory=dict)
+    """About how many copies each scatter entry places."""
 
     def add(
         self, name: str, entry: dict[str, Any], source: Source | None, assumed: set[str]
@@ -107,9 +113,14 @@ class Planted:
 
 class _Models:
     def __init__(
-        self, library: AssetLibrary | None, pixel_m: float, recipe: RecipeMaterials
+        self,
+        library: AssetLibrary | None,
+        pixel_m: float,
+        recipe: RecipeMaterials,
+        bare: bool = False,
     ) -> None:
-        self.pixel_m, self.recipe = pixel_m, recipe
+        self.pixel_m, self.recipe, self.bare = pixel_m, recipe, bare
+        self.shrub = matching(library, pixel_m, "vegetation", "shrub")
         self.broadleaf = matching(library, pixel_m, "vegetation", "tree")
         self.conifer = matching(library, pixel_m, "vegetation", "conifer")
         lamps = matching(library, pixel_m, "infrastructure", "street_lamp")
@@ -136,6 +147,28 @@ class _Models:
         height_m = None if height_m is None or not 0.5 <= height_m <= 80 else height_m
         crown_m = None if crown_m is None or not 0.5 <= crown_m <= 40 else crown_m
         found = (self.conifer if needles else self.broadleaf) or self.broadleaf
+        if self.bare and not needles:
+            trunk = height_m or drawn * (4.0 if small else 8.0)
+            radius = geometry.mm(min(max(trunk / 60, 0.05), 0.6))
+            return (
+                {
+                    "geometry": {
+                        "type": "cylinder",
+                        "radius_m": radius,
+                        "height_m": geometry.mm(trunk),
+                    },
+                    "transform": {
+                        "translation_m": [
+                            geometry.mm(at[0]),
+                            geometry.mm(at[1]),
+                            geometry.mm(trunk / 2),
+                        ]
+                    },
+                    "material": self.recipe("bark"),
+                    "semantic_class": "tree",
+                },
+                {"species", "size"} if height_m is None else {"species"},
+            )
         assumed = {"species"}
         if height_m is None and crown_m is None:
             assumed.add("size")
@@ -201,112 +234,438 @@ def _along(line: Sequence[Point], spacing_m: float) -> list[tuple[Point, float]]
     return out
 
 
-def _lattice(box: Rectangle, spacing_m: float) -> Iterator[tuple[int, int]]:
-    """Cells of a lattice in the scene frame (so fixed to the bbox, not to the ground) that cover
-    ``box``, coarser if there are many."""
-    cells = (box[2] - box[0]) * (box[3] - box[1]) / spacing_m**2
-    step = max(1, math.ceil(math.sqrt(cells / _MOST_PLACES)))
-    return itertools.product(
-        range(math.floor(box[0] / spacing_m), math.ceil(box[2] / spacing_m), step),
-        range(math.floor(box[1] / spacing_m), math.ceil(box[3] / spacing_m), step),
+def _seed(seed: int, name: str) -> int:
+    words = [seed, *name.encode()]
+    return int(np.random.SeedSequence(words).generate_state(1)[0])
+
+
+@dataclass(frozen=True)
+class _Kind:
+    """One choice of a scatter: a model, how often, its scale, and what a copy of it covers."""
+
+    asset: Asset | None
+    weight: float
+    scale: tuple[float, float]
+    label: str
+    radius_m: float
+    """Of the ball drawn without a library, at scale 1."""
+    bare: bool = False
+
+    def cover_m2(self) -> float:
+        """Mean cover from above of one copy, over the range of scales."""
+        low, high = self.scale
+        square = (high**3 - low**3) / (3 * (high - low))
+        if self.asset is None:
+            return math.pi * self.radius_m**2 * square
+        return greenery.cover_m2(self.asset) * square
+
+
+def _trees(
+    models: _Models, needles: bool, scale: tuple[float, float], weight: float = 1.0
+) -> list[_Kind]:
+    found = (models.conifer if needles else models.broadleaf) or models.broadleaf
+    bare = models.bare and not needles
+    if not found:
+        return [_Kind(None, weight, scale, "tree", 2.0, bare)]
+    return [_Kind(a, weight / len(found), scale, "tree", 0.0, bare) for a in found]
+
+
+def _shrubs(models: _Models, scale: tuple[float, float], weight: float = 1.0) -> list[_Kind]:
+    if not models.shrub:
+        return [_Kind(None, weight, scale, "shrub", 0.8)]
+    return [_Kind(a, weight / len(models.shrub), scale, "shrub", 0.0) for a in models.shrub]
+
+
+def _choice(kind: _Kind, models: _Models) -> dict[str, Any]:
+    if kind.bare:  # a trunk for a bare crown: branches are not modelled
+        return {
+            "geometry": {"type": "cylinder", "radius_m": 0.12, "height_m": 6.0},
+            "material": models.recipe("bark"),
+            "semantic_class": "tree",
+            "weight": kind.weight,
+        }
+    if kind.asset is None:
+        return {
+            "geometry": {"type": "sphere", "radius_m": kind.radius_m},
+            "material": models.recipe("leaves"),
+            "semantic_class": kind.label,
+            "weight": kind.weight,
+        }
+    entry = models.mesh(kind.asset, (0.0, 0.0), 0.0, kind.label, 1.0)
+    del entry["transform"]
+    return {**entry, "weight": kind.weight}
+
+
+def _mean_cover(kinds: Sequence[_Kind]) -> float:
+    return sum(k.weight * k.cover_m2() for k in kinds) / sum(k.weight for k in kinds)
+
+
+def _reach_m(kinds: Sequence[_Kind]) -> float:
+    """How far from a wall the largest copy's centre has to be."""
+    return max(
+        (
+            math.hypot(k.asset.length_m, k.asset.width_m) / 2 * k.scale[1]
+            if k.asset
+            else k.radius_m * k.scale[1]
+        )
+        for k in kinds
     )
 
 
-def _scatter_rng(seed: int, what: int, i: int, j: int) -> np.random.Generator:
-    return np.random.default_rng(np.random.SeedSequence([seed, what, i % 2**32, j % 2**32]))
+class _Ground:
+    """Which painted layer shows in each cell of the box, and how far the walls are."""
 
-
-def _overlap(a: Rectangle, b: Rectangle) -> Rectangle | None:
-    box = (max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
-    return box if box[0] < box[2] and box[1] < box[3] else None
-
-
-def _wood_trees(
-    features: Features, rect_m: Rectangle, seed: int, taken: Taken, models: _Models
-) -> list[tuple[str, dict[str, Any], Source, set[str]]]:
-    found = []
-    for area in features.areas:
-        source = area.source
-        if area.category != "wood" or source.underground or source.tunnel:
-            continue
-        leaf = source.tags.get("leaf_type", "")
-        for number, polygon in enumerate(area.polygons):
-            box = _overlap(geometry.bounds(polygon.outer), rect_m)
-            if box is None:
+    def __init__(
+        self, layers: Sequence[Mapping[str, Any]], rect_m: Rectangle, solids: Sequence[Any]
+    ) -> None:
+        self.rect_m = rect_m
+        self.raster = unmapped.Raster.over(rect_m, 1.0)
+        shape = (self.raster.rows, self.raster.columns)
+        self.top = np.full(shape, -1, np.int32)
+        self.names = [str(layer.get("name", "")) for layer in layers]
+        for number, layer in enumerate(layers):
+            if layer.get("type") in ("cracks", "markings", "spots", "patches"):
                 continue
-            what = 2 * (source.id % 2**62) + (source.kind == "relation")
-            for i, j in _lattice(box, WOOD_SPACING_M):
-                rng = _scatter_rng(seed, what, i, j)
-                at = (
-                    (i + float(rng.uniform(0.15, 0.85))) * WOOD_SPACING_M,
-                    (j + float(rng.uniform(0.15, 0.85))) * WOOD_SPACING_M,
-                )
-                if not (
-                    _within(at, rect_m)
-                    and geometry.inside(at, polygon.outer)
-                    and not any(geometry.inside(at, hole) for hole in polygon.holes)
-                    and taken.clear(at, 1.5)
-                ):
-                    continue
-                needles = leaf == "needleleaved" or (leaf == "mixed" and rng.random() < 0.5)
-                entry, assumed = models.tree(at, rng, needles, None, None)
-                taken.stem(at, _TRUNK_M)
-                name = f"wood_{element_key(source)}_{number}_{i}_{j}".replace("-", "m")
-                found.append((name, entry, source, assumed | {"position"}))
-    return found
+            for mask in layer.get("masks", []):
+                found = [
+                    self.raster.polygon([area["outer_m"], *area.get("holes_m", [])])
+                    for area in mask.get("areas", [])
+                ]
+                for line in mask.get("lines", []):
+                    found += self.raster.line(line["points_m"], line["width_m"])
+                for i, j, cells in found:
+                    self.top[i, j][cells] = number
+        built = np.zeros(shape, bool)
+        for ring in solids:
+            i, j, cells = self.raster.polygon([ring])
+            built[i, j][cells] = True
+        self.to_wall = (
+            ndimage.distance_transform_edt(~built, sampling=self.raster.cell_m)
+            if built.any()
+            else np.full(shape, np.inf)
+        )
+
+    def layers(self, *prefixes: str) -> list[str]:
+        """The layers whose name is one of ``prefixes``, alone or numbered."""
+        return [
+            n
+            for n in self.names
+            if any(
+                n == p or (n.startswith(p + "_") and n[len(p) + 1 :].isdigit()) for p in prefixes
+            )
+        ]
+
+    def cells(self, names: Sequence[str]) -> npt.NDArray[np.bool_]:
+        numbers = [i for i, n in enumerate(self.names) if n in names]
+        return np.asarray(np.isin(self.top, numbers), bool)
+
+    def area_m2(self, names: Sequence[str], clearance_m: float = 0.0) -> float:
+        """Ground where the layers show, at least ``clearance_m`` from every wall."""
+        cells = self.cells(names) & (self.to_wall >= clearance_m)
+        return float(cells.sum()) * self.raster.cell_m**2
+
+    def region(self) -> dict[str, Any]:
+        x0, y0, x1, y1 = self.rect_m
+        return {
+            "type": "rectangle",
+            "center_m": [geometry.mm((x0 + x1) / 2), geometry.mm((y0 + y1) / 2)],
+            "size_m": [geometry.mm(x1 - x0), geometry.mm(y1 - y0)],
+        }
 
 
-def _garden_trees(
-    gardens: Sequence[Shape],
+_MOST_PACKED = 0.3
+"""Of the free ground, what discs of the spacing may fill: random placement jams near 0.55."""
+_LEAST_M2 = 40.0
+
+
+def _strew(
+    out: Planted,
+    name: str,
+    ground: _Ground,
+    on: Sequence[str],
+    kinds: Sequence[_Kind],
+    cover: float,
+    spacing_m: float,
+    seed: int,
+    models: _Models,
+    assumed: str,
+) -> float:
+    """A scatter entry of ``kinds`` over the layers ``on``, so dense that their crowns cover
+    ``cover`` of it, seen from above. Returns the cover expected."""
+    if not on or cover <= 0:
+        return 0.0
+    allowed = ground.area_m2(on)
+    free = ground.area_m2(on, _reach_m(kinds))
+    if allowed < _LEAST_M2 or free < _LEAST_M2:
+        return 0.0
+    each = _mean_cover(kinds)
+    density = -math.log(1 - min(cover, 0.95)) / each  # crowns strewn at random overlap
+    disc = math.pi * (spacing_m / 2) ** 2
+    density = min(density, _MOST_PACKED * free / (disc * allowed))
+    scales = sorted({k.scale for k in kinds})
+    low, high = min(s[0] for s in scales), max(s[1] for s in scales)
+    if len(scales) > 1:  # one scale range an entry: the middle of the choices'
+        low = sum(k.weight * k.scale[0] for k in kinds) / sum(k.weight for k in kinds)
+        high = sum(k.weight * k.scale[1] for k in kinds) / sum(k.weight for k in kinds)
+    if not round(density * allowed):
+        return 0.0
+    out.scatter[name] = {
+        "choices": [_choice(k, models) for k in kinds],
+        "region": ground.region(),
+        "density_per_ha": round(density * 10_000, 3),
+        "min_spacing_m": spacing_m,
+        "scale": [round(low, 3), round(high, 3)],
+        "seed": _seed(seed, name),
+        "on": list(on),
+    }
+    out.copies[name] = round(density * allowed)
+    out.assumed[name] = {assumed, "species", "size", "position"}
+    return 1 - math.exp(-density * each)
+
+
+_WOOD_SCALE = (1.6, 2.4)
+_SHRUB_M2 = {"scrub": 0.60, "heath": 0.20}
+_UNDERSTOREY = 0.15
+
+
+def _woods(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
+    for kind in ("closed", "open", "scrub", "heath"):
+        cover = greenery.WOOD_COVER[kind]
+        for leaf in ("broad", "needle", "mixed"):
+            on = ground.layers(f"wood_{kind}_{leaf}")
+            if not on:
+                continue
+            if kind in _SHRUB_M2:
+                if not (models.bare and leaf == "broad"):
+                    kinds = _shrubs(models, (0.8, 1.4))
+                    _strew(out, f"{kind}_{leaf}", ground, on, kinds, cover, 1.0, seed, models,
+                           "shrubs")  # fmt: skip
+                continue
+            trees: list[_Kind] = []
+            for needles, share in ((False, 1.0), (True, 0.0)) if leaf == "broad" else (
+                ((True, 1.0),) if leaf == "needle" else ((False, 0.5), (True, 0.5))
+            ):  # fmt: skip
+                if share:
+                    trees += _trees(models, needles, _WOOD_SCALE, share)
+            _strew(out, f"wood_{kind}_{leaf}", ground, on, trees, cover, 2.2, seed, models,
+                   "trees")  # fmt: skip
+            if not (models.bare and leaf == "broad"):
+                _strew(out, f"understorey_{kind}_{leaf}", ground, on, _shrubs(models, (0.8, 1.3)),
+                       _UNDERSTOREY, 1.2, seed, models, "shrubs")  # fmt: skip
+
+
+def _orchards(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
+    on = ground.layers("orchard")
+    if not on or ground.area_m2(on) < _LEAST_M2:
+        return
+    kinds = _trees(models, False, (0.9, 1.1))
+    spacing = geometry.mm(math.sqrt(_mean_cover(kinds) / greenery.ORCHARD_COVER))
+    out.scatter["orchard"] = {
+        "choices": [_choice(k, models) for k in kinds],
+        "region": ground.region(),
+        "layout": {"type": "rows", "spacing_along_m": spacing, "spacing_between_m": spacing},
+        "scale": [0.9, 1.1],
+        "seed": _seed(seed, "orchard"),
+        "on": on,
+    }
+    out.copies["orchard"] = round(ground.area_m2(on) / spacing**2)
+    out.assumed["orchard"] = {"trees", "species", "size", "position"}
+
+
+_GARDEN_TREE_SCALE = (0.7, 1.1)
+
+
+def _gardens(
+    out: Planted, ground: _Ground, plan: greenery.Plan, models: _Models, seed: int
+) -> dict[str, float]:
+    """Shrubs and small trees in the gardens of each zone, to the cover still lacking there.
+    Returns the share expected by zone kind."""
+    built = {}
+    for kind in plan.lawn:
+        on = ground.layers(f"garden_ground_{kind}")
+        kinds = _trees(models, False, _GARDEN_TREE_SCALE, 1.0) + _shrubs(models, (0.7, 1.2), 2.0)
+        allowed = ground.area_m2(on)
+        lacking = plan.missing_m2(kind)
+        cover = 0.0
+        if allowed and lacking:
+            # over lawn a crown adds less than over paving
+            cover = min(lacking / (allowed * (1 - plan.lawn[kind] * 0.9)), 0.6)
+        cells = int(plan.cells(kind).sum()) * plan.raster.cell_m**2
+        added = _strew(out, f"garden_plants_{kind}", ground, on, kinds, cover, 1.5, seed, models,
+                       "planting") * allowed * (1 - plan.lawn[kind] * 0.9)  # fmt: skip
+        built[kind] = min(plan.share(kind) + added / max(cells, 1.0), 1.0)
+    return built
+
+
+def _mapped_gardens(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
+    """A mapped garden is green ground; some of it is under shrubs and small trees."""
+    on = ground.layers("leisure_garden")
+    kinds = _trees(models, False, _GARDEN_TREE_SCALE, 1.0) + _shrubs(models, (0.7, 1.2), 2.0)
+    _strew(out, "garden_mapped", ground, on, kinds, 0.25, 1.5, seed, models, "planting")
+
+
+_STREETS = frozenset(
+    ["residential", "living_street", "tertiary", "secondary", "primary", "unclassified",
+     "pedestrian"]
+)  # fmt: skip
+_STREET_SHARE = 0.5
+"""Of the cover a zone lacks, what rows along its streets may make (chosen)."""
+_KERB_TO_TRUNK_M = 0.7
+_FROM_DOOR_M = 3.0
+_STREET_SCALE = (1.0, 1.4)
+_NOT_BUILDINGS = frozenset(["road", "path", "pavement", "water", "aisle", "hedge", "car"])
+
+
+def _streets(features: Features) -> list[Road]:
+    return [
+        r
+        for r in features.roads
+        if r.value.removesuffix("_link") in _STREETS
+        and not (r.source.bridge or r.source.tunnel or r.source.underground)
+    ]
+
+
+def _sides(road: Road, offset_m: float) -> Iterator[tuple[int, list[Point]]]:
+    line = [(float(x), float(y)) for x, y in geometry.clean_line(road.line)]
+    if len(line) < 2:
+        return
+    for side in (-1, 1):
+        yield side, [(x, y) for x, y in geometry.offset_line(line, side * offset_m)]
+
+
+def _street_trees(
     features: Features,
+    plan: greenery.Plan,
+    options: BuilderOptions,
     rect_m: Rectangle,
     seed: int,
     taken: Taken,
     models: _Models,
+    doors: Sequence[Point],
 ) -> list[tuple[str, dict[str, Any], Source | None, set[str]]]:
-    places: list[tuple[list[Point], list[list[Point]], Source | None]] = [
-        (list(polygon.outer), [list(h) for h in polygon.holes], area.source)
+    """Rows of trees beside streets, where verge or pavement leaves room, added row by row in a
+    seeded order until each zone has its share."""
+    keep_out = [
+        [geometry.clean_ring(p.outer) for p in area.polygons]
         for area in features.areas
-        if area.value == "garden" and not area.source.underground
-        for polygon in area.polygons
+        if area.category in ("parking", "paved")
+        or area.value in ("pitch", "playground", "track", "swimming_pool")
     ]
-    places += [(outer, holes, None) for outer, holes in gardens]
-    grid = geometry.Grid(GARDEN_SPACING_M)
-    boxes = []
-    for number, (ring, _, _) in enumerate(places):
-        boxes.append(geometry.bounds(ring))
-        grid.add(number, boxes[number])
-    found = []
-    seen: set[tuple[int, int]] = set()
-    for box in boxes:
-        window = _overlap(box, rect_m)
-        if window is None:
-            continue
-        for i, j in _lattice(window, GARDEN_SPACING_M):
-            if (i, j) in seen:
+    closed = [ring for rings in keep_out for ring in rings if len(ring) >= 3]
+    mapped = [t.position for t in features.trees]
+    mapped += [at for row in features.tree_rows for at, _ in _along(row.line, ROW_SPACING_M)]
+    crown = math.sqrt(_mean_cover(_trees(models, False, _STREET_SCALE)) / math.pi)
+    clearance = max(2.0, crown)
+
+    def free(at: Point) -> bool:
+        return (
+            _within(at, rect_m)
+            and taken.clear(at, _TRUNK_M, _ON_PAVEMENTS)
+            and taken.drawn.clear(at, clearance, _NOT_BUILDINGS)
+            and all(math.dist(at, d) >= _FROM_DOOR_M for d in doors)
+            and all(math.dist(at, m) >= ROW_SPACING_M for m in mapped)
+            and not any(geometry.inside(at, ring) for ring in closed)
+        )
+
+    rows: list[tuple[float, Road, int, list[Point], np.random.Generator]] = []
+    for road in _streets(features):
+        width = road_width(road, options)[0]
+        for side, line in _sides(road, width / 2 + _KERB_TO_TRUNK_M):
+            rng = np.random.default_rng(
+                np.random.SeedSequence([seed, 11, element_key_number(road.source), side + 1])
+            )
+            rows.append((float(rng.random()), road, side, line, rng))
+    rows.sort(key=lambda r: (r[0], r[1].source.id, r[2]))
+    goal = {k: _STREET_SHARE * plan.missing_m2(k) for k in plan.lawn}
+    gained = dict.fromkeys(goal, 0.0)
+    found: list[tuple[str, dict[str, Any], Source | None, set[str]]] = []
+    for _, road, side, line, rng in rows:
+        if all(gained[k] >= goal[k] for k in goal):
+            break
+        spacing = float(rng.uniform(9.0, 13.0))
+        number = 0
+        for at, _ in _along(line, spacing):
+            zone = plan.raster.code_of(plan.zone, at)
+            kind = greenery.ZONE_KINDS[zone - 1] if zone else ""
+            if kind not in goal or gained[kind] >= goal[kind] or not free(at):
                 continue
-            rng = _scatter_rng(seed, 2**63 + 1, i, j)
-            # a few tries for a place that is garden
-            for _ in range(6):
-                at = (
-                    (i + float(rng.uniform(0, 1))) * GARDEN_SPACING_M,
-                    (j + float(rng.uniform(0, 1))) * GARDEN_SPACING_M,
-                )
-                here = [
-                    n
-                    for n in grid.at(at)
-                    if geometry.inside(at, places[n][0])
-                    and not any(geometry.inside(at, hole) for hole in places[n][1])
-                ]
-                if here and _within(at, rect_m) and taken.clear(at, 1.2):
-                    break
+            scale = float(rng.uniform(*_STREET_SCALE))
+            entry, assumed = models.tree(at, rng, False, None, None)
+            if entry["geometry"]["type"] == "mesh":
+                entry["transform"]["scale"] = [round(scale, 3)] * 3
+                asset_cover = _mean_cover(_trees(models, False, (scale, scale + 1e-3)))
             else:
-                continue
-            seen.add((i, j))
-            entry, assumed = models.tree(at, rng, False, None, None, small=True)
+                asset_cover = math.pi * crown**2
             taken.stem(at, _TRUNK_M)
-            name = f"garden_tree_{i}_{j}".replace("-", "m")
-            found.append((name, entry, places[here[0]][2], assumed | {"position"}))
+            for name, area in plan.paint_disc(*at, math.sqrt(asset_cover / math.pi)).items():
+                if name in gained:
+                    gained[name] += area
+            name = f"street_tree_{element_key(road.source)}_{side + 1}_{number}"
+            found.append((name.replace("-", "m"), entry, road.source, assumed | {"position"}))
+            number += 1
+    return found
+
+
+def element_key_number(source: Source) -> int:
+    return 2 * (source.id % 2**62) + (source.kind == "relation")
+
+
+_HEDGED = 0.35
+"""The share of the sides of residential streets with a front hedge (chosen)."""
+_FRONT_HEDGE_M = (0.6, 1.0)
+"""Width and height of a front hedge (chosen)."""
+
+
+def _front_hedges(
+    features: Features,
+    plan: greenery.Plan,
+    options: BuilderOptions,
+    rect_m: Rectangle,
+    seed: int,
+    taken: Taken,
+    doors: Sequence[Point],
+    use: Materials,
+) -> list[tuple[str, dict[str, Any], Source | None, set[str]]]:
+    """Low hedges where front gardens meet the street, with gaps at the doors."""
+    width, height = _FRONT_HEDGE_M
+    own = frozenset(["hedge", "car", "pavement"])
+    found: list[tuple[str, dict[str, Any], Source | None, set[str]]] = []
+
+    def free(at: Point) -> bool:
+        i = math.floor((at[1] - plan.raster.y0) / plan.raster.cell_m)
+        j = math.floor((at[0] - plan.raster.x0) / plan.raster.cell_m)
+        return (
+            _within(at, rect_m)
+            and 0 <= i < plan.raster.rows
+            and 0 <= j < plan.raster.columns
+            and bool(plan.garden[i, j])
+            and taken.drawn.clear(at, width / 2 + HEDGE_RAGGED_M, own)
+            and all(math.dist(at, d) >= _FROM_DOOR_M / 2 for d in doors)
+        )
+
+    for road in _streets(features):
+        drawn = road_width(road, options)[0]
+        offset = drawn / 2 + options.pavement_width_m + 0.3
+        for side, line in _sides(road, offset):
+            rng = np.random.default_rng(
+                np.random.SeedSequence([seed, 13, element_key_number(road.source), side + 1])
+            )
+            if rng.random() >= _HEDGED:
+                continue
+            group = ""
+            pieces = (
+                v
+                for run in hedges.runs(line, free)
+                for v in hedges.volumes(run, width, height, rng)
+            )
+            for k, (ring, top) in enumerate(pieces):
+                name = f"front_hedge_{element_key(road.source)}_{side + 1}_{k}".replace("-", "m")
+                group = group or name
+                entry = _hedge(ring, [], top, use, group)
+                found.append((name, entry, road.source, {"hedge", "species", "height"}))
+                x = sum(p[0] for p in ring) / len(ring)
+                y = sum(p[1] for p in ring) / len(ring)
+                plan.paint_disc(x, y, 0.6)
     return found
 
 
@@ -340,7 +699,10 @@ def plant(
     pixel_m: float,
     recipe: RecipeMaterials,
     parks: Sequence[CarPark],
-    gardens: Sequence[Shape],
+    plan: greenery.Plan | None,
+    layers: Sequence[Mapping[str, Any]],
+    objects: Mapping[str, Mapping[str, Any]],
+    options: BuilderOptions,
     cars: Mapping[str, Mapping[str, Any]],
     built: int,
     scatter: bool,
@@ -351,9 +713,13 @@ def plant(
 ) -> tuple[Planted, list[str]]:
     """What grows and stands in the scene, and the cars that had to go for it.
 
+    ``plan`` is of the greenery to invent in built-up ground, ``layers`` those of the ground and
+    ``objects`` the buildings.
+
     ``built`` is how many objects the scene has without this and the cars; ``scatter`` false
     leaves the assumed trees out."""
-    models = _Models(library, pixel_m, recipe)
+    bare = greenery.leaf_off(options.month, features.origin_latitude_deg)
+    models = _Models(library, pixel_m, recipe, bare)
     assets = meshes(library)
     taken = Taken(drawn)
 
@@ -423,26 +789,80 @@ def plant(
     if not scatter:
         _note_assumed(out, report)
         return out, dropped
-    scattered: list[tuple[str, dict[str, Any], Source | None, set[str]]] = []
-    scattered += _wood_trees(features, rect_m, seed, taken, models)
-    scattered += _garden_trees(gardens, features, rect_m, seed, taken, models)
+    walls = [
+        [(float(x), float(y)) for x, y in ring]
+        for ring in (o["geometry"].get("outer_m") for o in objects.values() if "geometry" in o)
+        if ring
+    ]
+    doors = door_points(objects)
+    invented: list[tuple[str, dict[str, Any], Source | None, set[str]]] = []
+    if plan is not None:
+        invented += _street_trees(
+            features, plan, options, rect_m, seed, taken, models, [d for d, _ in doors]
+        )
+        invented += _front_hedges(
+            features, plan, options, rect_m, seed, taken, [d for d, _ in doors], use
+        )
     room = max(MAX_OBJECTS - built - len(cars) - len(out.objects), 0)
-    if len(scattered) > room:
+    if len(invented) > room:
+        hedged = any(name.startswith("front_hedge") for name, *_ in invented)
+        pieces = " (hedge pieces among them)" if hedged else ""
         line = (
-            f"{len(scattered) - room} of {len(scattered)} assumed tree(s) left out, evenly: a "
-            "scene holds only so many objects"
+            f"{len(invented) - room} of {len(invented)} assumed tree(s) left out{pieces}, "
+            "evenly: a scene holds only so many objects"
         )
         report.note(line)
         out.given_up = (line,)
-        scattered = [scattered[i * len(scattered) // room] for i in range(room)]
-    for name, entry, source_, assumed in scattered:
+        invented = [invented[i * len(invented) // room] for i in range(room)]
+    for name, entry, source_, assumed in invented:
         out.add(name, entry, source_, assumed)
+    ground = _Ground(layers, rect_m, walls)
+    _woods(out, ground, models, seed)
+    _orchards(out, ground, models, seed)
+    if plan is not None:
+        _mapped_gardens(out, ground, models, seed)
+        shares = _gardens(out, ground, plan, models, seed)
+        said = [
+            f"{kind} ground ({greenery.ZONES[plan.kinds[kind]].label}) aimed at "
+            f"{plan.target[kind]:.0%}, about {share:.0%} built"
+            for kind, share in shares.items()
+        ]
+        if said:
+            report.note(f"vegetation seen from above, mapped and invented: {'; '.join(said)}")
     _note_assumed(out, report)
     return out, dropped
 
 
+def door_points(objects: Mapping[str, Mapping[str, Any]]) -> list[tuple[Point, Point]]:
+    """``(middle of the door, unit vector out of the wall)`` of every door."""
+    found = []
+    for entry in objects.values():
+        shape = entry.get("geometry", {})
+        ring = shape.get("outer_m")
+        if not ring:
+            continue
+        for edge, at in shape.get("facade", {}).get("doors", []):
+            a, b = ring[edge], ring[(edge + 1) % len(ring)]
+            length = math.dist(a, b)
+            if not length:
+                continue
+            ux, uy = (b[0] - a[0]) / length, (b[1] - a[1]) / length
+            middle = (a[0] + ux * at, a[1] + uy * at)
+            # out of the outline: the side a point just off the wall is not inside it
+            out = (uy, -ux)
+            if geometry.inside((middle[0] + out[0] * 0.05, middle[1] + out[1] * 0.05), ring):
+                out = (-uy, ux)
+            found.append((middle, out))
+    return found
+
+
 def _note_assumed(out: Planted, report: BuildReport) -> None:
     """Say what of the trees and posts is not from the map."""
+    if out.copies:
+        report.note(
+            f"about {sum(out.copies.values())} more tree(s) and shrub(s) strewn in woods, "
+            "orchards and gardens: their number, places, species and sizes are assumed"
+        )
     kinds = [e["semantic_class"] for e in out.objects.values()]
     if trees := kinds.count("tree"):
         report.note(
