@@ -1,8 +1,6 @@
 # A generic four-band aerial frame camera: blue, green, red, near infrared (illustrative numbers).
 kind: sensor
 schema_version: 0
-metadata:
-  name: Aerial camera, RGB and near infrared
 bands:
   type: list
   items:

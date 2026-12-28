@@ -118,6 +118,10 @@ class SensorEntry(_Model):
     """It states optics and a detector, so a run can write digital numbers."""
 
 
+# Shipped sensors whose document has no name; adding one would change the hash of its runs.
+_UNNAMED = {"aerial_rgbn": "Aerial camera, RGB and near infrared"}
+
+
 def _entry(sensor_id: str, kind: Literal["preset", "example"], text: str) -> SensorEntry:
     from orss.instrument.spec.models import FramingCamera, SensorSpec
     from orss.services.specs.documents import load_text
@@ -132,7 +136,8 @@ def _entry(sensor_id: str, kind: Literal["preset", "example"], text: str) -> Sen
         columns, rows = camera.columns(), camera.rows()
     bands = sensor.band_table()
     optics, detector = sensor.optics, sensor.detector
-    name = re.sub(r"\s*\([^()]*\)$", "", sensor.metadata.name or sensor_id)
+    given = sensor.metadata.name or _UNNAMED.get(sensor_id, sensor_id)
+    name = re.sub(r"\s*\([^()]*\)$", "", given)
     return SensorEntry(
         id=sensor_id,
         kind=kind,

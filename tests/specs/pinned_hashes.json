@@ -23,6 +23,10 @@
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
   "input": "sha256:c210abced70c1d8053bddef92af06bb46d189a8352080d83ae97c2bb022611a4"
  },
+ "flat_site.run.yaml": {
+  "content": "5e616b006281f0a6ec577f03333ae64d2ab21d6c07f21c514e1048f001e5a8ea",
+  "input": "sha256:7d52a0f70c73eb690968309f11472fe20c37d388f8049295a99fd5231d1a14f8"
+ },
  "flat_site_sentinel2.run.yaml": {
   "content": "473efe182a1d8c1fae7e2facb7e7abc2439ab53ed3418133cac45a78ac1f3de0",
   "input": "sha256:0347ec5d5c81ae478708d7690f3d954e864d84e2e3057b7ac29578a0d3b957af"

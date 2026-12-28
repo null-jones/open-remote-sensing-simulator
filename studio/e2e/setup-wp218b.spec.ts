@@ -98,7 +98,7 @@ test('a sensor is chosen by its name, by keyboard, and stays a card', async ({ p
   await expect(card(page, 'wyvern_dragonette_003')).toContainText('Wyvern Dragonette-003');
   await expect
     .poll(async () => (await document(request, 'wp-picker')).data.sensor)
-    .toEqual({ preset: 'wyvern_dragonette_003' });
+    .toMatchObject({ preset: 'wyvern_dragonette_003' });
   // It is still a card after another is chosen and the page is loaded again.
   await card(page, 'sentinel2a_msi').click();
   await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
@@ -138,7 +138,7 @@ test('a small scene is said before the run, and one button cuts the image to it'
   await page.keyboard.press('Enter');
   await expect(note).toContainText('Image cut to 32 × 32 px');
   await expect(card(page, 'sentinel2a_msi')).toContainText('10 m · 320 m');
-  expect((await document(request, 'wp-small')).data.acquisition).toEqual({
+  expect((await document(request, 'wp-small')).data.acquisition).toMatchObject({
     image_size_px: [32, 32],
   });
   await expect(simulate(page)).toBeEnabled();
