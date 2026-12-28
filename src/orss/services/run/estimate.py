@@ -512,7 +512,7 @@ def estimate_run(
         # the radiance each band's dark pixel is judged from, and a copy of it
         first_pass_bytes = min(frame_pixels, DARK_SAMPLE_PIXELS) * bands * 4 * 2
     if streamed:
-        dn_bytes = max(1, min(4, (bundle.sensor.detector.bit_depth + 7) // 8))
+        dn_bytes = max(1, min(4, (bundle.sensor.dn_bit_depth + 7) // 8))
         arrays: list[tuple[tuple[int, ...], int]] = [
             ((bands,), 4) for name in _SPECTRAL if name in outputs
         ]

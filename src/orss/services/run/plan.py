@@ -35,6 +35,7 @@ from orss.instrument import (
     detector_parameters_from_spec,
 )
 from orss.instrument.params import DetectorParameters
+from orss.instrument.ratio import RatioNoise, ratio_noise_from_spec
 from orss.instrument.spec.models import CORE_SUPPORT_LOG2, SensorSpec
 from orss.io import SpectrumSource
 from orss.materials.pack import MaterialPack
@@ -166,6 +167,8 @@ class RunPlan:
     ground: RunGround | None = None
     #: on terrain, the bundle with the heights the atmosphere is computed for
     atmosphere_bundle: RunBundle | None = None
+    #: digital numbers from a published signal-to-noise ratio, instead of ``detector``
+    ratio: RatioNoise | None = None
 
     @property
     def image_extent_m(self) -> tuple[float, float]:
@@ -217,6 +220,8 @@ def _input_hash(
     digest = hashlib.sha256()
     for spec in (bundle.run, bundle.scene, bundle.sensor, bundle.atmosphere):
         data = hashed_form(spec, INPUT_HASH)
+        if spec is bundle.sensor and "dn" not in bundle.run.outputs:
+            data.pop("noise", None)  # the noise changes only the digital numbers
         if spec is bundle.scene and bundle.scene.ground.type == "flat":
             _without_seating(data)
         digest.update(json.dumps(data, sort_keys=True, separators=(",", ":")).encode())
@@ -836,9 +841,12 @@ def plan_run(
     band_set = band_set_from_spec(sensor, grid)
     transfer_nm = _transfer_grid(grid, transfer_step)
 
-    detector = None
+    detector = ratio = None
     if "dn" in run.outputs:
-        detector = detector_parameters_from_spec(sensor)
+        if sensor.noise is None:
+            detector = detector_parameters_from_spec(sensor)
+        else:
+            ratio = ratio_noise_from_spec(sensor)
 
     if solar_1au is None:
         solar_1au = open_solar().spectrum
@@ -948,6 +956,7 @@ def plan_run(
         resolver.gap_fills,
         ground,
         None if ground is None else seen,
+        ratio,
     )
     if atmosphere.gas_table_sha256 is not None:
         views, _ = frame_views(plan)
