@@ -55,6 +55,7 @@ from orss.factory.chip import BandFacts, export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
 from orss.factory.draws import SceneDraw, draw_facts, draw_scene, split_and_recipe
 from orss.factory.noise import HELD, SAMPLES_NEEDED, region_name
+from orss.factory.sensor import preset_licence
 from orss.factory.site import SiteModel
 from orss.factory.spec import DatasetSpec
 from orss.instrument import band_radiance
@@ -1131,10 +1132,11 @@ def _write_set(
             stopped=stopped,
         )
         written_spec = _plain(spec, exclude_defaults=False)
-        if spec.sensor.document is not None:  # the set holds the sensor it was made with
+        if spec.sensor.is_named():  # the set holds the sensor it was made with
             named = spec.named_sensor()
-            assert named is not None  # noqa: S101 - the set names a document
-            written_spec["sensor"]["document"] = "sensor.yaml"
+            assert named is not None  # noqa: S101 - the set names a sensor
+            if spec.sensor.document is not None:
+                written_spec["sensor"]["document"] = "sensor.yaml"
             (staging / "sensor.yaml").write_text(
                 dump_yaml(
                     named.model_dump(mode="json", exclude_defaults=True)
@@ -1142,6 +1144,8 @@ def _write_set(
                 ),
                 encoding="utf-8",
             )
+            if spec.sensor.preset is not None and (licence := preset_licence(spec.sensor.preset)):
+                (staging / "WYVERN-LICENSE.txt").write_text(licence, encoding="utf-8")
         (staging / "dataset.yaml").write_text(dump_yaml(written_spec), encoding="utf-8")
         (staging / _MARKER).write_text(
             json.dumps(

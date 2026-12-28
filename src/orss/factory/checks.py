@@ -174,6 +174,7 @@ def _changed_named_files(
                         ("wavelength_nm", "bands_nm"),
                         ("fwhm_nm", "fwhm_nm"),
                         ("band_names", "band_names"),
+                        ("gsd_m", "band_gsd_m"),
                     )
                 )
             if not same:

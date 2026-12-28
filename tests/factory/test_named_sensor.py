@@ -575,3 +575,42 @@ def test_cr2_a1_a_changed_sensor_document_is_another_cache_key(tmp_path: Path) -
     )
     assert first is not None
     assert first != second
+
+
+@pytest.mark.parametrize(
+    ("preset", "said"),
+    [
+        ("sentinel2a_msi", ["ESA, Sentinel-2", "**Assumed by ORSS**", "10, 20, 60 m"]),
+        (
+            "wyvern_dragonette_003",
+            ["Permission is hereby granted", "the aperture, the integration"],
+        ),
+    ],
+)
+def test_cr2_a6_the_card_of_a_preset_cites_it_names_assumptions_and_keeps_its_document(
+    tmp_path: Path, preset: str, said: list[str]
+) -> None:
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    spec = dataset(
+        sensor={"preset": preset, "chip_px": 64},
+        car_park={"fill_image": True},
+        count=6,
+        lawn={"share": 0},
+        held_out_assets=[],
+        splits={"train": 4, "val": 1, "test": 1, "test_assets": 0},
+    )
+    report = build_dataset(
+        spec, tmp_path / "set", library=library, cache=tmp_path / "cache", render=fake_render
+    )
+    assert report.complete
+    card = (tmp_path / "set" / "README.md").read_text(encoding="utf-8")
+    for words in said:
+        assert words in card, words
+    assert "Nothing here says how a real instrument performs." in card
+    kept = SensorSpec.model_validate(yaml.safe_load((tmp_path / "set" / "sensor.yaml").read_text()))
+    assert kept.bands == preset_sensor(preset).bands
+    assert (tmp_path / "set" / "WYVERN-LICENSE.txt").is_file() == preset.startswith("wyvern")
+    record = json.loads((tmp_path / "set" / "chips" / "00000" / "chip.json").read_text())
+    assert len(record["band_gsd_m"]) == len(record["bands_nm"])
+    with np.load(tmp_path / "set" / "chips" / "00000" / "image.npz") as held:
+        assert held["gsd_m"].tolist() == record["band_gsd_m"]

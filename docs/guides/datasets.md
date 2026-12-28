@@ -66,11 +66,18 @@ land around them). Where a scene is under half of a chip's side, the plan and th
 more few vehicles reach 20 pixels, so nearly all of them are `iscrowd`: train on the class and
 surface layers, not on vehicle boxes.
 
-**Noise and digital numbers.** A sensor with a published signal-to-noise ratio (Sentinel-2,
-Landsat 8) or with an aperture (Dragonette, the generic spectrometer) gives its noise and its
+**Noise and digital numbers.** A sensor that states a signal-to-noise ratio (the presets of
+Sentinel-2 and Landsat 8 take theirs from their sources; your own document states its own) or
+has an aperture and a detector (Dragonette, Safran, the generic spectrometer) gives noise and
 digital numbers, `dn.tif`. A sensor that states neither (WorldView Legion, or your document
 without them) gives images without sensor noise and no `dn.tif`, and the card says so; the
-renderer's own grain remains.
+renderer's own grain remains. The card prints what the sensor's document says of itself, its
+sources and what is assumed, and the set keeps the document as `sensor.yaml`. None of it says
+how a real instrument performs.
+
+**Coarser bands** (Sentinel-2's 20 and 60 m) are recorded at their own ground pixel and repeated
+in blocks of image pixels. `chip.json` gives it as `band_gsd_m`, `image.npz` as `gsd_m`, and the
+card has it for every band.
 
 **Bands the air closes**, such as 1375 nm or the water vapour at 1900 nm, are kept and marked:
 `chip.json` gives `band_ground_share` (the apparent reflectance a white ground would add at the
@@ -78,7 +85,7 @@ sensor) and `bands_without_ground` (bands under 0.05, chosen), and the card list
 `image.tif` holds air and noise, not the ground. Nothing is divided by the small number.
 
 **Files.** Besides those of [one chip](#one-chip), such a chip holds `image.npz` with `image`
-`(rows, columns, bands)`, `wavelength_nm`, `fwhm_nm` and `band_names`; every TIFF's
+`(rows, columns, bands)`, `wavelength_nm`, `fwhm_nm`, `gsd_m` and `band_names`; every TIFF's
 description gives `wavelength_nm` and `fwhm_nm`; the card gives the mean and standard
 deviation of each band over the training split. With NumPy:
 

@@ -296,6 +296,13 @@ def _block_px(extra: Mapping[str, Any], bands: int) -> NDArray[np.float64]:
     return np.asarray(extra.get("blur", {}).get("block_px", [1] * bands), np.float64)
 
 
+def _band_gsd_m(extra: Mapping[str, Any], bands: int) -> list[float]:
+    """Ground pixel each band is recorded at, m: a coarse band's values repeat over blocks."""
+    native = extra.get("blur", {}).get("native_gsd_m")
+    nadir = extra["camera"]["nadir_gsd_m"]
+    return [round(float(v), 3) for v in (native or [nadir] * bands)]
+
+
 def _calibration_grid(table: Sequence[Any], *, named: bool) -> SpectralGrid:
     """A grid that resolves every band; for a set of ``bands`` as it has always been."""
     if named:
@@ -636,7 +643,12 @@ def export_chip(
         # only for a detector with a fixed pattern, so that other chips are as before. The
         # pattern is the camera's: every chip of a set has the same one
         **({} if params is None else _fixed_pattern(params)),
-        **({} if bands is None else _band_record(sensor, bands, fwhm or [])),
+        **(
+            {}
+            if bands is None
+            else _band_record(sensor, bands, fwhm or [])
+            | {"band_gsd_m": _band_gsd_m(extra, len(centres))}
+        ),
         "format_version": CHIP_FORMAT_VERSION,
         "vehicles": len(vehicles),
         "instances": len(annotated),
@@ -686,6 +698,7 @@ def export_chip(
                     "image": image,
                     "wavelength_nm": np.array(centres),
                     "fwhm_nm": np.array(fwhm),
+                    "gsd_m": np.array(_band_gsd_m(extra, len(centres))),
                     "band_names": np.array(names),
                 },
             )

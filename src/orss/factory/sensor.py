@@ -6,6 +6,7 @@ draw the ground pixel; a camera given by its ground pixel keeps it.
 """
 
 import importlib
+import importlib.resources
 
 from orss.instrument.spec.models import GsdCamera, SensorSpec
 from orss.scene.recipes import CarParkParams
@@ -15,6 +16,8 @@ from orss.specs.base import name_listing
 __all__ = [
     "MIN_ACROSS_PX",
     "gsd_of",
+    "preset_assumptions",
+    "preset_licence",
     "preset_names",
     "preset_sensor",
     "scene_sizes_m",
@@ -29,6 +32,31 @@ _HALF = 0.5
 # the package's ``car_park`` is the function; the module has the layout
 _CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
 _TERMINAL = importlib.import_module("orss.scene.recipes.terminal")
+
+
+# What ORSS assumed in each preset, by the start of its name: the card says it in so many words
+_ASSUMED = {
+    "generic_": "every value: it is not a real instrument.",
+    "sentinel2": "the shape of the band responses and the blur of B10.",
+    "landsat8": "the shape of the band responses; the blur is derived by ORSS.",
+    "safran_": "the edges of the seven multispectral bands, the response shapes, the detector, "
+    "the integration time and the multispectral blur.",
+    "worldview_": "the shape of the band responses and the multispectral blur.",
+    "wyvern_": "the aperture, the integration time, the detector values and the blur.",
+}
+
+
+def preset_assumptions(name: str) -> str | None:
+    """What of preset ``name`` is ORSS's assumption and not the maker's figure."""
+    return next((said for start, said in _ASSUMED.items() if name.startswith(start)), None)
+
+
+def preset_licence(name: str) -> str | None:
+    """The licence text that goes with preset ``name``'s data, or None."""
+    if not name.startswith("wyvern_"):
+        return None
+    folder = importlib.resources.files("orss.instrument.spec.presets")
+    return folder.joinpath("WYVERN-LICENSE.txt").read_text(encoding="utf-8")
 
 
 def preset_names() -> tuple[str, ...]:

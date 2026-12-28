@@ -96,8 +96,11 @@ def fake_render(
     sensor = SensorSpec.model_validate(documents.sensor)
     optics = sensor.camera
     altitude = sensor.platform.altitude_m
-    rows, columns = optics.rows, optics.columns
-    gsd = altitude * optics.pixel_pitch_um * 1e-3 / optics.focal_length_mm
+    if optics.type == "gsd":  # a satellite, given by its ground pixel
+        rows, columns, gsd = optics.rows(), optics.columns(), optics.gsd_m
+    else:
+        rows, columns = optics.rows, optics.columns
+        gsd = altitude * optics.pixel_pitch_um * 1e-3 / optics.focal_length_mm
     table = sensor.band_table()
     centres = tuple(b.center_nm for b in table)
     rng = np.random.default_rng(documents.run["seed"])

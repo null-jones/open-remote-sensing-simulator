@@ -26,8 +26,9 @@ from orss.factory.checks import (
 from orss.factory.chip import OPAQUE_GROUND_SHARE, draw_overlay
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, SURFACES
 from orss.factory.noise import MIN_PIXELS, NOISE_LIMIT, region_name
+from orss.factory.sensor import preset_assumptions, preset_licence
 from orss.factory.spec import SPLITS, ChipSensor, DatasetSpec
-from orss.instrument.spec.models import MtfBlur, PartsBlur
+from orss.instrument.spec.models import MtfBlur, PartsBlur, SensorSpec
 from orss.io import SpectrumSource, group_sources
 
 __all__ = [
@@ -370,7 +371,7 @@ def _quality(records: Sequence[Mapping[str, Any]], report: Mapping[str, Any]) ->
     return lines
 
 
-def _blur_words(blur: MtfBlur | PartsBlur) -> str:
+def _blur_words(blur: MtfBlur | PartsBlur, document: str = "dataset.yaml") -> str:
     """What blurs the images, in words; widths are in native pixels."""
     if isinstance(blur, MtfBlur):
         words = (
@@ -390,7 +391,7 @@ def _blur_words(blur: MtfBlur | PartsBlur) -> str:
         words = f"{', '.join(rest)} and {last}" if rest else last
         words = words[0].upper() + words[1:]
     if blur.bands:
-        words += f", except in band {', '.join(sorted(blur.bands))} (see `dataset.yaml`)"
+        words += f", except in band {', '.join(sorted(blur.bands))} (see `{document}`)"
     return words
 
 
@@ -428,16 +429,45 @@ _NOISE_WORDS = {
         "reflectance; its only grain is the renderer's."
     ),
     "signal_to_noise": (
-        "Noise is drawn from the sensor's published signal-to-noise ratios. `dn.tif` holds the "
+        "Noise is drawn from the signal-to-noise ratios {source}. `dn.tif` holds the "
         "product's digital numbers (0 is no data; `chip.json` turns them into radiance), and "
         "image.tif is calibrated from them."
     ),
     "detector": (
         "Noise is drawn by the sensor's detector (shot, read, dark, quantisation). `dn.tif` "
-        "holds its digital numbers (`chip.json` turns them into radiance), and image.tif is "
-        "calibrated from them."
+        "holds its digital numbers (`chip.json` turns them into radiance, as for a source with "
+        "a flat spectrum: in a broad band this differs from the band's mean radiance by about "
+        "1 % or less), and image.tif is calibrated from them."
     ),
 }
+
+
+def _source_lines(spec: DatasetSpec, named: SensorSpec) -> list[str]:
+    """Where the sensor's numbers come from and which of them are assumed."""
+    about = named.metadata
+    preset = spec.sensor.preset
+    lines = []
+    if about.description:
+        lines += ["What the sensor's document says of itself:", ""]
+        lines += [f"> {line}" for line in about.description.strip().splitlines()]
+        lines += [""]
+    if preset is not None and (assumed := preset_assumptions(preset)):
+        lines += [f"**Assumed by ORSS**, not the maker's figures: {assumed}", ""]
+    if preset is None:
+        lines += ["These values are as stated by the document; ORSS has not checked them.", ""]
+    lines += ["Sources:", ""]
+    lines += [f"* {r}" for r in about.references] or ["* The document names none."]
+    lines += ["", "Nothing here says how a real instrument performs.", ""]
+    if preset is not None and (licence := preset_licence(preset)):
+        lines += [
+            "The response curves in `sensor.yaml` come with this licence:",
+            "",
+            "```text",
+            licence.strip(),
+            "```",
+            "",
+        ]
+    return lines
 
 
 def _sensor_lines(
@@ -458,26 +488,61 @@ def _sensor_lines(
     gsd = spec.gsd_range()
     pixel = f"{gsd.min:g}" if gsd.min == gsd.max else f"{gsd.min:g} to {gsd.max:g}"
     source = (
-        f"preset `{spec.sensor.preset}`"
+        f"preset `{spec.sensor.preset}`, a copy in `sensor.yaml`"
         if spec.sensor.preset is not None
         else "the sensor document `sensor.yaml`"
+    )
+    ratios = (
+        "the preset takes from its sources"
+        if spec.sensor.preset is not None
+        else "stated by the document"
+    )
+    pixels = first["band_gsd_m"]
+    unjudged = all(
+        band["render"] is None
+        for r in records.values()
+        for region in r["noise"].values()
+        for band in region["bands"].values()
     )
     closed = Counter(i for r in records.values() for i in r["bands_without_ground"])
     lines = [
         "## The sensor",
         "",
         f"{first['sensor_name']} ({source}): {len(wavelengths)} bands from "
-        f"{min(wavelengths):g} to {max(wavelengths):g} nm, ground pixel {pixel} m, "
+        f"{min(wavelengths):g} to {max(wavelengths):g} nm, image pixel {pixel} m, "
         f"{spec.altitude_m():g} m up, {spec.sensor.chip_px} pixels square.",
         "",
-        _NOISE_WORDS[first["sensor_noise"]],
+        *(
+            [
+                "Bands are recorded at "
+                + ", ".join(f"{g:g}" for g in sorted(set(pixels)))
+                + " m on the ground (the table below says which); a coarser band's values "
+                "repeat in blocks of image pixels.",
+                "",
+            ]
+            if len(set(pixels)) > 1
+            else []
+        ),
+        _NOISE_WORDS[first["sensor_noise"]].format(source=ratios),
         "",
+        *(
+            [
+                "**The renderer's own noise cannot be judged for this sensor**: it is measured "
+                "at 560 and 840 nm only, where the sensor has no band, so the set is not "
+                "cleared for release.",
+                "",
+            ]
+            if unjudged and first["sensor_noise"] != "none"
+            else []
+        ),
+        *_source_lines(spec, named),
         *(
             [
                 "**Bands the air closes** (a white ground would add under "
                 f"{OPAQUE_GROUND_SHARE:.0%} apparent reflectance): image.tif holds what the "
                 "sensor records there, air and noise, **not the ground**; leave them out of "
-                "training on surfaces. surface_reflectance.tif is still the truth.",
+                "training on surfaces. surface_reflectance.tif is still the truth. A value there "
+                "may be below zero: noise around nearly no light.",
                 "",
                 *[
                     f"* band {i}: {wavelengths[i]:g} nm (in {n} of {len(records)} chips)"
@@ -491,8 +556,8 @@ def _sensor_lines(
         *[f"* {line}" for line in spec.scale_warnings()],
         *([""] if spec.scale_warnings() else []),
         "Each chip's `image.npz` holds `image` (rows, columns, bands), `wavelength_nm`, "
-        "`fwhm_nm` and `band_names`; the TIFF files give the same wavelengths and widths in "
-        "their ImageDescription (JSON).",
+        "`fwhm_nm`, `gsd_m` and `band_names`; the TIFF files give the same wavelengths and "
+        "widths in their ImageDescription (JSON).",
         "",
     ]
     mean, spread, found = band_statistics(chips, records)
@@ -501,11 +566,14 @@ def _sensor_lines(
             f"Apparent reflectance in each band over every pixel of the {_plural(found, 'chip')} "
             "of the training split (for normalising):",
             "",
-            "| band | nm | FWHM nm | mean | standard deviation |",
-            "|---|---|---|---|---|",
+            "| band | nm | FWHM nm | ground m | mean | standard deviation | |",
+            "|---|---|---|---|---|---|---|",
             *[
-                f"| {i} | {w:g} | {f:g} | {m:.5f} | {s:.5f} |"
-                for i, (w, f, m, s) in enumerate(zip(wavelengths, fwhm, mean, spread, strict=True))
+                f"| {i} | {w:g} | {f:g} | {g:g} | {m:.5f} | {s:.5f} | "
+                f"{'closed by the air' if i in closed else ''} |"
+                for i, (w, f, g, m, s) in enumerate(
+                    zip(wavelengths, fwhm, pixels, mean, spread, strict=True)
+                )
             ],
             "",
         ]
@@ -524,8 +592,9 @@ def _blur_line(spec: DatasetSpec) -> str:
         )
     ):
         return "No optical blur or motion blur: images are sharper than a real camera's."
+    document = "dataset.yaml" if named is None else "sensor.yaml"
     text = (
-        f"{_blur_words(blur)}: the blur of image.tif and radiance.tif; the labels and "
+        f"{_blur_words(blur, document)}: the blur of image.tif and radiance.tif; the labels and "
         "surface_reflectance.tif are not blurred."
     )
     if named is None and blur == ChipSensor().blur:
