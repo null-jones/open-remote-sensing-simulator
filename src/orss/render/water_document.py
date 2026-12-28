@@ -166,9 +166,11 @@ def check_above_water(
     placed: Sequence[tuple[int, np.ndarray]],
 ) -> None:
     """Refuse an object that lies wholly under the water, which no picture would show (it is
-    seen only as a shadow on the bottom). ``placed`` is ``(mesh, 3 x 4 matrix)`` of each of
-    ``objects``; heights are those of the box around its mesh, and what has water under it is
-    judged by the outline of an extruded polygon, else by that box seen from above.
+    seen only as a shadow on the bottom). A floating part of a thing of which another floating
+    part reaches above the water is seen in the dry inside, and stays. ``placed`` is
+    ``(mesh, 3 x 4 matrix)`` of each of ``objects``; heights are those of the box around its
+    mesh, and what has water under it is judged by the outline of an extruded polygon, else by
+    that box seen from above.
 
     Raises:
         RenderError: with the object's path.
@@ -178,12 +180,20 @@ def check_above_water(
         outline = InsideAreas([(a.outer_m, a.holes_m) for a in water.outline.areas])
     boxes: dict[int, np.ndarray] = {}
     corners = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)])
-    for (name, item), (mesh, matrix) in zip(objects.items(), placed, strict=True):
+    heights = []
+    for mesh, matrix in placed:
         if mesh not in boxes:
             vertices = meshes[mesh].vertices
             boxes[mesh] = np.where(corners, vertices.max(axis=0), vertices.min(axis=0))
+        heights.append(float((boxes[mesh] @ matrix[2, :3] + matrix[2, 3]).max()))
+    afloat = {
+        item.instance_id
+        for item, top in zip(objects.values(), heights, strict=True)
+        if item.floating and top > water.level_m + 1e-6
+    }
+    for (name, item), (mesh, matrix), top in zip(objects.items(), placed, heights, strict=True):
         at = boxes[mesh] @ matrix[:, :3].T + matrix[:, 3]
-        if at[:, 2].max() > water.level_m + 1e-6:
+        if top > water.level_m + 1e-6 or (item.floating and item.instance_id in afloat):
             continue
         if isinstance(item.geometry, ExtrudedPolygon):
             rings = [

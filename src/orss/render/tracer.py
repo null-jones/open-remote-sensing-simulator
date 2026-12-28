@@ -65,6 +65,7 @@ from orss.render.streams import SPECULAR as SPECULAR_NUMBERS
 from orss.render.terrain import TerrainMesh
 
 if TYPE_CHECKING:
+    from orss.render.water_hulls import DryHulls
     from orss.render.water_trace import WaterTrace
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
@@ -103,6 +104,7 @@ class TraceScene:
     terrain: TerrainMesh | None = None  # instead of the plane
     layered: LayeredSurfaces | None = None
     water: WaterTrace | None = None  # part of the plane is a water surface (ADR-0009)
+    dry: DryHulls | None = None  # but not inside these floating hulls
     ground_z: float = 0.0  # height of the plane: 0, or the water's level where water is all
 
 
@@ -361,6 +363,8 @@ class _Tracer:
                     :, 2
                 ]
             to_ground[~(to_ground > 0)] = np.inf
+            if self.scene.dry is not None:
+                self._pass_dry(origin, direction, distance, to_ground)
         else:
             to_ground, facet = terrain.hits(origin, direction)
         # an object lying on the ground wins over the ground
@@ -411,6 +415,25 @@ class _Tracer:
             material[from_object] = surface.material
             instance[from_object] = found.instance[k]
         return index, _Surface(point, geometric, shading, uv, material, instance)
+
+    def _pass_dry(
+        self,
+        origin: Float32,
+        direction: Float32,
+        distance: np.ndarray,
+        to_ground: np.ndarray,
+    ) -> None:
+        """Takes away the water where it is kept out: rays pass it there. A ray from below is
+        in a hull and passes too; one from above passes only to an object, so that a leak
+        shows water."""
+        assert self.scene.dry is not None  # noqa: S101
+        up = direction[:, 2] > 0
+        to_ground[up] = np.inf
+        at = np.flatnonzero(np.isfinite(to_ground) & np.isfinite(distance) & ~up)
+        at = at[distance[at] > to_ground[at]]
+        if len(at):
+            xy = origin[at, :2].astype(np.float64) + to_ground[at, None] * direction[at, :2]
+            to_ground[at[self.scene.dry.covers(xy + self.scene.geometry.origin_m[:2])]] = np.inf
 
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
@@ -1182,7 +1205,13 @@ def _visible(
             if count:
                 tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
         elif ground_above:
-            blocked |= origin[:, 2] < tracer.scene.ground_z
+            under = origin[:, 2] < tracer.scene.ground_z
+            dry = tracer.scene.dry
+            if dry is not None and under.any():  # but not in a hull that keeps the water out
+                at = np.flatnonzero(under)
+                xy = origin[at, :2] + tracer.scene.geometry.origin_m[:2]
+                under[at] = ~dry.covers(xy)
+            blocked |= under
         lit[need] = ~blocked
     return np.flatnonzero(lit), lit
 

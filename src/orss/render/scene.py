@@ -46,6 +46,7 @@ from orss.render.materials import (
 from orss.render.meshio import load_mesh
 from orss.render.water import Water, with_water
 from orss.render.water_document import bottom_materials, check_above_water, compile_water
+from orss.render.water_hulls import DryHulls, dry_hulls
 from orss.scene.building import building_mesh
 from orss.scene.drape import draped_mesh
 from orss.scene.layered import CompiledMaterial, CompiledSurface, brightness_use
@@ -147,6 +148,8 @@ class RenderScene:
     terrain: TerrainSurface | None = None
     #: a level water body over the plane (:func:`orss.render.water.with_water`)
     water: Water | None = None
+    #: where floating things keep that water out (:mod:`orss.render.water_hulls`)
+    dry: DryHulls | None = None
 
     def __post_init__(self) -> None:
         # a layer's material goes into surface_reflectance with its share alone, so a map on
@@ -414,6 +417,20 @@ def prism_mesh(geometry: ExtrudedPolygon) -> TriangleMesh:
         face_slot=prism.face_slot,
         slots=("walls", "roof"),  # in the order of orss.scene.polygon.WALLS and ROOF
     )
+
+
+def _floating(
+    scene: SceneSpec, instances: Sequence[Instance]
+) -> dict[str, list[tuple[int, np.ndarray]]]:
+    """``{name: [(mesh, matrix)]}`` of the floating things: the floating objects of one
+    ``instance_id`` together, named by their group or their own id."""
+    found: dict[str, list[tuple[int, np.ndarray]]] = {}
+    names: dict[int, str] = {}
+    for (name, obj), instance in zip(scene.objects.items(), instances, strict=False):
+        if obj.floating:
+            thing = names.setdefault(obj.instance_id, obj.group or name)
+            found.setdefault(thing, []).append((instance.mesh, instance.matrix))
+    return found
 
 
 def compile_scene(
@@ -793,4 +810,6 @@ def compile_scene(
     compiled = replace(compiled, issues=tuple(notes), files=files, terrain=terrain)
     if scene.water is None:
         return compiled
+    dry, warnings = dry_hulls(meshes, _floating(scene, instances), scene.water.level_m)
+    compiled = replace(compiled, dry=dry, issues=(*compiled.issues, *warnings))
     return with_water(compiled, compile_water(scene.water, floor))
