@@ -331,7 +331,7 @@ def test_wp14p_3_sky_sampling_does_not_look_at_the_shapes(tables: AtmosphereTabl
 def test_wp14p_the_bounce_is_negative_in_no_direction(aod: float, pressure_hpa: float) -> None:
     """The weights have either sign; their sum of shapes, which a mirror reads directly, must
     not: a negative radiance would be refused by the sensor. Up to the horizon."""
-    tables = DiscreteOrdinatesBackend(synthetic_solar_irradiance()).compute(
+    tables = do.DiscreteOrdinatesBackend(SUN).compute(
         replace(state(aod), surface_pressure_hpa=pressure_hpa),
         view(35.0),
         SpectralGrid.regular(350.0, 2500.0, 25.0),
