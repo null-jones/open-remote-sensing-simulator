@@ -315,7 +315,7 @@ base('empty workspace to a pixel spectrum in four clicks', async ({ page }) => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('group', { name: 'Caveats' })).toBeHidden();
     await openDisplay(page);
-    await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Car park.* · /);
+    await expect(page.getByRole('combobox', { name: 'Picture' })).toContainText(/Drone · Quick/);
 
     // It is this run's product, and its pixels are those of quicklook.png.
     const api = `${server.url}/api/v1/projects/example`;

@@ -6,7 +6,12 @@ import { namesOf, type Named } from './names';
 type Job = Schema<'JobStatus'>;
 type Product = Schema<'ProductSummary'>;
 
+/** A run without a picture has only the document's name; the shipped camera is called as its
+ * pictures call it. */
+const SHIPPED: Record<string, string> = { uav_multispectral: 'Drone' };
+
 const said = (name: string) => {
+  if (name in SHIPPED) return SHIPPED[name]!;
   const text = name.replaceAll('_', ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
