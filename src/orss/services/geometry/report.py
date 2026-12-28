@@ -16,7 +16,15 @@ from pydantic import BaseModel, ConfigDict, Field
 import orss
 from orss.errors import OrssError, RevisionConflictError
 from orss.scene.spec.models import ScatterChoice, SceneObject
-from orss.services.geometry.models import GeometryProblem, ObjectCounts, Qualities, RunSummary
+from orss.services.geometry.advice import framing, sun_limit
+from orss.services.geometry.models import (
+    Framing,
+    GeometryProblem,
+    ObjectCounts,
+    Qualities,
+    RunSummary,
+    SunLimit,
+)
 from orss.services.geometry.run import (
     RunCheck,
     check_project_run,
@@ -92,6 +100,10 @@ class RunReport(_Model):
     """Warnings of the documents themselves."""
     simple_shapes: bool = False
     """Some vehicle of the scene is a solid and not a model."""
+    framing: Framing | None = None
+    """A scene small in the image, with the crop that would fit it; or an image cut so."""
+    sun_limit: SunLimit | None = None
+    """A sun too low for the atmosphere, with the nearest time it is high enough."""
     materials_problem: str | None = None
     """The run takes spectra from a material pack and no usable one is configured, so it
     cannot be simulated: why, in a phrase."""
@@ -220,6 +232,8 @@ def report_run(root: str | os.PathLike[str], run_name: str) -> tuple[RunReport, 
             IssueInfo.from_issue(i) for i in (*missing_models_of(check), *check.warnings)
         ),
         text=render_check(check),
+        framing=framing(check),
+        sun_limit=sun_limit(check),
         materials_problem=materials_needed_problem(check),
         simple_shapes=_simple_shapes(check),
         qualities=run_qualities(check, Path(root) / "outputs"),

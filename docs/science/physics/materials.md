@@ -1623,9 +1623,9 @@ Limits, none of which the data can settle:
   taken as laboratory measurements. Whether the specular lobe was excluded is not recorded; their
   level is an approximate body colour.
 * Black plastic values are read as the body reflection alone (1 to 7 %). A smooth surface adds a
-  mirror reflection of about 4 % (Fresnel, refractive index near 1.5). The renderer has a gloss
-  lobe (`orss.render.gloss`, `f0` about 0.04), but scene documents cannot set it yet, so black
-  trim renders matt.
+  mirror reflection of about 4 % (Fresnel, refractive index near 1.5). A material's
+  [`coat`](../../guides/specs.md#coated-paint) can add it (`in_spectrum: false` for such a
+  spectrum); the recipes leave black trim matt. Metallic flakes are not modelled.
 * USGS spectra of unstated geometry are admitted as assumed laboratory reflectance factors.
 * Some ECOSTRESS soils read near zero between 400 and 450 nm. That is instrument error, not the
   soil; the starter pack and the class rules leave out samples below 0.02 there.

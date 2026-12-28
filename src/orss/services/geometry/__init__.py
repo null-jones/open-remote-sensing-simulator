@@ -9,6 +9,7 @@ The MCP server, HTTP API, command line and Studio adapt these:
 * :func:`run_effects` says what an edit of a document does to the runs that use it.
 """
 
+from orss.services.geometry.advice import framing_line
 from orss.services.geometry.checks import check_geometry
 from orss.services.geometry.effects import RunEffect, RunEffects, run_effects
 from orss.services.geometry.models import GeometryProblem, GeometryReport, RunSummary
@@ -36,6 +37,7 @@ __all__ = [
     "check_project_run",
     "check_run",
     "check_run_file",
+    "framing_line",
     "render_check",
     "report_run",
     "run_effects",

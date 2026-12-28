@@ -26,6 +26,7 @@ from typing import Protocol
 import numpy as np
 from numpy.typing import NDArray
 
+from orss.atmosphere._ground_lit import bounce_table, fit_weights, ground_lit_skies
 from orss.atmosphere._sky_fit import SkyFit
 from orss.atmosphere.model import IsotropicSky, SkyBasis
 from orss.atmosphere.sky import TabulatedSky
@@ -94,6 +95,8 @@ class Node(Protocol):
     def sky_bins(self) -> FloatArray: ...
     @property
     def sky_mirror(self) -> FloatArray: ...
+    @property
+    def lit_profile(self) -> FloatArray: ...
 
 
 class Solver(Protocol):
@@ -122,6 +125,8 @@ class PointSolution:
         sky_coeff: ``(n_bases, n)``, sr^-1, so that the sky radiance is
             ``sum_j sky_coeff[j] * sky_bases[j]`` and its horizontal irradiance
             ``diffuse_irradiance``.
+        sky_bounce_weights: ``(n_bases, n)``, how the light thrown back by the ground falls
+            from the sky (:attr:`~orss.atmosphere.model.AtmosphereTables.sky_bounce_weights`).
     """
 
     wavelength_nm: FloatArray
@@ -133,6 +138,7 @@ class PointSolution:
     spherical_albedo: FloatArray
     sky_bases: tuple[SkyBasis, ...]
     sky_coeff: FloatArray
+    sky_bounce_weights: FloatArray
 
 
 def _quantities(node: Node) -> FloatArray:
@@ -148,15 +154,15 @@ def _quantities(node: Node) -> FloatArray:
     )
 
 
-def _solve_chunk(args: tuple[Solver, FloatArray, FloatArray]) -> FloatArray:
-    """``(n, 4, views)``: :func:`_quantities` of each point."""
+def _solve_chunk(args: tuple[Solver, FloatArray, FloatArray]) -> tuple[FloatArray, FloatArray]:
+    """``(n, 4, views)``, :func:`_quantities` of each point, and ``(n, m)``, its
+    ``lit_profile``."""
     solver, wavelength_nm, absorption = args
-    return np.stack(
-        [
-            _quantities(solver.solve(float(wavelength), absorption[i], sky=False))
-            for i, wavelength in enumerate(wavelength_nm)
-        ]
-    )
+    nodes = [
+        solver.solve(float(wavelength), absorption[i], sky=False)
+        for i, wavelength in enumerate(wavelength_nm)
+    ]
+    return np.stack([_quantities(n) for n in nodes]), np.stack([n.lit_profile for n in nodes])
 
 
 @contextmanager
@@ -210,12 +216,13 @@ def _map[T, R](function: Callable[[T], R], tasks: list[T], pool: Executor | None
 
 def _solve_all(
     solver: Solver, wavelength_nm: FloatArray, absorption: FloatArray, pool: Executor | None
-) -> FloatArray:
+) -> tuple[FloatArray, FloatArray]:
     chunks = [
         (solver, wavelength_nm[i : i + _CHUNK], absorption[i : i + _CHUNK])
         for i in range(0, wavelength_nm.size, _CHUNK)
     ]
-    return np.concatenate(_map(_solve_chunk, chunks, pool))
+    done = _map(_solve_chunk, chunks, pool)
+    return np.concatenate([q for q, _ in done]), np.concatenate([p for _, p in done])
 
 
 def _bracket(nodes: FloatArray, values: FloatArray) -> tuple[NDArray[np.int64], FloatArray]:
@@ -308,7 +315,7 @@ def solve_points(
     tasks += [task(fine, key, True) for key in extra]
     with _pool(workers) as pool:
         nodes = _map(_anchor, tasks, pool)
-        solved = _solve_all(coarse, wavelength_nm, absorption, pool)
+        solved, lit = _solve_all(coarse, wavelength_nm, absorption, pool)
     paired = nodes[: 2 * len(keys)]
     anchors = np.stack([_quantities(n) for n in paired])
     anchors = anchors.reshape(len(keys), 2, *anchors.shape[1:])  # (keys, fine/coarse, 4, views)
@@ -325,6 +332,14 @@ def solve_points(
     where = {key: a for a, key in enumerate(keys)}
     correction = np.zeros((n, *ratio.shape[1:]))
     targets = np.zeros((n, fit.targets.shape[1]))
+    # the sky lit from below, corrected like the other quantities (it is never near zero)
+    lit_ratio = np.stack(
+        [
+            many.lit_profile / few.lit_profile
+            for many, few in zip(paired[::2], paired[1::2], strict=True)
+        ]
+    )
+    lit_correction = np.zeros_like(lit)
     for i, j, profiles, w in corners:
         index = np.array(
             [
@@ -335,6 +350,7 @@ def solve_points(
         )
         correction += w[:, np.newaxis, np.newaxis] * ratio[index]
         targets += w[:, np.newaxis] * fit.targets[index]
+        lit_correction += w[:, np.newaxis] * lit_ratio[index]
 
     values = solved * correction
     diffuse = np.maximum(values[:, 1, 0], 0.0)
@@ -343,6 +359,8 @@ def solve_points(
     up_diffuse = np.clip(values[:, 2].T, 0.0, 1.0 - np.atleast_2d(transmittance_up))
     if transmittance_up.ndim == 1:
         path, up_diffuse = path[0], up_diffuse[0]
+    sky_coeff = fit.coefficients(targets, diffuse)
+    ground = ground_lit_skies(solar_azimuth_deg)
     return PointSolution(
         wavelength_nm=wavelength_nm.copy(),
         transmittance_down=transmittance_down,
@@ -357,6 +375,8 @@ def solve_points(
                 TabulatedSky(solar_azimuth_deg, shape.tolist(), mirror)
                 for shape, mirror in zip(fit.shapes, fit.mirror_shapes, strict=True)
             ),
+            *ground,
         ),
-        sky_coeff=fit.coefficients(targets, diffuse),
+        sky_coeff=np.vstack([sky_coeff, np.zeros((len(ground), n))]),
+        sky_bounce_weights=bounce_table(fit_weights(lit * lit_correction), len(fit.shapes)),
     )

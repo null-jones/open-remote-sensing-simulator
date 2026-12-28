@@ -45,6 +45,7 @@ from orss.errors import OrssError, RenderError, SpecError, SpecLoadError, SpecVa
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
+    FramingCamera,
     RegularBands,
     ResolvedBand,
     SensorSpec,
@@ -469,6 +470,30 @@ def _water_issues(
     ]
 
 
+def _image_size_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
+    """A run that asks for more of the sensor's image than there is."""
+    cut = None if run.acquisition is None else run.acquisition.image_size_px
+    if cut is None:
+        return []
+    camera = sensor.camera
+    if isinstance(camera, FramingCamera):
+        rows, columns = camera.rows, camera.columns
+    else:
+        rows, columns = camera.rows(), camera.columns()
+    if cut[0] <= rows and cut[1] <= columns:
+        return []
+    return [
+        Issue(
+            "run",
+            "/acquisition/image_size_px",
+            IssueCode.INVALID_RANGE,
+            f"asks for {cut[0]} rows by {cut[1]} columns of a sensor whose image has {rows} by "
+            f"{columns}: give at most that, or remove image_size_px",
+            f"{cut[0]} x {cut[1]}",
+        )
+    ]
+
+
 def _acquisition_issues(run: RunSpec, scene: SceneSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
     return [
         issue
@@ -535,6 +560,7 @@ def validate_run_documents(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m,
             ),
             *_acquisition_issues(run, scene, atmosphere),
+            *_image_size_issues(run, sensor),
             *_aerosol_profile_issues(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m, atmosphere
             ),

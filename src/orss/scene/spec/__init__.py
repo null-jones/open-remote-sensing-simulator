@@ -3,6 +3,7 @@
 from orss.scene.spec.models import (
     Box,
     ClassSpectrum,
+    Coat,
     ConstantSpectrum,
     Cylinder,
     ElevationFile,
@@ -39,6 +40,7 @@ from orss.scene.spec.models import (
 __all__ = [
     "Box",
     "ClassSpectrum",
+    "Coat",
     "ConstantSpectrum",
     "Cylinder",
     "ElevationFile",

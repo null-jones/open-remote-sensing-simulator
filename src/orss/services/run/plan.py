@@ -61,13 +61,13 @@ from orss.services.material_classes import (
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
-    SKY_BASES,
     PreviewSettings,
     RunEstimate,
     estimate_run,
     in_memory_mode,
     run_blur,
     run_camera,
+    sky_bases,
     traced_camera,
     with_gas_atmosphere,
 )
@@ -196,9 +196,10 @@ class RunPlan:
     @property
     def diffuse_limit(self) -> float | None:
         """Where ``K_dir``, sr^-1, is cut for the surroundings' light: only where there is
-        glass, metal or water, which mirror the sun, so that other scenes keep the same bytes
-        (ADR-0004, ADR-0009)."""
-        mirrors = self.scene.materials.has_specular or self.scene.water is not None
+        glass, metal, coated paint or water, which mirror the sun, so that other scenes keep
+        the same bytes (ADR-0004, ADR-0009)."""
+        table = self.scene.materials
+        mirrors = table.has_specular or table.has_coat or self.scene.water is not None
         return DIFFUSE_LIMIT_SR if mirrors else None
 
 
@@ -912,7 +913,9 @@ def plan_run(
         compiled,
         traced_image,
         samples,
-        1 if bundle.atmosphere.model.type == "none" else SKY_BASES,
+        1
+        if bundle.atmosphere.model.type == "none"
+        else sky_bases(atmosphere.gas_table_sha256 is not None),
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,

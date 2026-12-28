@@ -679,6 +679,7 @@ def get_document(
         data=data,
         data_issues=() if result.spec is not None else _infos(result.issues),
         stringified_integers=stringified,
+        digital_numbers=getattr(result.spec, "has_digital_numbers", None),
     )
 
 

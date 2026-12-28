@@ -721,9 +721,10 @@ class Tile:
         symbol s (fraction, 0 to 1) and ``w_ps`` the mean over the pixel's samples that hit
         something of the share of that spectrum at the hit: the area fraction of a layer, the
         weight of a mixture, times the factor of a scale map. The samples are those of the
-        radiance and the labels. It is the albedo of the materials (for gloss, the diffuse
-        part; for a leaf, its reflectance; for glass and bare metal, which have no albedo of
-        this kind, the reflectance at normal incidence), with no shadow, shading or slope in it.
+        radiance and the labels. It is the albedo of the materials (of coated paint, its whole
+        spectrum; for other gloss, the diffuse part; for a leaf, its reflectance; for glass and
+        bare metal, which have no albedo of this kind, the reflectance at normal incidence),
+        with no shadow, shading or slope in it.
         NaN where no sample hit anything, and where any sample met water, which has no such
         albedo. ``wavelength_nm`` in nm; ``spectra`` as in :meth:`transfer`.
         """
@@ -1592,7 +1593,7 @@ class Renderer:
 
     def _glint_provenance(self) -> dict[str, Any]:
         table = self.scene.materials
-        if not table.has_specular:
+        if not (table.has_specular or table.has_coat):
             return {}
         sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
         specular = [isinstance(m, Specular) for m in table.materials]
@@ -1603,6 +1604,7 @@ class Renderer:
                 "glass_by_diffuse": glass and not all(specular),
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
                 "limb_darkening": "none",
+                **({"coated": True} if table.has_coat else {}),
                 "caustic_alpha": CAUSTIC_ALPHA
                 if sharp and self.settings.caustic_roughening
                 else None,

@@ -41,13 +41,16 @@ from orss.services.projects.lifecycle import (
     _count,
     create_project,
     describe_project,
+    distinct_name,
     list_project_page,
     open_project,
+    rename_project,
 )
 from orss.services.projects.models import (
     KIND_DIRECTORIES,
     DeleteResult,
     ProjectDescription,
+    ProjectFootprint,
     ProjectList,
     ProjectSummary,
 )
@@ -85,6 +88,27 @@ _SLUG_TEXT = (
 )
 _LISTED_IN_ERRORS = 30
 _REMOVE_ATTEMPTS = 6
+
+
+def _contents(directory: Path) -> tuple[int, int, int]:
+    """Documents, entries of ``outputs/`` and entries of ``cache/``."""
+    layout = open_layout(directory)
+    documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
+    return documents, _count(directory / "outputs"), _count(directory / "cache")
+
+
+def _refuse_unless_empty(slug: str, directory: Path) -> tuple[int, int, int]:
+    documents, outputs, cache = _contents(directory)
+    by_hand = _files_by_hand(open_layout(directory))
+    if documents or outputs or cache or by_hand:
+        others = f" and {by_hand} file(s) ORSS did not write" if by_hand else ""
+        raise ProjectNotEmptyError(
+            f"project {slug!r} holds {documents} document(s), {outputs} entr(ies) in "
+            f"outputs/ and {cache} in cache/{others}; deleting it is permanent. "
+            "Nothing was deleted. Pass force=True (after the user has agreed) to "
+            "delete it anyway"
+        )
+    return documents, outputs, cache
 
 
 def check_slug(slug: object) -> str:
@@ -209,19 +233,90 @@ class Workspace:
         *,
         clock: Clock | None = None,
         id_factory: Callable[[], str] | None = None,
+        distinct: bool = False,
     ) -> ProjectSummary:
-        """Create the project ``slug`` (a new directory in the workspace).
+        """Create the project ``slug`` (a new directory in the workspace). With ``distinct``,
+        a name another project has gets a number (:meth:`distinct_name`).
 
         Raises:
             InvalidProjectError: the slug, name or description is invalid.
             ProjectExistsError: the slug is taken.
         """
         check_slug(slug)
+        check_flag(distinct, "distinct")
         with self._confined():
+            if distinct:
+                name = self.distinct_name(name)
             summary = create_project(
                 self._root / slug, name, description, clock=clock, id_factory=id_factory
             )
         return summary.model_copy(update={"slug": slug, "root": ""})
+
+    def distinct_name(self, name: str, *, besides: str | None = None) -> str:
+        """``name``, numbered where a project other than ``besides`` already has it."""
+        taken: list[str] = []
+        for slug in self._slugs():
+            if slug == besides:
+                continue
+            try:
+                taken.append(open_layout(self._root / slug).manifest.name)
+            except OrssError:
+                continue
+        return distinct_name(name, taken)
+
+    @public
+    def rename(self, slug: str, name: str) -> ProjectSummary:
+        """Give project ``slug`` another name (the slug stays). A name another project has
+        gets a number.
+
+        Raises:
+            InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        """
+        directory = self.path(slug)
+        with self._confined():
+            found = rename_project(directory, self.distinct_name(name, besides=slug))
+        return found.model_copy(update={"slug": slug, "root": ""})
+
+    @public
+    def footprint(self, slug: str) -> ProjectFootprint:
+        """What :meth:`delete` would remove of project ``slug``. Links are counted as files of
+        their own size and never followed.
+
+        Raises:
+            InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        """
+        directory = self.path(slug)
+        with self._confined():
+            layout = open_layout(directory)
+            documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
+            files = size = 0
+            stack = [directory]
+            while stack:
+                here = stack.pop()
+                try:
+                    with os.scandir(here) as entries:
+                        for entry in entries:
+                            try:
+                                path = Path(entry.path)
+                                if entry.is_dir(follow_symlinks=False) and not _os.is_link_path(
+                                    path
+                                ):
+                                    stack.append(path)
+                                else:
+                                    files += 1
+                                    size += entry.stat(follow_symlinks=False).st_size
+                            except OSError:  # gone while being counted
+                                continue
+                except OSError:
+                    continue
+        return ProjectFootprint(
+            name=layout.manifest.name,
+            documents=documents,
+            # a run's folder each; what was exported is no result of its own
+            outputs=_count(directory / "outputs") - (directory / "outputs" / "exports").is_dir(),
+            files=files,
+            bytes=size,
+        )
 
     @public
     def open(self, slug: str) -> ProjectSummary:
@@ -255,6 +350,18 @@ class Workspace:
                 scope="workspace",
                 as_slugs=True,
             )
+
+    @public
+    def check_empty(self, slug: str) -> None:
+        """Refuse, changing nothing, what :meth:`delete` without ``force`` would refuse.
+
+        Raises:
+            ProjectNotEmptyError: the project has content.
+            InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        """
+        directory = self.path(slug)
+        with self._confined():
+            _refuse_unless_empty(slug, directory)
 
     @public
     def delete(
@@ -296,19 +403,9 @@ class Workspace:
         with self._confined():
             _os.rename(directory, trash)
             try:
-                layout = open_layout(trash)
-                documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
-                outputs = _count(trash / "outputs")
-                cache = _count(trash / "cache")
-                by_hand = _files_by_hand(layout)
-                if (documents or outputs or cache or by_hand) and not force:
-                    others = f" and {by_hand} file(s) ORSS did not write" if by_hand else ""
-                    raise ProjectNotEmptyError(
-                        f"project {slug!r} holds {documents} document(s), {outputs} entr(ies) in "
-                        f"outputs/ and {cache} in cache/{others}; deleting it is permanent. "
-                        "Nothing was deleted. Pass force=True (after the user has agreed) to "
-                        "delete it anyway"
-                    )
+                documents, outputs, cache = (
+                    _contents(trash) if force else _refuse_unless_empty(slug, trash)
+                )
                 if busy is not None and busy(slug):
                     raise ProjectBusyError(
                         f"project {slug!r} is in use (a job is running in it); nothing was "

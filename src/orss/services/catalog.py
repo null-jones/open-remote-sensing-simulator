@@ -5,6 +5,8 @@ the same error everywhere (``unknown_schema``, ``unknown_preset``, ``unknown_exa
 only ever compared with the known ones; nothing is resolved as a path from a caller's text.
 """
 
+import functools
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -22,11 +24,13 @@ __all__ = [
     "PresetInfo",
     "PresetKind",
     "PresetText",
+    "SensorEntry",
     "get_example",
     "get_preset",
     "get_schema",
     "list_all_presets",
     "list_examples",
+    "list_sensors",
     "schema_kinds",
 ]
 
@@ -82,6 +86,95 @@ def _nadir_gsd_m(text: str, source: str) -> float:
             / (camera.focal_length_mm * 1e-3)
         )
     return camera.gsd_m
+
+
+_DRONE_BELOW_M = 150.0
+"""A platform no higher than this is a drone (the usual legal ceiling is 120 m)."""
+_SPACE_M = 100_000.0
+"""A platform above this (the Karman line) is a satellite."""
+
+
+class SensorEntry(_Model):
+    """A shipped sensor, described for choosing one by name."""
+
+    id: str
+    """The preset id, or the example's name."""
+    kind: Literal["preset", "example"]
+    name: str
+    platform: Literal["drone", "aircraft", "satellite"]
+    bands: int
+    first_nm: float
+    """Centre of the shortest band."""
+    last_nm: float
+    """Centre of the longest band."""
+    gsd_m: float
+    """A pixel on the ground straight down, from the platform's own altitude."""
+    altitude_m: float
+    frame: bool
+    """A frame camera, whose pixel size changes with the altitude."""
+    columns: int
+    rows: int
+    numbers: bool
+    """A run with it can write digital numbers ('dn'): an aperture, or noise by ratio."""
+
+
+# Shipped sensors whose document has no name; adding one would change the hash of its runs.
+_UNNAMED = {"aerial_rgbn": "Aerial camera, RGB and near infrared"}
+
+
+def _entry(sensor_id: str, kind: Literal["preset", "example"], text: str) -> SensorEntry:
+    from orss.instrument.spec.models import FramingCamera, SensorSpec
+    from orss.services.specs.documents import load_text
+
+    spec = load_text(text.encode("utf-8"), kind="sensor", source=f"{kind}:{sensor_id}")
+    sensor = cast(SensorSpec, spec)
+    camera = sensor.camera
+    altitude = sensor.platform.altitude_m
+    if isinstance(camera, FramingCamera):
+        columns, rows = camera.columns, camera.rows
+    else:
+        columns, rows = camera.columns(), camera.rows()
+    bands = sensor.band_table()
+    given = sensor.metadata.name or _UNNAMED.get(sensor_id, sensor_id)
+    name = re.sub(r"\s*\([^()]*\)$", "", given)
+    return SensorEntry(
+        id=sensor_id,
+        kind=kind,
+        name=name,
+        platform=(
+            "drone"
+            if altitude <= _DRONE_BELOW_M
+            else "satellite"
+            if altitude > _SPACE_M
+            else "aircraft"
+        ),
+        bands=len(bands),
+        first_nm=bands[0].center_nm,
+        last_nm=bands[-1].center_nm,
+        gsd_m=_nadir_gsd_m(text, f"{kind}:{sensor_id}"),
+        altitude_m=altitude,
+        frame=isinstance(camera, FramingCamera),
+        columns=columns,
+        rows=rows,
+        numbers=sensor.has_digital_numbers,
+    )
+
+
+@functools.cache
+def list_sensors() -> tuple[SensorEntry, ...]:
+    """Every shipped sensor, preset or example: drones first, then aircraft, then satellites,
+    each by name."""
+    found = [
+        _entry(i, "preset", preset_file("sensor", i).read_text(encoding="utf-8"))
+        for i in list_presets("sensor")
+    ]
+    found += [
+        _entry(s.name, "example", path.read_text(encoding="utf-8"))
+        for s, path in _examples()
+        if s.kind == "sensor"
+    ]
+    order = {"drone": 0, "aircraft": 1, "satellite": 2}
+    return tuple(sorted(found, key=lambda e: (order[e.platform], e.name.lower())))
 
 
 def schema_kinds() -> tuple[str, ...]:

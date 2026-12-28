@@ -247,6 +247,7 @@ def test_angles_and_grid_outside_the_backend_are_refused_when_resolved() -> None
 
 EXAMPLE_RUNS = (
     "flat_site_sentinel2",
+    "flat_site",
     "vehicles_uav",
     "field_spectrometer",
     "car_park",

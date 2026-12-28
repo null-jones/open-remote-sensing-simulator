@@ -79,6 +79,60 @@ scatter twice between microfacets: with `alpha` = 1 and `f0` = 1 the lobe return
 `E` is tabulated at 128 cosines by quadrature over the visible normals (Heitz, JCGT 7(4), 2018),
 with 0.001 added so that the tabulation error cannot create energy.
 
+### Coated paint
+
+A scene material with a `coat` is drawn as Gloss (`orss.render.coat`, CR-1). The spectrum `R`
+is read, by default, as the whole reflectance of the coated paint, the coat's own reflection
+included, under light 8° off the normal (the geometry of integrating spheres, CIE 15:2018).
+With `E` the albedo of the lobe (GGX, Schlick's `F`, `f0`) and `g` the substrate factor above,
+both at 8°, the clean paint under the coat has
+
+```
+ρ_p = max(R − E, 0) / g,          so that   E + ρ_p g = max(R, E)
+ρ_p = min(R, 1 − E) / g           with in_spectrum: false (read without the reflection)
+```
+
+The coat is neutral and keeps `f0` at every wavelength, so where a paint is darker than `E`
+(about 0.04) the surface is brighter than its spectrum, and the run says by how much. Dirt of
+reflectance `D` on a share `a` lies on the coat: the lobe loses that share, and the dirt is
+mixed in after the coat is taken out of the clean paint, so a dark paint keeps the dirt's colour:
+
+```
+ρ = (1 − a) ρ_p + a D / g,        lobe factor 1 − a
+```
+
+`surface_reflectance` is `(1 − a)·max(R, E) + a D`. A map over a coated slot scales what lies
+under the lobe, not the lobe. At other angles the reflectance follows the model: more towards
+grazing, and never more than 1. ECOSTRESS paint spectra include the reflection; for SLUM and
+USGS painted metal it is not known.
+
+`f0 = 0.04` is `((n − 1)/(n + 1))²` for `n` = 1.5; acrylic resins have `n` ≈ 1.49 (PMMA,
+Beadie et al., Appl. Opt. 54, F139, 2015; 1.4905 at 589 nm as usually tabulated). The roughness
+0.03 is chosen (the lower limit is 0.02: below it a sun taken as a point is wrong by more
+than a few per cent): published models of car paint treat the clear coat as smooth (Rump et al., 2008),
+and no fitted GGX roughness of a clear coat was found; orange peel and the curve of the body
+inside a pixel widen the glint.
+
+**Not modelled.** Metallic flakes: NIST measures 27 % directional-diffuse reflectance for a
+metallic grey, which here is spread evenly, so metallic cars lack their brightness near the
+mirror direction. Colour that changes with angle, and the narrowing of angles inside the coat.
+A flat panel glints too dim and too wide against a real smooth coat, because of the roughness.
+
+**Noise.** The sun is taken as a point at the lit hit and the sky is weighted against the
+surface's own sampling, so the glint itself is computed without chance picking it up and without
+bias. Sunlight that a coat throws onto other surfaces is found only by chance. So, as for glass
+and metal, a path that has bounced off something matt meets a coat of roughness 0.1
+(`RenderSettings.caustic_roughening`, on by default). **This is biased:** reflected patches are
+blurred, and the independent review of CR-1 found about 0.23 % less light on the ground, with
+about 13 times fewer samples needed for equal noise. On the car park at
+0.1 m (128 × 96, 64 samples, 6 seeds from `SeedSequence(2028)`, sunlit pixels, 560 nm) the root
+mean square of the difference between renders was 1.1 % of the mean on the ground (matt 0.68 %)
+and 1.6 % on vehicles (matt 0.63 %). A narrow reflection in a coat counts as a
+mirror's, so what a car mirrors is not blurred. Where a coat glints into a large pixel the noise
+estimate is unreliable (at 0.5 m and 64 samples renders differed by 33 %). Glints on cars reach
+several times a white car, so a sensor set for white can saturate. Nothing is clipped or clamped. In the surroundings'
+mean a glint counts as at most a white surface facing the sun, as for glass.
+
 ## Terrain
 
 `Renderer(..., terrain=TerrainSurface)` puts the mesh of `orss.geo` (two triangles a cell of
@@ -438,7 +492,8 @@ brightest interior). A white metal returns 0.999.
 **Sampling.** One direction from a mixture of three densities: visible normals for the lobe,
 `g(cos_i) cos_i` for the second term, `cos_i` for the interior. Sample weights are bounded.
 **Sky light** is combined with this by multiple importance sampling (balance heuristic): when the
-sky has more than one basis, each vertex also draws a direction from the sky's shape, and each of
+sky has more than one basis (the shapes of the ground's bounce are left out of the density, so
+every other path is as it was), each vertex also draws a direction from the sky's shape, and each of
 the two estimates is weighted by its share of the summed densities. For a small `alpha` the lobe's
 density is far above the sky's inside the lobe, so lobe sampling carries the reflection of a smooth
 sky, and light sampling helps where a small bright part of the sky lies in the lobe's tail.

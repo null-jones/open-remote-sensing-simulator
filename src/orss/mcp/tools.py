@@ -38,6 +38,7 @@ from orss.services.export_job import begin_export
 from orss.services.geometry import (
     RunCheck,
     check_project_run,
+    framing_line,
     run_effects,
     run_qualities,
     with_disk_warning,
@@ -703,6 +704,7 @@ def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
         "revision": pinned.run.number,
         "uses": references,
         "summary": check.brief(),
+        **({"framing": small} if (small := framing_line(check)) else {}),
         **_with_layout(
             results.issues(
                 (
@@ -953,6 +955,11 @@ class ExportRun(_Args):
     )
     labels: StrictBool = Field(default=False, description="Also the label layers.")
     picture: StrictBool = Field(default=False, description="Also the picture, as a PNG.")
+    other_layers: list[str] = Field(
+        default_factory=list,
+        description="Also these, such as abundance or height, as GeoTIFF.",
+        max_length=32,
+    )
 
 
 def _export_run(context: Context, args: ExportRun) -> types.CallToolResult:
@@ -961,7 +968,11 @@ def _export_run(context: Context, args: ExportRun) -> types.CallToolResult:
         raise InvalidJobRequestError("export_run needs a run of a project that succeeded")
     product_id = status.output_path.removeprefix("outputs/").replace("/", "~") + "~product.zarr"
     request = ExportRequest(
-        format=args.format, layer=args.layer, labels=args.labels, picture=args.picture
+        format=args.format,
+        layer=args.layer,
+        labels=args.labels,
+        picture=args.picture,
+        other_layers=tuple(args.other_layers),
     )
     started = begin_export(
         context.runner,

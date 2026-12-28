@@ -987,6 +987,12 @@ def _rebuild_tables(
     return AtmosphereTables.from_arrays_and_metadata(arrays, metadata, grid)
 
 
+def _same_weights(one: FloatArray | None, other: FloatArray | None) -> bool:
+    if one is None or other is None:
+        return one is other
+    return np.array_equal(one, other)
+
+
 @dataclass(frozen=True, eq=False, kw_only=True, slots=True)
 class AtmosphereTables:
     """The atmosphere's side of the ADR-0001 assembly, on one spectral grid.
@@ -1079,6 +1085,10 @@ class AtmosphereTables:
     solar_is_synthetic: bool
     approximation: str
     line_products: LineProducts | None = None
+    #: ``(n_bases, n)``: how the light the surroundings throw back falls from the sky, as
+    #: weights of the bases that add up to 1 at every wavelength (some may be negative).
+    #: ``None``: as a level sky, basis 0 alone.
+    sky_bounce_weights: FloatArray | None = None
     # Private, computed at construction (the tables are immutable): the identity of each basis
     # and the content hash, cached on first use.
     _basis_keys: tuple[tuple[str, str, float], ...] = field(
@@ -1161,6 +1171,11 @@ class AtmosphereTables:
         )
         for name, array in arrays.items():
             object.__setattr__(self, name, array)
+        if self.sky_bounce_weights is not None:
+            weights = _frozen("sky_bounce_weights", self.sky_bounce_weights, matrix)
+            if not np.allclose(weights.sum(axis=0), 1.0, rtol=0.0, atol=1e-9):
+                raise TableValueError("sky_bounce_weights must add up to 1 over the bases")
+            object.__setattr__(self, "sky_bounce_weights", weights)
 
     @classmethod
     def from_simple_products(
@@ -1182,6 +1197,7 @@ class AtmosphereTables:
         solar_label: str,
         solar_is_synthetic: bool,
         approximation: str,
+        sky_bounce_weights: ArrayLike | None = None,
     ) -> AtmosphereTables:
         """Build tables whose two-way products are the element-wise products
         ``T_dir * E_dir`` and ``T_dir * coeff[j]`` of the tabulated values, with
@@ -1234,6 +1250,9 @@ class AtmosphereTables:
             solar_label=solar_label,
             solar_is_synthetic=solar_is_synthetic,
             approximation=approximation,
+            sky_bounce_weights=None
+            if sky_bounce_weights is None
+            else _to_float_array("sky_bounce_weights", sky_bounce_weights),
         )
 
     def diffuse_horizontal_irradiance_w_m2_nm(self) -> FloatArray:
@@ -1304,6 +1323,8 @@ class AtmosphereTables:
         arrays: dict[str, FloatArray] = {name: getattr(self, name) for name in TABLE_ARRAY_FIELDS}
         if self.line_products is not None:
             arrays |= {n: getattr(self.line_products, n) for n in LINE_ARRAY_FIELDS}
+        if self.sky_bounce_weights is not None:
+            arrays["sky_bounce_weights"] = self.sky_bounce_weights
         return arrays
 
     def to_metadata(self) -> dict[str, Any]:
@@ -1364,6 +1385,8 @@ class AtmosphereTables:
         """
         with_lines = isinstance(metadata, Mapping) and "line_products" in metadata
         names = TABLE_ARRAY_FIELDS + (LINE_ARRAY_FIELDS if with_lines else ())
+        if isinstance(arrays, Mapping) and "sky_bounce_weights" in arrays:
+            names += ("sky_bounce_weights",)
         if not isinstance(arrays, Mapping) or set(arrays) != set(names):
             got = sorted(arrays) if isinstance(arrays, Mapping) else type(arrays).__name__
             raise TableValueError(
@@ -1413,6 +1436,7 @@ class AtmosphereTables:
             raise TableValueError("metadata['sky_bases'] must be a list of {'name', 'spec'}")
         bases = tuple(sky_basis_from_spec(e["name"], e["spec"]) for e in entries)
         array_kwargs: dict[str, Any] = {name: arrays[name] for name in TABLE_ARRAY_FIELDS}
+        array_kwargs["sky_bounce_weights"] = arrays.get("sky_bounce_weights")
         if with_lines:
             record = metadata["line_products"]
             if not isinstance(record, Mapping) or set(record) != {
@@ -1488,7 +1512,9 @@ class AtmosphereTables:
         6. the state fields (:meth:`AtmosphereState.canonical_bytes`);
         7. the geometry (:meth:`SunViewGeometry.canonical_bytes`: five float64, then the
            sensor altitude as a presence byte and, if present, a float64);
-        8. ``backend_name``, ``backend_version``, ``solar_label`` and ``approximation`` (texts).
+        8. ``backend_name``, ``backend_version``, ``solar_label`` and ``approximation`` (texts);
+        9. with line products, their tag, text, scalar and arrays; with sky bounce weights, their
+           tag and array.
 
         It does not depend on ``PYTHONHASHSEED``, the platform's byte order or the process.
         The value is computed once and kept (the tables are immutable).
@@ -1521,6 +1547,9 @@ class AtmosphereTables:
             digest.update(pack_floats(self.line_products.reference_reflectance))
             for name in LINE_ARRAY_FIELDS:
                 update_array(digest, getattr(self.line_products, name))
+        if self.sky_bounce_weights is not None:
+            update_text(digest, "sky_bounce_weights")
+            update_array(digest, self.sky_bounce_weights)
         result = digest.hexdigest()
         object.__setattr__(self, "_content_hash", result)
         return result
@@ -1541,6 +1570,7 @@ class AtmosphereTables:
             and self.solar_is_synthetic == other.solar_is_synthetic
             and self.approximation == other.approximation
             and self.line_products == other.line_products
+            and _same_weights(self.sky_bounce_weights, other.sky_bounce_weights)
         )
 
     def __hash__(self) -> int:

@@ -25,13 +25,16 @@ extrapolated. A ray that misses the scene gives NaN, not 0.
 ```
 L_surf   = E_dir K_dir + Σ_j E_sky_j K_sky_j
 ⟨L_surf⟩ = E_dir ⟨K_dir⟩ + Σ_j E_sky_j ⟨K_sky_j⟩
-ΔL_sky   = s ⟨L_surf⟩ / (1 − s ⟨K_sky_iso⟩)
-L_sensor = L_path + (T E_dir) K_dir + Σ_j (T E_sky_j) K_sky_j + T_dir ΔL_sky K_sky_iso
-           + t_d (⟨L_surf⟩ + ΔL_sky ⟨K_sky_iso⟩)
+K_bounce = Σ_j w_j K_sky_j                      (w: the tables' sky_bounce_weights, Σ_j w_j = 1)
+ΔL_sky   = s ⟨L_surf⟩ / (1 − s ⟨K_bounce⟩)
+L_sensor = L_path + (T E_dir) K_dir + Σ_j (T E_sky_j) K_sky_j + T_dir ΔL_sky K_bounce
+           + t_d (⟨L_surf⟩ + ΔL_sky ⟨K_bounce⟩)
 ```
 
-`(T E)` are the two-way fields of `AtmosphereTables`. The light returned to the ground arrives as
-isotropic sky, so each bounce multiplies by `s ⟨K_sky_iso⟩`. For a uniform flat scene the
+`(T E)` are the two-way fields of `AtmosphereTables`. The light returned to the ground arrives
+brighter towards the horizon than overhead ([the atmosphere notes](atmosphere.md), "The sky lit by
+the ground"; tables without weights, such as the analytic backend's, take it as level,
+`K_bounce = K_sky_iso`), so each bounce multiplies by `s ⟨K_bounce⟩`. For a uniform flat scene the
 equations reduce exactly to `L_path + (T_dir + t_d) ρ E_g / (π (1 − s ρ))`.
 
 ## Environment
@@ -86,7 +89,8 @@ is NaN, and so is every wavelength interpolated from it.
 - `t_d` and the coupling term multiply band values. With gas absorption lines narrower than the
   grid these terms are biased (the direct two-way terms are not); a gas backend must supply
   `t_d E_dir`, `t_d E_sky_j` and the coupling term formed at its own resolution.
-- The extra sky radiance from coupling is isotropic.
+- The extra sky radiance from coupling has the angular shape over a uniform, endless ground of
+  the surroundings' mean.
 - With the analytic backend: single scattering, no gas absorption, isotropic sky.
 
 ## Spectral chunks

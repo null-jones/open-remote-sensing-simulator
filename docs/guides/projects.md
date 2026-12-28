@@ -208,6 +208,8 @@ ws.list(limit=20)
 ws.describe("survey-1")
 ws.delete("survey-1")  # only if empty
 ws.delete("survey-1", force=True)  # deletes its content for good
+ws.rename("survey-1", "Harbour")  # the name shown; the folder keeps its slug
+ws.footprint("survey-1")  # documents, outputs, files and bytes that a delete would remove
 ```
 
 The HTTP and MCP servers take a slug from the client and call `ws.path(slug)`; they never accept a directory path. `delete` without `force` refuses a project with documents, files you put there yourself, or anything in `outputs/` or `cache/` (`ProjectNotEmptyError`); a `busy(slug)` hook can refuse while a job is running (`ProjectBusyError`). Results give the `slug`, never a server path.

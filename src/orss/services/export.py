@@ -13,6 +13,8 @@ directory beside it.
 from __future__ import annotations
 
 import contextlib
+import errno
+import hashlib
 import json
 import os
 import re
@@ -40,12 +42,14 @@ from orss.errors import (
 from orss.io import (
     ZarrLayer,
     ZarrProduct,
+    envi,
     read_zarr,
     render_quicklook,
     write_envi,
     write_geotiff_cube,
 )
 from orss.io.limits import DEFAULT_READ_LIMITS
+from orss.services.jobs import PARTIAL_MARKER_NAME
 from orss.services.products import open_product
 from orss.services.projects import resolve_in_project
 from orss.services.run.output import (
@@ -113,6 +117,11 @@ class ExportRequest(_Model):
     )
     interleave: Literal["bil", "bsq"] = Field(default="bil", description="Of an ENVI cube.")
     labels: bool = Field(default=False, description="The label layers, each a GeoTIFF.")
+    other_layers: tuple[str, ...] = Field(
+        default=(),
+        description="Layers that are neither a cube with wavelengths nor labels, such as "
+        "abundance, saturated, shadow_fraction, height or noise; each a GeoTIFF.",
+    )
     picture: bool = Field(default=False, description="A PNG of the picture.")
     look: PictureLook | None = Field(
         default=None, description="How the picture looks; null: the run's quicklook.png."
@@ -133,6 +142,7 @@ class ExportOptions(_Model):
     cubes: tuple[ExportCube, ...]
     label_layers: tuple[str, ...]
     label_bytes: int
+    other_layers: tuple[ExportCube, ...]
     picture_bytes: int = Field(description="At most; the PNG is compressed.")
     georeferenced: bool
     ground: str = Field(description="The ground pixel size, in words.")
@@ -204,22 +214,24 @@ def _ground_words(product: ZarrProduct) -> str:
     return words + (", more where it looks at an angle." if zenith_deg > 0.5 else ".")
 
 
+def _offered(product: ZarrProduct, name: str) -> ExportCube:
+    layer = product[name]
+    return ExportCube(
+        layer=name,
+        unit=layer.unit,
+        bands=layer.shape[2] if len(layer.shape) == 3 else 1,
+        dtype=layer.dtype.name,
+        bytes=_layer_bytes(layer),
+    )
+
+
 def _options(product: ZarrProduct) -> ExportOptions:
-    cubes = []
-    for name in _cube_names(product):
-        layer = product[name]
-        cubes.append(
-            ExportCube(
-                layer=name,
-                unit=layer.unit,
-                bands=layer.shape[2],
-                dtype=layer.dtype.name,
-                bytes=_layer_bytes(layer),
-            )
-        )
+    cubes = _cube_names(product)
     labels = _label_names(product)
+    others = [name for name in product.names if name not in cubes and name not in labels]
     return ExportOptions(
-        cubes=tuple(cubes),
+        cubes=tuple(_offered(product, name) for name in cubes),
+        other_layers=tuple(_offered(product, name) for name in others),
         label_layers=tuple(labels),
         label_bytes=sum(_layer_bytes(product[name]) for name in labels),
         picture_bytes=product.rows * product.cols * 3,
@@ -256,7 +268,20 @@ def export_size(options: ExportOptions, request: ExportRequest) -> int:
         total += options.label_bytes
     if request.picture:
         total += options.picture_bytes
-    if request.layer is None and not request.picture and not request.labels:
+    if request.other_layers:
+        others = {layer.layer: layer.bytes for layer in options.other_layers}
+        for name in set(request.other_layers):
+            if name not in others:
+                raise InvalidProductError(
+                    f"no other layer {name!r} to export; other layers are {list(others)}"
+                )
+            total += others[name]
+    if (
+        request.layer is None
+        and not request.picture
+        and not request.labels
+        and not request.other_layers
+    ):
         raise InvalidProductError("nothing to export: choose a layer, the labels or the picture")
     return total
 
@@ -279,12 +304,21 @@ def _when(product: ZarrProduct) -> str:
     return "" if zenith_deg is None else f"sun{round(90 - zenith_deg)}deg"
 
 
-def _stem(product: ZarrProduct, name: str) -> str:
+def _digest(product: ZarrProduct) -> str:
+    """SHA-256 of the provenance, as in the ENVI header."""
+    record = product.provenance
+    return "" if record is None else hashlib.sha256(record.to_json_bytes()).hexdigest()
+
+
+def _stem(product: ZarrProduct, name: str, run: str, partial: bool) -> str:
     extra = _extra(product)
     sensor = _mapping(extra.get("settings")).get("sensor")
     parts = [_slug(name) or "orss", _slug(sensor or ""), _when(product)]
     if extra.get("preview") is True:
         parts.append("preview")
+    if partial:
+        parts.append("partial")
+    parts.append(_slug(run, 6))
     return "_".join(p for p in parts if p)
 
 
@@ -328,41 +362,65 @@ def _blocks(layer: ZarrLayer, rows: int, steps: _Steps) -> Iterator[NDArray[Any]
 
 
 class _Gathered:
-    """A cube for the ENVI writer, which in band order asks one band at a time: the store
-    holds all bands of a pixel together, so this reads as many bands as fit in a block at
-    once rather than decoding everything for each."""
+    """A cube for the ENVI writer. The store holds all bands of a pixel together, in chunks of
+    rows, so what the writer asks in other pieces is gathered first: for band order (BSQ) as
+    many bands as fit in a block, and for line order (BIL) with long rows one row of chunks,
+    rather than decoding the same chunks for each piece."""
 
-    def __init__(self, layer: ZarrLayer, steps: _Steps, gather: bool) -> None:
+    def __init__(self, layer: ZarrLayer, steps: _Steps, interleave: Literal["bil", "bsq"]) -> None:
         self._layer = layer
         self._steps = steps
-        rows, cols, _ = layer.shape
+        rows, cols, bands = layer.shape
         plane = rows * cols * layer.dtype.itemsize
-        self._group = max(1, BLOCK_BYTES * 2 // plane) if gather else 0
+        self._group = max(1, BLOCK_BYTES * 2 // plane) if interleave == "bsq" else 0
+        chunk_bytes = layer.chunks[0] * cols * bands * layer.dtype.itemsize
+        self._by_rows = interleave == "bil" and chunk_bytes > envi.WRITE_BLOCK_BYTES
         self._cached: tuple[int, NDArray[Any]] | None = None
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._layer, name)
 
+    def _chunk_row(self, row: int) -> tuple[int, NDArray[Any]]:
+        """The row of chunks that holds ``row``, and its first row."""
+        start = row - row % self._layer.chunks[0]
+        if self._cached is None or self._cached[0] != start:
+            self._cached = None
+            self._steps.check()
+            stop = min(start + self._layer.chunks[0], self._layer.shape[0])
+            self._cached = (start, self._layer[start:stop])
+        return self._cached
+
+    def _from_chunk_rows(self, rows: slice, cols: slice, bands: slice) -> NDArray[Any]:
+        row, stop, _ = rows.indices(self._layer.shape[0])
+        parts = []
+        while row < stop:
+            start, held = self._chunk_row(row)
+            end = min(stop, start + held.shape[0])
+            parts.append(held[row - start : end - start, cols, bands])
+            row = end
+        return parts[0] if len(parts) == 1 else np.concatenate(parts)
+
     def read_block(
         self, rows: slice, cols: slice = slice(None), bands: slice = slice(None)
     ) -> NDArray[Any]:
         first, last, _ = bands.indices(self._layer.shape[2])
-        if self._group == 0 or last - first != 1:
+        if self._by_rows:
+            block = self._from_chunk_rows(rows, cols, bands)
+        elif self._group == 0 or last - first != 1:
             block = self._layer.read_block(rows, cols, bands)
-            self._steps.add(block.nbytes)
-            return block
-        start = first - first % self._group
-        if self._cached is None or self._cached[0] != start:
-            self._cached = None
-            stop = min(start + self._group, self._layer.shape[2])
-            planes = np.empty((*self._layer.shape[:2], stop - start), dtype=self._layer.dtype)
-            step = self._layer.chunks[0]
-            for r0 in range(0, planes.shape[0], step):
-                self._steps.check()
-                part = slice(r0, min(r0 + step, planes.shape[0]))
-                planes[part] = self._layer[part, :, start:stop]
-            self._cached = (start, planes)
-        block = self._cached[1][rows, cols, first - start : last - start]
+        else:
+            start = first - first % self._group
+            if self._cached is None or self._cached[0] != start:
+                self._cached = None
+                stop = min(start + self._group, self._layer.shape[2])
+                planes = np.empty((*self._layer.shape[:2], stop - start), dtype=self._layer.dtype)
+                step = self._layer.chunks[0]
+                for r0 in range(0, planes.shape[0], step):
+                    self._steps.check()
+                    part = slice(r0, min(r0 + step, planes.shape[0]))
+                    planes[part] = self._layer[part, :, start:stop]
+                self._cached = (start, planes)
+            block = self._cached[1][rows, cols, first - start : last - start]
         self._steps.add(block.nbytes)
         return block
 
@@ -404,22 +462,41 @@ def _nodata_text(layer: ZarrLayer) -> str | None:
     return None if layer.nodata is None else str(layer.nodata)
 
 
-def _write_geotiff(product: ZarrProduct, name: str, target: Path, steps: _Steps) -> None:
+def _items(product: ZarrProduct, name: str) -> list[dict[str, str]]:
+    """The GDAL metadata of each band of ``name``."""
+    layer = product[name]
+    if layer.bands is not None:
+        return _band_items(layer)
+    count = layer.shape[2] if len(layer.shape) == 3 else 1
+    materials = _mapping(_extra(product).get("labels")).get(name)
+    if not isinstance(materials, list | tuple) or len(materials) != count:
+        materials = [name] if count == 1 else [f"{name} {i + 1}" for i in range(count)]
+    return [{"DESCRIPTION": str(m), "UNITTYPE": layer.unit} for m in materials]
+
+
+def _write_geotiff(
+    product: ZarrProduct, name: str, target: Path, steps: _Steps, origin: str
+) -> None:
     layer = product[name]
     rows = _block_rows(layer)
+    shape = layer.shape if len(layer.shape) == 3 else (*layer.shape, 1)
+    blocks = _blocks(layer, rows, steps)
+    if len(layer.shape) == 2:
+        blocks = (block[:, :, None] for block in blocks)
     text = f"ORSS {name} ({layer.unit})"
     if layer.bands is not None:
         text += "; band centres in nm: " + ", ".join(f"{c:g}" for c in layer.bands.centre_nm)
     if product.georeference is None:
         text += "; no place on the map. " + _ground_words(product)
+    text += f"; {origin}provenance sha256 {_digest(product)}"
     write_geotiff_cube(
         target,
-        _blocks(layer, rows, steps),
-        layer.shape,  # type: ignore[arg-type]
+        blocks,
+        shape,  # type: ignore[arg-type]
         layer.dtype,
         product.georeference,
         block_rows=rows,
-        band_items=_band_items(layer),
+        band_items=_items(product, name),
         unit=layer.unit,
         nodata=_nodata_text(layer),
         description=text,
@@ -430,7 +507,7 @@ def _write_envi(
     product: ZarrProduct, name: str, folder: Path, interleave: Literal["bil", "bsq"], steps: _Steps
 ) -> list[str]:
     """Write the ENVI files of ``name`` into ``folder``; returns notes."""
-    layer = _Gathered(product[name], steps, gather=interleave == "bsq")
+    layer = _Gathered(product[name], steps, interleave)
     only = _OneLayer(product, layer, name)
     notes = []
     drop = False
@@ -519,13 +596,20 @@ def _write_all(
     stem: str,
     request: ExportRequest,
     steps: _Steps,
+    origin: str,
+    partial: bool,
 ) -> list[str]:
     notes: list[str] = []
+    if partial:
+        notes.append("The run did not finish successfully: this result may be incomplete.")
     if request.layer is not None:
         if request.format == "geotiff":
-            _write_geotiff(product, request.layer, folder / f"{stem}_{request.layer}.tif", steps)
+            target = folder / f"{stem}_{request.layer}.tif"
+            _write_geotiff(product, request.layer, target, steps, origin)
         else:
             notes += _write_envi(product, request.layer, folder, request.interleave, steps)
+    for name in dict.fromkeys(request.other_layers):
+        _write_geotiff(product, name, folder / f"{stem}_{name}.tif", steps, origin)
     if request.labels:
         _write_labels(product, folder, stem, steps)
     if request.picture:
@@ -557,9 +641,13 @@ def _keep(staging: Path, parent: Path, stem: str) -> Path:
             final.mkdir()  # reserves the name: nothing is ever written over
         except FileExistsError:
             continue
-        for file in list(staging.iterdir()):
-            if file.name != ".lock":
-                file.replace(final / file.name)
+        try:
+            for file in list(staging.iterdir()):
+                if file.name != ".lock":
+                    file.replace(final / file.name)
+        except BaseException:
+            shutil.rmtree(final, ignore_errors=True)  # this export's own, just made
+            raise
         return final
     raise InvalidProductError(f"there are too many exports called {stem}; delete some")
 
@@ -572,8 +660,36 @@ def _write(
     request: ExportRequest,
     progress: Progress | None,
     check: Check | None,
+    origin: str,
+    partial: bool,
 ) -> tuple[Path, tuple[str, ...]]:
     size = export_size(_options(product), request)
+    try:
+        return _write_staged(
+            product, run_dir, parent, stem, request, size, progress, check, origin, partial
+        )
+    except OSError as exc:
+        if exc.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            raise DiskSpaceError(
+                "the disk became full while the export was written; free some space or export less"
+            ) from exc
+        raise ProductWriteError(
+            f"the export could not be written ({exc.strerror or type(exc).__name__})"
+        ) from exc
+
+
+def _write_staged(
+    product: ZarrProduct,
+    run_dir: Path,
+    parent: Path,
+    stem: str,
+    request: ExportRequest,
+    size: int,
+    progress: Progress | None,
+    check: Check | None,
+    origin: str,
+    partial: bool,
+) -> tuple[Path, tuple[str, ...]]:
     parent.mkdir(parents=True, exist_ok=True)
     free = free_disk_bytes(parent)
     if size + _MARGIN_BYTES > free:
@@ -586,14 +702,16 @@ def _write(
     staging = parent / f".export.partial-{secrets.token_hex(8)}"
     with staging_directory(staging) as folder:
         steps.check()
-        notes = _write_all(product, run_dir, folder, stem, request, steps)
+        notes = _write_all(product, run_dir, folder, stem, request, steps, origin, partial)
         steps.check()
         final = _keep(folder, parent, stem)
     return final, tuple(notes)
 
 
 def _files(folder: Path) -> list[Path]:
-    return sorted(p for p in folder.iterdir() if p.is_file() and not p.is_symlink())
+    """The files of an export, the credits last."""
+    found = (p for p in folder.iterdir() if p.is_file() and not p.is_symlink())
+    return sorted(found, key=lambda p: (p.name == _ATTRIBUTION, p.name))
 
 
 def _result(folder: Path, path: str, notes: tuple[str, ...]) -> ExportResult:
@@ -630,14 +748,18 @@ def export_product(
     parent = resolve_in_project(root, "outputs", _FOLDER)
     with open_product(root, product_id) as product:
         store = resolve_in_project(root, "outputs", product_id.replace("~", "/"))
+        job = product_id.split("~", 1)[0]
+        partial = (root / "outputs" / job / PARTIAL_MARKER_NAME).is_file()
         final, notes = _write(
             product,
             store.parent,
             parent,
-            _stem(product, root.resolve().name),
+            _stem(product, root.resolve().name, job.removeprefix("job-"), partial),
             request,
             progress,
             check,
+            f"{'job' if job.startswith('job-') else 'run'} {job}; ",
+            partial,
         )
     return _result(final, f"outputs/{_FOLDER}/{final.name}", notes)
 
@@ -665,9 +787,9 @@ def export_run(
             "`orss run -o` wrote"
         )
     with read_zarr(run_dir / PRODUCT_NAME, limits=DEFAULT_READ_LIMITS) as product:
-        final, notes = _write(
-            product, run_dir, parent, _stem(product, run_dir.name), request, progress, check
-        )
+        partial = (run_dir / PARTIAL_MARKER_NAME).is_file()
+        stem = _stem(product, run_dir.name, _digest(product), partial)
+        final, notes = _write(product, run_dir, parent, stem, request, progress, check, "", partial)
     return final, _result(final, final.name, notes)
 
 

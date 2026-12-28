@@ -1,4 +1,5 @@
 /** What limits a picture, as caveats: a short title each, the run's own words inside. */
+import { Technical } from '../components/Technical';
 import type { Provides } from '../getdata/data';
 import { GetData } from '../getdata/GetData';
 import type { Caveat } from '../ui';
@@ -8,6 +9,8 @@ export interface KeyCaveat {
   code: string;
   severity: 'note' | 'caution';
   text: string;
+  /** The same for someone who does not write documents; empty where `text` is that already. */
+  plain?: string;
 }
 
 /** By the service's code. The severity is the service's too. */
@@ -50,15 +53,27 @@ export function caveatsOf(
         severity: c.severity,
         detail: (
           <>
-            <p>{c.text}</p>
+            <p>{c.plain || c.text}</p>
+            {c.plain && c.plain !== c.text && (
+              <Technical>
+                <p>
+                  <code>{c.code}</code>: {c.text}
+                </p>
+              </Technical>
+            )}
             {CURE[c.code] && <GetData kinds={[CURE[c.code]!]} />}
           </>
         ),
       }))
     : warnings.map((text) => ({
+        // Runs from before the plain words: their sentences are written for documents.
         title: 'Run notes',
         severity: 'note' as const,
-        detail: <p>{text}</p>,
+        detail: (
+          <Technical>
+            <p>{text}</p>
+          </Technical>
+        ),
       }));
   const found: Caveat[] = partial
     ? [

@@ -13,7 +13,9 @@ export function NewPlace({ taken }: { taken: string[] }) {
     mutationFn: async () => {
       const slug = freeSlug('place', taken);
       await unwrap(
-        api.POST('/api/v1/projects', { body: { slug, name: 'A place', description: '' } }),
+        api.POST('/api/v1/projects', {
+          body: { slug, name: 'A place', description: '', distinct_name: true },
+        }),
       );
       return slug;
     },

@@ -23,6 +23,7 @@ DIMENSIONLESS = {
     "from_rank",  # fraction 0-1 (WP-1.13p-3)
     "to_rank",  # fraction 0-1
     "roughness",  # GGX alpha (WP-1.15d)
+    "normal_reflectance",  # fraction (CR-1)
     "values",  # fractions 0-1
     "quantum_efficiency",  # fraction 0-1
     "transmission",  # fraction 0-1

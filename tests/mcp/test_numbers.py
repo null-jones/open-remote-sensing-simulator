@@ -6,6 +6,7 @@ own reflectances on a picture rendered without an atmosphere. A real model was n
 """
 
 import json
+import os
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -185,8 +186,9 @@ def test_a_class_has_the_statistics_and_noise_of_its_pixels(
         {"wavelength_nm": 560.0, "relative_standard_error": pytest.approx(0.01, rel=1e-6, abs=0)}
     ]
     # 200 ground pixels at 0.03 and one at 0.01
+    # root mean square over the pixels, not their mean (which is 0.02990)
     assert ground["renderer_noise"][0]["relative_standard_error"] == pytest.approx(
-        (200 * 0.03 + 0.01) / 201, rel=1e-6, abs=0
+        ((200 * 0.03**2 + 0.01**2) / 201) ** 0.5, rel=1e-6, abs=0
     )
 
 
@@ -395,3 +397,212 @@ def test_a_run_that_had_its_pack_does_not_say_ids_cannot_be_checked(
     # each thing once: not again as the log, nor the key warnings again with their codes
     assert "log_tail" not in json.loads(said)
     assert "key_caveats" not in json.loads(said)["result"]
+
+
+def _write(
+    workspace: Workspace,
+    job: str,
+    layers: tuple[Layer, ...],
+    extra: dict[str, Any] | None = None,
+) -> Path:
+    directory = workspace.path("survey") / "outputs" / job
+    directory.mkdir(parents=True, exist_ok=True)
+    write_zarr(
+        Product(
+            layers,
+            Provenance(
+                renderer_name="analytic",
+                renderer_version="0.1",
+                input_documents_hash="sha256:" + "ab" * 32,
+                seed=7,
+                extra=extra or {},
+            ),
+        ),
+        directory,
+        "product.zarr",
+    )
+    return directory
+
+
+def _radiance(values: np.ndarray[Any, Any]) -> Layer:
+    bands = BandTable(tuple(np.linspace(500.0, 800.0, values.shape[2])), None)
+    return Layer("radiance", values, LayerKind.RADIANCE, "W m-2 sr-1 nm-1", bands)
+
+
+def test_noise_is_the_root_mean_square_and_only_beside_what_it_applies_to(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    workspace.create("survey", "Survey")
+    values = np.ones((4, 6, 3), np.float32)
+    noise = np.full((4, 6), 0.01, np.float32)
+    noise[:, 3:] = 0.07
+    noise[0, 0] = np.nan
+    bands = BandTable((500.0, 650.0, 800.0), None)
+    _write(
+        workspace,
+        "job-1",
+        (
+            _radiance(values),
+            Layer("surface_reflectance", values, LayerKind.REFLECTANCE, "1", bands),
+            Layer("radiance_noise_560nm", noise, LayerKind.TRUTH, "1"),
+        ),
+    )
+    region = {"project": "survey", "row": 0, "col": 0, "rows": 4, "cols": 4, "layer": "radiance"}
+    (_, part, _), (_, surface, _) = _talk(
+        workspace,
+        runner,
+        [("get_spectrum", region), ("get_spectrum", {**region, "layer": "surface_reflectance"})],
+    )
+    # columns 0 to 3 of the region: 11 pixels at 0.01 (one is NaN) and 4 at 0.07
+    wanted = ((11 * 0.01**2 + 4 * 0.07**2) / 15) ** 0.5
+    assert part["renderer_noise"][0]["relative_standard_error"] == pytest.approx(
+        wanted, rel=1e-6, abs=0
+    )
+    assert "Monte Carlo noise of one pixel" in part["notes"]
+    assert "renderer_noise" not in surface
+    assert "noise" not in surface["notes"].replace("not noise", "")
+
+
+def test_a_class_is_placed_across_blocks_and_counts_its_missing_values_by_band(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    workspace.create("survey", "Survey")
+    values = np.random.default_rng(2).uniform(0.0, 1.0, (600, 5, 3)).astype(np.float32)
+    mask = np.zeros((600, 5), np.int32)
+    mask[131:597, 1:4] = 1  # starts inside one block of rows and ends inside another
+    values[200, 2, 1] = np.nan
+    _write(
+        workspace,
+        "job-1",
+        (_radiance(values), Layer("class_mask", mask, LayerKind.MASK, "1", nodata=-1)),
+        {"class_names": {"class_mask": {"1": "roof"}}},
+    )
+    ((_, data, _),) = _talk(
+        workspace, runner, [("get_spectrum", {"project": "survey", "class_name": "roof"})]
+    )
+    pixels = values[mask == 1].astype(np.float64)
+    assert data["pixels"] == len(pixels)
+    assert data["count"] == [len(pixels), len(pixels) - 1, len(pixels)]
+    assert data["mean"] == pytest.approx(np.nanmean(pixels, axis=0), rel=1e-12, abs=0)
+
+
+def test_a_class_without_a_name_is_asked_for_by_its_number(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    workspace.create("survey", "Survey")
+    values = np.ones((4, 4, 2), np.float32)
+    values[2:] = 3.0
+    mask = np.zeros((4, 4), np.int32)
+    mask[2:] = 7
+    noise = np.full((4, 4), 0.01, np.float32)
+    noise[2:] = 0.05
+    _write(
+        workspace,
+        "job-1",
+        (
+            _radiance(values),
+            Layer("class_mask", mask, LayerKind.MASK, "1", nodata=-1),
+            Layer("radiance_noise_560nm", noise, LayerKind.TRUTH, "1"),
+        ),
+    )
+    (_, overview, _), (failed, data, _) = _talk(
+        workspace,
+        runner,
+        [
+            ("get_spectrum", {"project": "survey"}),
+            ("get_spectrum", {"project": "survey", "class_name": "7"}),
+        ],
+    )
+    assert "7" in overview["classes"]
+    assert not failed
+    assert data["mean"] == [3.0, 3.0]
+    assert data["renderer_noise"][0]["relative_standard_error"] == pytest.approx(
+        0.05, rel=1e-6, abs=0
+    )
+
+
+def test_abundance_has_its_material_names(workspace: Workspace, runner: JobRunner) -> None:
+    workspace.create("survey", "Survey")
+    abundance = np.zeros((3, 3, 2), np.float32)
+    abundance[..., 1] = 1.0
+    _write(
+        workspace,
+        "job-1",
+        (
+            _radiance(np.ones((3, 3, 2), np.float32)),
+            Layer("abundance", abundance, LayerKind.TRUTH, "1"),
+        ),
+        {"labels": {"abundance": ["soil", "grass"]}},
+    )
+    ((_, data, _),) = _talk(
+        workspace,
+        runner,
+        [("get_spectrum", {"project": "survey", "row": 0, "col": 0, "layer": "abundance"})],
+    )
+    assert data["band_names"] == ["soil", "grass"]
+    assert data["values"] == [0.0, 1.0]
+
+
+@pytest.mark.parametrize(("length", "shown"), [(3, 60), (200, None)])
+def test_the_overview_has_at_most_60_names_and_6000_characters(
+    workspace: Workspace, runner: JobRunner, length: int, shown: int | None
+) -> None:
+    workspace.create("survey", "Survey")
+    mask = np.arange(100, dtype=np.int32).reshape(10, 10)
+    names = {str(i): f"c{i:02d}" + "x" * (length - 3) for i in range(100)}
+    _write(
+        workspace,
+        "job-1",
+        (
+            _radiance(np.ones((10, 10, 2), np.float32)),
+            Layer("class_mask", mask, LayerKind.MASK, "1", nodata=-1),
+            Layer("material_id", mask, LayerKind.MASK, "1", nodata=-1),
+        ),
+        {"class_names": {"class_mask": names, "material_id": names}},
+    )
+    ((_, data, characters),) = _talk(workspace, runner, [("get_spectrum", {"project": "survey"})])
+    assert characters <= LIMIT
+    if shown is None:
+        assert data["classes"]
+        assert "left out" in data["notes"]
+    else:
+        assert len(data["classes"]) == len(data["materials"]) == shown
+
+
+def test_the_newest_finished_image_is_taken_and_a_partial_one_is_said(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    workspace.create("survey", "Survey")
+    done = _write(workspace, "job-done", (_radiance(np.ones((3, 3, 2), np.float32)),))
+    broken = _write(workspace, "job-broken", (_radiance(np.ones((3, 3, 2), np.float32)),))
+    (broken / "ORSS-JOB-PARTIAL.json").write_text("{}")
+    os.utime(done / "product.zarr" / "zarr.json", (1000, 1000))
+    (_, newest, _), (_, asked, _) = _talk(
+        workspace,
+        runner,
+        [
+            ("get_spectrum", {"project": "survey"}),
+            ("get_spectrum", {"project": "survey", "product": "job-broken", "row": 0, "col": 0}),
+        ],
+    )
+    assert newest["product_id"] == "job-done~product.zarr"
+    assert "partial" not in newest
+    assert asked["partial"] is True
+
+
+def test_a_job_older_than_the_newest_hundred_is_found(
+    workspace: Workspace, runner: JobRunner
+) -> None:
+    workspace.create("survey", "Survey")
+    first = _write(workspace, "job-old", (_radiance(np.ones((2, 2, 2), np.float32)),))
+    os.utime(first / "product.zarr" / "zarr.json", (1000, 1000))
+    outputs = first.parent
+    for i in range(101):  # stores that are only listed, never opened
+        store = outputs / f"job-{i:03d}" / "product.zarr"
+        store.mkdir(parents=True)
+        (store / "zarr.json").write_text("{}")
+    ((failed, data, _),) = _talk(
+        workspace, runner, [("get_spectrum", {"project": "survey", "product": "job-old"})]
+    )
+    assert not failed, data
+    assert data["product_id"] == "job-old~product.zarr"

@@ -717,6 +717,8 @@
     color: var(--ui-ink);
     box-shadow: 0 16px 48px var(--ui-shade);
     animation: ui-appear var(--ui-quick) var(--ui-ease);
+    /* a long name must not push the buttons out of view */
+    overflow-wrap: anywhere;
     &::backdrop {
       background: var(--ui-shade);
     }
@@ -727,6 +729,7 @@
       min-height: 48px;
       margin-right: -8px;
       & h2 {
+        min-width: 0;
         font-size: var(--ui-text-l);
       }
     }
@@ -814,4 +817,31 @@
       forced-color-adjust: none;
     }
   }
+}
+
+/* What is only for whoever wants codes and paths. */
+.technical {
+  margin-top: var(--ui-2);
+  & p,
+  & dd,
+  & code {
+    overflow-wrap: anywhere;
+  }
+  & .log {
+    max-height: 30vh;
+    overflow: auto;
+  }
+}
+/* A plain disclosure line, also inside a note, whose own disclosures are laid out in columns. */
+.technical:is(.technical, #technical) > summary {
+  display: list-item;
+  list-style: disclosure-closed inside;
+  padding: 0;
+  color: var(--ui-muted);
+  cursor: pointer;
+  font-size: var(--ui-text-s);
+  font-weight: 400;
+}
+.technical:is(.technical, #technical)[open] > summary {
+  list-style-type: disclosure-open;
 }

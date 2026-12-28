@@ -29,7 +29,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
-from orss.atmosphere.sky import MirrorLookup
+from orss.atmosphere.sky import MirrorLookup, TabulatedSky, sky_bin_indices
 from orss.render import glint, specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
@@ -478,8 +478,21 @@ class _Tracer:
             zenith = np.minimum(zenith, 90.0)
             azimuth = np.degrees(np.arctan2(z[:, 0], z[:, 1])) % 360.0
             sharp = None if mirror is None or not self.mirrored.columns else mirror[up]
+            # tabulated skies of one sun share their bins, so each direction's is found once
+            bins: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+            # and their values are made an array once; kept on first use
+            tables: dict[int, FloatArray] = self.__dict__.setdefault("_sky_tables", {})
             for j, basis in enumerate(self.sky):
-                if sharp is None or j not in self.mirrored.columns:
+                if type(basis) is TabulatedSky and (
+                    sharp is None or j not in self.mirrored.columns
+                ):
+                    turn = basis.solar_azimuth_deg
+                    if turn not in bins:
+                        bins[turn] = sky_bin_indices(zenith, azimuth, turn)
+                    if j not in tables:
+                        tables[j] = basis.table
+                    out[up, j] = tables[j][bins[turn]]
+                elif sharp is None or j not in self.mirrored.columns:
                     out[up, j] = basis.evaluate(zenith, azimuth)
                 elif not sharp.all():
                     rest = np.flatnonzero(up)[~sharp]
@@ -777,7 +790,7 @@ def _scatter(
     table = tracer.scene.materials
     settings = tracer.settings
     material = surface.material
-    if table.has_specular and settings.caustic_roughening:
+    if (table.has_specular or table.has_coat) and settings.caustic_roughening:
         material = np.where(paths.diffused, table.caustic_twin[material], material)
     kind = table.kind[material]
     # both normals towards the side the ray came from
@@ -904,7 +917,8 @@ def _scatter(
         table, material, symbol, shading, wo, cos_o, u, gloss_pick, tint, narrow
     )
     extra = None
-    sharp = np.zeros(len(material), bool)
+    # a narrow reflection in a coat is a mirror's: what it shows is not blurred
+    sharp = narrow & (table.caustic_twin[material] != material)
     if len(fresnel):
         sampled, chosen_symbols, gain, sharp[fresnel] = specular.sample(
             table,
@@ -1289,7 +1303,7 @@ def _light_records(
             table.alpha[material[glossy]],
             vertex.cos_o[index][glossy],
         )
-        value = value * vertex.weight[index][glossy]
+        value = value * vertex.weight[index][glossy] * table.lobe[material[glossy]]
         part = paths.take(glossy)
         f0 = table.second[material[glossy]]
         white = np.full(len(glossy), NO_SYMBOL)
@@ -1541,6 +1555,7 @@ def _sample_gloss(
     cos_i = _dot(normal, wi)
     pdf = _bsdf_density(table, material[index], normal, out, wi, cos_o[index])
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
+    value = value * table.lobe[material[index]]
     ok = cos_i > 0
     substrate = _substrate(table, material[index], cos_o[index], cos_i)
     diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
@@ -1659,7 +1674,7 @@ class _TruthSums:
             layered = [part for part in parts if not part[4]]
             share = own * scale
             self._add_shares(
-                pixel, surface.material, (1 - mix) * share * tint, mix * share, layered
+                pixel, surface.material, (1 - mix) * share * tint, mix * share, own, layered
             )
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
@@ -1696,13 +1711,15 @@ class _TruthSums:
         material: np.ndarray,
         first: np.ndarray,
         second: np.ndarray,
+        own: np.ndarray,
         parts: list[Part],
     ) -> None:
         """Which spectra make up the reflectance of these first hits.
 
         ``first`` and ``second`` are the shares of each hit's own two spectra (0 on a layered
         surface, whose ``parts`` carry it instead, and 0 for the second unless it is a mixture:
-        that of a leaf or a gloss is not a reflectance).
+        that of a leaf or a gloss is not a reflectance). ``own`` is the hit's share before any
+        map: the lobe of a coat is added by it.
         """
         table = self.scene.materials
         keys: list[np.ndarray] = []
@@ -1711,19 +1728,22 @@ class _TruthSums:
         def add(where: np.ndarray, symbol: ArrayLike, share: np.ndarray) -> None:
             # Most layers are absent from most hits (92 rows in the worn car park): only what
             # is there is kept, or this would take hundreds of MB in each thread.
-            there = np.flatnonzero(share > 0)
+            symbol = np.broadcast_to(symbol, share.shape)
+            there = np.flatnonzero((share > 0) & (symbol != NO_SYMBOL))
             if there.size:
-                symbols = np.broadcast_to(symbol, share.shape)[there]
+                symbols = symbol[there]
                 keys.append(where[there] * self.n_symbols + symbols)
                 values.append(share[there].astype(np.float64))
 
-        add(pixel, table.first[material], first)
+        add(pixel, table.truth_first[material], first)
+        add(pixel, table.coat_symbol[material], own)
         add(pixel, table.second[material], second)
         for at, rows, fractions, _, _ in parts:
             where = pixel[at]
             for row, fraction in zip(rows, fractions, strict=True):
                 mix = table.mix[row]
-                add(where, table.first[row], fraction * (1 - mix))
+                add(where, table.truth_first[row], fraction * (1 - mix))
+                add(where, table.coat_symbol[row], fraction)
                 if mix > 0:
                     add(where, table.second[row], fraction * mix)
         assert self.shares is not None  # noqa: S101

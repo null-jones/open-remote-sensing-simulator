@@ -99,6 +99,7 @@ Summary (east, north, up in metres; azimuths clockwise from north)
   outputs: radiance
 Objects: 1 (1 in view, 0 partly, 0 out of view)
   extent: east -6 to 6, north -4 to 4, up 0 to 5 m
+  Scene is small: about 24 x 16 of 200 x 200 pixels; acquisition.image_size_px: [48, 48] crops to it, pixel size unchanged.
 No geometry problems.
 ```
 

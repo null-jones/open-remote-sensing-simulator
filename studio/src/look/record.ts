@@ -9,7 +9,16 @@ interface Extra {
     typed_materials?: string[];
     typed_classes?: Record<string, string[]>;
   };
-  acquisition?: { time_utc?: string | null; solar_zenith_deg?: number | null };
+  acquisition?: {
+    time_utc?: string | null;
+    solar_zenith_deg?: number | null;
+    view_zenith_deg?: number | null;
+    view_azimuth_deg?: number | null;
+    sensor_altitude_m?: number | null;
+    scene_centre_offset_m?: number[] | null;
+    image_top_azimuth_deg?: number | null;
+  };
+  camera?: { nadir_gsd_m?: number | null };
   labels?: { abundance?: string[] };
   assets?: {
     title?: string;
