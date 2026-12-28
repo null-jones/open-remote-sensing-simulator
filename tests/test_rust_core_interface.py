@@ -10,7 +10,7 @@ from orss import rust_core
 
 SOURCES = Path(__file__).resolve().parents[1] / "rust" / "python" / "src"
 #: digest of the interface at each version of it. Add a line; never change one.
-DIGESTS = {1: "535324eb48c35f7ce9e00bd4490dd714f9d935b9922025619b3648c1ae383561"}
+DIGESTS = {1: "b251b947888f820cd38e3dcab19d8e13b0dae49ea66f9070dcde9b643b344c2f"}
 
 
 def _block(text: str, start: int) -> str:
@@ -35,6 +35,9 @@ def interface(sources: dict[str, str]) -> str:
         for methods in re.finditer(r"#\[pymethods\]", text):
             found += re.findall(r"\bfn [^{]*", _block(text, methods.start()))
         found += re.findall(r'"[a-z_][a-zA-Z_0-9]*"', text)
+        # defaults of methods and what the module registers
+        found += re.findall(r"#\[pyo3\(signature[^\]]*\]", text)
+        found += re.findall(r"add_(?:function|class)\b[^;]*;", text)
         found.append(name)
     return "\n".join(" ".join(part.split()) for part in found)
 
@@ -69,6 +72,13 @@ def test_wp116i_the_digest_sees_rows_arguments_and_keys() -> None:
         "scene.rs": ("fn hits_of", 'fn _x() { get_item("new_key") }\nfn hits_of'),
     }
     for name, (old, new) in changes.items():
+        assert old in sources[name], name
+        assert _digest({**sources, name: sources[name].replace(old, new, 1)}) != before, name
+    more = {
+        "tile.rs": ("noise_spectra", "noise_spectra=None"),
+        "lib.rs": ("wrap_pyfunction!(uniform, m)", "wrap_pyfunction!(uniform2, m)"),
+    }
+    for name, (old, new) in more.items():
         assert old in sources[name], name
         assert _digest({**sources, name: sources[name].replace(old, new, 1)}) != before, name
     body = sources["lib.rs"].replace("let points = ", "let  points = ")

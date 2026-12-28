@@ -70,7 +70,10 @@ def _outdated(reason: str) -> bool:
 def _remedy() -> str:
     """What brings an outdated core up to date."""
     if _from_source():
-        return "`python scripts/rust.py build` builds it again"
+        return (
+            "`python scripts/rust.py build` builds it again (without Rust installed it skips: "
+            "`mise run rust-install` first)"
+        )
     return "download the current version of ORSS"
 
 

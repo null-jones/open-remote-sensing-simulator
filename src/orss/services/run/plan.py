@@ -64,9 +64,11 @@ from orss.services.run.estimate import (
     PreviewSettings,
     RunEstimate,
     estimate_run,
+    estimate_workers,
     in_memory_mode,
     run_blur,
     run_camera,
+    surface_memory_bytes,
     traced_camera,
     with_gas_atmosphere,
 )
@@ -909,14 +911,20 @@ def plan_run(
         noise_nm,
         shadow_splits=run.shadow_splits,
     )
+    # the check adds the shapes kept too; the plan's process figure has so far covered them
+    _, per_thread = surface_memory_bytes(bundle)
+    workers = estimate_workers()
     estimate = replace(
         estimate,
         memory_bytes=traced
+        + workers * per_thread
         + estimate.beside_bytes
         + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         heaviest=_heaviest(compiled, bundle.scene),
-        thrifty=False,  # until the plan is whole
+        thrifty=False,  # until the plan is whole, as is any tighter plan of the documents
+        tiles_in_flight=0,
+        history_budget_bytes=0,
         terrain_bytes=0
         if ground is None
         else ground.surface.triangle_count * 200 + (SEATING_BYTES if compiled.instances else 0),
@@ -964,4 +972,5 @@ def plan_run(
         views, _ = frame_views(plan)
         count = 0 if views is None else len(views.nodes)
         estimate = with_gas_atmosphere(estimate, grid.stop_nm - grid.start_nm, count)
-    return replace(plan, estimate=in_memory_mode(estimate, figures))
+    estimate = in_memory_mode(estimate, figures, per_tile_bytes=per_thread, workers=workers)
+    return replace(plan, estimate=estimate)
