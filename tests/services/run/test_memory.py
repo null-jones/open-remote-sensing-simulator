@@ -208,11 +208,12 @@ def test_c1_check_takes_a_pool_for_what_it_is(
 def test_c1_check_counts_the_spectra_of_a_split_camera_hit(
     write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without compiling it cannot know the split: twice the materials of the scene."""
+    """Without compiling the run's scene it counts a spectrum for each material of the
+    surface that has most (WP-1.16k), no fewer than the plan."""
     scene = layered_scene()
     check, run = _rays_taken(write_run, monkeypatch, scene)
-    # five of the scene's materials are in use: two bases, two layers and the panel's mix
-    assert check.spectra_per_hit == 10
+    # the ground's two bases and two layers; five materials of the scene are in use
+    assert check.spectra_per_hit == 4
     assert check.spectra_per_hit >= run.spectra_per_hit > 0
 
 

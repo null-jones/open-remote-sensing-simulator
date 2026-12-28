@@ -307,9 +307,9 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     assert tile_bytes(noisy, 32, 32, 2, 10) - without == 32 * 32 * 2 * 8 * 4 * 3 * 2
     most = history_bytes(plain, 32 * 32, 2, Rays())
     monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 1000)
-    assert history_bytes(plain, 32 * 32, 2, Rays()) == most - renderer_module._HISTORY_COPIES * (
-        288 * 2**20 - 1000
-    )
+    # records and the two tables of a merge are alive together here, not the shading too
+    copies = renderer_module._HISTORY_COPIES - 1
+    assert history_bytes(plain, 32 * 32, 2, Rays()) == most - copies * (288 * 2**20 - 1000)
     monkeypatch.undo()
     # a small tile cannot have more histories than its samples make
     few = settings(samples_per_pixel=1, tile_size=8, max_depth=2)
@@ -689,12 +689,14 @@ def test_c1_the_bound_of_a_tile_counted_by_hand(
     name: str, rays: Rays, pairs: int, one: int
 ) -> None:
     """100 pixels of 2 samples, 4 shadow splits, depth 3, two sky bases; three copies of the
-    table, and 270 B a waiting record (Python) or one batch's answer of 48 B a ray (Rust)."""
+    table while it is shaded, or two while it is merged with 270 B a waiting record (Python) or
+    one batch's answer of 48 B a ray (Rust), whichever is more."""
     given = settings(samples_per_pixel=2, shadow_splits=4, max_depth=3)
     assert Rays.of(**_SURFACES[name]) == rays
-    assert history_bytes(given, 100, 2, rays) == 3 * pairs * one + 270 * 2 * pairs
+    table = pairs * one
+    assert history_bytes(given, 100, 2, rays) == max(3 * table, 2 * table + 270 * 2 * pairs)
     core = replace(rays, waiting=False)
-    assert history_bytes(given, 100, 2, core) == 3 * pairs * one + 48 * 800
+    assert history_bytes(given, 100, 2, core) == max(3 * table, 2 * table + 48 * 800)
 
 
 def test_c1_the_answer_that_is_coming_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:

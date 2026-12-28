@@ -47,6 +47,9 @@ def test_wp116k_without_surfaces_that_can_be_composed_the_bound_is_kept(
     assert estimate_module.surface_spectra(bundle.expanded_scene, 17) == 17
 
 
+#: read before the tests' own setting empties it
+_LIBRARY = os.environ.get("ORSS_ASSET_LIBRARY", "")
+
 #: the Studio's car park example at Quick on a pretended 8 GiB machine, in a process of its own
 _ON_EIGHT_GIB = """
 import os, resource, sys
@@ -87,11 +90,16 @@ if __name__ == "__main__":
 def test_wp116k_the_car_park_example_runs_on_an_8_gib_machine(tmp_path: Path, loop: str) -> None:
     """WP-1.16k AC2, AC4: the Studio's example at Quick is accepted within 80 % of 8 GiB, by
     both loops, and measures below its plan."""
-    if not os.environ.get("ORSS_ASSET_LIBRARY"):
+    if not _LIBRARY:
         pytest.skip("needs the asset library (ORSS_ASSET_LIBRARY)")
     script = tmp_path / "on_eight_gib.py"
     script.write_text(_ON_EIGHT_GIB)
-    environment = {**os.environ, "MallocLargeCache": "0", "ORSS_CORE": loop}
+    environment = {
+        **os.environ,
+        "MallocLargeCache": "0",
+        "ORSS_CORE": loop,
+        "ORSS_ASSET_LIBRARY": _LIBRARY,
+    }
     environment.pop("ORSS_MEMORY_BUDGET_GB", None)
     done = subprocess.run(
         [sys.executable, str(script), str(tmp_path / "cp")],
