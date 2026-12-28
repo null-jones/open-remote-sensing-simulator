@@ -290,7 +290,8 @@ are drawn, as the plan does from the compiled scene.
 **Measured against planned** (WP-1.16k; the Rust loop where it can trace; macOS arm64,
 `MallocLargeCache=0`, peak resident size of the whole process, GB; 2026-12-28). "Smallest" is
 the plan of one tile at a time, the smallest limit the run is accepted under; "default" the plan
-on a 24 GiB machine, under a limit of 4 GB where the plan would pass that (\*).
+on a 24 GiB machine, under a limit of 4 GB where the plan would pass that (\*). Taken before the four
+sky bases of the ground-lit sky were added, which raise the plans; not measured again.
 
 | Run (picture width of the sensor) | default planned / peak | smallest planned / peak | ratio |
 |---|---|---|---|
