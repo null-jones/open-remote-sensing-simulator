@@ -20,17 +20,17 @@ orss scene new osm area.osm --bbox 44.9993,-30.0012,45.0007,-29.9988 --seed 7 -o
 
 <!-- output -->
 ```text
-29 objects from 8 ways
+320 objects from 8 ways
 the bbox reaches past the extract's data, 44.99951 -30.00114 45.00063 -29.99886 (south west north east)
 assumed for buildings: level height (1 of 1), roof material (3 of 3), roof pitch (1 of 1), roof shape (3 of 3) and 1 more
 assumed elsewhere: car parks bay positions (1 of 1), car parks cars (1 of 1), leisure areas surface (1 of 1), parking areas surface (1 of 1) and 2 more
 houses built flat, as a pitched roof does not fit them: 1 too narrow or too deep
-unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
+unmapped ground is assumed: 1174 m2 paving taken from beside it, 593 m2 commercial yard, 1791 m2 garden; the rest rough grass with bare soil; plants in gardens and streets are assumed
 invented on 2 houses: 63 windows, 2 doors, 1 chimney; none are mapped
 painted render on 2 house(s) has a hand-drawn spectrum, not a measured one
--v lists all 24 lines
+-v lists all 27 lines
 Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
-note: 12 3D models of this scene are not here (79.3 MB to download); `orss data get models --scene scene.json` gets them
+note: 14 3D models of this scene are not here (91.5 MB to download); `orss data get models --scene scene.json` gets them
 ```
 
 The report says what the map did not state and ORSS assumed, and how much that is mapped is not drawn. Read it; `-v` lists every item. The credit line is what you owe (see below). The last line says which of the published 3D models (cars, trees) the scene still needs; step 4 gets them.
