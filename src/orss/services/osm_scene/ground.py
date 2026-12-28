@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from orss.osm.features import Area, Features, Polygon, Road, Source, WaterLine
+from orss.scene import paving
 from orss.scene.recipes._common import curve
 from orss.scene.spec.surfaces import (
     MAX_AREAS,
@@ -22,7 +23,7 @@ from orss.scene.spec.surfaces import (
     MAX_MASK_CORNERS,
     MAX_WIDTH_LINES,
 )
-from orss.services.osm_scene import assumptions, geometry, hedges, paving, unmapped
+from orss.services.osm_scene import assumptions, geometry, hedges, unmapped
 from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
 from orss.services.osm_scene.materials import Materials
@@ -85,7 +86,6 @@ CELL_M = 1.0
 KERB_M = 0.12
 RIM_M = 0.6
 _ASIDE_M = 0.8
-_RIM_MIX = (("water", 0.55), ("crack", 0.45))
 """The raster unmapped ground is worked out on (coarser for very large scenes)."""
 CRACK_PIXEL_M = 0.1
 """Cracks are painted only for ground pixels up to this."""
@@ -586,6 +586,7 @@ def _roads(features: Features, out: Layers, report: BuildReport,
     groups: dict[tuple[int, int, str, str, str], list[_Way]] = {}
     pavements: list[tuple[Source, list[list[float]], float]] = []
     assumed: dict[ElementKey, set[str]] = {}
+    runs = _runs(features.roads)
     for road in features.roads:
         source = road.source
         if _buried(source):
@@ -602,7 +603,8 @@ def _roads(features: Features, out: Layers, report: BuildReport,
         assumed.setdefault((source.kind, source.id), set()).update(n for n, y in flags if y)
         label = "path" if road.value in FOOT else "road"
         level = (source.layer or 0) * 2 + (0 if label == "path" else 1)
-        drawn = out.use.variant(out.seed, role, source.tags.get("name") or _element(source))
+        street = source.tags.get("name") or runs[source.kind, source.id]
+        drawn = out.use.variant(out.seed, role, street)
         stack = (1 if source.bridge else 0, level, label, role, drawn)
         groups.setdefault(stack, []).append(_Way(source, out.line(road.line), width))
         if not source.bridge:
@@ -631,6 +633,29 @@ def _roads(features: Features, out: Layers, report: BuildReport,
             found = asphalt.get((level, bridge), ("", []))[1]
             asphalt[(level, bridge)] = (names[-1], found + ways)
     return dict(asphalt.values())
+
+
+def _runs(roads: Sequence[Road]) -> dict[ElementKey, str]:
+    """The name under which each way draws its surface: where exactly two ways of one kind and
+    surface meet end to end the map has only split a road, and both are the same run."""
+    keys = [(r.source.kind, r.source.id) for r in roads]
+    first = {key: key for key in keys}
+
+    def root(key: ElementKey) -> ElementKey:
+        while first[key] != key:
+            first[key] = key = first[first[key]]
+        return key
+
+    ends: dict[tuple[str, str, float, float], list[ElementKey]] = {}
+    for key, road in zip(keys, roads, strict=True):
+        if not road.source.tags.get("name") and len(road.line) >= 2:
+            for x, y in (road.line[0], road.line[-1]):
+                ends.setdefault((road.value, road.surface or "", x, y), []).append(key)
+    for met in ends.values():
+        if len(met) == 2:
+            a, b = sorted((root(met[0]), root(met[1])))
+            first[b] = a
+    return {key: "{} {}".format(*root(key)) for key in keys}
 
 
 def _wear(
@@ -798,7 +823,7 @@ def _edges(out: Layers, kerbs_by_grass: bool) -> None:
             kerbs += _beside_paving([*ring, ring[0]], raster, cover)
     _lines(out, "kerbs", out.paint("concrete_paver", "kerbs"), kerbs, KERB_M)
     if rims:
-        _lines(out, "water_rim", out.paint(_RIM_MIX), rims, RIM_M, "water")
+        _lines(out, "water_rim", out.paint("water_edge"), rims, RIM_M, "water")
 
 
 def _lines(
