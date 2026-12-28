@@ -110,6 +110,15 @@ class ProductSummary(_Model):
     sensor: str | None = Field(default=None, description="Title of the sensor.")
     air: str | None = Field(default=None, description="Title of the atmosphere.")
     time_utc: str | None = Field(default=None, description="Time the sun was computed for.")
+    altitude_m: float | None = Field(
+        default=None, description="Height of the camera above the ground plane, m."
+    )
+    view_zenith_deg: float | None = Field(
+        default=None, description="Tilt of the view from straight down, degrees."
+    )
+    view_azimuth_deg: float | None = Field(
+        default=None, description="Compass direction the view is tilted from, degrees."
+    )
     sun_elevation_deg: float | None = Field(
         default=None, description="Height of the sun above the horizon, degrees."
     )
@@ -433,6 +442,13 @@ def _made_with(extra: Mapping[str, Any]) -> dict[str, Any]:
         if isinstance(time := acquisition.get("time_utc"), str):
             found["time_utc"] = time
         zenith = _number(acquisition.get("solar_zenith_deg"))
+        for field, key in (
+            ("altitude_m", "sensor_altitude_m"),
+            ("view_zenith_deg", "view_zenith_deg"),
+            ("view_azimuth_deg", "view_azimuth_deg"),
+        ):
+            if (value := _number(acquisition.get(key))) is not None:
+                found[field] = value
     if zenith is None and isinstance(settings, Mapping):
         zenith = _number(settings.get("sun_zenith_deg"))
     if zenith is not None:

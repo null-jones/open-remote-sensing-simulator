@@ -316,6 +316,11 @@ def test_projects_are_renamed_sized_reopened_and_deleted_over_http(client: httpx
     assert client.post("/projects/a/examples/car-park").status_code == 201
     assert client.get("/unused-example", params={"which": "car-park"}).json() == {"slug": "a"}
     assert client.get("/unused-example", params={"which": "castle"}).status_code == 422
+    examples = client.get("/example-projects").json()["examples"]
+    assert [(e["key"], e["name"]) for e in examples] == [
+        ("car-park", "Car park"),
+        ("flat-site", "Flat site"),
+    ]
 
     size = client.get("/projects/a/footprint").json()
     assert (size["name"], size["documents"], size["outputs"]) == ("Car park", 3, 0)

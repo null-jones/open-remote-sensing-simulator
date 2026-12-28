@@ -15,6 +15,7 @@ from pydantic import (
 
 from orss.scene.spec.water import WaterPreset
 from orss.services.data import DataFile
+from orss.services.example_projects import ExampleProject
 from orss.services.jobs import JobInput, JobStatus
 from orss.services.model_jobs import ModelId
 
@@ -59,6 +60,10 @@ class ProjectRename(_Body):
     name: str = Field(description="One line. A name another project has gets a number.")
 
     model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "Harbour"}]})
+
+
+class ExampleProjects(_Body):
+    examples: tuple[ExampleProject, ...] = Field(description="The one to start with first.")
 
 
 class UnusedExample(_Body):

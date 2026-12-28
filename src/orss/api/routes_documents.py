@@ -11,6 +11,7 @@ from orss.api.models import (
     DocumentPatch,
     DocumentRestore,
     DocumentWrite,
+    ExampleProjects,
     ModelNeeded,
     ModelsNeeded,
     ProjectCreate,
@@ -38,7 +39,7 @@ from orss.services import (
     save_document,
 )
 from orss.services.errors_info import ServiceErrorInfo
-from orss.services.example_projects import ExampleName, unused_example
+from orss.services.example_projects import ExampleName, example_projects, unused_example
 from orss.services.jobs import delete_project
 from orss.services.projects import IssueInfo
 from orss.services.terrain_import import (
@@ -76,6 +77,11 @@ def create_project(body: ProjectCreate, context: ContextDep) -> ProjectSummary:
         body.slug, body.name, body.description, distinct=body.distinct_name
     )
     return created.model_copy(update={"slug": body.slug, "root": ""})
+
+
+@router.get("/example-projects", operation_id="listExampleProjects")
+def list_example_projects() -> ExampleProjects:
+    return ExampleProjects(examples=example_projects())
 
 
 @router.get("/unused-example", operation_id="findUnusedExample")

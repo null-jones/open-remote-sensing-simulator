@@ -2266,6 +2266,105 @@
         "title": "Example",
         "type": "object"
       },
+      "ExampleDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "sensor",
+              "scene",
+              "run"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "ExampleDocument",
+        "type": "object"
+      },
+      "ExampleProject": {
+        "additionalProperties": false,
+        "description": "An example a client can make a project of.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "documents": {
+            "description": "Shipped documents to save, in the order they refer to each other; empty where the server writes the documents (createCarParkExample).",
+            "items": {
+              "$ref": "#/components/schemas/ExampleDocument"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "key": {
+            "enum": [
+              "car-park",
+              "flat-site"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "line": {
+            "description": "A few words on what opens.",
+            "title": "Line",
+            "type": "string"
+          },
+          "message": {
+            "description": "Revision message to save each shipped document with.",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "description": "What the project is called.",
+            "title": "Name",
+            "type": "string"
+          },
+          "run": {
+            "description": "The run document to open.",
+            "title": "Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "description",
+          "line",
+          "run",
+          "documents",
+          "message"
+        ],
+        "title": "ExampleProject",
+        "type": "object"
+      },
+      "ExampleProjects": {
+        "additionalProperties": false,
+        "properties": {
+          "examples": {
+            "description": "The one to start with first.",
+            "items": {
+              "$ref": "#/components/schemas/ExampleProject"
+            },
+            "title": "Examples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "examples"
+        ],
+        "title": "ExampleProjects",
+        "type": "object"
+      },
       "ExampleSummary": {
         "additionalProperties": false,
         "properties": {
@@ -6151,6 +6250,18 @@
             "description": "Title of the atmosphere.",
             "title": "Air"
           },
+          "altitude_m": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Height of the camera above the ground plane, m.",
+            "title": "Altitude M"
+          },
           "cols": {
             "anyOf": [
               {
@@ -6267,6 +6378,30 @@
             ],
             "description": "Time the sun was computed for.",
             "title": "Time Utc"
+          },
+          "view_azimuth_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compass direction the view is tilted from, degrees.",
+            "title": "View Azimuth Deg"
+          },
+          "view_zenith_deg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tilt of the view from straight down, degrees.",
+            "title": "View Zenith Deg"
           }
         },
         "required": [
@@ -10011,6 +10146,47 @@
         "summary": "Needs",
         "tags": [
           "datasets"
+        ]
+      }
+    },
+    "/api/v1/example-projects": {
+      "get": {
+        "operationId": "listExampleProjects",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExampleProjects"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "List Example Projects",
+        "tags": [
+          "projects"
         ]
       }
     },

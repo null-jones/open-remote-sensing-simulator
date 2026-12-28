@@ -14,6 +14,11 @@ export interface Named {
   sunDeg?: number | null;
   /** The time the sun was computed for, ISO. */
   time?: string | null;
+  /** Height of the camera above the ground, m. */
+  altitudeM?: number | null;
+  /** Tilt of the view from straight down, and the compass direction of the tilt, degrees. */
+  tiltDeg?: number | null;
+  azimuthDeg?: number | null;
   quick?: boolean | null;
 }
 
@@ -34,17 +39,37 @@ const shortSensor = (name: string) =>
     .replace(/ camera$/i, '')
     .trim();
 
+const heightText = (m: number) =>
+  m >= 10_000 ? `${Math.round(m / 1000)} km` : `${Math.round(m)} m`;
+
 /**
  * A name for each, from the sensor and whatever else sets these apart: "Drone camera · sun 23°".
  * What two still share is numbered, oldest first.
  */
 export function namesOf(all: readonly Named[]): Map<string, string> {
+  // What one does not say (a run without a picture) sets nothing apart.
   const differs = (of: (n: Named) => string | undefined) =>
-    new Set(all.map((n) => of(n) ?? '')).size > 1;
+    new Set(all.map(of).filter((v) => v !== undefined)).size > 1;
   const sun = (n: Named) =>
     typeof n.sunDeg === 'number' ? `sun ${Math.round(n.sunDeg)}°` : undefined;
   const scene = (n: Named) => (n.scene ? sceneTitle(n.scene) : undefined);
   const air = (n: Named) => (n.air ? n.air : undefined);
+  const height = (n: Named) =>
+    typeof n.altitudeM === 'number' ? heightText(n.altitudeM) : undefined;
+  const tilt = (n: Named) =>
+    typeof n.tiltDeg !== 'number'
+      ? undefined
+      : Math.round(n.tiltDeg)
+        ? `tilted ${Math.round(n.tiltDeg)}°`
+        : 'straight down';
+  // Which way it is tilted matters only where it is.
+  const from = (n: Named) =>
+    typeof n.azimuthDeg === 'number' && Math.round(n.tiltDeg ?? 0)
+      ? `from ${Math.round(n.azimuthDeg)}°`
+      : undefined;
+  const heights = differs(height);
+  const tilts = differs(tilt);
+  const froms = differs(from);
   const scenes = differs(scene);
   const suns = differs(sun);
   const airs = differs(air);
@@ -54,6 +79,9 @@ export function namesOf(all: readonly Named[]): Map<string, string> {
       : [
           scenes ? scene(n) : undefined,
           n.sensor ? shortSensor(n.sensor) : scene(n),
+          heights ? height(n) : undefined,
+          tilts ? tilt(n) : undefined,
+          froms ? from(n) : undefined,
           suns ? sun(n) : undefined,
           airs ? air(n) : undefined,
         ]),

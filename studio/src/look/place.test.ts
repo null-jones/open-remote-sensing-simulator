@@ -49,11 +49,41 @@ describe('positions of pictures of one scene', () => {
     expect(selectionAt({ ...off, from: [500, 0], to: [500, 0] }, coarse)).toBeUndefined();
   });
 
-  it('without the ground, shares positions only between pictures of one camera', () => {
-    const a = placeOf(product(64, 64));
-    expect(placeOf(product(64, 64)).key).toBe(a.key);
-    expect(placeOf(product(64, 64, undefined, 'Satellite')).key).not.toBe(a.key);
-    expect(placeOf(product(32, 64)).key).not.toBe(a.key);
+  it('without the ground, shares positions only between pictures of one view', () => {
+    const view = {
+      view_zenith_deg: 10,
+      view_azimuth_deg: 180,
+      sensor_altitude_m: 90,
+      scene_centre_offset_m: [0, 0],
+    };
+    const tilted = (change: object = {}, camera: object = { nadir_gsd_m: 0.05 }, id = 'p') =>
+      placeOf({
+        ...product(64, 64),
+        product_id: id,
+        provenance: {
+          extra: {
+            settings: { scene: 'Car park', sensor: 'Drone' },
+            camera,
+            acquisition: { ...view, ...change },
+          },
+        },
+      });
+    const a = tilted();
+    expect(tilted({}, undefined, 'q').key).toBe(a.key);
+    for (const change of [
+      { sensor_altitude_m: 45 },
+      { view_zenith_deg: 20 },
+      { view_azimuth_deg: 90 },
+      { scene_centre_offset_m: [5, 0] },
+      { scene_centre_offset_m: [0, 5] },
+      { image_top_azimuth_deg: 30 },
+    ])
+      expect(tilted(change).key, JSON.stringify(change)).not.toBe(a.key);
+    expect(tilted({}, { nadir_gsd_m: 0.025 }).key).not.toBe(a.key);
+    // what a record leaves out is unknown, not the same as another's
+    for (const change of [{ sensor_altitude_m: null }, { view_azimuth_deg: undefined }])
+      expect(tilted(change, undefined, 'q').key).not.toBe(tilted(change, undefined, 'r').key);
+    expect(tilted({}, {}, 'q').key).not.toBe(tilted({}, {}, 'r').key);
   });
 
   it('keeps the same ground in view at the same size on screen', () => {

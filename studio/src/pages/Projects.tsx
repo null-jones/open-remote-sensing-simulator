@@ -9,11 +9,12 @@ import { NewPlace } from '../frame/NewPlace';
 import { NewProject } from '../frame/NewProject';
 import { useProjects } from '../frame/useProjects';
 import { StartData } from '../getdata/GetData';
-import { EXAMPLES } from '../lib/example';
+import { useExamples } from '../lib/example';
 import { namesOf } from '../lib/names';
 import { Button, IconButton, Info, Logo, icons } from '../ui';
 
 export function Projects() {
+  const examples = useExamples();
   const [creating, setCreating] = useState(false);
   const [filter, setFilter] = useState('');
   const projects = useProjects();
@@ -47,8 +48,11 @@ export function Projects() {
             A project holds the scene, sensor, atmosphere and run documents of one piece of work,
             every saved version of them, and the images that runs produce.
           </p>
-          <p>Car park: {EXAMPLES.carPark.description}</p>
-          <p>Flat site: {EXAMPLES.flatSite.description}</p>
+          {examples?.examples.map((e) => (
+            <p key={e.key}>
+              {e.name}: {e.description}
+            </p>
+          ))}
         </Info>
       </div>
       <StartData />

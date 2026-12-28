@@ -1778,7 +1778,12 @@ def delete_project(
     # Refuse before the store renames the project out of sight to count it, so that a refused
     # delete never disturbs a running job; ``busy`` still covers a job submitted meanwhile.
     if stop_jobs:
-        workspace.path(slug)  # refuse an unknown project before anything is stopped
+        # Every refusal that can be known now comes before anything is stopped: an unknown
+        # project, and one with content that was not to be deleted.
+        if force:
+            workspace.path(slug)
+        else:
+            workspace.check_empty(slug)
         _stop_jobs(runner, slug)
     if runner.project_is_busy(slug):
         raise ProjectBusyError(

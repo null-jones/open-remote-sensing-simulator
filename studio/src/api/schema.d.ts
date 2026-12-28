@@ -78,6 +78,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/example-projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Example Projects */
+        get: operations["listExampleProjects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/examples": {
         parameters: {
             query?: never;
@@ -2667,6 +2684,62 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ExampleDocument */
+        ExampleDocument: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "sensor" | "scene" | "run";
+            /** Name */
+            name: string;
+        };
+        /**
+         * ExampleProject
+         * @description An example a client can make a project of.
+         */
+        ExampleProject: {
+            /** Description */
+            description: string;
+            /**
+             * Documents
+             * @description Shipped documents to save, in the order they refer to each other; empty where the server writes the documents (createCarParkExample).
+             */
+            documents: components["schemas"]["ExampleDocument"][];
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "car-park" | "flat-site";
+            /**
+             * Line
+             * @description A few words on what opens.
+             */
+            line: string;
+            /**
+             * Message
+             * @description Revision message to save each shipped document with.
+             */
+            message: string;
+            /**
+             * Name
+             * @description What the project is called.
+             */
+            name: string;
+            /**
+             * Run
+             * @description The run document to open.
+             */
+            run: string;
+        };
+        /** ExampleProjects */
+        ExampleProjects: {
+            /**
+             * Examples
+             * @description The one to start with first.
+             */
+            examples: components["schemas"]["ExampleProject"][];
+        };
         /** ExampleSummary */
         ExampleSummary: {
             /** Kind */
@@ -4370,6 +4443,11 @@ export interface components {
              * @description Title of the atmosphere.
              */
             air?: string | null;
+            /**
+             * Altitude M
+             * @description Height of the camera above the ground plane, m.
+             */
+            altitude_m?: number | null;
             /** Cols */
             cols?: number | null;
             /**
@@ -4424,6 +4502,16 @@ export interface components {
              * @description Time the sun was computed for.
              */
             time_utc?: string | null;
+            /**
+             * View Azimuth Deg
+             * @description Compass direction the view is tilted from, degrees.
+             */
+            view_azimuth_deg?: number | null;
+            /**
+             * View Zenith Deg
+             * @description Tilt of the view from straight down, degrees.
+             */
+            view_zenith_deg?: number | null;
         };
         /**
          * ProjectCreate
@@ -6198,6 +6286,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Need"][];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listExampleProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExampleProjects"];
                 };
             };
             /** @description The request was refused. */

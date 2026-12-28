@@ -233,7 +233,7 @@ def test_a_listed_product_says_what_it_was_made_with(
     client: httpx.Client, server: Server, project: str
 ) -> None:
     outputs = server.workspace / "survey" / "outputs"
-    _write_recorded(outputs / "job-1", _made())
+    _write_recorded(outputs / "job-1", _made(sensor_altitude_m=90, view_azimuth_deg=180.0))
     (found,) = client.get("/projects/survey/products").json()["products"]
     assert (found["scene"], found["sensor"], found["air"]) == (
         "Car park",
@@ -243,6 +243,8 @@ def test_a_listed_product_says_what_it_was_made_with(
     assert found["time_utc"] == "2024-06-21T10:30:00Z"
     assert found["sun_elevation_deg"] == pytest.approx(60.0, abs=1e-12)
     assert found["quick"] is True
+    view = (found["altitude_m"], found["view_zenith_deg"], found["view_azimuth_deg"])
+    assert view == (90.0, 0.0, 180.0)
 
 
 def test_the_ground_of_a_pixel_is_where_the_camera_sees_it(
