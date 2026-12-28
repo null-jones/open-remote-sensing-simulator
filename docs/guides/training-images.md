@@ -33,15 +33,7 @@ What you must do today:
 
 ## With the download
 
-No terminal is needed for this. Press **New dataset** on the first screen (or **Datasets** in a project), choose the **Scene** and the number of **Images**, and press **Make**. When the set is ready, **Check** says whether it is complete and fit to release, and **Copy folder path** gives its folder. The labels are COCO files under `annotations/`; each image is a folder under `chips/` with `rgb.png`, `image.tif` (the values) and masks. Any Python reads them:
-
-```python
-import tifffile  # or rasterio
-
-image = tifffile.imread("chips/00000/image.tif")
-```
-
-The download's command line does the rest of this page too ([how to start it](command-line.md#with-the-download)). The steps below are for a [source install](install.md).
+No terminal is needed: **New dataset**, choose a **Scene** and **Images**, then **Make**. A ready set has **Check** and **Copy folder path**. The folder holds COCO labels and each image's values as `image.tif`. The steps below need a [source install](install.md).
 
 ## 1. Set up
 
@@ -219,6 +211,6 @@ The model saves the dataset, plans it, fetches the models, starts the build and 
 
 ## Or use the Studio
 
-Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. **Check** reads every file of a finished set again. If anything is missing, one button fetches it: **Get data and models**, or **Get data** or **Get models** alone. Times marked **≈** are a guess until you have made images on this computer.
+Press **New dataset** on the first screen of `orss studio` ([how to open it](studio.md)), or **Datasets** in a project. Choose the **Scene** (car parks, lawns or container terminals), the number of **Images** and what **Varies**. **Preview** makes four with more noise, so that you can see the labels. **Make** builds the set. If anything is missing, one button fetches it: **Get data and models**, or **Get data** or **Get models** alone. Times marked **≈** are a guess until you have made images on this computer.
 
 **Next:** [Let a language model do it](language-model.md)
