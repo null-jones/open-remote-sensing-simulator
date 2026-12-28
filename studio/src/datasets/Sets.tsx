@@ -103,7 +103,9 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
                 <span className="datasets-state" data-state={set.state}>
                   {stateOf(set)}
                 </span>
-                <span className="datasets-bytes">{set.bytes > 0 && size(set.bytes)}</span>
+                <span className="datasets-bytes">
+                  {(set.disk_bytes ?? 0) > 0 && size(set.disk_bytes!)}
+                </span>
               </a>
               <IconButton
                 label={`Duplicate ${set.title}`}
@@ -145,8 +147,8 @@ export function Sets(props: { slug: string; sets: readonly Summary[] }) {
           }
         >
           <p>
-            {removing.made > 0
-              ? `Deletes ${removing.made} images (${size(removing.bytes)}).`
+            {(removing.disk_bytes ?? 0) > 0
+              ? `Deletes the set, its ${removing.made} images, previews and builds: ${size(removing.disk_bytes!)}, for good.`
               : 'It has no images yet.'}
           </p>
         </Dialog>

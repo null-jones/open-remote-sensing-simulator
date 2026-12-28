@@ -34,7 +34,11 @@ __all__ = [
     "require_kind",
 ]
 
-FIRST_COUNT = 100
+FIRST_COUNT = 20
+"""Images of a new set: one block of splits (14 : 2 : 2 : 2), so train, val, test and
+unseen-vehicle images all exist, and ready in minutes on an ordinary laptop."""
+FIRST_QUALITY: "Quality" = "quick"
+"""Samples of a new set: enough to see what it holds; full is for a release."""
 
 
 class _Model(BaseModel):
@@ -309,6 +313,19 @@ _SHARED = (
 
 _CAR_PARK_CONTROLS = (
     _control(
+        "lawns",
+        "Lawns",
+        "scene",
+        "share",
+        "/lawn/share",
+        0,
+        0.9,
+        0.05,
+        "Share of the scenes that are lawns, with no vehicles; the rest are car parks. "
+        "The unseen-vehicle test images are always car parks. 0 gives car parks only.",
+        unit="fraction",
+    ),
+    _control(
         "cars",
         "Cars",
         "scene",
@@ -497,7 +514,7 @@ def _first(kind: str, controls: tuple[Control, ...]) -> FirstSet:
     from orss.services.dataset_jobs import estimate_of_spec
     from orss.services.dataset_timing import estimate_time
 
-    spec = dataset_document(kind, 1, quality="full")
+    spec = dataset_document(kind, 1, quality=FIRST_QUALITY)
     disk = estimate_of_spec(spec)[1]
     guess = estimate_time(spec, range(spec.count), [])
     time = TimeEstimate(
@@ -528,7 +545,7 @@ def dataset_kinds() -> tuple[DatasetKind, ...]:
         DatasetKind(
             id="car-parks",
             title="Car parks",
-            about="Car parks with vehicles, one in five scenes a lawn without any.",
+            about="Car parks with vehicles, and by default some lawns without any.",
             sensors=sensors,
             controls=_CAR_PARK_CONTROLS,
             layers=tuple(_LAYERS.values()),

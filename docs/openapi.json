@@ -1262,6 +1262,12 @@
             "title": "Datasets",
             "type": "array"
           },
+          "free_disk_bytes": {
+            "default": 0,
+            "description": "Free where the project lies.",
+            "title": "Free Disk Bytes",
+            "type": "integer"
+          },
           "problems": {
             "default": [],
             "items": {
@@ -1538,6 +1544,12 @@
             "title": "Cover",
             "type": "array"
           },
+          "disk_bytes": {
+            "default": 0,
+            "description": "What removing the set frees: its builds, previews and the images kept only for it.",
+            "title": "Disk Bytes",
+            "type": "integer"
+          },
           "finishable": {
             "default": 0,
             "description": "The images a set finished now would have: those made from the first on.",
@@ -1799,6 +1811,107 @@
           "unified_diff"
         ],
         "title": "DiffResult",
+        "type": "object"
+      },
+      "DiskItem": {
+        "additionalProperties": false,
+        "description": "One thing that takes disk and can be removed.",
+        "properties": {
+          "busy": {
+            "default": false,
+            "description": "A job is writing it; it cannot be removed.",
+            "title": "Busy",
+            "type": "boolean"
+          },
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "holds": {
+            "description": "One line: what removing it deletes.",
+            "title": "Holds",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "run",
+              "export",
+              "dataset",
+              "cache"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "description": "With project and kind, what delete takes.",
+            "title": "Name",
+            "type": "string"
+          },
+          "project": {
+            "title": "Project",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_utc": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated Utc"
+          }
+        },
+        "required": [
+          "project",
+          "kind",
+          "name",
+          "title",
+          "holds",
+          "bytes"
+        ],
+        "title": "DiskItem",
+        "type": "object"
+      },
+      "DiskUse": {
+        "additionalProperties": false,
+        "description": "What takes disk in the workspace, the largest first.",
+        "properties": {
+          "free_bytes": {
+            "title": "Free Bytes",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DiskItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "more": {
+            "default": 0,
+            "description": "Smaller items not listed.",
+            "title": "More",
+            "type": "integer"
+          },
+          "total_bytes": {
+            "description": "Of everything found, also what is not listed.",
+            "title": "Total Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total_bytes",
+          "free_bytes"
+        ],
+        "title": "DiskUse",
         "type": "object"
       },
       "DocumentContent": {
@@ -2867,6 +2980,20 @@
           "north_range_m"
         ],
         "title": "Footprint",
+        "type": "object"
+      },
+      "FreedDisk": {
+        "additionalProperties": false,
+        "properties": {
+          "freed_bytes": {
+            "title": "Freed Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "freed_bytes"
+        ],
+        "title": "FreedDisk",
         "type": "object"
       },
       "Grid": {
@@ -5023,7 +5150,7 @@
                 "type": "null"
               }
             ],
-            "description": "Samples of a set of this kind; without it, a document's default.",
+            "description": "Samples of a set of this kind; without it, quick.",
             "title": "Quality"
           }
         },
@@ -6144,6 +6271,12 @@
           "estimated_time_s": {
             "title": "Estimated Time S",
             "type": "number"
+          },
+          "fits_count": {
+            "default": 0,
+            "description": "About the most images of this document the free disk takes.",
+            "title": "Fits Count",
+            "type": "integer"
           },
           "free_disk_bytes": {
             "title": "Free Disk Bytes",
@@ -9594,6 +9727,48 @@
         ]
       }
     },
+    "/api/v1/disk-use": {
+      "get": {
+        "description": "The runs, exports and data sets of the workspace with their sizes, largest first.",
+        "operationId": "getDiskUse",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiskUse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Listed",
+        "tags": [
+          "disk"
+        ]
+      }
+    },
     "/api/v1/examples": {
       "get": {
         "operationId": "listExamples",
@@ -11776,6 +11951,82 @@
         "summary": "Plan",
         "tags": [
           "datasets"
+        ]
+      }
+    },
+    "/api/v1/projects/{slug}/disk-use/{kind}/{name}": {
+      "delete": {
+        "operationId": "deleteDiskItem",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "run",
+                "export",
+                "dataset",
+                "cache"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FreedDisk"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Delete",
+        "tags": [
+          "disk"
         ]
       }
     },

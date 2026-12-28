@@ -6,6 +6,7 @@ import { api, ApiFailure, Unreachable, unwrap, type Schema } from '../api/client
 import { Failure, Loading, projectHref } from '../components/ui';
 import { useData } from '../getdata/DataContext';
 import { dataQuery, megabytes, nameOf, wanted } from '../getdata/data';
+import { DiskUseDialog } from '../diskuse/DiskUse';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
 import {
@@ -147,6 +148,7 @@ export function Datasets(props: { slug: string; name?: string; kind?: string; fr
       kind={kind}
       sets={all}
       set={set}
+      free={sets.data.free_disk_bytes}
       listedAt={sets.dataUpdatedAt}
     />
   );
@@ -158,6 +160,8 @@ function Page(props: {
   kind: Kind;
   sets: readonly Summary[];
   set?: Summary;
+  /** Free where the project lies. */
+  free?: number;
   /** When the list was last read from the server. */
   listedAt: number;
 }) {
@@ -210,7 +214,7 @@ function Page(props: {
     creating.current ??= unwrap(
       api.POST('/api/v1/projects/{slug}/datasets', {
         params: { path: { slug } },
-        body: { kind: kind.id, quality: 'full' },
+        body: { kind: kind.id },
       }),
     ).then(async (summary) => {
       await client.fetchQuery(storedQuery(slug, 'dataset', summary.name));
@@ -349,7 +353,7 @@ function Page(props: {
   const count = held.count ?? (document?.['count'] as number | undefined) ?? kind.first.count;
   const quality =
     held.quality ??
-    (document ? qualityOf(kind, document['samples_per_pixel']) : name ? undefined : 'full');
+    (document ? qualityOf(kind, document['samples_per_pixel']) : name ? undefined : 'quick');
   const px = held.px ?? (document?.['sensor'] as { chip_px?: number } | undefined)?.chip_px ?? 256;
   const gsd =
     (document?.['view'] as { gsd_m?: { min: number; max: number } } | undefined)?.gsd_m ??
@@ -373,7 +377,11 @@ function Page(props: {
   const needBytes = wantedNow.reduce((a, n) => a + n.bytes, 0);
   const time = info?.time ?? (name ? undefined : kind.first.time);
   const disk = info?.estimated_disk_bytes ?? (name ? undefined : kind.first.bytes);
-  const full = !!info && info.estimated_disk_bytes > info.free_disk_bytes;
+  const free = info?.free_disk_bytes ?? props.free;
+  const full = disk != null && free != null && disk > free;
+  const [diskUse, setDiskUse] = useState(false);
+  // how many of each the set holds, where it has more than one kind of scene
+  const mix = info && mixOf(info.recipes);
 
   const [fraction, setFraction] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -651,9 +659,8 @@ function Page(props: {
             />
             <Info title="Quality">
               <p>
-                Full has the samples per pixel at which the images meet the noise rule for a
-                release, in most cases. Quick is noisier and several times as fast to render: for
-                trying. A preview is always quick.
+                Quick, the default, is for seeing what a set holds. Full meets the noise rule for a
+                release in most images and takes several times as long. A preview is quick.
               </p>
               {name && !quality && !!document && (
                 <p>This set has other numbers, chosen in its document.</p>
@@ -678,6 +685,7 @@ function Page(props: {
         />
 
         <div className="datasets-next">
+          {mix && <p className="ui-label datasets-mix">{mix}</p>}
           <div className="datasets-cost">
             <span>
               {time ? (
@@ -688,7 +696,12 @@ function Page(props: {
               ) : (
                 <b>–</b>
               )}
-              {disk != null && <span>{size(disk)}</span>}
+              {disk != null && (
+                <span>
+                  {size(disk)}
+                  {free != null && ` of ${size(free)} free`}
+                </span>
+              )}
             </span>
             <Info title="Time and disk">
               <p>
@@ -697,16 +710,27 @@ function Page(props: {
                   : time?.basis === 'preview'
                     ? 'Timed on preview images made on this computer. They have fewer samples, so the range is wide; it narrows with the first images.'
                     : 'A guess until a preview has run: measured on another computer.'}{' '}
-                Disk is the images and the cache a build keeps, so that it can go on after a stop.
+                Disk is the images and the cache a build keeps, so that it can go on after a stop;
+                delete old ones under About, Disk use.
               </p>
             </Info>
             <Caveats items={caveats} />
           </div>
           {waitsFor && <p className="ui-label">after {waitsFor}</p>}
           {full && (
-            <p role="alert" className="datasets-problem">
-              Needs {size(info.estimated_disk_bytes)}, {size(info.free_disk_bytes)} free
-            </p>
+            <div className="datasets-full">
+              <p role="alert" className="datasets-problem">
+                Will not fit: {size(disk)} needed
+              </p>
+              {!!info?.fits_count && info.fits_count < count && (
+                <Button onClick={() => change({ count: info.fits_count })}>
+                  Use {info.fits_count} images
+                </Button>
+              )}
+              <Button kind="quiet" onClick={() => setDiskUse(true)}>
+                Disk use
+              </Button>
+            </div>
           )}
           {problem != null && <Problem error={problem} />}
           {plan.error != null && (
@@ -798,6 +822,8 @@ function Page(props: {
         </div>
       </aside>
 
+      {diskUse && <DiskUseDialog onClose={() => setDiskUse(false)} />}
+
       {confirm && info && (
         <Dialog
           title="A long build"
@@ -842,6 +868,17 @@ function Page(props: {
 }
 
 /** Why a press did nothing, without words about a terminal. */
+const MIXED = { car_park: 'car parks', lawn: 'lawns', terminal: 'terminals' } as const;
+
+/** "17 car parks · 3 lawns", or nothing where every image is of one kind of scene. */
+function mixOf(recipes: Record<string, number>) {
+  const some = Object.entries(recipes).filter(([, n]) => n > 0);
+  if (some.length < 2) return undefined;
+  return some
+    .map(([recipe, n]) => `${n} ${MIXED[recipe as keyof typeof MIXED] ?? recipe}`)
+    .join(' · ');
+}
+
 function Problem({ error }: { error: unknown }) {
   const text = forPage(error instanceof Error ? error.message : String(error));
   return (

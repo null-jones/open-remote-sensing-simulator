@@ -20,6 +20,7 @@ from orss import __version__, _os
 from orss._folders import workspace_dir
 from orss._site import doc_url
 from orss.cli.data import add_data_commands
+from orss.cli.disk import add_disk_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
@@ -915,6 +916,16 @@ def build_app(
     )
     app.add_typer(data_app)
     add_data_commands(data_app, catalogue)
+
+    disk_app = typer.Typer(
+        name="disk",
+        help="What runs, exports and data sets take on disk, and removing them.",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(disk_app)
+    add_disk_commands(disk_app)
 
     return app
 

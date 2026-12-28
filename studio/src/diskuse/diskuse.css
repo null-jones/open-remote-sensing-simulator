@@ -1,0 +1,39 @@
+.disk-use {
+  width: min(32rem, 100%);
+  & ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  & li {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-3);
+    padding: var(--ui-2) 0;
+    border-top: 1px solid var(--ui-line);
+  }
+  & .disk-what {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+  & .disk-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & .disk-ask {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--ui-2);
+    & span {
+      flex: 1 1 100%;
+    }
+  }
+}
