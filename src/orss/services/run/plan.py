@@ -900,12 +900,12 @@ def plan_run(
         noise_nm,
         shadow_splits=run.shadow_splits,
     )
-    cache, per_thread = surface_memory_bytes(bundle)
+    # the check adds the shapes kept too; the plan's process figure has so far covered them
+    _, per_thread = surface_memory_bytes(bundle)
     workers = estimate_workers()
     estimate = replace(
         estimate,
         memory_bytes=traced
-        + cache
         + workers * per_thread
         + estimate.beside_bytes
         + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
