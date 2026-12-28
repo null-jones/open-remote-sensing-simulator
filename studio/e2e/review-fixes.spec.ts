@@ -1,32 +1,8 @@
 /** Review of WP-2.18: views told apart when compared, focus, deleting, another tab, export. */
-import { spawnSync } from 'node:child_process';
-import path from 'node:path';
-
 import type { Page } from '@playwright/test';
 
+import { record } from './record';
 import { createProject, expect, shot, test } from './server';
-
-const ROOT = path.resolve(import.meta.dirname, '../..');
-const PYTHON = path.join(ROOT, '.venv/bin/python');
-
-/** Gives a sample picture the record a run would have made of its camera. */
-const RECORD = `
-import json, sys
-from dataclasses import replace
-from orss.io import Product, read_zarr, write_zarr
-folder, scene, altitude, zenith = sys.argv[1], sys.argv[2], float(sys.argv[3]), float(sys.argv[4])
-with read_zarr(folder + '/cube.zarr') as found:
-    product = found.load()
-extra = dict(product.provenance.extra) | {
-    'settings': {'scene': scene, 'sensor': 'Drone camera', 'air': 'Summer'},
-    'camera': {'rows': product.rows, 'columns': product.cols, 'nadir_gsd_m': altitude / 2000},
-    'acquisition': {'view_zenith_deg': zenith, 'view_azimuth_deg': 180.0,
-                    'sensor_altitude_m': altitude, 'scene_centre_offset_m': [0.0, 0.0],
-                    'solar_zenith_deg': 30.0},
-}
-write_zarr(Product(product.layers, replace(product.provenance, extra=extra)),
-           folder, 'cube.zarr', overwrite=True)
-`;
 
 const LONG_NAME = 'W'.repeat(80);
 
@@ -43,19 +19,14 @@ test.beforeAll(async ({ playwright, server }) => {
   ] as const;
   for (const [name, scene, altitude, zenith] of views) {
     server.sample('views', name, 96, 128, 12);
-    const folder = path.join(server.workspace, 'views/outputs', name);
-    const done = spawnSync(PYTHON, ['-c', RECORD, folder, scene, `${altitude}`, `${zenith}`], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    });
-    expect(done.stderr).toBe('');
+    record(server.workspace, 'views', name, { scene, altitude, zenith });
   }
   await createProject(request, 'long', LONG_NAME);
   await createProject(request, 'gone', 'Going');
   await request.dispose();
 });
 
-const idOf = (name: string) => `outputs~${name}~cube.zarr`;
+const idOf = (name: string) => `${name}~cube.zarr`;
 
 async function compare(page: Page, a: string, b: string) {
   await page.goto(`/p/views/images/${idOf(a)}?with=${idOf(b)}`);
@@ -159,6 +130,7 @@ test('a run page left open says that its project is gone', async ({ page }) => {
     submitted_utc: new Date().toISOString(),
     inputs: [],
     change_counter: 1,
+    progress: { fraction: 0.1, message: 'Simulating' },
   };
   await page.route('**/api/v1/projects/gone', (route) =>
     gone ? route.fulfill(missing) : route.continue(),

@@ -1,4 +1,5 @@
 /** WP-2.18c: two results side by side, names, and the first page. */
+import { record } from './record';
 import { createProject, expect, shot, test } from './server';
 
 test.describe.configure({ mode: 'serial' });
@@ -9,6 +10,10 @@ test.beforeAll(async ({ playwright, server }) => {
   server.sample('two', 'first', 192, 256);
   server.sample('two', 'second', 192, 256);
   server.sample('two', 'other', 96, 128);
+  // the first two are of one view of one scene
+  record(server.workspace, 'two', 'first');
+  record(server.workspace, 'two', 'second');
+  record(server.workspace, 'two', 'other', { altitude: 45 });
   await request.dispose();
 });
 

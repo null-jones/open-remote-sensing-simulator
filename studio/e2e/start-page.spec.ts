@@ -12,7 +12,7 @@ test('the first page says what ORSS is and what each button opens', async ({ pag
   ).toBeVisible();
   for (const line of [
     'Parked cars, from a drone',
-    'Plain ground, from a satellite',
+    'Grey panels, from a drone',
     'A real place, from a map file',
     'An empty project',
     'Many labelled images, for training',
