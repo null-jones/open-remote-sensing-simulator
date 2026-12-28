@@ -6,7 +6,8 @@ is the sky of the atmosphere lit from below by a unit isotropic radiance (the at
 note, "The sky lit by the ground"). ``b`` depends on the wavelength through the depth of the
 air and has ``integral over the upper hemisphere of b cos(zenith) = pi``. It is written as a sum
 of the level sky and four fixed shapes ``g_a = N_a / (cos(zenith) + a)`` with weights that add
-up to 1 (some are negative; the sum of the shapes so weighted is not).
+up to 1 (some are negative; the sum of the shapes so weighted was not, over the real atmospheres
+tried).
 """
 
 from __future__ import annotations

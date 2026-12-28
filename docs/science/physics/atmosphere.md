@@ -967,7 +967,7 @@ b = w_0 + sum_a w_a g_a,                 w_0 + sum_a w_a = 1
 
 so that each has `integral g_a cos = pi` and the sum has it exactly. The weights of each
 wavelength are a least-squares fit of the relative radiance, and of the light on an upright
-wall; some are negative, their sum of shapes is not. The four shapes are further sky bases of
+wall; some are negative, and over the real atmospheres tried their sum of shapes is not. The four shapes are further sky bases of
 the tables, with no sky of their own: `AtmosphereTables.sky_bounce_weights` says how much of
 each makes the bounce, and the assembly uses `K_bounce = sum_j w_j K_sky_j` where it used the
 level sky's `K_sky_iso` (the pixel's light, the surroundings' and the gain of further bounces).
@@ -998,6 +998,23 @@ monochromatic point of the gas table in each of the cells nearest 720, 760, 820,
 | whole sky, ground 0.6, median case (before) | 1.3 % (54 %) | 9 % (48 %) |
 | cases over 3 %, ground 0.6 | 5 of 70 | 38 of 44 |
 | light on the worst upright wall, of all it receives, ground 0.6 (before) | 2.2 % (62 %) | 5.5 % (35 %) |
+
+The table's sample is AOD 0.05 and more, from 440 nm up. At 400 nm without aerosol the whole sky
+over ground of 0.6 is off by 3.8 % (sun overhead) to 9.1 % (sun 70), where the black-ground sky
+alone is off by 9 to 12 %; the bounced light is within 0.3 %.
+
+*Past 85 degrees* the bounced light's error grows towards the horizon, which matters for mirrors
+and calm water seen at grazing angles. Without gas, sun 30, ground 0.6, 440 to 2200 nm, worst
+azimuth: with AOD 0.05 to 1.5, up to 7 % at 86 degrees, 30 % at 88 degrees (24 % at 550 nm, AOD
+0.4), 42 % at 89.5 degrees and 64 % at 89.9 degrees; without aerosol up to 85 % at 89.9 degrees.
+
+*How much pictures change.* Level open ground is lit as before. In a car park (matt asphalt,
+paint and walls, sun 33 degrees, clear mid-latitude summer air with gas, five bands from blue
+to near infrared) 3 to 21 % of pixels change by more than 0.1 % and at most 0.2 % by more than
+1 %; the largest change is 3.9 %, in shade. With snow on the ground of the same scene 77 to 89 %
+of pixels change by more than 0.1 %, 2 to 21 % by more than 1 %, shaded pixels by 2.0 to 3.5 %
+in the median, and the largest change is 14 %. Other layouts were not rendered; a surface that
+sees little but sky may change more.
 
 **What is over 3 % (sky) or 1 % (walls) is the black-ground sky's error, not the bounce's.**
 Without gas, the five cases over 3 % at ground 0.6 are sun 60 or 70 degrees at 550 or 670 nm,
