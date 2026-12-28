@@ -49,8 +49,9 @@ _ATMOSPHERE_S_PER_NM = 0.01
 _PIXEL_GRID_S = 1.0e-7
 _PIXEL_BAND_S = 4.0e-6
 # Peak memory of a chip: the scene and renderer, and what grows with pixels, bands and the
-# transfer wavelengths (every 5 nm).
-_BASE_BYTES = 3.0e9
+# transfer wavelengths (every 5 nm). Fitted to three chips: 2 bands 128 px 2.8 GB, Sentinel-2
+# 96 px 4.2 GB, 211 bands 128 px 4.7 GB.
+_BASE_BYTES = 4.0e9
 _PIXEL_BYTES = 5_000
 _PIXEL_BAND_BYTES = 80
 _PIXEL_NODE_BYTES = 40

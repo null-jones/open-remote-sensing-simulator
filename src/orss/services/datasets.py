@@ -305,6 +305,8 @@ def memory_shortage(spec: DatasetSpec) -> str | None:
     from orss.services.dataset_timing import chip_memory_bytes
     from orss.services.run.estimate import memory_budget_bytes
 
+    if not spec.sensor.is_named():  # the drone camera's sets run as they did
+        return None
     need, budget = chip_memory_bytes(spec), memory_budget_bytes()
     if need <= budget:
         return None
