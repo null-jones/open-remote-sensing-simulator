@@ -23,6 +23,14 @@ version; a package of another version is not used.
 
 A run records the choice in its provenance (`extra.core`). It is not part of the input hash.
 
+**An outdated core.** The crate and `orss.rust_core` each state `INTERFACE_VERSION`; a core that
+states another one, or none, is not used: `auto` warns and takes the Python path, `rust` is an
+error, `orss doctor` says it. The advice is `python scripts/rust.py build`, or, without a source
+checkout, to download the current version. Raise the number in both places with every change of
+a function's name, arguments, rows or dictionary keys: `tests/test_rust_core_interface.py`
+compares a digest of the boundary crate's sources with the one recorded for the number. A change
+of meaning that keeps every name and shape is not seen by it: raise the number then too.
+
 ## The tracing loop (WP-1.16d1 and d2)
 
 For now the loop runs only under `ORSS_CORE=rust`; `auto` covers the noise alone.

@@ -25,6 +25,7 @@ from orss import __version__, rust_core
 from orss.errors import InvalidSurfaceParameterError, RenderError
 from orss.scene.surface import noise
 from orss.scene.surface.noise import Warp, fractal_noise, uniform_noise, warp_points
+from orss.services.find_data import rust_component
 
 #: The promise (docs/guides/running.md): the two cores agree to 1e-12. Coordinates far from the
 #: origin
@@ -458,3 +459,46 @@ def test_doctor_says_what_is_without_the_core(monkeypatch: pytest.MonkeyPatch) -
         assert "`mise run setup`" in found.detail
         assert not found.detail.endswith("\u2026")
         assert found.detail.startswith("orss-core is not installed: ")
+
+
+@pytest.mark.parametrize("built", [None, rust_core.INTERFACE_VERSION + 1])
+@pytest.mark.parametrize(
+    ("from_source", "advice"),
+    [(True, "python scripts/rust.py build"), (False, "ownload the current version")],
+)
+def test_wp116i_an_outdated_core_is_not_used_and_says_what_to_do(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    built: int | None,
+    from_source: bool,
+    advice: str,
+) -> None:
+    """WP-1.16i: the same version of orss but another interface, or a core too old to say: one
+    warning with the remedy, the Python version under auto, a RenderError under rust, and
+    ``orss doctor`` says it."""
+    fake = types.SimpleNamespace(__version__=__version__)
+    if built is not None:
+        fake.INTERFACE_VERSION = built
+    monkeypatch.setattr(rust_core.importlib, "import_module", lambda name: fake)
+    monkeypatch.setattr(rust_core, "_from_source", lambda: from_source)
+    monkeypatch.setenv("ORSS_NOTICES", "off")
+    with caplog.at_level(logging.DEBUG, logger="orss"):
+        assert rust_core.module() is None
+        assert rust_core.core_in_use() == {"name": "python", "version": __version__}
+    (record,) = [r for r in caplog.records if r.name == "orss.rust_core"]
+    assert record.levelno == logging.WARNING
+    assert "is outdated" in record.getMessage()
+    assert advice in record.getMessage()
+    line = rust_component()
+    assert not line.available
+    assert "is outdated" in line.detail
+    assert advice in line.detail
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, "rust")
+    with pytest.raises(RenderError, match="is outdated") as caught:
+        rust_core.module()
+    assert advice in str(caught.value)
+
+
+def test_wp116i_the_built_core_has_the_interface_orss_needs(core: types.ModuleType) -> None:
+    """WP-1.16i: the core built from these sources says the same number."""
+    assert core.INTERFACE_VERSION == rust_core.INTERFACE_VERSION

@@ -31,6 +31,10 @@ What you must do today:
 
 [More on each licence](datasets.md#licence-and-credit).
 
+## With the download
+
+No terminal is needed: **New dataset**, choose a **Scene** and **Images**, then **Make**. A ready set has **Check** and **Copy folder path**. The folder holds COCO labels and each image's values as `image.tif`. The steps below need a [source install](install.md).
+
 ## 1. Set up
 
 [Install ORSS](install.md). Then, in the folder of ORSS:

@@ -229,19 +229,39 @@ package's own licence files, Python's, the crates of `orss-core`, the Studio's n
 list for binaries within wheels. The build fails for a package without a licence text and for a licence that is not on
 a list kept in the repository. The Studio shows it under About.
 
-**Open after WP-2.14d** (2026-12-22; `mise run notices` collects the texts from the installed packages). Each of these
-must be settled before a download is offered:
+**Settled by WP-2.14q** (28 December 2026; the owner approved fetching the LGPL's text, the text of
+libcrc32c and the source of libquadmath, and shipping Microsoft's runtime with a notice):
 
-- `embreex` ships only its own licence, not those of the Embree and oneTBB libraries inside it. Both are Apache-2.0
-  upstream, and the notices now add that text. Their own copyright and third-party notices are still missing: the wheel
-  has none, and PyPI has no source archive of `embreex`.
-- `google-crc32c` does not name the `libcrc32c` (BSD-3-Clause) inside it, and neither its wheel nor its source archive
-  on PyPI holds that text. A known gap.
-- SciPy names `libquadmath` but does not ship the text of the LGPL-2.1. It has to be added, with the source (question 2).
-- The private Python's licence file covers Python only, not the libraries built into it (OpenSSL, SQLite, xz and others).
-- Only the macOS arm64 wheels were read. The Linux wheels need the same look, NumPy's for `libquadmath` in particular.
-- `notices-check` and the release build fail on a bundled library that no text names. The exceptions are listed, with
-  their reasons, in `KNOWN_GAPS` of `scripts/notices.py`: `libcrc32c`, and `libquadmath` until question 2 is answered.
+- `libquadmath`: the LGPL-2.1's text and a notice go into the notices of the macOS and Linux downloads.
+  The source is `ORSS-libquadmath-source.tar.xz`, released beside the downloads and made from official
+  GCC releases by `scripts/libquadmath_source.py` (no LGPL code in the repository). It replaces the name
+  `ORSS-third-party-sources.tar.xz` of the decision above.
+- `libcrc32c`: its BSD-3-Clause text, from tag 1.1.2 (the commit google-crc32c builds), is in
+  `third_party/licences/`.
+- Microsoft's runtime files (`msvcp140*`, `vcruntime140*`): a notice in ORSS's words names them, the
+  package that brought each and Microsoft's list and terms. Conditions of those terms that a notice may
+  not meet are in [releases.md](../releases.md#open-licence-points). pyarrow's changed
+  `msvcp140_atomic_wait` is replaced by Microsoft's original in the Windows build, which fails unless every
+  shipped Microsoft file has a valid signature (first shown on 2026-12-28).
+- The private Python's libraries: their texts, from the `full` archives of python-build-standalone
+  20261215, are in `third_party/licences/python/` and in the notices of each platform.
+- Python's `_dbm` module, which holds Berkeley DB (copyleft) on Linux, is left out of the folder.
+
+| Where | GCC | How it is known |
+|---|---|---|
+| Linux `libquadmath-2284e583` | 8.5.0 (AlmaLinux 8, `8.5.0-28.el8_10.alma.1`) | **certain**: the file's debug link names that package |
+| Linux `libquadmath-96973f99-934c22de` | 4.8.5 (CentOS 7, `4.8.5-44.el7`) | **very likely, not proven**: it comes from [scipy-openblas32 0.3.31.22.0](https://github.com/MacPython/openblas-libs/tree/v0.3.31.22.0), built on [manylinux2014](https://github.com/MacPython/openblas-libs/blob/v0.3.31.22.0/.github/workflows/posix.yml) (CentOS 7); its debug link has el7's form, and it lacks `logbq`, which GCC added after 4.8 |
+| macOS `libquadmath.0.dylib` | 13.4.0 (Homebrew `gcc@13`) | **certain up to Homebrew's patches**: SciPy's [own build record](https://github.com/scipy/scipy/blob/v1.18.1/.github/workflows/wheels.yml) says gfortran 13.4.0, [the formula](https://github.com/Homebrew/homebrew-core/blob/HEAD/Formula/g/gcc@13.rb) builds from the official 13.4.0 with a patch that changes only libquadmath's build files |
+
+The official `libquadmath` folders of 4.8.5, 8.5.0 and 13.4.0 differ from each other, so all three are in the
+source archive (4.8.4 differs from 4.8.5 too). Windows has no `libquadmath` file. NumPy's and
+SciPy's OpenBLAS there are built [without it](https://github.com/MacPython/openblas-libs/blob/v0.3.31.22.0/tools/build_steps_windows.sh)
+(the build fails if it is linked in); for SciPy's own extension modules this rests on their licence
+file not naming it, not on a proof.
+
+Still open: pyarrow's Microsoft file (above) until a Windows build passes, the Embree and oneTBB
+copyright notices, and the AlmaLinux, CentOS and Homebrew source packages
+([releases.md](../releases.md#open-licence-points)).
 
 ## 5. Trust
 

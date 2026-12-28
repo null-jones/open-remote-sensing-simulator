@@ -649,3 +649,10 @@ main:has(> :is(.datasets-build, .datasets-sets)) {
   color: var(--ui-muted);
   font-size: var(--ui-text-s);
 }
+
+.datasets-checked {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-2);
+  margin: 0;
+}

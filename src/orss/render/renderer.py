@@ -499,6 +499,8 @@ class RenderEstimate:
     kept_bytes: int = 0
     """Part of ``peak_bytes`` that freed blocks the allocator keeps may take; 0 in a process
     that keeps none."""
+    figures: TileFigures | None = None
+    """The tiles in flight that the peak counts."""
 
 
 def _split_spectra(scene: RenderScene) -> int:
@@ -586,7 +588,7 @@ def estimate_render(
     samples = camera.rows * camera.cols * settings.samples_per_pixel
     speedup = min(in_flight, 8) / 8
     seconds = samples / (_SAMPLES_PER_SECOND * max(speedup, 0.25))
-    return RenderEstimate(int(peak), float(seconds), int(in_flight), figures.kept_bytes)
+    return RenderEstimate(int(peak), float(seconds), int(in_flight), figures.kept_bytes, figures)
 
 
 _TIE_SHARE = 1e-6

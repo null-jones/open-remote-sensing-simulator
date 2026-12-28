@@ -15,17 +15,25 @@ No version has been released yet. This is what ORSS does so far.
 - A second comparison, over the edge of a town, failed: six of seven limits set beforehand were missed and one could not be computed; in red light the simulated picture was 56 % too bright ([pictures, limits and causes](docs/science/validation/sentinel2.md)).
 - Scenes with up to 250,000 scattered copies (20,000 before); checking them takes less than half the time and memory.
 - The memory a run needs is counted, not guessed: the estimate before the run and the plan of the run agree, and a run that fits stays within its plan. On a Mac with little memory, a run that would not fit otherwise uses less memory and is up to a third slower; it says so.
+- A memory limit you set (`ORSS_MEMORY_BUDGET_GB`) is now planned for: ORSS works on fewer tiles at once, more slowly, and gives the same result; it refuses only when one tile at a time does not fit, and names the limit that would do.
+- A Rust core built from older sources is no longer loaded: ORSS uses its Python version and says to run `python scripts/rust.py build` (in a download: to get the current version).
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
+- A language model can read numbers from a picture (`get_spectrum`): a pixel's spectrum, or the mean, spread and count of a region, a class or materials, with units, wavelengths and noise.
+- A finished run no longer warns that spectrum ids "cannot be checked without a material pack" when it had one, and a model's answer about a run is shorter.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - With `ORSS_CORE=rust` (not yet the default), lawns and car parks (without glass) are now traced by the Rust loop, several times faster in tracing, with the same results; a run that falls back to Python says why.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
+- **Export** in the Studio (and `orss export`, and `export_run` for language models) writes a run as GeoTIFF or ENVI, with labels and picture if wanted; files are placed when the scene has a place, and never overwrite. A finished dataset has a **Check** button, and the guides start with what the download can do.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 - A new user meets fewer stumbling blocks: one button for what a scene lacks, one short line about data from `run` and `check` (`--verbose` adds the folders), and a new example opens without warnings about data still to be fetched, and the first three spectra shown are of three kinds of thing where the scene has them.
+
+- Downloads carry the licence texts and notices they need, the libraries inside their Python included, and a release offers the source of the one LGPL library (libquadmath) beside them. The Windows build puts Microsoft's own file back where a package had changed it. Python's `dbm` module uses its plain fallback in a download.
 
 Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- A scene built from a map again is a new scene: each road, pavement and area now draws its surface from measured spectra of the age the surface is likely to have (no white granite for setts, darker soil), and water is a darker, model-based spectrum. Asphalt is about a quarter darker in red light. Scene documents you already have do not change ([why](docs/science/paving-survey.md)).
 - Radiance and the noise estimate may differ from before in the last bit (about 1e-7): the spectra a light path met are now multiplied in a fixed order. With it, the size of the tiles, how a tile is split to keep its memory, and the number of workers give the same bytes.
 - A scene built from a map again, without options, is a new scene: houses now have gabled or hipped roofs, eaves, chimneys, roof windows, windows (dark matt panes; `glass_windows` makes them glass), doors and several wall colours. `buildings: plain` (`--buildings plain`) builds what was built before. Scene documents you already have keep their hashes and pictures.
 - Water has walls: at its outline and at every step between bottom zones. A slanted view stops on them where before it passed under a step to the deepest bottom, or under the bank, so pixels near steps and edges, their `water_depth` and their radiance, and the shadows on the bottom beside steps, differ. A level pool away from its edges and steps gives the same bytes; a scene document's hash is unchanged. The light on walls is approximate: against Monte Carlo, walls to 20 m, the mean error is 15 % under a clear sky (from 97 % too dark to 69 % too bright) and 11 % under an overcast one (79 % too dark to 34 % too bright).

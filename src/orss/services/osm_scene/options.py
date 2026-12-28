@@ -6,6 +6,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from orss.services.osm_scene import assumptions
 
+_NAMEABLE = (
+    "asphalt", "concrete", "concrete_paver", "brick_paver", "cobble", "gravel", "soil", "loam",
+)  # fmt: skip
+
 
 def _positive(
     value: dict[str, float], known: dict[str, assumptions.Assumed], most: float = 500
@@ -41,6 +45,13 @@ class BuilderOptions(BaseModel):
     )
     wear: float = Field(
         default=0.5, ge=0, le=1, description="0 new, 0.5 worn, 1 neglected: the roads' wear."
+    )
+    materials: dict[str, str] = Field(
+        default={},
+        description="The material of a surface, by family (asphalt, concrete, concrete_paver, "
+        "brick_paver, cobble, gravel, soil, loam): a material class of the pack "
+        "('pavement.concrete') or a spectral-library id ('slum:A002_sw'). Left out, each road "
+        "and area draws a measured spectrum by age.",
     )
     pitched_roofs: bool = Field(
         default=True,
@@ -82,6 +93,18 @@ class BuilderOptions(BaseModel):
     @classmethod
     def _buildings(cls, value: dict[str, float]) -> dict[str, float]:
         return _positive(value, assumptions.BUILDING_HEIGHTS_M)
+
+    @field_validator("materials")
+    @classmethod
+    def _materials(cls, value: dict[str, str]) -> dict[str, str]:
+        for key, name in value.items():
+            if key not in _NAMEABLE:
+                raise ValueError(
+                    f"has no surface {key[:40]!r}; the surfaces are {', '.join(_NAMEABLE)}"
+                )
+            if not name or not name.strip():
+                raise ValueError(f"{key}: give a material class or a spectral-library id")
+        return value
 
     def road_width(self, key: str) -> float:
         return self.road_width_m.get(key, assumptions.ROAD_WIDTHS_M[key].value)

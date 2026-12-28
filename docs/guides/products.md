@@ -195,6 +195,7 @@ gives a run whose image knows where it is:
 ```bash
 orss run run.yaml -o out          # the summary prints "Place:" and "Map:"
 orss geotiff out radiance         # any layer, values unchanged: out_radiance.tif
+orss export out --format envi     # a new folder; works without a place on the map
 orss outlines out                 # outlines of what is seen, GeoJSON: out_outlines.geojson
 ```
 
