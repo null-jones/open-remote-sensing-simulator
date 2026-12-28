@@ -87,6 +87,9 @@ ORSS simulates spectral imagery. A PROJECT holds five kinds of DOCUMENT (YAML):
    runs_would_break instead. check_documents(project) checks everything again.
 6. Look at what you built: check_documents gives each run's pixel size, footprint, objects in
    view and shadows, and view_plan draws it from above. Compare both with what was asked.
+7. After a run, get_spectrum gives numbers: the image's size, layers, classes and materials;
+   the spectrum at a pixel; mean, spread and count over a region, a class or materials (a run
+   with surface_reflectance in outputs gives surface values such as NDVI).
 Also: describe_preset, get_document, sun_path (to choose a time), estimate_run, and list_jobs,
 watch_job and cancel_job for jobs.
 

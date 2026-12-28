@@ -51,7 +51,12 @@ from orss.services.atmosphere import SPACE_ALTITUDE_M, AtmosphereSetup, resolve_
 from orss.services.geometry.camera import Camera
 from orss.services.geometry.run import check_run
 from orss.services.geometry.sun import sun_angles
-from orss.services.material_classes import class_catalog, pack_catalog
+from orss.services.material_classes import (
+    class_catalog,
+    pack_catalog,
+    settled_by_pack,
+    with_configured_pack,
+)
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
@@ -820,7 +825,13 @@ def plan_run(
         raise SpecValidationError(list(missing))
     backend = backend or default_backend()
     settings = preview_settings or PreviewSettings()
-    warnings: list[Issue] = list(bundle.warnings)
+    # A project's run is loaded without its pack, which this has: what "cannot be checked"
+    # then is checked here.
+    warnings: list[Issue] = (
+        with_configured_pack(bundle.warnings, bundle.scene)
+        if pack is None
+        else settled_by_pack(bundle.warnings, bundle.scene, pack)
+    )
     sun_warning = sun_override_warning(bundle)
     if sun_warning is not None:
         warnings.insert(0, sun_warning)

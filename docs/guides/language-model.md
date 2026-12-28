@@ -63,6 +63,7 @@ Try these:
 - "Make the sun low in the evening and take it again."
 - "Show me a plan of the scene before you run it."
 - "Why does the grass look brighter than the asphalt in the near infrared?"
+- "What is the NDVI of the grass?" The model reads the numbers from the image; no file is needed.
 
 The project is ordinary files in your projects folder. To look at it in the Studio, run `orss studio --workspace /path/to/projects`.
 
