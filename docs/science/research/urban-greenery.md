@@ -57,9 +57,10 @@ counts first: the builder only adds what is missing and never takes mapped green
    Bull. Amer. Meteor. Soc. 93, 1879–1900. https://doi.org/10.1175/BAMS-D-11-00019.1
 3. Geletič, J., Lehnert, M. and Dobrovolný, P. (2016). Land surface temperature differences within
    local climate zones. Remote Sens. 8, 788. https://www.mdpi.com/2072-4292/8/10/788
-4. Greenspace Information for Greater London, "London: Garden City?" (Smith, C., ed., 2010).
-   https://www.gigl.org.uk/GiGLFiles/WebDocuments/LondonGardenCity.pdf
-5. Gaston, K. J. et al. (2005). Urban domestic gardens (II). Biodiversity and Conservation 14,
-   395–413. https://doi.org/10.1007/s10531-004-6066-x
+4. Greenspace Information for Greater London, "London: Garden City?", a survey of gardens from
+   aerial photography of 2006 to 2008 (figures read from search summaries of the report and
+   https://www.gigl.org.uk/keyfigures/).
+5. Gaston, K. J. et al. (2005), the Sheffield garden study, as quoted by later reviews; the
+   original was not read.
 6. Nowak, D. J. et al. (1996). Measuring and analyzing urban tree cover. Landscape and Urban
    Planning 36, 49–57. https://research.fs.usda.gov/treesearch/18804
