@@ -26,6 +26,9 @@ No version has been released yet. This is what ORSS does so far.
 
 - Downloads carry the licence texts and notices they need, the libraries inside their Python included, and a release offers the source of the one LGPL library (libquadmath) beside them. The Windows build puts Microsoft's own file back where a package had changed it. Python's `dbm` module uses its plain fallback in a download.
 
+- In the Studio, **Compare** shows two results side by side with linked zoom and pixels and both spectra in one chart; switching between results keeps your pixels and view. Runs and pictures are named by what differs.
+- The first screen says what ORSS is and what each button opens; projects can be renamed and deleted (the size is said first); caveats are in plain words, with codes under "Technical details".
+
 Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
