@@ -488,3 +488,6 @@
     border-left: 0;
   }
 }
+.export-others > summary {
+  cursor: pointer;
+}
