@@ -93,8 +93,10 @@ def test_wp218e_2_the_plan_says_what_fits_and_a_build_that_does_not_is_refused(
     plan = api.get("/projects/p/datasets/cars/plan").json()
     assert plan["estimated_disk_bytes"] > plan["free_disk_bytes"]
     assert 0 < plan["fits_count"] < 100_000
-    assert "disk" in plan["next_step"]
-    assert str(plan["fits_count"]) in plan["next_step"]
+    # where data is still to be fetched (as on GitHub), that is said first
+    lacking = any(need["required"] for need in plan["needs"])
+    said = ["missing data"] if lacking else ["disk", str(plan["fits_count"])]
+    assert all(part in plan["next_step"] for part in said), plan["next_step"]
     refused = api.post(
         "/projects/p/jobs",
         json={
