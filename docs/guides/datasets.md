@@ -52,8 +52,14 @@ median of 0.86 of the image at 256 and 512 pixels and 0.85 at 1024 (without: 0.8
 0.09). All of it is chosen, not surveyed. The Studio's car park sets switch it on (**Fill
 image**). A document without it draws exactly as before.
 
-A large image holds hundreds of cars, so it takes more time to prepare and more memory than a
-small car park; see [measured figures](#car-parks-that-fill-the-image-time).
+Time and memory for one chip, on a busy 8-core Mac at 4 samples a pixel (so compare the two
+columns, not the figures with yours):
+
+| Image | With `fill_image` | Without |
+|---|---|---|
+| 256 px | 27 s, 2.9 GB | 29 s, 3.8 GB |
+| 512 px | 60 to 94 s, 3.7 to 4.6 GB | 59 to 78 s, 4.0 to 4.7 GB |
+| 1024 px | 163 to 198 s, 8.0 to 8.3 GB | 211 s, 8.9 GB |
 
 ## Licence and credit
 
