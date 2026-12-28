@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import tracemalloc
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -22,8 +23,10 @@ from orss.atmosphere.model import (
     AtmosphereState,
     AtmosphereTables,
     IsotropicSky,
+    LineProducts,
     SunViewGeometry,
 )
+from orss.atmosphere.views import ViewNode
 from orss.core import SpectralGrid
 from orss.render import assembly
 from orss.render.camera import Camera
@@ -31,6 +34,7 @@ from orss.render.materials import ANGLE_NODES, Lambertian, Specular
 from orss.render.renderer import Renderer, RenderSettings
 from orss.render.scene import RenderScene
 from orss.render.transfer import TransferBlock
+from orss.render.view_assembly import ViewAssembler
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -136,7 +140,7 @@ def test_wp14p_4_the_rust_loop_gives_the_same_bytes(scene, monkeypatch: pytest.M
     assert results["rust"] == results["python"]
 
 
-def _weighted(n_grid: int) -> tuple[AtmosphereTables, TransferBlock]:
+def _weighted(n_grid: int, side: int = 32) -> tuple[AtmosphereTables, TransferBlock]:
     """Tables whose bounce is made of five of fifteen bases, weights of either sign, and a
     block of random transfer for them."""
     grid = SpectralGrid.regular(400.0, 2400.0, 2000.0 / (n_grid - 1))
@@ -146,16 +150,20 @@ def _weighted(n_grid: int) -> tuple[AtmosphereTables, TransferBlock]:
     weights[used[1:]] = rng.uniform(-0.3, 0.6, (4, grid.size))
     weights[0] = 1.0 - weights[1:].sum(axis=0)
     zero = np.zeros(grid.size)
+
+    def some(low: float, high: float, *shape: int) -> np.ndarray:
+        return np.asarray(rng.uniform(low, high, (*shape, grid.size)))
+
     tables = AtmosphereTables.from_simple_products(
         grid=grid,
         solar_irradiance_toa_w_m2_nm=zero + 1.5,
-        direct_irradiance_normal_w_m2_nm=zero + 1.0,
-        sky_radiance_coeff_w_m2_sr_nm=np.zeros((15, grid.size)),
+        direct_irradiance_normal_w_m2_nm=some(0.5, 1.2),
+        sky_radiance_coeff_w_m2_sr_nm=some(0.01, 0.1, 15),
         sky_bases=(IsotropicSky(),) * 15,
-        path_radiance_w_m2_sr_nm=zero,
-        transmittance_up=zero + 0.9,
-        transmittance_up_diffuse=zero + 0.05,
-        spherical_albedo=zero + 0.1,
+        path_radiance_w_m2_sr_nm=some(0.01, 0.05),
+        transmittance_up=some(0.5, 0.75),
+        transmittance_up_diffuse=some(0.05, 0.2),
+        spherical_albedo=some(0.05, 0.3),
         sky_bounce_weights=weights,
         state=AtmosphereState(
             surface_pressure_hpa=1013.25,
@@ -178,10 +186,10 @@ def _weighted(n_grid: int) -> tuple[AtmosphereTables, TransferBlock]:
         approximation="made up",
     )
     nodes = np.linspace(400.0, 2400.0, 40)
-    k_sky = rng.uniform(0.0, 1.0, (15, 32, 32, nodes.size))
-    k_sky[12, 3, 5, 7] = np.nan
+    k_sky = rng.uniform(0.0, 1.0, (15, side, side, nodes.size))
+    k_sky[12, 3, min(5, side - 1), 7] = np.nan
     block = TransferBlock(
-        wavelength_nm=nodes, k_dir=rng.uniform(0.0, 0.3, (32, 32, nodes.size)), k_sky=k_sky
+        wavelength_nm=nodes, k_dir=rng.uniform(0.0, 0.3, (side, side, nodes.size)), k_sky=k_sky
     )
     return tables, block
 
@@ -206,3 +214,81 @@ def test_wp14p_largest_bounced_holds_a_few_rows_at_a_time() -> None:
     assert found == pytest.approx(wanted, rel=1e-12, abs=0)
     # 32 MB at a time and the interpolation's own working arrays
     assert peak < 48 * 2**20
+
+
+@pytest.mark.parametrize("lines", [False, True], ids=["band-values", "line-products"])
+def test_wp14p_the_bounce_over_uneven_surroundings_is_the_written_equation(lines: bool) -> None:
+    """Both assemblers, where the surroundings' K of the bounce is not their level sky's K:
+    ``K_bounce = sum_j w_j K_sky_j`` in the gain of further bounces, the gas-line series, the
+    pixel's light and the neighbours'."""
+    tables, block = _weighted(21, side=4)
+    rng = np.random.default_rng(1412)
+    nm = tables.grid.wavelength_nm
+    n = nm.size
+    if lines:
+        products = LineProducts(
+            gas_absorption="made up",
+            reference_reflectance=0.2,
+            adjacent_direct_w_m2_nm=rng.uniform(0.05, 0.2, n),
+            adjacent_sky_w_m2_sr_nm=rng.uniform(0.001, 0.02, (15, n)),
+            coupling_direct=rng.uniform(0.001, 0.02, (3, 16, n)),
+            coupling_diffuse=rng.uniform(0.001, 0.02, (3, 16, n)),
+        )
+        tables = replace(tables, line_products=products, two_way_resolved=True)
+    mean_dir = rng.uniform(0.0, 0.3, n)
+    mean_sky = rng.uniform(0.0, 1.0, (15, n))
+    env = assembly.environment_from(
+        tables,
+        assembly.MeanTransfer(wavelength_nm=nm, k_dir=mean_dir, k_sky=mean_sky, label="made up"),
+        image_shape=(4, 4),
+    )
+
+    # the block on the tables' grid
+    def on_grid(k: np.ndarray) -> np.ndarray:
+        return np.apply_along_axis(lambda v: np.interp(nm, block.wavelength_nm, v), -1, k)
+
+    k_dir, k_sky = on_grid(block.k_dir), on_grid(block.k_sky)
+    k_sky = np.nan_to_num(k_sky, nan=0.5)  # the one missing value is made a number again
+    block = TransferBlock(wavelength_nm=nm, k_dir=k_dir, k_sky=k_sky.astype(np.float64))
+    w = tables.sky_bounce_weights
+    assert w is not None
+    k_bounce = np.einsum("jn,jrcn->rcn", w, k_sky)
+    mean_bounce = np.einsum("jn,jn->n", w, mean_sky)
+    assert np.max(np.abs(mean_bounce - mean_sky[0])) > 0.05  # uneven: not the level sky's
+
+    e_dir = tables.direct_irradiance_normal_w_m2_nm
+    e_sky = tables.sky_radiance_coeff_w_m2_sr_nm
+    s = tables.spherical_albedo
+    surface = e_dir * mean_dir + (e_sky * mean_sky).sum(axis=0)
+    increment = s * surface / (1.0 - s * mean_bounce)
+    np.testing.assert_allclose(env.sky_increment_w_m2_sr_nm, increment, rtol=1e-12, atol=0)
+    if lines:
+        means = np.vstack([mean_dir, mean_sky])
+        powers = (mean_bounce - 0.2) ** np.arange(3)[:, None]
+        direct = np.einsum("mkn,mn,kn->n", products.coupling_direct, powers, means)
+        diffuse = np.einsum("mkn,mn,kn->n", products.coupling_diffuse, powers, means)
+        near_dir = products.adjacent_direct_w_m2_nm
+        near_sky = products.adjacent_sky_w_m2_sr_nm
+    else:
+        direct = tables.transmittance_up * increment
+        diffuse = tables.transmittance_up_diffuse * increment
+        near_dir = tables.transmittance_up_diffuse * e_dir
+        near_sky = tables.transmittance_up_diffuse * e_sky
+    expected = (
+        tables.path_radiance_w_m2_sr_nm
+        + tables.two_way_direct_w_m2_nm * k_dir
+        + np.einsum("jn,jrcn->rcn", tables.two_way_sky_w_m2_sr_nm, k_sky)
+        + direct * k_bounce
+        + near_dir * mean_dir
+        + (near_sky * mean_sky).sum(axis=0)
+        + diffuse * mean_bounce
+    )
+    found = assembly.assemble_block(block, tables, env).radiance_w_m2_sr_nm
+    np.testing.assert_allclose(found, expected, rtol=1e-12, atol=0)
+    # the assembler of a changing view, at one view: straight down, that of the tables
+    ends = np.array([0.0, 4.0])
+    straight_down = np.zeros((2, 2))
+    viewed = ViewAssembler(
+        {ViewNode(0, 0): tables}, tables, env, ends, ends, straight_down, straight_down
+    )
+    np.testing.assert_allclose(viewed.assemble(block), expected, rtol=1e-12, atol=0)
