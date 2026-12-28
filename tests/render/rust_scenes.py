@@ -7,14 +7,18 @@
 from __future__ import annotations
 
 import functools
+import hashlib
+import os
 import sys
 import typing
 from collections.abc import Callable
 from pathlib import Path
 
+import numpy as np
 import yaml
-from tests.render.test_scene import Resolver
+from tests.example_models import needs_models
 
+from orss.render.materials import Curve
 from orss.render.scene import RenderScene, compile_scene
 from orss.scene.spec.models import SceneSpec
 from orss.services.recipes import RECIPES
@@ -28,7 +32,44 @@ END = "<!-- rust-scenes: end -->\n"
 
 #: The scenes of :func:`scenes` that the Python tracer traces whole, and why
 #: (``rust_loop.UNSUPPORTED_FEATURES``). Everything else is traced by the loop.
-NOT_IN_THE_LOOP: dict[str, tuple[str, ...]] = {}
+NOT_IN_THE_LOOP: dict[str, tuple[str, ...]] = dict.fromkeys(
+    (
+        "pool",
+        "pool water=clear_sea",
+        "pool water=coastal",
+        "pool water=river_mouth",
+        "pool water=green_lake",
+        "pool water=cyanobacteria_bloom",
+        "pool water=bog_lake",
+        "example pool",
+    ),
+    ("water",),
+) | {
+    # the windows of the shapes that stand in for vehicles without an asset library
+    "car_park glossy=True": ("glass or bare metal",),
+}
+
+#: a folder holding the published models (``assets/``) of the examples that place them
+EXAMPLE_MODELS = "ORSS_EXAMPLE_MODELS"
+
+
+class Resolver:
+    """Spectra made up for the test: one dim value from each class or id, so that no recipe's
+    brightening takes a reflectance above 1."""
+
+    def draw(self, class_id: str, rng: np.random.Generator) -> Curve:
+        value = round(0.05 + 0.35 * float(rng.random()), 6)
+        return Curve(f"{class_id}:{value}", None, np.array([value]))
+
+    def spectrum(self, spectrum_id: str) -> Curve:
+        step = hashlib.sha256(spectrum_id.encode()).digest()[0]
+        return Curve(spectrum_id, None, np.array([0.05 + 0.35 * step / 255]))
+
+
+def models_missing(name: str) -> bool:
+    """Whether ``name`` is an example that places published models and there are none."""
+    example = name.removeprefix("example ")
+    return example != name and needs_models(example) and not os.environ.get(EXAMPLE_MODELS)
 
 
 def _recipe(name: str, **values: object) -> tuple[SceneSpec, Path | None]:
@@ -64,6 +105,8 @@ def scenes() -> dict[str, Callable[[], tuple[SceneSpec, Path | None]]]:
 def compiled(name: str) -> RenderScene:
     """The scene compiled with made-up spectra, without an asset library or material pack."""
     document, folder = scenes()[name]()
+    if name.startswith("example ") and needs_models(name.removeprefix("example ")):
+        folder = Path(os.environ[EXAMPLE_MODELS])
     expanded = expand_scene(document, folder or ROOT)
     return compile_scene(expanded, seed=1, resolver=Resolver(), assets_dir=folder)
 

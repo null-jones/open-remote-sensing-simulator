@@ -17,6 +17,7 @@ No version has been released yet. This is what ORSS does so far.
 - The memory a run needs is counted, not guessed: the estimate before the run and the plan of the run agree, and a run that fits stays within its plan. On a Mac with little memory, a run that would not fit otherwise uses less memory and is up to a third slower; it says so.
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
+- With `ORSS_CORE=rust` (not yet the default), lawns and car parks (without glass) are now traced by the Rust loop, several times faster in tracing, with the same results; a run that falls back to Python says why.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 - A new user meets fewer stumbling blocks: one button for what a scene lacks, one short line about data from `run` and `check` (`--verbose` adds the folders), and a new example opens without warnings about data still to be fetched, and the first three spectra shown are of three kinds of thing where the scene has them.

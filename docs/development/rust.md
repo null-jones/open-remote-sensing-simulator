@@ -35,6 +35,7 @@ any of the following is traced by the Python tracer whole (`UNSUPPORTED_FEATURES
 - terrain
 - gloss
 - glass or bare metal
+- water
 - a sky basis other than the isotropic and tabulated ones
 - more than 65,536 samples per pixel
 
@@ -42,20 +43,68 @@ Layered surfaces are traced by the loop, but their area fractions and picks are 
 (`rust_loop.answer_layers`, one call a bounce of a batch) until WP-1.16c. It answers the picks
 65,536 at a time, and an answer whose fractions do not add up to 1 at every hit is refused.
 
-Which demo scenes run entirely in the loop (checked on 2026-12-23; car parks with 60 bays,
-condition 0.6, seed 3):
+Under `ORSS_CORE=rust` a run that is traced in Python says so in one line, with the reason.
 
-| Scene | In the loop |
-|---|---|
-| `car-park` recipe: layouts `rows`, `any`, `blocks`, `angled`, `l_shape`, `ring`, `strip`, `roadside`; `rows` also with `illustrative` and `measured` spectra | all |
-| `lawn` recipe | yes |
-| Examples `car_park_demo`, `car_park_worn`, `lawn_worn`, `orchard`, `vehicles`, `flat_site` | yes |
-| Grove of 300 library trees (`tests/render/test_instancing_library.py`) | yes |
-| Container terminal (recipe of WP-2.13f, not merged; checked without its detail sets) | yes |
-| Examples `car_park`, `geolocated_field` | not checked: the bundled packs lack their materials |
+Every recipe (as it stands and with each other value of each of its choices and switches) and
+every example scene, compiled without an asset library or material pack. The table is written
+from the list in `tests/render/rust_scenes.py` (`python -m tests.render.rust_scenes --write`).
+`tests/render/test_rust_scenes.py` fails when a scene leaves the loop without being on that list,
+when a listed reason no longer holds, when the table is stale, and when the two loops differ on a
+scene it says is traced. The example `car_park` places published models: it is compiled only
+where `ORSS_EXAMPLE_MODELS` names a folder that holds them (`assets/`), so not in CI. A library's
+models can bring glass or gloss that these scenes lack.
 
-No scene that loads is kept out by a feature; terrain, gloss, glass and bare metal and other sky
-bases are what still would.
+<!-- rust-scenes: begin (python -m tests.render.rust_scenes --write) -->
+| Scene | In the Rust loop | Kept out by |
+|---|---|---|
+| `car_park` | yes |  |
+| `car_park spectra=illustrative` | yes |  |
+| `car_park spectra=measured` | yes |  |
+| `car_park maps=False` | yes |  |
+| `car_park glossy=True` | no | glass or bare metal |
+| `car_park standard=us` | yes |  |
+| `car_park standard=nl` | yes |  |
+| `car_park layout=any` | yes |  |
+| `car_park layout=blocks` | yes |  |
+| `car_park layout=angled` | yes |  |
+| `car_park layout=l_shape` | yes |  |
+| `car_park layout=ring` | yes |  |
+| `car_park layout=strip` | yes |  |
+| `car_park layout=roadside` | yes |  |
+| `car_park glazing=False` | yes |  |
+| `car_park ball_trees=False` | yes |  |
+| `container_terminal` | yes |  |
+| `container_terminal spectra=illustrative` | yes |  |
+| `container_terminal spectra=measured` | yes |  |
+| `container_terminal maps=False` | yes |  |
+| `container_terminal glossy=True` | yes |  |
+| `container_terminal ship=False` | yes |  |
+| `container_terminal layout=varied` | yes |  |
+| `lawn` | yes |  |
+| `lawn spectra=illustrative` | yes |  |
+| `lawn spectra=measured` | yes |  |
+| `lawn maps=False` | yes |  |
+| `lawn glossy=True` | yes |  |
+| `lawn season=spring` | yes |  |
+| `lawn season=drought` | yes |  |
+| `lawn season=autumn` | yes |  |
+| `pool` | no | water |
+| `pool water=clear_sea` | no | water |
+| `pool water=coastal` | no | water |
+| `pool water=river_mouth` | no | water |
+| `pool water=green_lake` | no | water |
+| `pool water=cyanobacteria_bloom` | no | water |
+| `pool water=bog_lake` | no | water |
+| `example car_park` | yes |  |
+| `example car_park_demo` | yes |  |
+| `example car_park_worn` | yes |  |
+| `example flat_site` | yes |  |
+| `example geolocated_field` | yes |  |
+| `example lawn_worn` | yes |  |
+| `example orchard` | yes |  |
+| `example pool` | no | water |
+| `example vehicles` | yes |  |
+<!-- rust-scenes: end -->
 
 The two loops draw the same random numbers and, on macOS arm64, the same rays: `rust/core/src/trig.rs`
 reproduces NumPy's `float32` sine and cosine, which differ from the C library's in the last bit for
@@ -73,6 +122,32 @@ part of a tile: `rust_loop.scene_copy_bytes` gives its size.
 
 Between two answers Python counts the table as it may be after the next one in the budget all
 tiles share, and waits there; the core itself never waits.
+
+## Whole runs, and what is left before `auto` takes the loop
+
+CPU seconds and peak memory of `orss run`, both loops under `ORSS_CORE=python` and `rust`, and
+today's default, `auto` (Rust noise, Python loop): 128 x 128 pixels, 64 samples, 5 bands, with an
+asset library and the material pack; Apple M2, 2026-12-28, one run each on a busy shared computer,
+so compare the columns of a row, not the seconds with other tables.
+
+| Scene | python | auto | rust | Peak memory, python / auto / rust (GB) |
+|---|---|---|---|---|
+@ROWS@
+
+The two loops' products of these seven runs: radiance within 1.7e-7 relative, every label, share
+and height equal, the two noise layers within 4e-5 relative (4.5e-8 absolute).
+
+Before `auto` takes the loop (`LOOP_CHOICES`):
+
+1. **Linux.** The equality tests run in CI there; that run has not been made for scenes with ramps,
+   nor the timings and the memory.
+2. **The validation reports** repeated with the loop (WP-1.16f).
+3. **Fallbacks stay silent under `auto`**: water (WP-8.17: the water code is over 2,000 lines of
+   Python, so not a small addition), gloss, glass and bare metal and terrain (WP-1.16d3), and other
+   sky bases. The car park with `glossy` and a library's models has glass. `auto` can take the loop
+   wherever nothing is in the way, as it does under `rust` today.
+4. **Speed beyond the loop.** A small run is then mostly atmosphere, geometry and layered surfaces
+   (WP-1.16c), which the loop does not change.
 
 ## Setting up
 
