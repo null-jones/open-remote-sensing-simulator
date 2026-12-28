@@ -349,6 +349,19 @@ def test_a_failed_copy_is_a_render_error() -> None:
         raise MemoryError("no memory")
 
 
+@pytest.mark.parametrize("choice", ["auto", "rust"])
+def test_wp116k_a_core_that_fails_under_auto_names_the_way_without_it(
+    monkeypatch: pytest.MonkeyPatch, choice: str
+) -> None:
+    """WP-1.16k: ``ORSS_CORE=python`` is named only where the core was not asked for."""
+    monkeypatch.setenv(rust_core.CHOICE_VARIABLE, choice)
+    fake = types.ModuleType("fake")
+    fake.CoreError = type("CoreError", (ValueError,), {})  # type: ignore[attr-defined]
+    with pytest.raises(RenderError) as caught, rust_core.translated_errors(fake):
+        raise fake.CoreError("internal", "", "a panic")
+    assert ("ORSS_CORE=python" in str(caught.value)) == (choice == "auto")
+
+
 # ------------------------------------------------------------------ the two packages
 
 

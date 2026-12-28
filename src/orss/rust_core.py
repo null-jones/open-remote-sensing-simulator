@@ -186,17 +186,24 @@ def translated_errors(core: ModuleType) -> Iterator[None]:
     Raises:
         InvalidSurfaceParameterError: the core refused an argument.
         RenderError: the core failed (a panic, or no memory for its copy), or an array or a
-            number passed to it has a type it does not take.
+            number passed to it has a type it does not take. Under ``ORSS_CORE=auto`` the
+            message says how to do without the core.
     """
+    without = f"; run again with {CHOICE_VARIABLE}=python to do without it"
     try:
         yield
     except core.CoreError as error:
         kind, parameter, detail = error.args
         if kind == "input":
             raise InvalidSurfaceParameterError(parameter, detail) from error
-        raise RenderError(f"the Rust core failed: {detail}") from error
+        advice = without if choice() == "auto" else ""
+        raise RenderError(f"the Rust core failed: {detail}{advice}") from error
     except (BufferError, OverflowError) as error:
         # an array of another element type, or a negative number where there can be none
-        raise RenderError(f"the Rust core does not take what it was given: {error}") from error
+        advice = without if choice() == "auto" else ""
+        raise RenderError(
+            f"the Rust core does not take what it was given: {error}{advice}"
+        ) from error
     except MemoryError as error:
-        raise RenderError(f"the Rust core failed: {error}") from error
+        advice = without if choice() == "auto" else ""
+        raise RenderError(f"the Rust core failed: {error}{advice}") from error
