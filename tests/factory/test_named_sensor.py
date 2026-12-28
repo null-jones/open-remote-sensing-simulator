@@ -1,6 +1,7 @@
 """CR-2: a data set names a sensor document or a shipped preset instead of bands."""
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from tests.factory.test_draws import dataset
 from tests.scene.recipes.fake_library import make_library
 
 from orss.errors import OrssError, SpecValidationError
+from orss.factory.chip import OPAQUE_GROUND_SHARE
 from orss.factory.documents import scene_documents
 from orss.factory.draws import draw_scene
 from orss.factory.sensor import preset_sensor
@@ -20,12 +22,14 @@ from orss.instrument.spec.models import SensorSpec
 from orss.scene.recipes.assets import AssetLibrary
 from orss.services.dataset_timing import chip_memory_bytes, estimate_time
 from orss.services.datasets import (
+    _band_facts,
     _plain,
     build_dataset,
     dataset_chip,
     load_dataset,
     plan_dataset,
 )
+from orss.services.run import load_run, plan_run
 
 TERMINALS = {
     "lawn": {"share": 0},
@@ -231,3 +235,31 @@ def test_cr2_a6_a_build_gives_the_cards_statistics_over_the_training_split(
     assert (tmp_path / "set" / "sensor.yaml").is_file()
     again = load_dataset((tmp_path / "set" / "dataset.yaml").read_bytes(), tmp_path / "set")
     assert again.named_sensor() == spec.named_sensor()
+
+
+@pytest.mark.external
+def test_cr2_a3_the_band_facts_mark_the_bands_the_air_closes(tmp_path: Path) -> None:
+    """Needs the gas table. The air is opaque at 1380 nm and nearly clear at 560 nm: the
+    atmosphere's transmission of water vapour at 1.38 um is near 0, at 560 nm over 0.6 both
+    ways for a clear summer sky."""
+    sensor = SWIR
+    for old, new in (
+        ("id: s1, center_nm: 1610, fwhm_nm: 90", "id: g, center_nm: 560, fwhm_nm: 30"),
+        ("id: s2, center_nm: 2200, fwhm_nm: 180", "id: c, center_nm: 1375, fwhm_nm: 20"),
+    ):
+        assert old in sensor
+        sensor = sensor.replace(old, new)
+    examples = Path(__file__).parents[2] / "examples"
+    shutil.copy(examples / "scenes" / "flat_site.yaml", tmp_path / "scene.yaml")
+    (tmp_path / "sensor.yaml").write_text(sensor)
+    (tmp_path / "run.yaml").write_text(
+        "kind: run\nschema_version: 0\nscene: {path: scene.yaml}\nsensor: {path: sensor.yaml}\n"
+        "atmosphere: {preset: midlatitude_summer_clear}\nseed: 1\noutputs: [radiance]\n"
+    )
+    bundle, pack = load_run(tmp_path / "run.yaml", None)
+    facts = _band_facts(plan_run(bundle, tmp_path, pack=pack))
+    clear, closed = facts.ground_share
+    assert 0.6 < clear < 1.05
+    assert closed < OPAQUE_GROUND_SHARE / 5
+    assert np.isfinite(facts.reflectance_per_radiance).all()
+    assert (facts.reflectance_per_radiance > 0).all()
