@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import shutil
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -30,7 +31,13 @@ from orss.errors import (
     ProjectBusyError,
     RevisionConflictError,
 )
-from orss.services.dataset_kinds import Quality, dataset_document, kind_of, quality_of
+from orss.services.dataset_kinds import (
+    FIRST_QUALITY,
+    Quality,
+    dataset_document,
+    kind_of,
+    quality_of,
+)
 from orss.services.dataset_timing import estimate_time, read_timings
 from orss.services.dataset_view import (
     JOURNAL,
@@ -59,11 +66,14 @@ __all__ = [
     "DatasetProblem",
     "DatasetSummary",
     "DeletedDataset",
+    "cache_keys",
     "create_dataset",
     "dataset_jobs_of",
     "delete_dataset",
+    "folder_size",
     "list_datasets",
     "project_sets_locked",
+    "set_folders",
 ]
 
 SetState = Literal["draft", "queued", "running", "paused", "failed", "ready"]
@@ -104,6 +114,12 @@ class DatasetSummary(_Model):
     state: SetState
     left_s: float | None = None
     bytes: int = 0
+    disk_bytes: int = Field(
+        default=0,
+        description=(
+            "What removing the set frees: its builds, previews and the images kept only for it."
+        ),
+    )
     cover: tuple[str, ...] = ()
     finishable: int = Field(
         default=0,
@@ -130,6 +146,7 @@ class DatasetSummary(_Model):
 class DatasetList(_Model):
     datasets: tuple[DatasetSummary, ...]
     problems: tuple[str, ...] = ()
+    free_disk_bytes: int = Field(default=0, description="Free where the project lies.")
 
 
 class DeletedDataset(_Model):
@@ -139,7 +156,7 @@ class DeletedDataset(_Model):
 def _spec(root: str, name: str, revision: str | None = None) -> DatasetSpec:
     from orss.services.datasets import load_dataset
 
-    return load_dataset(get_document(root, "dataset", name, revision).text)
+    return load_dataset(get_document(root, "dataset", name, revision).text, root)
 
 
 def _title(name: str, spec: DatasetSpec) -> str:
@@ -179,9 +196,12 @@ def _names(root: str) -> list[str]:
             return names
 
 
-def _size(folder: Path) -> int:
+def folder_size(folder: Path) -> int:
+    """The bytes of the files under ``folder``. Links are counted as links, never followed."""
+    if _os.is_link_path(folder):
+        return 0
     total = 0
-    for base, _, files in os.walk(folder):
+    for base, _, files in os.walk(folder, followlinks=False):
         for name in files:
             try:
                 total += (Path(base) / name).lstat().st_size
@@ -193,7 +213,7 @@ def _size(folder: Path) -> int:
 @lru_cache(maxsize=200_000)
 def _image_size(folder: str) -> int:
     """The bytes of a made image, which does not change."""
-    return _size(Path(folder))
+    return folder_size(Path(folder))
 
 
 def _state(job: JobStatus, complete: bool) -> SetState:
@@ -309,6 +329,7 @@ def _summary(
     name: str,
     jobs: list[JobStatus],
     previews: list[JobStatus] | None = None,
+    everyones: dict[str, list[JobStatus]] | None = None,
 ) -> DatasetSummary:
     head = get_document(root, "dataset", name).revision
     spec = _spec(root, name)
@@ -331,6 +352,13 @@ def _summary(
         size = sum(_image_size(str(view.made[k])) for k in made)
         # finished early: the set has fewer images than its document asks for
         changed = changed or (state == "ready" and view.count != spec.count)
+    disk = size
+    if state not in ("queued", "running"):
+        # a build at work has its folders changing under us: its images say enough
+        disk = sum(
+            folder_size(folder)
+            for folder in set_folders(root, name, jobs, previews or [], everyones or {})
+        )
     shown = _preview_of(runner, previews or [])
     preview = next((j for j in previews or [] if j.job_id == shown), None)
     return DatasetSummary(
@@ -346,6 +374,7 @@ def _summary(
         state=state,
         left_s=time_left_s(view) if view else None,
         bytes=size,
+        disk_bytes=disk,
         cover=made[:_COVER],
         finishable=view.finishable if view else 0,
         problem=_problem(latest, view) if state == "failed" and latest and view else None,
@@ -365,10 +394,14 @@ def list_datasets(runner: JobRunner, root: str, slug: str) -> DatasetList:
     problems: list[str] = []
     for name in _names(root):
         try:
-            found.append(_summary(runner, root, name, jobs.get(name, []), previews.get(name)))
+            found.append(_summary(runner, root, name, jobs.get(name, []), previews.get(name), jobs))
         except OrssError as exc:
             problems.append(f"{name}: {type(exc).__name__}: {str(exc)[:300]}")
-    return DatasetList(datasets=tuple(found), problems=tuple(problems))
+    return DatasetList(
+        datasets=tuple(found),
+        problems=tuple(problems),
+        free_disk_bytes=shutil.disk_usage(root).free,
+    )
 
 
 @contextmanager
@@ -442,7 +475,9 @@ def create_dataset(
             base = copy_of
         else:
             assert kind is not None  # noqa: S101 - checked above
-            content = dataset_document(kind, seed, quality=quality).model_dump(mode="json")
+            content = dataset_document(kind, seed, quality=quality or FIRST_QUALITY).model_dump(
+                mode="json"
+            )
             base = kind
         chosen = name or _free_name(base, names)
         try:
@@ -476,29 +511,51 @@ def delete_dataset(runner: JobRunner, root: str, slug: str, name: str) -> Delete
             raise ProjectBusyError(
                 f"dataset {name!r} is being previewed; wait or cancel it, then remove it"
             )
-        keys = {key for job in mine for key in _cache_keys(root, job)}
-        for other, others in jobs.items():
-            if other != name:
-                keys -= {key for job in others for key in _cache_keys(root, job)}
-        freed = 0
+        folders = set_folders(root, name, mine, previews, jobs)
+        freed = sum(folder_size(folder) for folder in folders)
         delete_document(root, "dataset", name)
         for job in (*mine, *previews):
             runner.delete(job.job_id)
-            if job.output_path is not None and job.area is not None:
-                folder = resolve_in_project(root, job.area, job.job_id)
-                freed += _size(folder)
-                _os.remove_tree(folder, ignore_errors=True)
-        for key in sorted(keys):
-            folder = resolve_in_project(root, "cache", f"datasets/{key}")
-            freed += _size(folder)
+        for folder in folders:
             _os.remove_tree(folder, ignore_errors=True)
     return DeletedDataset(freed_bytes=freed)
+
+
+def set_folders(
+    root: str,
+    name: str,
+    mine: list[JobStatus],
+    previews: list[JobStatus],
+    everyones: dict[str, list[JobStatus]],
+) -> list[Path]:
+    """The folders that are the set's alone: the outputs of its builds and previews, and the
+    images kept for it that no other set of the project uses. Each is checked to lie in the
+    project without passing a link."""
+    keys = {key for job in mine for key in cache_keys(root, job)}
+    for other, others in everyones.items():
+        if other != name:
+            keys -= {key for job in others for key in cache_keys(root, job)}
+    wanted = [
+        (job.area, job.job_id)
+        for job in (*mine, *previews)
+        if job.output_path is not None and job.area is not None
+    ]
+    wanted += [("cache", f"datasets/{key}") for key in sorted(keys)]
+    found = []
+    for area, relative in wanted:
+        try:
+            folder = resolve_in_project(root, area, relative)
+        except OrssError:
+            continue  # a link or a file where a folder was: not ours to touch
+        if folder.is_dir():
+            found.append(folder)
+    return found
 
 
 _KEY = re.compile(r"[0-9a-f]{32}")
 
 
-def _cache_keys(root: str, job: JobStatus) -> set[str]:
+def cache_keys(root: str, job: JobStatus) -> set[str]:
     """The cache folders a build used."""
     if job.output_path is None:
         return set()

@@ -68,7 +68,7 @@ class NewDataset(BaseModel):
     name: str | None = Field(default=None, max_length=64, description="Else a free one.")
     quality: Quality | None = Field(
         default=None,
-        description="Samples of a set of this kind; without it, a document's default.",
+        description="Samples of a set of this kind; without it, quick.",
     )
 
 

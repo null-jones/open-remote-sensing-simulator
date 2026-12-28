@@ -252,7 +252,12 @@ export function App() {
                 <Runs key={route.slug} slug={route.slug} job={route.job} />
               )}
               {route.page === 'images' && !gone && (
-                <Images key={route.slug} slug={route.slug} product={route.product} />
+                <Images
+                  key={route.slug}
+                  slug={route.slug}
+                  product={route.product}
+                  against={route.against}
+                />
               )}
               {route.page === 'view3d' && !gone && projectId && (
                 <SetUp

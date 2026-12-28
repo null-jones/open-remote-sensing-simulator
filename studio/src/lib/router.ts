@@ -26,7 +26,8 @@ export type Route =
   /** `bare`: the address names the project only, which stage to open is still open. */
   | { page: 'documents'; slug: string; kind?: string; name?: string; line?: number; bare?: boolean }
   | { page: 'runs'; slug: string; job?: string }
-  | { page: 'images'; slug: string; product?: string }
+  /** `against`: a second picture to compare with. */
+  | { page: 'images'; slug: string; product?: string; against?: string }
   | { page: 'view3d'; slug: string; kind?: string; name?: string }
   /** `kind`: the scene chosen for a set that is not written yet; `fresh`: a new one. */
   | { page: 'datasets'; slug: string; name?: string; kind?: string; fresh?: boolean }
@@ -46,7 +47,13 @@ export function parseRoute(location: string): Route {
   const [p, slug, section, a, b] = parts;
   if (p !== 'p' || !slug) return { page: 'missing' };
   if (section === 'runs') return { page: 'runs', slug, job: a };
-  if (section === 'images') return { page: 'images', slug, product: a };
+  if (section === 'images')
+    return {
+      page: 'images',
+      slug,
+      product: a,
+      against: new URLSearchParams(query).get('with') ?? undefined,
+    };
   if (section === 'datasets')
     return {
       page: 'datasets',

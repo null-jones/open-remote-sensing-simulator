@@ -757,15 +757,17 @@ def test_wp14o_fewer_shapes_are_the_first_of_the_list() -> None:
     grid = SpectralGrid([560.0, 865.0])
     default = BACKEND.compute(state(), view(), grid)
     three = replace(BACKEND, sky_shapes=3).compute(state(), view(), grid)
-    assert three.sky_bases == default.sky_bases[:4]
+    assert three.sky_bases[:4] == default.sky_bases[:4]
+    assert three.sky_bases[4:] == default.sky_bases[-4:]  # the ground-lit shapes (WP-1.4p)
 
 
 def test_wp14o_ten_shapes_with_a_gas_table_and_eight_without() -> None:
     """The two shapes of deep absorption are for gases only."""
     grid = SpectralGrid([939.0, 941.0])
-    assert len(BACKEND.compute(state(), view(), grid).sky_bases) == 1 + 8
+    # and four more for the light the ground throws back (WP-1.4p)
+    assert len(BACKEND.compute(state(), view(), grid).sky_bases) == 1 + 8 + 4
     with_gas = replace(BACKEND, gas_table=made_up_table(940.0)).compute(state(), view(), grid)
-    assert len(with_gas.sky_bases) == 1 + 10
+    assert len(with_gas.sky_bases) == 1 + 10 + 4
 
 
 def test_wp14o_the_list_names_anchors_and_names_each_once() -> None:

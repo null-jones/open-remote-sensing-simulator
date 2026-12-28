@@ -85,6 +85,8 @@ class Materials:
         self.overrides = dict(overrides or {})
         self.merged = dict(merged or {})
         """Variants painted as another, so that the ground's layers fit (paving.fewer)."""
+        self.swards: dict[str, str] = {}
+        """The spectrum of a role of grass, in place of a draw from its class."""
 
     def variant(self, seed: int, role: str, key: str) -> str:
         """The role to paint the surface called ``key`` with: a draw from the family ``role``."""
@@ -92,6 +94,11 @@ class Materials:
             return role
         drawn = paving.draw(seed, role, key)
         return self.merged.get(drawn, drawn)
+
+    def sward(self, name: str, spectrum_id: str) -> str:
+        """A material ``name`` of one measured spectrum, for the ramp of the mapped grass."""
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum_id]}}
+        return name
 
     def __call__(self, role: str) -> str:
         # a surface a person named is no hand-drawn one, whatever its role
@@ -113,6 +120,8 @@ class Materials:
                 }
             elif role in paving.SPECTRA:
                 spectrum = {"type": "library", "spectrum_ids": [paving.SPECTRA[role]]}
+            elif role in self.swards:
+                spectrum = {"type": "library", "spectrum_ids": [self.swards[role]]}
             elif role in SPECTRA:
                 spectrum = {"type": "library", "spectrum_ids": list(SPECTRA[role])}
             else:

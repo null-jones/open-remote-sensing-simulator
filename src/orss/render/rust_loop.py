@@ -54,14 +54,13 @@ PICKS_AT_A_TIME = 1 << 16
 _DONE, _HITS, _LAYERS = 0, 1, 3
 
 
-#: the values of ``ORSS_CORE`` under which the core's loop traces what it can. ``auto`` joins
-#: once the loop has been reviewed and proven on Linux: then this is ``("rust", "auto")``
-LOOP_CHOICES: tuple[str, ...] = ("rust",)
+#: the values of ``ORSS_CORE`` under which the core's loop traces what it can, where the core is
+#: there. ``("rust",)`` takes the loop out of the default again (WP-1.16f)
+LOOP_CHOICES: tuple[str, ...] = ("rust", "auto")
 
 #: what the loop does not do yet (WP-1.16d3): a scene with any of these is traced by the
 #: Python tracer, whole
 UNSUPPORTED_FEATURES = (
-    "ramp covers",
     "terrain",
     "gloss",
     "glass or bare metal",
@@ -78,7 +77,6 @@ def unsupported_features(
     """Which of :data:`UNSUPPORTED_FEATURES` this trace needs; empty: the core can do it."""
     needed = _needed(
         scene.materials,
-        _has_ramp(scene.layered),
         scene.terrain is not None,
         supported_sky(sky),
         settings.samples_per_pixel,
@@ -87,13 +85,8 @@ def unsupported_features(
     return [name for name, used in zip(UNSUPPORTED_FEATURES, needed, strict=True) if used]
 
 
-def _has_ramp(layered: object) -> bool:
-    return any(e.surface.has_ramp for e in getattr(layered, "entries", ()))
-
-
 def _needed(
     table: MaterialTable,
-    has_ramp: bool,
     has_terrain: bool,
     sky_supported: bool,
     samples_per_pixel: int,
@@ -101,7 +94,6 @@ def _needed(
 ) -> tuple[bool, ...]:
     """Which of :data:`UNSUPPORTED_FEATURES`, in their order."""
     return (
-        has_ramp,
         has_terrain,
         bool((table.kind == GLOSS).any()),
         table.has_specular,
@@ -238,16 +230,13 @@ def texture_rows(textures: Sequence[Texture]) -> tuple[list[np.ndarray], list[tu
 
 def would_trace(
     table: MaterialTable,
-    layered: object,
     has_terrain: bool,
     samples_per_pixel: int,
     has_water: bool,
 ) -> bool:
     """Whether a render of such a scene, under a sky of isotropic and tabulated bases, is traced
     by the core's loop: for the memory estimate, before there is a renderer."""
-    return chosen() and not any(
-        _needed(table, _has_ramp(layered), has_terrain, True, samples_per_pixel, has_water)
-    )
+    return chosen() and not any(_needed(table, has_terrain, True, samples_per_pixel, has_water))
 
 
 def chosen() -> bool:

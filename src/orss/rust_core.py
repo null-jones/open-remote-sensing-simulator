@@ -2,8 +2,8 @@
 
 The core is optional. Where it is installed and has exactly the version of ``orss`` and the
 same :data:`INTERFACE_VERSION`, the
-functions ported to it use it (the tracing loop only under ``ORSS_CORE=rust`` for now, see
-:data:`orss.render.rust_loop.LOOP_CHOICES`); otherwise ORSS runs its Python version and says so
+functions ported to it use it, the tracing loop among them for every scene it can do
+(:data:`orss.render.rust_loop.LOOP_CHOICES`); otherwise ORSS runs its Python version and says so
 once for a workspace (``orss doctor`` always says it). ``ORSS_NOTICES=off`` keeps no note of
 what was said, so that every process says it. The environment variable ``ORSS_CORE`` overrides
 this: ``python`` forces Python, ``rust`` refuses to run without the core, and ``auto`` (or
@@ -70,14 +70,17 @@ def _outdated(reason: str) -> bool:
 def _remedy() -> str:
     """What brings an outdated core up to date."""
     if _from_source():
-        return "`python scripts/rust.py build` builds it again"
+        return (
+            "`python scripts/rust.py build` builds it again (without Rust installed it skips: "
+            "`mise run rust-install` first)"
+        )
     return "download the current version of ORSS"
 
 
 def _advice() -> str:
-    """What being without the core costs (docs/development/rust.md, "Speed": the worn car park,
-    with the core doing the noise) and what adds it."""
-    cost = "layered surfaces take about 1.5 times as long, a whole run about 1.2 times"
+    """What being without the core costs (docs/development/rust.md, "Whole runs": 1.4 to 2.5
+    times) and what adds it."""
+    cost = "a run takes about 1.5 times as long"
     if _from_source():
         return f"{cost}. `mise run rust-install`, then `mise run setup`, adds it"
     return cost
@@ -183,17 +186,24 @@ def translated_errors(core: ModuleType) -> Iterator[None]:
     Raises:
         InvalidSurfaceParameterError: the core refused an argument.
         RenderError: the core failed (a panic, or no memory for its copy), or an array or a
-            number passed to it has a type it does not take.
+            number passed to it has a type it does not take. Under ``ORSS_CORE=auto`` the
+            message says how to do without the core.
     """
+    without = f"; run again with {CHOICE_VARIABLE}=python to do without it"
     try:
         yield
     except core.CoreError as error:
         kind, parameter, detail = error.args
         if kind == "input":
             raise InvalidSurfaceParameterError(parameter, detail) from error
-        raise RenderError(f"the Rust core failed: {detail}") from error
+        advice = without if choice() == "auto" else ""
+        raise RenderError(f"the Rust core failed: {detail}{advice}") from error
     except (BufferError, OverflowError) as error:
         # an array of another element type, or a negative number where there can be none
-        raise RenderError(f"the Rust core does not take what it was given: {error}") from error
+        advice = without if choice() == "auto" else ""
+        raise RenderError(
+            f"the Rust core does not take what it was given: {error}{advice}"
+        ) from error
     except MemoryError as error:
-        raise RenderError(f"the Rust core failed: {error}") from error
+        advice = without if choice() == "auto" else ""
+        raise RenderError(f"the Rust core failed: {error}{advice}") from error

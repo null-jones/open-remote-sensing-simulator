@@ -1,4 +1,6 @@
-import { api, ApiFailure, unwrap, type Kind } from '../api/client';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+
+import { api, ApiFailure, unwrap, type Kind, type Schema } from '../api/client';
 
 export function slugify(name: string): string {
   const slug = name
@@ -20,31 +22,24 @@ export function freeSlug(wanted: string, taken: (string | null | undefined)[]): 
   }
 }
 
-interface Example {
-  name: string;
-  description: string;
-  run: string;
-  /** Shipped documents, in the order they refer to each other; none: the server writes them. */
-  documents: readonly (readonly [Kind, string])[];
-}
+export type Example = Schema<'ExampleProject'>;
+export type ExampleName = 'carPark' | 'flatSite';
 
-export const EXAMPLES = {
-  carPark: {
-    name: 'Car park',
-    description: 'A car park seen by a multispectral camera on a drone.',
-    run: 'car_park',
-    documents: [],
-  },
-  flatSite: {
-    name: 'Flat site',
-    description: 'The shipped flat-site scene and Sentinel-2A run.',
-    run: 'flat_site_sentinel2',
-    documents: [
-      ['scene', 'flat_site'],
-      ['run', 'flat_site_sentinel2'],
-    ],
-  },
-} as const satisfies Record<string, Example>;
+const KEYS: Record<ExampleName, Example['key']> = { carPark: 'car-park', flatSite: 'flat-site' };
+
+/** The examples as the service defines them: names, documents and what each opens. */
+export const examplesQuery = queryOptions({
+  queryKey: ['example-projects'],
+  staleTime: Infinity,
+  queryFn: () => unwrap(api.GET('/api/v1/example-projects')),
+});
+
+export const exampleOf = (
+  data: Schema<'ExampleProjects'> | undefined,
+  which: ExampleName,
+): Example | undefined => data?.examples.find((e) => e.key === KEYS[which]);
+
+export const useExamples = () => useQuery(examplesQuery).data;
 
 /** Makes the project under the first free name, even if someone else takes one meanwhile. */
 async function createProject(example: Example, taken: string[]): Promise<string> {
@@ -52,7 +47,11 @@ async function createProject(example: Example, taken: string[]): Promise<string>
   for (;;) {
     const slug = freeSlug('example', taken);
     try {
-      await unwrap(api.POST('/api/v1/projects', { body: { slug, name, description } }));
+      await unwrap(
+        api.POST('/api/v1/projects', {
+          body: { slug, name, description, distinct_name: true },
+        }),
+      );
       return slug;
     } catch (error) {
       if (!(error instanceof ApiFailure && error.info.code === 'project_exists')) throw error;
@@ -63,6 +62,9 @@ async function createProject(example: Example, taken: string[]): Promise<string>
 
 /** Puts a shipped example document into the project, under its own name. */
 export async function copyExample(slug: string, kind: Kind, name: string): Promise<void> {
+  // the revision message is the service's: it tells an untouched example by it
+  const { examples } = await unwrap(api.GET('/api/v1/example-projects'));
+  const { message } = examples.find((e) => e.documents.length)!;
   const shipped = await unwrap(
     api.GET('/api/v1/examples/{kind}/{name}', { params: { path: { kind, name } } }),
   );
@@ -72,7 +74,7 @@ export async function copyExample(slug: string, kind: Kind, name: string): Promi
       body: {
         content: shipped.text,
         author: 'studio',
-        message: 'From the shipped example',
+        message,
         dry_run: false,
         text_format: 'yaml',
       },
@@ -90,10 +92,15 @@ export async function writeCarPark(slug: string, sceneOnly = false): Promise<voi
   );
 }
 
-/** A project filled with the shipped example documents. */
+/** A project filled with the shipped example documents; one that was made earlier and never
+ * used is opened instead of making another like it. */
 export async function createExample(example: Example, taken: string[]): Promise<string> {
+  const { slug: unused } = await unwrap(
+    api.GET('/api/v1/unused-example', { params: { query: { which: example.key } } }),
+  );
+  if (unused) return unused;
   const slug = await createProject(example, taken);
   if (!example.documents.length) await writeCarPark(slug);
-  for (const [kind, name] of example.documents) await copyExample(slug, kind, name);
+  for (const { kind, name } of example.documents) await copyExample(slug, kind, name);
   return slug;
 }

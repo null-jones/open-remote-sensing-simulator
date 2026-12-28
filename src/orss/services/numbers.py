@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from orss.errors import InvalidProductError, ProductNotFoundError
 from orss.services.products import (
     ClassSpectrum,
+    ProductDetails,
     RegionSpectrum,
     Spectrum,
     class_spectrum,
@@ -32,6 +33,15 @@ _DEFAULT_LAYERS = ("surface_reflectance", "radiance")
 _MOST_NAMES = 60
 """Most materials the overview lists, the largest ones."""
 _SPREAD_NOTE = "std is the spread between pixels, not noise."
+_NOISE_NOTE = (
+    "renderer_noise is the radiance's Monte Carlo noise of one pixel (root mean square over "
+    "those asked), not of their mean."
+)
+_NOISY_LAYERS = ("radiance", "toa_reflectance", "dn")
+"""The layers the radiance's noise says something about."""
+_MOST_CHARS = 5800
+"""An overview is kept under this, so the answer over MCP is under 6000 characters."""
+_NAME_CHARS = 60
 
 
 class _Model(BaseModel):
@@ -63,6 +73,7 @@ class Numbers(_Model):
     std: tuple[float | None, ...] | None = None
     count: int | tuple[int, ...] | None = None
     bands_total: int | None = None
+    band_names: tuple[str, ...] | None = None
     bands_note: str | None = None
     renderer_noise: tuple[NoiseEstimate, ...] | None = None
     notes: str | None = None
@@ -79,13 +90,23 @@ def _product_id(project: Path, product: str | None) -> str:
     of a finished job."""
     if product is not None and "~" in product:
         return product
-    found = list_products(project, limit=100).products
-    for summary in found:
-        if product is None:
-            if not summary.partial and summary.problem is None:
+    if product is not None:
+        store = project / "outputs" / product / "product.zarr" / "zarr.json"
+        plain = product not in (".", "..") and "/" not in product and "\\" not in product
+        if plain and store.is_file():  # a run's job id: found however old
+            return f"{product}~product.zarr"
+    cursor = None
+    while True:
+        page = list_products(project, limit=100, cursor=cursor)
+        for summary in page.products:
+            if product is None:
+                if not summary.partial and summary.problem is None:
+                    return summary.product_id
+            elif product in summary.product_id.split("~") or product == summary.product_id:
                 return summary.product_id
-        elif product in summary.product_id.split("~") or product == summary.product_id:
-            return summary.product_id
+        cursor = page.next_cursor
+        if cursor is None:
+            break
     if product is not None:
         return product  # the products service says that there is none
     raise ProductNotFoundError(
@@ -125,7 +146,7 @@ def _overview(project: Path, product_id: str) -> Numbers:
             legend = label_legend(project, product_id, mask)
             largest = sorted(legend.classes, key=lambda c: -c.pixel_count)[:_MOST_NAMES]
             counts[mask] = {c.name or str(c.value): c.pixel_count for c in largest}
-    return Numbers(
+    overview = Numbers(
         product_id=product_id,
         partial=details.partial or None,
         image_rows=details.rows,
@@ -140,6 +161,31 @@ def _overview(project: Path, product_id: str) -> Numbers:
         notes="Ask with row and col (a pixel), also rows and cols (a region), class_name or "
         "materials.",
     )
+    return _shortened(overview)
+
+
+def _shortened(overview: Numbers) -> Numbers:
+    """``overview`` without the smallest classes and materials, if their names are too long."""
+    tables = {"classes": dict(overview.classes or {}), "materials": dict(overview.materials or {})}
+    cut = overview
+    while len(cut.model_dump_json(exclude_none=True)) > _MOST_CHARS and any(tables.values()):
+        longest = max(tables.values(), key=lambda t: sum(map(len, t)))
+        longest.popitem()  # they are in order of size, the smallest last
+        note = f"{overview.notes} Some names are left out to keep this short."
+        cut = overview.model_copy(
+            update={**{k: v or None for k, v in tables.items()}, "notes": note}
+        )
+    return cut
+
+
+def _band_names(details: ProductDetails, layer: str, bands: int) -> tuple[str, ...] | None:
+    """What the bands of a layer without wavelengths are: the materials of ``abundance``."""
+    extra = details.provenance.get("extra")
+    labels = extra.get("labels") if isinstance(extra, dict) else None
+    names = labels.get(layer) if isinstance(labels, dict) else None
+    if not isinstance(names, list) or len(names) != bands:
+        return None
+    return tuple(str(name)[:_NAME_CHARS] for name in names)
 
 
 def read_numbers(
@@ -213,7 +259,15 @@ def read_numbers(
         return None if found is None else tuple(found[i] for i in keep)
 
     count = kept("count")
-    noise = renderer_noise(root, product_id, region=region, class_name=asked, mask=mask)
+    noise = (
+        renderer_noise(root, product_id, region=region, class_name=asked, mask=mask)
+        if layer in _NOISY_LAYERS
+        else ()
+    )
+    names_of_bands = None if centres is not None else _band_names(details, layer, len(of_bands))
+    notes = [_NOISE_NOTE] if noise else []
+    if "values" not in type(source).model_fields:
+        notes.insert(0, _SPREAD_NOTE)
     return Numbers(
         product_id=product_id,
         partial=details.partial or None,
@@ -223,7 +277,7 @@ def read_numbers(
         col=col,
         rows=rows,
         cols=cols,
-        class_name=None if of_class is None else of_class.class_name,
+        class_name=None if of_class is None else of_class.class_name[:300],
         pixels=None if of_class is None else of_class.pixels,
         wavelength_nm=None if centres is None else tuple(centres[i] for i in keep),
         values=kept("values"),
@@ -234,9 +288,10 @@ def read_numbers(
         else (int(count[0]) if len(set(count)) == 1 else tuple(int(c) for c in count)),
         bands_total=len(of_bands) if note else None,
         bands_note=note,
+        band_names=None if names_of_bands is None else tuple(names_of_bands[i] for i in keep),
         renderer_noise=tuple(
             NoiseEstimate(wavelength_nm=w, relative_standard_error=v) for w, v in noise
         )
         or None,
-        notes=None if "values" in type(source).model_fields else _SPREAD_NOTE,
+        notes=" ".join(notes) or None,
     )

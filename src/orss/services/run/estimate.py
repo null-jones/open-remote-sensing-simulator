@@ -16,7 +16,12 @@ from pathlib import Path
 import numpy as np
 
 from orss import _os
-from orss.errors import InvalidInstrumentParameterError, SpecValidationError
+from orss.errors import (
+    InvalidInstrumentParameterError,
+    OrssError,
+    RunResourceError,
+    SpecValidationError,
+)
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
 from orss.instrument.spec.models import FramingCamera
@@ -29,14 +34,23 @@ from orss.render.renderer import (
     Rays,
     RenderSettings,
     TileFigures,
+    geometry_bytes,
     tile_figures,
 )
 from orss.render.water_document import bottom_materials
 from orss.render.water_trace import water_tile_bytes
+from orss.scene.layered import compile_scene as compile_surfaces
+from orss.scene.mesh_slots import count_mesh_triangles
 from orss.scene.placement import SEATING_BYTES
-from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
+from orss.scene.spec.models import (
+    GlassMaterial,
+    Material,
+    Mesh,
+    MetalMaterial,
+    SceneSpec,
+    TerrainGround,
+)
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
-from orss.scene.surface import CACHE_BYTES
 from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import follow_memory_bytes
 from orss.services.geometry.camera import Camera
@@ -121,8 +135,15 @@ def first_pass_size(rows: int, columns: int, spp: int, glint: bool) -> tuple[int
     return max(1, round(rows * shrink)), max(1, round(columns * shrink)), each
 
 
-#: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
-SKY_BASES = 9
+#: Sky bases of the multiple-scattering atmosphere without a gas table, at most: isotropic,
+#: eight shapes and the four of the ground-lit sky.
+SKY_BASES = 13
+
+
+def sky_bases(gas_table_used: bool) -> int:
+    """:data:`SKY_BASES`, and the two shapes a gas table adds to it."""
+    return SKY_BASES + (2 if gas_table_used else 0)
+
 
 _ATMOSPHERE_S = 4.0
 _BUILD_S = 2.5
@@ -200,8 +221,14 @@ class RunEstimate:
     streamed: bool = False
     """The image is assembled and written as its tiles come, with no scratch files."""
     beside_bytes: int = 0
-    """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
-    streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
+    """Part of ``memory_bytes`` the run holds while it traces: for a streamed run its blocks in
+    work, its unfinished chunks and what it holds for each pixel."""
+    after_bytes: int = 0
+    """What a run that is not streamed holds to put its picture together once its tiles are
+    done. ``memory_bytes`` counts the larger of it and the tiles, never both."""
+    mapped_bytes: int = 0
+    """The scratch files a run that is not streamed maps while it traces. Their pages stay
+    resident while memory allows: :func:`in_memory_mode` adds them to ``memory_bytes``."""
     thrifty: bool = False
     """The run fits only in a program that keeps no freed blocks (macOS), which ``orss`` and
     its jobs become; ``memory_bytes`` is what it takes there."""
@@ -253,9 +280,14 @@ def _duration(seconds: float) -> str:
     return f"{seconds / 3600:.1f} h"
 
 
+#: the 8-bit picture and the arrays made while the layers are written, per pixel
+_AFTER_BYTES_PER_PIXEL = 16
+
+
 def memory_beside_renderer(pixels: int) -> int:
-    """Bytes the run itself holds besides the renderer: assembly strips and the picture."""
-    return 4 * STRIP_BYTES + pixels * 3 * 8 * 2
+    """Bytes the run takes after its tiles to put a picture together, besides its mapped
+    scratch files: assembly strips, and the picture and what is read of the layers."""
+    return 4 * STRIP_BYTES + pixels * _AFTER_BYTES_PER_PIXEL
 
 
 def _unfinished_chunk_bytes(
@@ -334,29 +366,55 @@ def in_memory_mode(
     per_tile_bytes: int = 0,
     workers: int = 0,
 ) -> RunEstimate:
-    """``estimate``, whose ``memory_bytes`` leave kept blocks out, in the mode that would be
+    """``estimate``, without its mapped scratch files, with them in the mode that would be used
+    (:func:`_in_mode`, whose arguments these are).
+
+    Under a given limit all of them count, since the peak is to keep to it. Without one the
+    system writes them out where memory runs short: they count only as far as the budget has
+    room, and never make a run take fewer tiles or be refused.
+    """
+    mapped = estimate.mapped_bytes
+    if given_memory_limit_bytes() is not None:
+        estimate = replace(estimate, memory_bytes=estimate.memory_bytes + mapped)
+        return _in_mode(estimate, figures, restarts, per_tile_bytes, workers)
+    found = _in_mode(estimate, figures, restarts, per_tile_bytes, workers)
+    room = max(memory_budget_bytes() - found.memory_bytes, 0)
+    return replace(found, memory_bytes=found.memory_bytes + min(mapped, room))
+
+
+def _in_mode(
+    estimate: RunEstimate,
+    figures: TileFigures,
+    restarts: bool = False,
+    per_tile_bytes: int = 0,
+    workers: int = 0,
+) -> RunEstimate:
+    """``estimate``, whose ``memory_bytes`` leave kept blocks out and count the larger of the
+    tiles and ``after_bytes``, in the mode that would be
     used: with them as long as the run fits so (full speed, nothing changed); else without,
-    where ``restarts`` and this program or its jobs can be started to keep none. Under a given
-    limit (``ORSS_MEMORY_BUDGET_GB``) that neither fits, fewer tiles at once and a smaller
-    budget for their histories are planned (:func:`_within`), which changes the time and never
-    the result. A run that fits no way is refused with the smallest figure.
+    where ``restarts`` and this program or its jobs can be started to keep none. Where neither
+    fits the limit (``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine), fewer tiles at once
+    and a smaller budget for their histories are planned (:func:`_within`), which changes the
+    time and never the result. A run that fits no way is refused with the smallest figure.
 
     ``figures`` are the tiles counted in ``memory_bytes``; ``per_tile_bytes`` is what each of
     ``workers`` threads adds besides them there.
     """
     budget = memory_budget_bytes()
+    tiles = figures.total_bytes + per_tile_bytes * workers
+    after = estimate.after_bytes
+    rest = estimate.memory_bytes - max(tiles, after)
     if _os.is_thrifty():
         found = replace(estimate, thrifty=True)
     else:
         kept = figures.kept_bytes
-        total = estimate.memory_bytes + kept
+        total = rest + max(tiles + kept, after)
         if restarts and total > budget and kept and _os.can_be_thrifty():
             found = replace(estimate, thrifty=True)
         else:
             found = replace(estimate, memory_bytes=total)
-    if found.memory_bytes <= budget or given_memory_limit_bytes() is None:
+    if found.memory_bytes <= budget:
         return found
-    rest = estimate.memory_bytes - figures.total_bytes - per_tile_bytes * workers
     return _within(estimate, figures, budget, restarts, rest, per_tile_bytes)
 
 
@@ -389,6 +447,7 @@ def _within(
     def kept_beside(histories: int) -> int:
         return TileFigures(1, 0, histories, most).kept_bytes if with_kept else 0
 
+    after = estimate.after_bytes  # made when the tiles are done, so never beside them
     for tiles in range(figures.in_flight, 0, -1):
         least = min(figures.history_bytes, tiles * most, (tiles + 1) * most // 2)
         room = budget - rest - tiles * each
@@ -401,7 +460,7 @@ def _within(
         tiles, histories = 1, most
     return replace(
         estimate,
-        memory_bytes=rest + tiles * each + histories + kept_beside(histories),
+        memory_bytes=rest + max(tiles * each + histories + kept_beside(histories), after),
         thrifty=thrifty,
         tiles_in_flight=tiles,
         history_budget_bytes=histories,
@@ -409,14 +468,24 @@ def _within(
 
 
 def given_memory_limit_bytes() -> int | None:
-    """``ORSS_MEMORY_BUDGET_GB`` in bytes; None where it is not set or not a number."""
-    given = os.environ.get(MEMORY_BUDGET_VARIABLE)
-    if given:
-        try:
-            return int(float(given) * 1e9)
-        except (ValueError, OverflowError):
-            pass
-    return None
+    """``ORSS_MEMORY_BUDGET_GB`` in bytes; None where it is not set.
+
+    Raises:
+        RunResourceError: it is set to something that is not a number of gigabytes above 0.
+    """
+    given = os.environ.get(MEMORY_BUDGET_VARIABLE, "").strip()
+    if not given:
+        return None
+    try:
+        gigabytes = float(given)
+    except ValueError:
+        gigabytes = math.nan
+    if not 0 < gigabytes < math.inf:
+        raise RunResourceError(
+            f"{MEMORY_BUDGET_VARIABLE} is {given[:40]!r}: give the memory limit as a number of "
+            "gigabytes above 0, such as 12 or 4.5, or unset it"
+        )
+    return int(gigabytes * 1e9)
 
 
 def memory_budget_bytes() -> int:
@@ -427,6 +496,43 @@ def memory_budget_bytes() -> int:
         return int(0.8 * _os.physical_memory_bytes())
     except (AttributeError, ValueError, OSError):  # pragma: no cover - it cannot be told
         return 8_000_000_000
+
+
+def surface_thread_bytes(bundle: RunBundle) -> int:
+    """What each thread takes while it builds and looks up the shapes of layered ground; 0
+    without layered surfaces. The shapes kept (:data:`~orss.scene.surface.CACHE_BYTES`) are
+    within :data:`~orss.render.renderer.PROCESS_BYTES`."""
+    return 0 if _surface_seconds(bundle, 1.0) <= 0 else _SURFACE_WORK_BYTES
+
+
+def estimate_workers() -> int:
+    """The threads a run is planned for."""
+    return min(os.cpu_count() or 1, 8)
+
+
+def _class_count(scene: SceneSpec) -> int:
+    """The classes of the truth layers: of the ground and the objects, and those that layers
+    and dirt name."""
+    found = {scene.ground.semantic_class} | {o.semantic_class for o in scene.objects.values()}
+    try:
+        for surface in compile_surfaces(scene).surfaces:
+            found.update(c for c in surface.row_classes if c is not None)
+    except OrssError:  # they cannot be composed before the terrain is read
+        pass
+    return len(found)
+
+
+def surface_spectra(scene: SceneSpec, unknown: int) -> int:
+    """The most spectra one camera hit can be split into (:func:`~orss.render.split.
+    spectra_per_hit`), from the documents: the materials of the surface that has most, its
+    layers and dirt composed as the renderer composes them; each takes one spectrum there.
+    ``unknown`` where they cannot be composed before the terrain is read.
+    """
+    try:
+        surfaces = compile_surfaces(scene).surfaces
+    except OrssError:
+        return unknown
+    return max((len(one.indices) for one in surfaces), default=0)
 
 
 def _surface_seconds(bundle: RunBundle, hits: float) -> float:
@@ -444,27 +550,44 @@ def _surface_seconds(bundle: RunBundle, hits: float) -> float:
     return hits * per_million / 1e6 / _SURFACE_THREADS
 
 
-#: Memory for each byte of a mesh file (a model is read and held once, whatever its copies):
-#: a grove of 420 library trees (86 MB of files) peaked at 2.8 GB with two threads.
+#: Memory for each byte of a mesh file whose triangles cannot be counted (a model is read and
+#: held once, whatever its copies): a grove of 420 library trees (86 MB of files) peaked at
+#: 2.8 GB with two threads.
 _BYTES_PER_MESH_BYTE = 20
 #: Below this the mesh files are within the figure for the process.
 _MESH_BYTES_NOTED = 100_000_000
 
 
-def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
-    """Memory the scene's mesh files will take, judged from their sizes before any is read;
-    0 when they are small or cannot be found."""
-    paths = {
+def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path, core_traces: bool = False) -> int:
+    """Memory the scene's mesh files will take, judged before any is read; 0 when it is small
+    or the files cannot be found. The triangles of a glTF file are counted from its header and
+    costed as the renderer costs them (:func:`~orss.render.renderer.geometry_bytes`); another
+    file is judged from its size. Where the Rust loop traces (``core_traces``), its own copy of
+    the counted triangles is added, as the renderer adds it."""
+    paths = [
         o.geometry.path
         for o in bundle.expanded_scene.objects.values()
         if isinstance(o.geometry, Mesh)
-    }
+    ]
+    counts: dict[str, int] = {}
     total = 0
-    for path in paths:
+    for path in dict.fromkeys(paths):
+        found = count_mesh_triangles(scene_dir / path)
+        if found is not None:
+            counts[path] = found
+            continue
         try:
             total += (scene_dir / path).stat().st_size * _BYTES_PER_MESH_BYTE
         except OSError:
             continue
+    index = {path: i for i, path in enumerate(counts)}
+    mesh_of = [index[p] for p in paths if p in index]
+    placed = np.tile(np.eye(3), (len(mesh_of), 1, 1))
+    total += geometry_bytes(list(counts.values()), mesh_of, placed)
+    if core_traces:
+        total += rust_loop.scene_copy_bytes_of(
+            sum(counts.values()), len(counts), len(mesh_of), len(mesh_of), ()
+        )
     return total if total >= _MESH_BYTES_NOTED else 0
 
 
@@ -531,7 +654,7 @@ def estimate_run(
     nodes = max(math.ceil((grid[-1] - grid[0]) / step - 1e-9), 1) + 1
     bands = len(bundle.sensor.band_table())
     clear = bundle.atmosphere.model.type == "none"
-    bases = 1 if clear else SKY_BASES
+    bases = 1 if clear else sky_bases(bool(os.environ.get("ORSS_GAS_TABLE")))
     materials = len(used_materials(bundle.expanded_scene))
     outputs: set[str] = {"instance_mask" if o == "instance_id" else o for o in run.outputs}
 
@@ -587,15 +710,16 @@ def estimate_run(
         # one image per band (twice with DN) and per noise estimate, one term per kernel tap
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
-    workers = min(os.cpu_count() or 1, 8)
+    workers = estimate_workers()
     streamed = "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
     beside = memory_beside_renderer(pixels)
     first_pass_bytes = 0
     if streamed and run.surroundings is None:
         drawn = used_materials(bundle.expanded_scene)
         glint = any(
-            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
-            for name in drawn
+            isinstance(entry, GlassMaterial | MetalMaterial)
+            or (isinstance(entry, Material) and entry.coat is not None)
+            for entry in (bundle.expanded_scene.materials[name] for name in drawn)
         )
         small = first_pass_size(camera.rows, camera.columns, samples, glint)
         traced_samples = math.prod(small)
@@ -645,22 +769,24 @@ def estimate_run(
         beside += first_pass_bytes
     # the tiles in flight, as when the run is planned: the budget of this machine. What the
     # scene is made of says which loop will trace it, and what its rays can leave
-    made_of = bundle.expanded_scene.materials.values()
+    made_of = [bundle.expanded_scene.materials[n] for n in used_materials(bundle.expanded_scene)]
     glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
+    coated = any(isinstance(m, Material) and m.coat is not None for m in made_of)
     wet = bundle.scene.water
     core_traces = rust_loop.chosen() and not (
-        # what the core leaves to the Python tracer; a layered surface may hold a gloss or a
-        # ramp, which only the compiled scene would show, so it is counted the dearer way
+        # what the core leaves to the Python tracer, as the compiled scene shows it: a gloss
+        # is a coat on a material that is drawn, layered or not
         glass_or_metal
-        or surfaces
+        or coated
+        or samples > 1 << 16
         or wet is not None
         or isinstance(bundle.expanded_scene.ground, TerrainGround)
     )
     bed = 0 if wet is None else len(set(bottom_materials(bundle.expanded_scene)))
-    split = 2 * materials if surfaces else 0
+    split = surface_spectra(bundle.expanded_scene, 2 * materials) if surfaces else 0
     rays = Rays.of(
         glass_or_metal=glass_or_metal,
-        gloss=bool(surfaces),  # which only layered surfaces have
+        gloss=coated,
         water_spectra=bed,
         scatters=True,
         bed_spectra=bed,
@@ -675,21 +801,26 @@ def estimate_run(
             shadow_splits=run.shadow_splits,
             noise_wavelength_nm=(noise_wavelengths(grid, samples) if run.noise_estimate else ()),
         ),
-        camera.rows,
-        camera.columns,
+        traced.rows,
+        traced.columns,
         bases,
         n_wavelengths,
         split,
         glass_or_metal,
         0 if wet is None else water_tile_bytes(bed, n_wavelengths, scatters=True, walled=True),
         rays=rays,
+        truth_names=materials + _class_count(bundle.expanded_scene),
     )
+    after = 0
+    if not streamed:  # put together after its tiles
+        after, beside = beside, 0
     if water_solves:  # the columns solved while the run is prepared, and kept
         beside += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
-    memory = PROCESS_BYTES + figures.total_bytes + beside
+    per_thread = surface_thread_bytes(bundle)
+    memory = PROCESS_BYTES + beside + max(figures.total_bytes + workers * per_thread, after)
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
-    if surfaces:  # the shapes kept, and those being built
-        memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
+    if core_traces:  # its own copy of the texture images; that of the triangles is with them
+        memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     ground, terrain_bytes = bundle.expanded_scene.ground, 0
     if isinstance(ground, TerrainGround):
         # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
@@ -700,7 +831,7 @@ def estimate_run(
     follow_bytes = follow_memory_bytes(bundle.expanded_scene, scene_dir)
     memory += follow_bytes
     if scene_dir is not None:
-        memory += mesh_memory_bytes(bundle, scene_dir)
+        memory += mesh_memory_bytes(bundle, scene_dir, core_traces)
     estimate = RunEstimate(
         camera.rows,
         camera.columns,
@@ -715,11 +846,13 @@ def estimate_run(
         follow_bytes=follow_bytes,
         streamed=streamed,
         beside_bytes=beside,
+        after_bytes=after,
+        mapped_bytes=0 if streamed else pixels * scratch,
     )
     return in_memory_mode(
         estimate,
         figures,
         restarts,
-        per_tile_bytes=_SURFACE_WORK_BYTES if surfaces else 0,
+        per_tile_bytes=per_thread,
         workers=workers,
     )

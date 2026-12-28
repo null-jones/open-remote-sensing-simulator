@@ -13,6 +13,8 @@ from orss.render.renderer import Renderer
 from orss.render.scene import RenderScene, compile_scene
 from orss.scene.spec.models import SceneSpec
 
+#: these tests are about the Python tracer
+
 SUN = (40.0, 150.0)
 R1, R2 = 0.15, 0.75
 

@@ -58,7 +58,8 @@ test('WP-2.4g4 a preview shows its first picture early, matches the set, and rep
     });
     await request.patch(`${api}/projects/g4/documents/dataset/cars`, {
       data: {
-        patch: { count: 4, sensor: { chip_px: 64 } },
+        // about 25 m of ground: in fewer there is often no car to compare
+        patch: { count: 4, sensor: { chip_px: 192 } },
         patch_format: 'merge_patch',
         base_revision: null,
       },

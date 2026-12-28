@@ -79,6 +79,60 @@ scatter twice between microfacets: with `alpha` = 1 and `f0` = 1 the lobe return
 `E` is tabulated at 128 cosines by quadrature over the visible normals (Heitz, JCGT 7(4), 2018),
 with 0.001 added so that the tabulation error cannot create energy.
 
+### Coated paint
+
+A scene material with a `coat` is drawn as Gloss (`orss.render.coat`, CR-1). The spectrum `R`
+is read, by default, as the whole reflectance of the coated paint, the coat's own reflection
+included, under light 8° off the normal (the geometry of integrating spheres, CIE 15:2018).
+With `E` the albedo of the lobe (GGX, Schlick's `F`, `f0`) and `g` the substrate factor above,
+both at 8°, the clean paint under the coat has
+
+```
+ρ_p = max(R − E, 0) / g,          so that   E + ρ_p g = max(R, E)
+ρ_p = min(R, 1 − E) / g           with in_spectrum: false (read without the reflection)
+```
+
+The coat is neutral and keeps `f0` at every wavelength, so where a paint is darker than `E`
+(about 0.04) the surface is brighter than its spectrum, and the run says by how much. Dirt of
+reflectance `D` on a share `a` lies on the coat: the lobe loses that share, and the dirt is
+mixed in after the coat is taken out of the clean paint, so a dark paint keeps the dirt's colour:
+
+```
+ρ = (1 − a) ρ_p + a D / g,        lobe factor 1 − a
+```
+
+`surface_reflectance` is `(1 − a)·max(R, E) + a D`. A map over a coated slot scales what lies
+under the lobe, not the lobe. At other angles the reflectance follows the model: more towards
+grazing, and never more than 1. ECOSTRESS paint spectra include the reflection; for SLUM and
+USGS painted metal it is not known.
+
+`f0 = 0.04` is `((n − 1)/(n + 1))²` for `n` = 1.5; acrylic resins have `n` ≈ 1.49 (PMMA,
+Beadie et al., Appl. Opt. 54, F139, 2015; 1.4905 at 589 nm as usually tabulated). The roughness
+0.03 is chosen (the lower limit is 0.02: below it a sun taken as a point is wrong by more
+than a few per cent): published models of car paint treat the clear coat as smooth (Rump et al., 2008),
+and no fitted GGX roughness of a clear coat was found; orange peel and the curve of the body
+inside a pixel widen the glint.
+
+**Not modelled.** Metallic flakes: NIST measures 27 % directional-diffuse reflectance for a
+metallic grey, which here is spread evenly, so metallic cars lack their brightness near the
+mirror direction. Colour that changes with angle, and the narrowing of angles inside the coat.
+A flat panel glints too dim and too wide against a real smooth coat, because of the roughness.
+
+**Noise.** The sun is taken as a point at the lit hit and the sky is weighted against the
+surface's own sampling, so the glint itself is computed without chance picking it up and without
+bias. Sunlight that a coat throws onto other surfaces is found only by chance. So, as for glass
+and metal, a path that has bounced off something matt meets a coat of roughness 0.1
+(`RenderSettings.caustic_roughening`, on by default). **This is biased:** reflected patches are
+blurred, and the independent review of CR-1 found about 0.23 % less light on the ground, with
+about 13 times fewer samples needed for equal noise. On the car park at
+0.1 m (128 × 96, 64 samples, 6 seeds from `SeedSequence(2028)`, sunlit pixels, 560 nm) the root
+mean square of the difference between renders was 1.1 % of the mean on the ground (matt 0.68 %)
+and 1.6 % on vehicles (matt 0.63 %). A narrow reflection in a coat counts as a
+mirror's, so what a car mirrors is not blurred. Where a coat glints into a large pixel the noise
+estimate is unreliable (at 0.5 m and 64 samples renders differed by 33 %). Glints on cars reach
+several times a white car, so a sensor set for white can saturate. Nothing is clipped or clamped. In the surroundings'
+mean a glint counts as at most a white surface facing the sun, as for glass.
+
 ## Terrain
 
 `Renderer(..., terrain=TerrainSurface)` puts the mesh of `orss.geo` (two triangles a cell of
@@ -167,7 +221,11 @@ fewest used.
 ## Memory
 
 A tile's memory has two parts. The fixed part follows from the settings (`tile_bytes`,
-`scene_water_bytes`): `settings.memory_budget_bytes` (default: a third of the machine's memory,
+`scene_water_bytes`). Its truth layers take 28 bytes a pixel for each material and class of
+the scene. A tile is traced and shaded, and then turned into its block; the two are
+never alive together, so the fixed part is the larger of them, not their sum. What a camera hit
+of a layered surface is split into adds its share of each spectrum (a float32 a sample of a
+batch); the histories of those spectra are histories like any other. `settings.memory_budget_bytes` (default: a third of the machine's memory,
 at most 2.5 GiB) limits it, and with the processors it gives the tiles in flight
 (`renderer.tiles_in_flight`). The path histories depend on the scene, so they are counted as they
 grow: the bytes of the merged table, from the numbers of (pixel, history) pairs and histories,
@@ -178,6 +236,10 @@ working copies are larger, 123 MiB in the Python tracer and 216 MiB in the Rust 
 quarters under the same rule, down to one pixel; a pixel alone over the limit is traced whole and
 `renderer.issues` says so. The limit is a constant (in the provenance, `table_limit_bytes`), so
 which tiles are split depends on the scene, the view, the seed and the settings alone.
+
+Records wait only while paths are traced, and the table is shaded only after the last merge,
+so below 256 samples a pixel the most is `max(3 T, 2 T + W)` (T the table limit, W the waiting
+records), not `3 T + W`. From 256 samples the two were only measured together and are added.
 
 **Freed memory.** macOS keeps large blocks that a process has freed, so its memory can pass the
 histories by up to 0.6 of them. A run is planned with that on top, and runs as it is if it fits
@@ -202,8 +264,8 @@ the Python tracer where the scene's documents do not show what the core can trac
 figure is the fixed parts and, at most, B; less for a small run, by its samples (`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
 all of an image (macOS arm64; not checked on Linux).
 
-**A given limit** (`ORSS_MEMORY_BUDGET_GB`). The run is planned as above; where that is within
-the limit, nothing changes. Where it is not, the tiles in flight n go down from the plan's and
+**A limit** (`ORSS_MEMORY_BUDGET_GB`, else 80 % of the machine's memory). The run is planned as
+above; where that is within the limit, nothing changes. Where it is not, the tiles in flight n go down from the plan's and
 the histories get B bytes (`orss.services.run.estimate.in_memory_mode`):
 
     rest + n F + B (+ 0.6 B where freed blocks are kept) <= limit
@@ -215,7 +277,49 @@ further tiles' histories, so that they do not only wait. Where a program that ke
 blocks can be had, such a run uses it. Samples, tile size and table limit do not change, so the
 result is the same to the bit. No such n: the run is refused with the figure for n = 1, B = L,
 which is the smallest limit that would do. The live preview does not refine under such a plan.
-Without the variable, nothing here applies.
+The check made before a run counts a spectrum for each material of the surface that has most
+(`surface_spectra`), not two for every material of the scene, and the triangles of glTF meshes
+from their headers, costed as below (another mesh file: 20 bytes a byte). A run that is not streamed
+maps its arrays from scratch files, whose pages stay resident while memory allows (about
+108 bytes a pixel for one band, measured 112): all of them count under a given limit; without one they
+count only as far as the budget has room, and never refuse a run. What the run then holds to put its picture
+together comes after its tiles, so the figure counts the larger of it and the tiles actually
+planned, never their sum; the picture is made by strips of rows. The check decides which loop will trace from the materials that
+are drawn, as the plan does from the compiled scene.
+
+**Measured against planned** (WP-1.16k; the Rust loop where it can trace; macOS arm64,
+`MallocLargeCache=0`, peak resident size of the whole process, GB; 2026-12-28). "Smallest" is
+the plan of one tile at a time, the smallest limit the run is accepted under; "default" the plan
+on a 24 GiB machine, under a limit of 4 GB where the plan would pass that (\*). Taken before the four
+sky bases of the ground-lit sky were added, which raise the plans; not measured again.
+
+| Run (picture width of the sensor) | default planned / peak | smallest planned / peak | ratio |
+|---|---|---|---|
+| car park studio (128) | 3.76* / 2.29 | 3.76 / 2.30 | 1.6 |
+| car park studio (384) | 3.89* / 2.55 | 3.89 / 2.55 | 1.5 |
+| car park example (128) | 3.50 / 1.08 | 2.28 / 1.08 | 2.1 |
+| car park example (384) | 3.71* / 1.35 | 2.40 / 1.30 | 1.8 |
+| orchard example (128) | 3.12 / 0.86 | 1.90 / 0.86 | 2.2 |
+| orchard example (384) | 4.00* / 1.24 | 1.98 / 1.07 | 1.8 |
+| pool example (128) | 3.88 / 0.99 | 2.41 / 0.99 | 2.4 |
+| pool example (384) | 4.00* / 1.43 | 2.51 / 1.19 | 2.1 |
+| lawn recipe (128) | 3.87 / 0.87 | 1.95 / 0.86 | 2.2 |
+| lawn recipe (384) | 3.49* / 1.33 | 2.06 / 1.19 | 1.7 |
+| container terminal recipe (128) | 3.91 / 0.89 | 1.96 / 0.88 | 2.2 |
+| container terminal recipe (384) | 3.53* / 1.25 | 2.09 / 1.17 | 1.8 |
+| car park recipe (128) | 3.90 / 0.85 | 1.96 / 0.85 | 2.3 |
+| car park recipe (384) | 3.53* / 1.20 | 2.08 / 1.11 | 1.9 |
+| pool recipe (128) | 3.87 / 1.09 | 2.40 / 1.09 | 2.2 |
+| pool recipe (384) | 4.00* / 1.40 | 2.51 / 1.21 | 2.1 |
+| osm box (128) | 3.14* / 1.76 | 3.14 / 1.76 | 1.8 |
+| osm box (384) | 3.26* / 2.02 | 3.26 / 2.02 | 1.6 |
+
+The car park studio at full quality needs a limit of 4.2 GB (128) and 4.4 GB (384); it was not
+measured here. The measured peak is below the planned figure in every case. It is not within
+1.5 times of it: the histories are bounded for the worst scene the table limit allows (about
+1.1 GB for a tile), while these scenes hold under 0.1 GB, and no count from the documents says
+which scene is the worst. Reserving less would need the run to warn where a tile holds more
+than was planned.
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
@@ -438,7 +542,8 @@ brightest interior). A white metal returns 0.999.
 **Sampling.** One direction from a mixture of three densities: visible normals for the lobe,
 `g(cos_i) cos_i` for the second term, `cos_i` for the interior. Sample weights are bounded.
 **Sky light** is combined with this by multiple importance sampling (balance heuristic): when the
-sky has more than one basis, each vertex also draws a direction from the sky's shape, and each of
+sky has more than one basis (the shapes of the ground's bounce are left out of the density, so
+every other path is as it was), each vertex also draws a direction from the sky's shape, and each of
 the two estimates is weighted by its share of the summed densities. For a small `alpha` the lobe's
 density is far above the sky's inside the lobe, so lobe sampling carries the reflection of a smooth
 sky, and light sampling helps where a small bright part of the sky lies in the lobe's tail.

@@ -156,8 +156,14 @@ def _bands(
     shape = block.shape
     environment = replace(environment, image_shape=shape)
     radiance = assemble_block(block, tables, environment).radiance_w_m2_sr_nm
-    means = band_radiance(radiance, plan.grid, plan.band_set).mean_radiance_w_m2_sr_nm
-    return means[..., bands]
+    # a transfer in one channel alone is no real pixel: the ground-lit skies, whose shapes are
+    # added with weights of either sign, can give it a negative radiance, which a band refuses.
+    # A band is linear, so it takes the two signs one at a time.
+    means = [
+        band_radiance(part, plan.grid, plan.band_set).mean_radiance_w_m2_sr_nm
+        for part in (np.maximum(radiance, 0.0), np.maximum(-radiance, 0.0))
+    ]
+    return (means[0] - means[1])[..., bands]
 
 
 def _needed_nodes(plan: RunPlan, bands: list[int], extra_nm: tuple[float, ...]) -> NDArray[np.intp]:

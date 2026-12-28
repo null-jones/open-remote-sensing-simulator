@@ -798,6 +798,8 @@ def test_a_scenes_memory_estimate_counts_the_pixels_of_its_maps(tmp_path):
     assert map_pixels_of(spec, tmp_path, "") == 16
 
 
+# counts what the Python tracer holds
+@pytest.mark.usefixtures("python_tracer")
 def test_the_renderer_counts_the_memory_of_the_maps(tmp_path):
     built = compile_scene(scene(tmp_path, GOOD, {"mix": "second"}), assets_dir=tmp_path)
     camera = Camera(8, 8, 1.0, 100.0, 0.0, 0.0, 0.0, (0.0, 0.0, 0.0), "orthographic")

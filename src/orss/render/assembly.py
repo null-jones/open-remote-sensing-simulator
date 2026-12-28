@@ -4,9 +4,15 @@ Implements ADR-0001, Amendment 1 as corrected on 2026-12-21 (``docs/science/phys
 
     L_surf    = E_dir K_dir + sum_j E_sky_j K_sky_j
     <L_surf>  = E_dir <K_dir> + sum_j E_sky_j <K_sky_j>
-    dL_sky    = s <L_surf> / (1 - s <K_sky_iso>)
-    L_surf'   = L_surf + dL_sky K_sky_iso
+    K_bounce  = sum_j w_j K_sky_j
+    dL_sky    = s <L_surf> / (1 - s <K_bounce>)
+    L_surf'   = L_surf + dL_sky K_bounce
     L_sensor  = L_path + T_dir L_surf' + t_d <L_surf'>
+
+``K_bounce`` is the transfer of the light the ground throws up and the air sends back down, which
+is brighter towards the horizon; ``w_j`` are the tables' ``sky_bounce_weights`` (tables without
+them: a level sky, ``K_bounce = K_sky_iso``). ``dL_sky`` is the radiance of the level sky with the
+same light on level ground.
 
 ``<.>`` is the environment: by default the mean over the image, or one the caller supplies.
 ``T_dir E_dir``, ``T_dir E_sky_j`` are the backend's two-way fields. ``K`` is interpolated
@@ -65,6 +71,7 @@ __all__ = [
     "combine_provenance",
     "environment_from",
     "environment_share_inside",
+    "largest_bounced",
     "surface_leaving_radiance",
 ]
 
@@ -87,6 +94,8 @@ _MOLECULAR_TERMS = ((0.930, 0.080), (0.070, 1.100))
 _AEROSOL_TERMS = ((0.448, 0.270), (0.552, 2.83))
 # Below this share of the neighbour light from inside the image, its own mean is warned about.
 _ENOUGH_SHARE = 0.9
+# What ``largest_bounced`` puts on the tables' grid at once, at most (one row of pixels at least).
+_BOUND_BYTES = 32 * 2**20
 
 # Backends known to hold no gas absorption. For any other the provenance says it is not stated.
 _GAS_FREE_BACKENDS = frozenset(
@@ -303,8 +312,8 @@ class Environment:
         image_shape: ``(rows, cols)``.
         k_dir: ``<K_dir>``, sr^-1, ``(n,)``.
         k_sky: ``<K_sky_j>``, ``(basis, n)``.
-        coupling_gain: ``1 / (1 - s <K_sky_iso>)``, ``(n,)``.
-        sky_increment_w_m2_sr_nm: ``dL_sky``, the extra isotropic sky radiance, ``(n,)``.
+        coupling_gain: ``1 / (1 - s <K_bounce>)``, ``(n,)``.
+        sky_increment_w_m2_sr_nm: ``dL_sky``, the extra sky radiance as a level sky, ``(n,)``.
         provenance: what the radiance will be made with.
         tables_sha256: of the tables these terms belong to.
     """
@@ -360,6 +369,46 @@ def _to_tables_grid(block: TransferBlock, tables: AtmosphereTables) -> tuple[Flo
     return tuple(_resample(block.wavelength_nm, [block.k_dir, *block.k_sky], tables.grid))
 
 
+def _bounced(k_sky: Sequence[FloatArray] | FloatArray, tables: AtmosphereTables) -> FloatArray:
+    """``K`` of the light the surroundings throw back, ``sum_j w_j K_sky_j`` with the tables'
+    ``sky_bounce_weights``; ``K_sky_iso`` for tables without them."""
+    weights = tables.sky_bounce_weights
+    if weights is None:
+        return k_sky[0]
+    used = np.flatnonzero(weights.any(axis=1))
+    result: FloatArray = k_sky[used[0]] * weights[used[0]]
+    for j in used[1:]:
+        result += k_sky[j] * weights[j]
+    return result
+
+
+def largest_bounced(block: TransferBlock, tables: AtmosphereTables) -> float:
+    """The largest ``K`` of the light thrown back by the surroundings (``K_bounce``,
+    :attr:`AtmosphereTables.sky_bounce_weights`) over the pixels of ``block`` and the tables'
+    wavelengths; 0 if every value is missing.
+
+    The block is put on the tables' grid a few rows at a time, and only the bases the weights
+    use: all of a tile at once would take gigabytes.
+    """
+    weights = tables.sky_bounce_weights
+    if weights is None:
+        return float(np.fmax.reduce(block.k_sky[0], axis=None, initial=0.0))
+    _check_bases(block.k_sky.shape[0], tables)
+    used = np.flatnonzero(weights.any(axis=1))
+    rows, columns = block.shape
+    # the used bases on the tables' grid, their sum and what resampling holds meanwhile
+    step = max(1, _BOUND_BYTES // (columns * tables.grid.size * 8 * (used.size + 3)))
+    largest = 0.0
+    for start in range(0, rows, step):
+        part = slice(start, start + step)
+        k_sky = _resample(block.wavelength_nm, [block.k_sky[j][part] for j in used], tables.grid)
+        bounced = k_sky[0] * weights[used[0]]
+        for j, k in zip(used[1:], k_sky[1:], strict=True):
+            bounced += k * weights[j]
+        largest = float(np.fmax.reduce(bounced, axis=None, initial=largest))
+    return largest
+
+
 def _surface(
     k_dir: FloatArray, k_sky: Sequence[FloatArray], tables: AtmosphereTables
 ) -> FloatArray:
@@ -399,10 +448,11 @@ def environment_from(
     Equations::
 
         <L_surf> = E_dir <K_dir> + sum_j E_sky_j <K_sky_j>
-        dL_sky   = s <L_surf> / (1 - s <K_sky_iso>)
+        dL_sky   = s <L_surf> / (1 - s <K_bounce>)
 
-    The light the atmosphere returns to the ground arrives as isotropic sky, so each further
-    bounce multiplies by ``s <K_sky_iso>``.
+    The light the atmosphere returns to the ground arrives from the sky with the shape the
+    tables give (``K_bounce = sum_j w_j K_sky_j``; a level sky, ``K_sky_iso``, without
+    weights), so each further bounce multiplies by ``s <K_bounce>``.
 
     Args:
         tables: the atmosphere tables.
@@ -413,7 +463,7 @@ def environment_from(
 
     Raises:
         AssemblyMismatchError: sky bases or grids that do not fit the tables.
-        UnphysicalEnvironmentError: ``s <K_sky_iso> >= 1``.
+        UnphysicalEnvironmentError: ``s <K_bounce> >= 1``.
     """
     if isinstance(source, ReflectanceBackground):
         mu0 = tables.geometry.cos_solar_zenith
@@ -428,7 +478,7 @@ def environment_from(
     k_dir, *k_sky = _resample(source.wavelength_nm, arrays, tables.grid)
     _check_bases(len(k_sky), tables)
     s = tables.spherical_albedo
-    loop = s * k_sky[0]
+    loop = s * _bounced(k_sky, tables)
     if (loop >= 1.0).any():
         raise UnphysicalEnvironmentError(
             f"spherical albedo times the environment's sky response reaches "
@@ -733,14 +783,14 @@ def _coupling(tables: AtmosphereTables, environment: Environment) -> tuple[Float
     """``(T_dir dL_sky, t_d dL_sky)``, the coupled sky increment as the sensor sees it.
 
     With line products these are the means of the products, from the series in
-    ``r - r0`` (``r`` the environment's isotropic transfer), not products of band values.
+    ``r - r0`` (``r`` the environment's ``<K_bounce>``), not products of band values.
     """
     lines = tables.line_products
     if lines is None:
         increment = environment.sky_increment_w_m2_sr_nm
         return tables.transmittance_up * increment, tables.transmittance_up_diffuse * increment
     mean = np.vstack([environment.k_dir, *environment.k_sky])
-    step = environment.k_sky[0] - lines.reference_reflectance
+    step = _bounced(environment.k_sky, tables) - lines.reference_reflectance
     powers = step ** np.arange(len(lines.coupling_direct))[:, np.newaxis]
     return (
         np.einsum("mkn,mn,kn->n", lines.coupling_direct, powers, mean),
@@ -755,8 +805,8 @@ def assemble_block(
 
     Equation (ADR-0001, Amendment 1)::
 
-        L = L_path + (T E_dir) K_dir + sum_j (T E_sky_j) K_sky_j + T_dir dL_sky K_sky_iso
-            + (t_d E_dir) <K_dir> + sum_j (t_d E_sky_j) <K_sky_j> + t_d dL_sky <K_sky_iso>
+        L = L_path + (T E_dir) K_dir + sum_j (T E_sky_j) K_sky_j + T_dir dL_sky K_bounce
+            + (t_d E_dir) <K_dir> + sum_j (t_d E_sky_j) <K_sky_j> + t_d dL_sky <K_bounce>
 
     ``(T E)`` are the two-way fields of the tables.
 
@@ -787,13 +837,15 @@ def assemble_block(
     k_dir, *k_sky = _to_tables_grid(block, tables)
     seen_direct, seen_diffuse = _coupling(tables, environment)
     adjacent_direct, adjacent_sky = _adjacency_products(tables)
-    around = adjacent_direct * environment.k_dir + seen_diffuse * environment.k_sky[0]
+    around = adjacent_direct * environment.k_dir + seen_diffuse * _bounced(
+        environment.k_sky, tables
+    )
     for product, mean in zip(adjacent_sky, environment.k_sky, strict=True):
         around = around + product * mean
     radiance: FloatArray = k_dir * tables.two_way_direct_w_m2_nm
     for k, two_way in zip(k_sky, tables.two_way_sky_w_m2_sr_nm, strict=True):
         radiance += k * two_way
-    radiance += k_sky[0] * seen_direct
+    radiance += _bounced(k_sky, tables) * seen_direct
     radiance += tables.path_radiance_w_m2_sr_nm + around
     return RadianceBlock(
         wavelength_nm=tables.grid.wavelength_nm,
@@ -829,7 +881,7 @@ def assemble_radiance(
 
     Raises:
         AssemblyMismatchError: a non-zero offset, or as for the two passes.
-        UnphysicalEnvironmentError: ``s <K_sky_iso> >= 1``.
+        UnphysicalEnvironmentError: ``s <K_bounce> >= 1``.
     """
     if transfer.row_offset or transfer.col_offset:
         raise AssemblyMismatchError("assemble_radiance takes a whole image at offset (0, 0)")

@@ -20,6 +20,7 @@ from orss import __version__, _os
 from orss._folders import workspace_dir
 from orss._site import doc_url
 from orss.cli.data import add_data_commands
+from orss.cli.disk import add_disk_commands
 from orss.cli.progress import ProgressLine
 from orss.services.environment import EnvironmentReport
 from orss.services.find_data import (
@@ -478,6 +479,12 @@ def build_app(
             bool, typer.Option("--labels", help="Also the label layers, as GeoTIFFs.")
         ] = False,
         picture: Annotated[bool, typer.Option("--picture", help="Also the picture (PNG).")] = False,
+        also: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--also", help="Another layer, such as abundance or height, as a GeoTIFF; repeat."
+            ),
+        ] = None,
         no_cube: Annotated[
             bool, typer.Option("--no-cube", help="Only the labels or the picture.")
         ] = False,
@@ -504,6 +511,7 @@ def build_app(
                     "interleave": interleave,
                     "labels": labels,
                     "picture": picture,
+                    "other_layers": also or [],
                 }
             )
         except ValidationError as exc:
@@ -916,6 +924,16 @@ def build_app(
     app.add_typer(data_app)
     add_data_commands(data_app, catalogue)
 
+    disk_app = typer.Typer(
+        name="disk",
+        help="What runs, exports and data sets take on disk, and removing them.",
+        no_args_is_help=True,
+        add_completion=False,
+        pretty_exceptions_enable=False,
+    )
+    app.add_typer(disk_app)
+    add_disk_commands(disk_app)
+
     return app
 
 
@@ -1008,7 +1026,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             from orss.services.recipes import asset_library
 
             _take_data(say_spectra=False)  # as build does, so that both say the same
-            spec = load_dataset(document.read_bytes())
+            spec = load_dataset(document.read_bytes(), document.parent)
             library = asset_library(assets)
             found = plan_dataset(spec, library, folder=document.parent)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
@@ -1098,7 +1116,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo(message, err=True)
 
             _take_data(say_spectra=pack is None)
-            spec = load_dataset(document.read_bytes())
+            spec = load_dataset(document.read_bytes(), document.parent)
             report = build_dataset(
                 spec,
                 out,
@@ -1159,6 +1177,8 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo(f"not for release: {held_back}")
                 if report["warnings"]:
                     typer.echo("not for release: the inputs of every chip are limited")
+                if "fill_warning" in report:
+                    typer.echo(f"warning: {report['fill_warning']}")
                 if report["stopped"]:
                     typer.echo(f"the build stopped: {report['stopped']}")
                 both = list(report.get("objects_in_two_splits", {}).items())
@@ -1189,7 +1209,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
 
             _take_data(say_spectra=pack is None)
             written = dataset_chip(
-                load_dataset(document.read_bytes()),
+                load_dataset(document.read_bytes(), document.parent),
                 index,
                 out,
                 library=asset_library(assets),
@@ -1243,6 +1263,29 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 "specks at 64) and renders in Python, which is slower.",
             ),
         ] = False,
+        month: Annotated[
+            int | None,
+            typer.Option(
+                "--month",
+                help="1 to 12, for the grass and the leaves at the place's latitude; unset is "
+                "early summer, in leaf.",
+            ),
+        ] = None,
+        climate: Annotated[
+            str,
+            typer.Option(
+                "--climate",
+                help="forest, grassland or desert: the natural cover of the region.",
+            ),
+        ] = "forest",
+        grass: Annotated[
+            str,
+            typer.Option(
+                "--grass",
+                help="green, mixed or dry grass everywhere; auto draws each mapped area by "
+                "place and month.",
+            ),
+        ] = "auto",
         assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
@@ -1274,6 +1317,9 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 library=asset_library(assets),
                 buildings=buildings,
                 glass_windows=glass_windows,
+                month=month,
+                climate=climate,
+                grass=grass,
             )
         except OsmFileError as exc:
             typer.echo(f"error: {exc}", err=True)

@@ -639,7 +639,8 @@ class TableCache:
                 np.load(handle, allow_pickle=False) as archive,
             ):
                 found = set(archive.files)
-                if found not in (set(_MEMBERS), set(_MEMBERS) | set(LINE_ARRAY_FIELDS)):
+                plain = found - {"sky_bounce_weights"}
+                if plain not in (set(_MEMBERS), set(_MEMBERS) | set(LINE_ARRAY_FIELDS)):
                     return None, True
                 members = {name: archive[name] for name in found}
             tables = _validate(

@@ -414,7 +414,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
 | `seed` | Seed for random surfaces and per-object draws, default 0 |
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
-| `objects` | By object id, at most 5000; 250 000 with the copies of `scatter` |
+| `objects` | By object id (or scatter id, for what a scatter entry placed), at most 5000; 250 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
 | `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
 | `water` | A level body of water over a bottom, pure or with things in it ([water](water.md)). Without it there is no water |
@@ -540,6 +540,22 @@ materials:
 ```
 
 `class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it, or with `--pack` on `orss check` and `orss run`. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
+
+### Coated paint
+
+```yaml
+materials:
+  body: {reflectance: {type: library, spectrum_ids: ["usgs_splib07:paint_red_1"]}, coat: {}}
+  trim: {reflectance: 0.05, coat: {roughness: 0.2}}
+```
+
+| `coat` field | Meaning | Default |
+|---|---|---|
+| `normal_reflectance` | the clear coat's reflectance at normal incidence, 0 to 0.2 | 0.04 |
+| `roughness` | GGX alpha, 0.02 to 1 | 0.03 |
+| `in_spectrum` | whether `reflectance` includes the coat's own reflection | `true` |
+
+The surface glints and shows the sky. `reflectance` is the whole reflectance of the coated paint, as a spectrophotometer reads it (light 8° off the normal, the coat's reflection included): the coat's share is taken out of the spectrum, not added to it, and `surface_reflectance` is the spectrum. Where a spectrum is darker than the coat's reflection (some blacks and dark blues here), the surface is brighter than the spectrum, and the run says by how much. Give `in_spectrum: false` for a spectrum read without the reflection. Metallic flakes are not modelled. Without `coat` the material is matt. Dirt takes the gloss off the share it covers. Not for water bottoms; a slot whose map mixes in a second material stays matt. The Rust loop does not trace coats, so such a run uses the Python one ([method](../science/physics/rendering.md#coated-paint)).
 
 ### Glass and bare metal
 
@@ -1069,7 +1085,12 @@ acquisition:
   image_top_azimuth_deg: 30            # compass direction of the image's top
   sensor_altitude_m: 180
   scene_centre_offset_m: [20, -5]      # [east, north]
+  image_size_px: [64, 64]              # [rows, columns] of the sensor's image to simulate
 ```
+
+`image_size_px` cuts the sensor's image to this many rows and columns around the point it is centred on, and keeps the pixel size. It may not exceed the sensor's own image, nor go with `map_grid`.
+
+A sun more than 70° from the zenith is refused with a scattering atmosphere, when a run is submitted or started.
 
 `map_grid` puts the image on a given UTM grid instead (see [products](products.md#put-the-image-on-a-map-grid)).
 

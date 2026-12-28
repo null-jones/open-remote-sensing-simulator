@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { api, ApiFailure, Unreachable } from '../api/client';
 import type { Report } from '../checks/report';
-import { onlyTooSmall } from '../scene3d/geometry';
 import { strip } from './Bands';
 import { readClock } from './clock';
 import { restore, saved, saveFailure, track } from './documents';
@@ -112,10 +111,4 @@ it('keeps the colours of the scene on a sensor’s card', () => {
   for (let at = 0; at < data.length; at += 4) data.set([200, 40, 10, 255], at);
   const small = coarse({ width, height: 2, data } as ImageData, 40, 20);
   expect([...small.data.slice(0, 4)]).toEqual([200, 40, 10, 255]);
-});
-
-it('counts an object only too small for the pixels as no fault', () => {
-  expect(onlyTooSmall(['is smaller than a pixel'])).toBe(true);
-  expect(onlyTooSmall(['is smaller than a pixel', 'floats'])).toBe(false);
-  expect(onlyTooSmall([])).toBe(false);
 });

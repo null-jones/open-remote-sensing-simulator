@@ -110,7 +110,7 @@ def error_bound(
     k_iso_max: float,
 ) -> NDArray[np.float64]:
     """Most that the radiance of each band differs between the environment ``used`` and the
-    ``true`` one, W m^-2 sr^-1 nm^-1, for pixels with ``0 <= K_iso <= k_iso_max``.
+    ``true`` one, W m^-2 sr^-1 nm^-1, for pixels with ``0 <= K_bounce <= k_iso_max``.
 
     With per-pixel views the two are compared at the corners and the centre of the traced
     image. A blur's weights are positive and sum to one, so the bound holds after it too.
@@ -125,7 +125,8 @@ def error_bound(
     worst: NDArray[np.float64] = np.zeros(plan.grid.size)
     for row, column in places:
         k_sky = np.zeros((bases, 1, 2, nodes))
-        k_sky[0, 0, 1] = k_iso_max
+        # the sun shapes' share is the same in both, so this makes K_bounce k_iso_max
+        k_sky[:, 0, 1] = k_iso_max
         probe = TransferBlock(
             wavelength_nm=plan.transfer_nm,
             k_dir=np.zeros((1, 2, nodes)),

@@ -15,6 +15,7 @@ from pydantic import (
 
 from orss.scene.spec.water import WaterPreset
 from orss.services.data import DataFile
+from orss.services.example_projects import ExampleProject
 from orss.services.jobs import JobInput, JobStatus
 from orss.services.model_jobs import ModelId
 
@@ -44,10 +45,30 @@ class ProjectCreate(_Body):
     slug: str
     name: str
     description: str = ""
+    distinct_name: bool = Field(
+        default=False,
+        description="Number the name where another project has it: 'Car park 2'.",
+    )
 
     model_config = ConfigDict(
         extra="forbid",
         json_schema_extra={"examples": [{"slug": "survey-1", "name": "Survey 1"}]},
+    )
+
+
+class ProjectRename(_Body):
+    name: str = Field(description="One line. A name another project has gets a number.")
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"name": "Harbour"}]})
+
+
+class ExampleProjects(_Body):
+    examples: tuple[ExampleProject, ...] = Field(description="The one to start with first.")
+
+
+class UnusedExample(_Body):
+    slug: str | None = Field(
+        description="An example project that nothing has been done with, to open again."
     )
 
 

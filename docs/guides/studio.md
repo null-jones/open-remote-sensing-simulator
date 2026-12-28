@@ -18,74 +18,66 @@ This starts ORSS on your own computer and opens your browser. To stop it, press 
 
 ## The stages
 
-The bar on the left (at the bottom on a phone) has **Set up**, **Simulate**, **Look**, **Datasets** and **Documents**. A project keeps the files and pictures of one piece of work. The project's name, top left, opens a menu with your other projects and the examples.
+The first screen starts a project; each button says what it opens. Beside each project are **Rename** and **Delete**, which first says what goes and how large it is.
 
-A tick or a percentage beside a stage says how far you are. **failed** means the last run failed. **changed** means you changed something after the newest picture was made.
+The bar on the left (at the bottom on a phone) has **Set up**, **Simulate**, **Look**, **Datasets** and **Documents**. A project keeps the files and pictures of one piece of work; its name, top left, opens your other projects and the examples. A tick or percentage beside a stage says how far you are, **failed** that the last run failed, **changed** that you changed something after the newest picture.
 
 ## 1. Set up
 
-Start with **Car park example** or **Flat site example** on the first screen. The car park needs data and 3D models: press **Get data and models** when the Studio asks. Without them, the flat site works.
+Set up is where you say what to simulate. Start with **Car park example** or **Flat site example** on the first screen. The car park needs data and 3D models: press **Get data and models** when the Studio asks. The flat site works without them.
 
-The large view shows the scene in 3D. It is a drawing, not a simulation.
+Choose what is on the ground (**Scene**), the camera (**Sensor**; **+** lists every one), the sun (**Light**), how clear the air is (**Air**), the colours recorded (**Bands**) and, for a scene with water, **Water**. The large view is a 3D drawing, not a simulation.
 
-| Control | What you choose |
-|---|---|
-| **Scene** cards | what is on the ground |
-| **Sensor** cards | the camera. Each card shows how large its pixels are. The **Preview** picture has no air, blur or noise |
-| **Light** | the time, date and place, or the two angles of the sun. Drag the sun on the dial |
-| **Air** | how clear the air is |
-| **Bands** | the colours the sensor records |
-| **Water** | depths and the bottom, when the scene has water |
+A choice is saved at once; **Undo**, or Ctrl and Z (Cmd and Z on a Mac), takes it back. A minus sign in latitude or longitude means south or west.
 
-A choice is saved at once. **Undo** takes it back, and so does Ctrl and Z (Cmd and Z on a Mac). Another sensor flies at its own height, and a satellite looks straight down. A minus sign in latitude or longitude means south or west.
+A satellite sees a small scene as only a few pixels, and Set up says how many. **Crop to scene** simulates only the ground around it (`acquisition.image_size_px` in the run); **Whole image** goes back. If **Simulate** is off because the sun is too low or a value cannot be used, Set up says what would do.
 
 ## 2. Simulate
 
-Choose **Quick** or **Full**, each with the time it is expected to take, and press **Simulate**. It is off while the sun is below the horizon or your changes are still being saved. The picture appears in pieces. **Stop** ends the run and keeps nothing.
+Choose **Quick** or **Full**, each with the time it should take, and press **Simulate**. The picture appears in pieces; **Stop** keeps nothing.
 
-When a quick picture is finished, **Full quality** makes the same run at full size. Earlier runs are small pictures below; you can remove one there, and its files stay. If a run fails, the page says why and leads you to what to change ([Fix a problem](troubleshooting.md)).
+After a quick picture, **Full quality** makes the same run at full size. Earlier runs are small pictures below; removing one there keeps its files. If a run fails, the page says why and what to change ([Fix a problem](troubleshooting.md)).
 
 ## 3. Look
 
-Press **Look**. Click a pixel to see its values. Press Shift and click to add another, or drag for the average of an area.
+Press **Look**. Click a pixel to see its values; Shift and click adds another, dragging takes the average of an area.
 
 | Control | What it does |
 |---|---|
-| **True colour**, **Colour infrared** | two ready ways to colour the picture |
-| **Reflectance**, **Radiance** | what the chart shows: the share of light that comes back, or the light that arrives at the camera |
+| **True colour**, **Colour infrared** | ready ways to colour the picture |
+| **Reflectance**, **Radiance** | the chart shows the share of light that comes back, or the light that reaches the camera |
 | **Labels** | colour the pixels by object, class or material |
-| **Display** | choose the picture, the layer, the bands and the brightness. **Reset contrast** puts it back |
+| **Display** | picture, layer, bands and brightness |
 | **Caveats** | what to keep in mind about this picture |
-| **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
-| **Export** | save the whole picture for other software: GeoTIFF or ENVI with every band, the labels, the picture as shown (the size is said first) |
+| **Compare** | two results side by side ([below](#compare-two-results)) |
+| **CSV** | the chosen spectra as a [CSV file](#the-csv-file) |
+| **Export** | the whole picture for other software |
 
-**≈** before a number means that the material's colour was typed into the scene, not measured.
+**≈** before a number means the material's colour was typed into the scene, not measured. Choosing another picture keeps your pixels and zoom where both show the same ground.
+
+### Compare two results
+
+**Compare** puts two pictures side by side, with the spectra of both on one chart: **A** solid, **B** dashed. Zoom and picked pixels are shared where both show the same ground; if not, the Studio says why. **Same stretch** draws B with A's brightness. **Done** goes back.
 
 ### Export
 
-**Export** writes new files and your browser saves them: one file, or a zip if there are several. The values are those of the simulation, unchanged, with each band's wavelength and width. A scene with a place on the map gives placed files; any other gives files with no position, and says how large a pixel is on the ground. A copy stays in the project folder, under `outputs/exports/`, and **Show in Finder** (Explorer, Files) opens it. Nothing is written over. Large files are written with a progress bar; **Cancel** leaves nothing behind. More in [Read the results in Python](read-results.md#with-the-download).
+**Export** saves a GeoTIFF or ENVI file with every band, and the labels and picture if you want them. The values are those of the simulation. A scene with a place on the map gives placed files. A copy stays in the project under `outputs/exports/`; nothing is written over. More in [Read the results in Python](read-results.md#with-the-download).
 
 ### The CSV file
 
-The file is plain text that a spreadsheet opens: one row for each wavelength, one column for each pixel or area. Reflectance is written as 0 to 1, marked `[1]` in the first line: 0.35 is the 35 % on the screen.
+A text file that a spreadsheet opens: one row for each wavelength, one column for each pixel or area. Reflectance is written as 0 to 1, marked `[1]` in the first line.
 
 ## Datasets
 
-**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 1,000 images** (the button says your number). **Pause** and **Resume** keep what is made. See [Make training images](training-images.md).
+**Datasets** makes a set of training images; **New dataset** on the first screen opens it in a project of its own. Choose the scene, how many images and what varies, press **Preview** to see four, then **Make 20 images** (the button says your number). See [Make training images](training-images.md).
 
-While a set is built, its images appear on the page, with how long is left. The page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a second one waits and says for which.
-
-- **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
-- **Full** (the choice for a new set) has enough samples per pixel to meet the noise rule of a release in most images. **Quick** is noisier and faster, for trying; a preview is always quick.
-- The image size is in pixels; beside it, how wide the ground in one image is. A large image of a car park shows mostly the ground around it.
-- A finished set gives the path of its folder, with a button that copies it.
-- A preview says how long it still needs, and **Cancel preview** stops it.
-- A build that stops says why (a full disk, failed images); the icon beside it says what to do.
-- Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
-- A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it. A set made at Quick says that it is for trying.
-- **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
-
-The time is a guess (`≈`) until a preview or a build has been timed on this computer.
+- A new set is 20 **Quick** images, ready in minutes. For training, make more and choose **Full** (less noise, much slower).
+- **Lawns** is the share of images without vehicles in a car park set.
+- A set larger than the free disk is not started: take **Use N images**, or free space.
+- **Pause** keeps what is made, **Resume** goes on and **Finish with N** makes a set of the images there are. The page can be closed while `orss serve` runs.
+- Press an image to see it large. A finished set gives its folder.
+- **Choices** goes back to what the set was made from. **Datasets** lists your sets.
+- **Disk use** (under the ⓘ button) lists runs, exports and data sets by size, to delete.
 
 ## 4. Documents
 

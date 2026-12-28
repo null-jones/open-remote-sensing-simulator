@@ -35,6 +35,31 @@ class Qualities(_Model):
     full: QualityCheck
 
 
+class Framing(_Model):
+    """A scene that is small in the image, or an image cut to fit it."""
+
+    scene_px: tuple[int, int]
+    """Columns and rows the box round the scene's objects covers, about."""
+    image_px: tuple[int, int]
+    """Columns and rows of the image."""
+    cropped: bool
+    """The run reads only part of the sensor's image (``acquisition.image_size_px``)."""
+    crop_image_size_px: tuple[int, int] | None = None
+    """The ``acquisition.image_size_px`` ``[rows, columns]`` that would fit the image to the
+    scene and its surroundings, pixel size unchanged; null if there is none to offer."""
+
+
+class SunLimit(_Model):
+    """A sun too low for the atmosphere: the run is refused."""
+
+    solar_zenith_deg: float
+    max_zenith_deg: float
+    """The largest zenith angle the atmosphere simulates."""
+    nearest_time_utc: str | None
+    """The time of the same UTC day nearest the run's at which the sun is high enough; null for
+    a sun given by angles, or when it is never high enough that day."""
+
+
 class GeometryProblem(_Model):
     """One kind of layout mistake, with every object it was found on counted and a few named.
     Always a warning: it never stops a save or a run."""

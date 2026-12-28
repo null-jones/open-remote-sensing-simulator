@@ -158,6 +158,7 @@ def surface_index(material: str) -> int:
         OrssError: a material the dataset has no surface group for.
     """
     name = material.removeprefix("illustrative_").removeprefix("matte_")
+    name = name.removesuffix("_coated")  # body paint under a clear coat is that paint
     if (family := paving.family_of(name)) in _SURFACE_OF_FAMILY:
         return SURFACES.index(_SURFACE_OF_FAMILY[family])
     if name in _SURFACE_INDEX:

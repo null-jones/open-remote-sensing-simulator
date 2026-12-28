@@ -76,6 +76,9 @@ class MapGrid(SpecModel):
     rows: StrictInt = Field(ge=1, le=MAX_PIXELS_PER_SIDE, description="Image height, pixels.")
 
 
+PixelSide = Annotated[StrictInt, Field(ge=1, le=MAX_PIXELS_PER_SIDE)]
+
+
 class Acquisition(SpecModel):
     """Overrides of the sun, site and viewing geometry for one run. Every field is optional."""
 
@@ -148,6 +151,14 @@ class Acquisition(SpecModel):
         "default [0, 0].",
     )
 
+    image_size_px: Annotated[tuple[PixelSide, PixelSide] | None, Added(NEW_FIELD, neutral=None)] = (
+        Field(
+            default=None,
+            description="Read only this many [rows, columns] of the sensor's image, around the "
+            "point the image is centred on. The pixel size stays the sensor's; at most the "
+            "sensor's own image size.",
+        )
+    )
     map_grid: Annotated[MapGrid | None, Added(NEW_FIELD, neutral=None)] = Field(
         default=None,
         description="Put the image on this map grid; the camera is moved, turned and scaled to "
@@ -158,7 +169,7 @@ class Acquisition(SpecModel):
     def _check(self) -> Self:
         problems: list[Problem] = []
         if self.map_grid is not None:
-            for name in ("scene_centre_offset_m", "image_top_azimuth_deg"):
+            for name in ("scene_centre_offset_m", "image_top_azimuth_deg", "image_size_px"):
                 if getattr(self, name) is not None:
                     problems.append(
                         Problem(
@@ -243,6 +254,8 @@ class EffectiveAcquisition:
     grid_pixel_m: float | None = None
     #: bearing of the grid's north in the scene's frame, which is also the camera's heading
     grid_azimuth_deg: float | None = None
+    #: rows and columns read of the sensor's image, instead of all of it
+    image_size_px: tuple[int, int] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-serialisable record for provenance."""
@@ -252,9 +265,12 @@ class EffectiveAcquisition:
         turned = {heading: self.image_top_azimuth_deg} if heading in self.sources else {}
         # only where the run sets it, as above
         grid = {} if self.map_grid is None else {"map_grid": self.map_grid.model_dump()}
+        cut = self.image_size_px
+        window = {} if cut is None else {"image_size_px": list(cut)}
         return {
             **turned,
             **grid,
+            **window,
             "time_utc": None if time is None else time.isoformat().replace("+00:00", "Z"),
             "solar_zenith_deg": self.solar_zenith_deg,
             "solar_azimuth_deg": self.solar_azimuth_deg,
@@ -266,6 +282,12 @@ class EffectiveAcquisition:
             "scene_centre_offset_m": list(self.scene_centre_offset_m),
             "sources": dict(self.sources),
         }
+
+
+def _size_of(a: Acquisition, sources: dict[str, str]) -> tuple[int, int] | None:
+    if a.image_size_px is not None:
+        sources["image_size_px"] = "run:/acquisition/image_size_px"
+    return a.image_size_px
 
 
 def effective_acquisition(
@@ -374,6 +396,7 @@ def effective_acquisition(
         grid if grid_pixel is not None else None,
         grid_pixel,
         grid_azimuth,
+        image_size_px=_size_of(a, sources),
     )
 
 

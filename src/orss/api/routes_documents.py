@@ -11,9 +11,12 @@ from orss.api.models import (
     DocumentPatch,
     DocumentRestore,
     DocumentWrite,
+    ExampleProjects,
     ModelNeeded,
     ModelsNeeded,
     ProjectCreate,
+    ProjectRename,
+    UnusedExample,
 )
 from orss.services import (
     DeleteResult,
@@ -23,6 +26,7 @@ from orss.services import (
     HistoryResult,
     PatchResult,
     ProjectDescription,
+    ProjectFootprint,
     ProjectList,
     ProjectSummary,
     SaveResult,
@@ -35,6 +39,7 @@ from orss.services import (
     save_document,
 )
 from orss.services.errors_info import ServiceErrorInfo
+from orss.services.example_projects import ExampleName, example_projects, unused_example
 from orss.services.jobs import delete_project
 from orss.services.projects import IssueInfo
 from orss.services.terrain_import import (
@@ -68,8 +73,20 @@ def list_projects(context: ContextDep, limit: int = 50, cursor: str | None = Non
 
 @router.post("/projects", operation_id="createProject", status_code=201)
 def create_project(body: ProjectCreate, context: ContextDep) -> ProjectSummary:
-    created = context.workspace.create(body.slug, body.name, body.description)
+    created = context.workspace.create(
+        body.slug, body.name, body.description, distinct=body.distinct_name
+    )
     return created.model_copy(update={"slug": body.slug, "root": ""})
+
+
+@router.get("/example-projects", operation_id="listExampleProjects")
+def list_example_projects() -> ExampleProjects:
+    return ExampleProjects(examples=example_projects())
+
+
+@router.get("/unused-example", operation_id="findUnusedExample")
+def find_unused_example(which: ExampleName, context: ContextDep) -> UnusedExample:
+    return UnusedExample(slug=unused_example(context.workspace, context.runner, which))
 
 
 @router.post(
@@ -107,9 +124,21 @@ def get_project(slug: str, context: ContextDep) -> ProjectDescription:
     return context.workspace.describe(slug)
 
 
+@router.patch("/projects/{slug}", operation_id="renameProject")
+def rename_project(slug: str, body: ProjectRename, context: ContextDep) -> ProjectSummary:
+    return context.workspace.rename(slug, body.name)
+
+
+@router.get("/projects/{slug}/footprint", operation_id="getProjectFootprint")
+def project_footprint(slug: str, context: ContextDep) -> ProjectFootprint:
+    return context.workspace.footprint(slug)
+
+
 @router.delete("/projects/{slug}", operation_id="deleteProject")
-def remove_project(slug: str, context: ContextDep, force: bool = False) -> DeleteResult:
-    return delete_project(context.workspace, context.runner, slug, force=force)
+def remove_project(
+    slug: str, context: ContextDep, force: bool = False, stop_jobs: bool = False
+) -> DeleteResult:
+    return delete_project(context.workspace, context.runner, slug, force=force, stop_jobs=stop_jobs)
 
 
 @router.post("/projects/{slug}/terrain", operation_id="importTerrain")

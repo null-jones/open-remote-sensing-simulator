@@ -42,7 +42,8 @@ Try these, in this order:
 4. Fewer pixels: a narrower `swath_m`, or larger pixels.
 
 `ORSS_MEMORY_BUDGET_GB` sets the memory limit, in GB. Set it higher than 80 % of the machine
-only if you know the computer can take it. Set it lower to leave memory for other programs: ORSS
+only if you know the computer can take it. Where a run does not fit the limit (that 80 %, or the
+one you set) with all tiles at once, ORSS works on fewer. Set it lower to leave memory for other programs: ORSS
 then works on fewer tiles at once, which takes longer (about a third to two thirds longer in the
 runs measured) and gives the same pictures and values. If even one tile at a time does not fit,
 the run is refused and the message names the smallest limit that would do.

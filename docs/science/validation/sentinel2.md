@@ -8,6 +8,8 @@ The place is a square of 2.44 km with houses, roads, water, woods and fields. Th
 
 *Left: real, contains modified Copernicus Sentinel data 2025. Right: **simulated**, © OpenStreetMap contributors. Both halves use the same limits per colour (red 0.035–0.20, green 0.06–0.20, blue 0.085–0.20), chosen for display after the result was known. This also hides most of the haze.*
 
+Both pictures were computed before ORSS gave the light that the ground and the air pass back and forth its own direction (brighter towards the horizon), and have not been recomputed; a small change is expected in this town, and it was not computed.
+
 ## Every limit, and what was measured
 
 Two simulated pictures were made and both judged. The **second**, made with the newer ORSS, is the headline: this was decided before the image was opened. The measured values are its own.
@@ -102,7 +104,7 @@ One thing had been seen before: the desert work had already opened a small part 
 
 Three pieces of work are planned, none done yet ([work packages](../../development/WORK_PACKAGES.md)):
 
-- **WP-2.10o**: grass by season and care, with measured spectra of dense green grass beside dry grass. A rule for any place, not fitted to Utrecht, to be judged on another place.
+- **WP-2.10o**: grass by season and care, with measured spectra of dense green grass beside dry grass. A rule for any place, not fitted to Utrecht, to be judged on another place. Built since ([the rule](../physics/grass-by-season.md)), not yet judged on another place; the numbers of this page are from before it.
 - **WP-2.10p**: greenery where there is some: closed woods in leaf season, and trees in streets and gardens.
 - **WP-2.10q**: road surfaces as measured, then darker water that mirrors the sky.
 

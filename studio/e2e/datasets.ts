@@ -88,7 +88,9 @@ export async function resize(page: Page, real: Server, slug: string, name: strin
     `${real.url}${api}/projects/${slug}/documents/dataset/${name}`,
     {
       data: {
-        patch: { count, sensor: { chip_px: 64 } },
+        // 64 px images of a car park made to fill them hold almost no vehicle: these journeys
+        // are about the page, so they keep the car park of the images before the switch
+        patch: { count, sensor: { chip_px: 64 }, car_park: { fill_image: false } },
         patch_format: 'merge_patch',
         base_revision: null,
       },

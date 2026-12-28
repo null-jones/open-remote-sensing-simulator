@@ -332,8 +332,10 @@ def test_wp29b6_bands_one_atmosphere_height_puts_off_are_named(
 
 
 def test_wp29b6_the_estimate_made_first_counts_the_terrain(
-    write_run: RunWriter, tmp_path: Path
+    write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # both figures for the Python tracer, which traces terrain
+    monkeypatch.setenv("ORSS_CORE", "python")
     sha = _dem(tmp_path / "case", _plane(0.0))
     scene = _scene(sha, max_triangles=1_000_000)
     run = write_run(scene, outputs=_OUTPUTS, noise_estimate=False)
@@ -344,8 +346,10 @@ def test_wp29b6_the_estimate_made_first_counts_the_terrain(
     with_terrain = estimate_run(load_run(run)[0])
     seated = 200_000_000 + SEATING_BYTES
     assert with_terrain.terrain_bytes == seated
-    difference = with_terrain.memory_bytes - estimate_run(load_run(plain)[0]).memory_bytes
-    assert difference == seated
+    flat_one = estimate_run(load_run(plain)[0])
+    # but for the scratch files, which hold one layer more over terrain
+    difference = with_terrain.memory_bytes - with_terrain.mapped_bytes
+    assert difference - (flat_one.memory_bytes - flat_one.mapped_bytes) == seated
 
 
 def test_wp29b6_a_smoothed_run_says_so_and_has_no_sun_note_when_nothing_can_shade(

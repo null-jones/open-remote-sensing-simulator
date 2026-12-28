@@ -92,14 +92,13 @@ from orss.services.run.accuracy import (
     view_angle_error,
     view_angle_text,
 )
+from orss.services.run.by_rows import picture_by_rows
 from orss.services.run.colour import (
     GAMMA,
     LOWEST_WHITE,
     TRUE_COLOUR_NM,
     irradiance_factor,
     quicklook_bands,
-    to_pixels,
-    white_level,
 )
 from orss.services.run.credits import ATTRIBUTION_NAME, attribution_text
 from orss.services.run.estimate import (
@@ -124,6 +123,11 @@ from orss.services.run.notes import (
     material_sources,
     opaque_vegetation,
     opaque_vegetation_text,
+    plain_blur,
+    plain_fills,
+    plain_names,
+    plain_noise,
+    plain_terrain,
 )
 from orss.services.run.output import (
     MARKER,
@@ -187,6 +191,13 @@ LAYER_NOTES = {
         "reflectance of the image: shadow, shading and slopes are not in it. On glass and bare "
         "metal it is the reflectance at normal incidence (glass: pane and interior), not an "
         "albedo."
+    ),
+}
+#: The same in everyday words, for a viewer.
+PLAIN_LAYER_NOTES = {
+    "surface_reflectance": (
+        "Reflectance is what each surface itself reflects, without shadow, shading or slope. On "
+        "glass and bare metal it is the value seen straight on."
     ),
 }
 
@@ -744,20 +755,31 @@ def _describe(
         caveats = (*caveats, Caveat("assumed_heights", heights))
     if opaque := opaque_vegetation(plan.bundle.expanded_scene):
         text = opaque_vegetation_text(opaque)
-        caveats = (*caveats, Caveat("opaque_leaves", text, "caution"))
+        plain = (
+            f"Leaves that have made-up colours let no light through, so they look too dark in "
+            f"near infrared: {plain_names(opaque)}."
+        )
+        caveats = (*caveats, Caveat("opaque_leaves", text, "caution", plain))
         warnings.append(opaque_vegetation_text(opaque))
     if surroundings_note is not None:
-        caveats = (*caveats, Caveat("surroundings_first_pass", surroundings_note, "caution"))
+        plain = surroundings_note.replace(
+            "State `surroundings` in the run to avoid it.",
+            "Naming the surroundings in the run avoids it.",
+        )
+        caveats = (
+            *caveats,
+            Caveat("surroundings_first_pass", surroundings_note, "caution", plain),
+        )
         warnings.append(surroundings_note)
     if off_axis is not None and abs(off_axis.error) > VIEW_ERROR_WARNING:
         angle = view_angle_text(off_axis).capitalize() + "."
         caveats = (*caveats, Caveat("one_view_angle", angle))
     sampling_noise, noisy = _sampling_noise(plan, made.noise_nm, noise_split)
     if noisy:
-        caveats = (*caveats, Caveat("noise", noisy))
+        caveats = (*caveats, Caveat("noise", noisy, plain=plain_noise(noisy)))
     bands = plan.bundle.sensor.band_table()
     if filled := fill_note(plan.gap_fills, bands, plan.camera.altitude_m):
-        caveats = (*caveats, Caveat("filled_spectra", filled))
+        caveats = (*caveats, Caveat("filled_spectra", filled, plain=plain_fills(filled)))
     brief = brief_notes(
         filled=fill_brief(plan.gap_fills, bands),
         preview=plan.preview,
@@ -787,19 +809,28 @@ def _describe(
         brief = (*brief, swallowed)
     if plan.blur_warnings:
         sharper = "; ".join(issue.message for issue in plan.blur_warnings)
-        caveats = (*caveats, Caveat("blur", f"Sharpness: {sharper}."))
+        caveats = (
+            *caveats,
+            Caveat("blur", f"Sharpness: {sharper}.", plain=plain_blur(f"Sharpness: {sharper}.")),
+        )
         brief = (*brief, "Sharpness: not all of the sensor's blur is known or modelled.")
     if glint is not None:
         full, short = glint_notes(glint)
         caveats = (*caveats, Caveat("glint", full))
         brief = (*brief, short)
     layer_notes = {n: t for n, t in LAYER_NOTES.items() if n in layer_names}
-    caveats = (*caveats, *(Caveat(f"layer_{n}", t) for n, t in layer_notes.items()))
+    caveats = (
+        *caveats,
+        *(Caveat(f"layer_{n}", t, plain=PLAIN_LAYER_NOTES[n]) for n, t in layer_notes.items()),
+    )
     # which elevation the ground is, then shadows that may be missing, where the user looks first
     elevation = getattr(plan.bundle.scene.ground, "elevation", None)
     if plan.ground is not None and elevation is not None:
         said = resolution_statement(plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m)
-        caveats = (*caveats, Caveat("terrain_elevation", said))
+        plain = resolution_statement(
+            plan.ground.surface, elevation.path, plan.camera.nadir_gsd_m, name_file=False
+        )
+        caveats = (*caveats, Caveat("terrain_elevation", said, plain=plain))
         brief = (*brief, said)
     if plan.ground is not None:
         for code, note in (
@@ -807,7 +838,7 @@ def _describe(
             ("terrain_heights", plan.ground.height_note),
         ):
             if note is not None:
-                caveats = (*caveats, Caveat(code, note, "caution"))
+                caveats = (*caveats, Caveat(code, note, "caution", plain_terrain(note)))
                 brief = (*brief, note)
     if surroundings_note is not None:
         brief = (*brief, surroundings_note)
@@ -880,9 +911,19 @@ def _describe(
         clock.seconds,
         notes,
         brief,
+        late_warnings=_python_loop_line(made.renderer.provenance()),
         caveats=caveats,
         place="" if position is None else position.text,
     )
+
+
+def _python_loop_line(provenance: dict[str, Any]) -> tuple[str, ...]:
+    """One line for a terminal where ``ORSS_CORE=rust`` asked for the Rust loop and the run
+    was traced in Python. Under ``auto`` the Python tracer is expected, so nothing is said."""
+    needed = provenance.get("tracer", {}).get("not_in_the_rust_loop", [])
+    if not needed or rust_core.choice() != "rust":
+        return ()
+    return (f"Traced in Python: the Rust loop does not do {', '.join(needed)}.",)
 
 
 def _render(
@@ -959,11 +1000,14 @@ def _render(
 def _glint_record(
     plan: RunPlan, made: _Simulated, saturated: int | None = None
 ) -> dict[str, Any] | None:
-    """What the run says about glint; None for a scene without glass or metal (or water in
-    which no pixel mirrors the sun). ``saturated`` is how many of the glinting pixels saturate
-    the detector; counted here if not given."""
+    """What the run says about glint; None for a scene without glass, metal or coated paint
+    (or water in which no pixel mirrors the sun). ``saturated`` is how many of the glinting
+    pixels saturate the detector; counted here if not given."""
     clipped = made.clipped
-    if clipped is None or (not clipped.pixels and not plan.scene.materials.has_specular):
+    if clipped is None or (
+        not clipped.pixels
+        and not (plan.scene.materials.has_specular or plan.scene.materials.has_coat)
+    ):
         return None
     # of the pixels that glint: others may saturate for any reason
     if saturated is None and (mask := made.spectral.get("saturated")) is not None:
@@ -1594,12 +1638,18 @@ def _quicklook(
     that glint do not set the stretch: a few per cent of them would darken everything else."""
     chosen = quicklook_bands(plan)
     factor = irradiance_factor(plan, tables)[chosen]
-    image = np.asarray(radiance[:, :, chosen], dtype=np.float64) * factor
+    rows, columns = radiance.shape[:2]
+
+    # by rows: a large picture's reflectance as doubles, and the copies its percentile and
+    # its pixels take, would be more than the plan counts for putting the run together
+    def reflectance(strip: slice) -> NDArray[np.float64]:
+        return np.asarray(radiance[strip][:, :, chosen], dtype=np.float64) * factor
+
     # the pixels that set the stretch: all of them if every one glints
-    kept = None if glinting is None or glinting.all() or not glinting.any() else ~glinting
-    white = white_level(image if kept is None else image[kept])
-    pixels = to_pixels(image, white)
-    return _stretch(plan, chosen, factor, white, kept is not None), pixels
+    left_out = None if glinting is None or glinting.all() or not glinting.any() else glinting
+    rows_at_once = max(1, STRIP_BYTES // (columns * 3 * 8))
+    white, pixels = picture_by_rows(reflectance, (rows, columns), left_out, rows_at_once)
+    return _stretch(plan, chosen, factor, white, left_out is not None), pixels
 
 
 def _stretch(
@@ -1745,6 +1795,8 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
         "scene": scene,
         "sensor": sensor,
         "air": air,
+        # as computed: the acquisition records it only where the run sets it by angles
+        "sun_zenith_deg": float(plan.atmosphere.geometry.solar_zenith_deg),
         "typed_materials": sorted(typed),
         "typed_classes": {c: n for c, n in by_class.items() if n},
     }

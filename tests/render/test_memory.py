@@ -43,6 +43,8 @@ GRADED = TabulatedSky(0.0, [[1 + np.cos(np.radians(10 * k + 5)) for k in range(3
 LOOPS = ["python", "rust"]
 #: a limit at which the tiles of :func:`_renderer` split once or twice
 SMALL = 80_000
+#: the same for the glass scene, whose tables are far larger: four parts, not 1600
+GLASS_SMALL = 24_000_000
 
 
 def _loop(loop: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,8 +142,11 @@ def _leaf_count(renderer: Renderer) -> int:
     return len(renderer.trace_tile(renderer.blocks()[0]).parts)
 
 
-@pytest.mark.parametrize("loop", LOOPS)
-@pytest.mark.parametrize("scene", ["leaves", "ramp", "mixed", "glass"])
+@pytest.mark.parametrize(
+    ("scene", "loop"),
+    # glass is traced in Python whichever is asked for, so it is run once
+    [(s, loop) for s in ("leaves", "ramp", "mixed") for loop in LOOPS] + [("glass", "python")],
+)
 def test_c2_tile_sizes_splits_and_workers_give_the_same_bytes(
     scene: str, loop: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -156,7 +161,9 @@ def test_c2_tile_sizes_splits_and_workers_give_the_same_bytes(
     tiled = _renderer(built, tile_size=16, workers=3)
     assert len(tiled.blocks()) > 1
     assert _bytes(_image(tiled, backwards=True)) == one
-    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", SMALL)
+    # glass is slow to trace: a higher limit, which still splits it in four
+    limit = GLASS_SMALL if scene == "glass" else SMALL
+    monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", limit)
     split = _renderer(built, workers=8)
     assert _leaf_count(split) >= 4
     assert split.tracer_name == ("python" if split.unsupported else loop)
@@ -307,9 +314,9 @@ def test_c1_the_planned_tile_is_the_fixed_parts_and_the_histories(
     assert tile_bytes(noisy, 32, 32, 2, 10) - without == 32 * 32 * 2 * 8 * 4 * 3 * 2
     most = history_bytes(plain, 32 * 32, 2, Rays())
     monkeypatch.setattr(renderer_module, "TABLE_LIMIT_BYTES", 1000)
-    assert history_bytes(plain, 32 * 32, 2, Rays()) == most - renderer_module._HISTORY_COPIES * (
-        288 * 2**20 - 1000
-    )
+    # records and the two tables of a merge are alive together here, not the shading too
+    copies = renderer_module._HISTORY_COPIES - 1
+    assert history_bytes(plain, 32 * 32, 2, Rays()) == most - copies * (288 * 2**20 - 1000)
     monkeypatch.undo()
     # a small tile cannot have more histories than its samples make
     few = settings(samples_per_pixel=1, tile_size=8, max_depth=2)
@@ -689,12 +696,14 @@ def test_c1_the_bound_of_a_tile_counted_by_hand(
     name: str, rays: Rays, pairs: int, one: int
 ) -> None:
     """100 pixels of 2 samples, 4 shadow splits, depth 3, two sky bases; three copies of the
-    table, and 270 B a waiting record (Python) or one batch's answer of 48 B a ray (Rust)."""
+    table while it is shaded, or two while it is merged with 270 B a waiting record (Python) or
+    one batch's answer of 48 B a ray (Rust), whichever is more."""
     given = settings(samples_per_pixel=2, shadow_splits=4, max_depth=3)
     assert Rays.of(**_SURFACES[name]) == rays
-    assert history_bytes(given, 100, 2, rays) == 3 * pairs * one + 270 * 2 * pairs
+    table = pairs * one
+    assert history_bytes(given, 100, 2, rays) == max(3 * table, 2 * table + 270 * 2 * pairs)
     core = replace(rays, waiting=False)
-    assert history_bytes(given, 100, 2, core) == 3 * pairs * one + 48 * 800
+    assert history_bytes(given, 100, 2, core) == max(3 * table, 2 * table + 48 * 800)
 
 
 def test_c1_the_answer_that_is_coming_is_counted(monkeypatch: pytest.MonkeyPatch) -> None:

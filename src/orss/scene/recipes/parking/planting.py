@@ -25,6 +25,7 @@ from orss.scene.recipes.parking.geometry import (
     Occupied,
     Polygon,
     add,
+    bounds,
     centre,
     contains_point,
     left_of,
@@ -45,6 +46,9 @@ HEDGE_M = 1.0
 MAX_TREES = 16
 """Library trees have up to 0.6 million triangles and the renderer holds 20 million in all:
 at most this many are trees (spread over the places that ask for one), the rest shrubs."""
+
+
+MOST_TREES_LARGE = 90
 
 
 def kerb_solids(site: Site, use: Materials) -> list[Document]:
@@ -268,8 +272,12 @@ def site_planting(
             break
         at = (float(rng.uniform(x0, x1)), float(rng.uniform(y0, y1)))
         left -= verge_tree(at, float(rng.uniform(1.5, 5.0)))
-    step = max(1.0, len(wanted) / MAX_TREES)
-    chosen = {int(k * step) for k in range(min(len(wanted), MAX_TREES))}
+    most = MAX_TREES
+    if site.zones:  # a large lot: a tree to about 250 m2, up to a limit of the renderer's triangles
+        x0, y0, x1, y1 = bounds(site.outline)
+        most = min(MOST_TREES_LARGE, max(MAX_TREES, int((x1 - x0) * (y1 - y0) / 250.0)))
+    step = max(1.0, len(wanted) / most)
+    chosen = {int(k * step) for k in range(min(len(wanted), most))}
     for number, (at, radius, foot) in enumerate(wanted):
         if number in chosen or not shrubs:
             plant_tree(at, radius, foot)

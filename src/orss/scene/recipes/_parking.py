@@ -45,7 +45,13 @@ class Standard:
 class CarParkParams(RecipeParams):
     """Parameters of :func:`car_park`. ``None`` overrides follow ``condition``."""
 
-    bays: int = Field(default=60, ge=4, le=MAX_BAYS, description="Number of parking bays.")
+    bays: int = Field(
+        default=60,
+        ge=4,
+        le=MAX_BAYS,
+        description="Number of parking bays. Not used with "
+        "layout large, which fills lot_width_m x lot_depth_m.",
+    )
     rows: int | None = Field(
         default=None,
         ge=1,
@@ -54,12 +60,23 @@ class CarParkParams(RecipeParams):
         "as deep.",
     )
     standard: Literal["uk", "us", "nl"] = Field(default="uk", description="Bay and aisle sizes.")
-    layout: Literal["rows", "any", "blocks", "angled", "l_shape", "ring", "strip", "roadside"] = (
-        Field(
-            default="rows",
-            description="'rows': straight rows of bays by one aisle pattern. The others are "
-            "drawn from the seed (orss.scene.recipes.parking); 'any' draws the type too.",
-        )
+    layout: Literal[
+        "rows", "any", "blocks", "angled", "l_shape", "ring", "strip", "roadside", "large"
+    ] = Field(
+        default="rows",
+        description="'rows': straight rows of bays by one aisle pattern. 'large': a lot of "
+        "lot_width_m by lot_depth_m holding what fits, with a store, drive-throughs and "
+        "sections that differ. The others are drawn from the seed "
+        "(orss.scene.recipes.parking); 'any' draws the type too, never 'large'.",
+    )
+    lot_width_m: float | None = Field(
+        default=None,
+        ge=32,
+        le=260,
+        description="Side of a 'large' lot along the store front; 'bays' is then not used.",
+    )
+    lot_depth_m: float | None = Field(
+        default=None, ge=32, le=260, description="Other side of a 'large' lot, towards the street."
     )
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
     building: str | None = Field(
@@ -424,7 +441,7 @@ def parked_car(
             entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
         return entry, {}
     surfaces: dict[str, Document] = {}
-    material = use(role)
+    material = use.car_paint(role)
     if glazing:
         surface = f"surface_{name}"
         ahead = (math.cos(turn), math.sin(turn))

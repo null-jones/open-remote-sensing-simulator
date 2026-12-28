@@ -242,6 +242,9 @@ class OperationSpec(_Model):
     #: ``admit(parameters, estimate, project_root)``, called at submit: it raises to refuse a
     #: job (one that needs the user's confirmation, say)
     admit: str | None = None
+    #: ``preflight(parameters, project_root, inputs)``, called at submit of a job on a project's
+    #: documents: it raises to refuse one that could only fail once started
+    preflight: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -253,7 +256,7 @@ class OperationSpec(_Model):
             )
         return value
 
-    @field_validator("function", "parameters", "result", "estimator", "admit")
+    @field_validator("function", "parameters", "result", "estimator", "admit", "preflight")
     @classmethod
     def _path(cls, value: str | None) -> str | None:
         if value is not None and not _IMPORT_PATH.fullmatch(value):

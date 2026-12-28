@@ -140,8 +140,8 @@ def chip_radius_m(
         for k in range(_HEADINGS):
             seen = seen_offsets(
                 sensor.chip_px if chip_px is None else chip_px,
-                view.gsd_m.max if gsd_m is None else gsd_m,
-                sensor.altitude_m,
+                spec.gsd_range().max if gsd_m is None else gsd_m,
+                spec.altitude_m(),
                 off_nadir,
                 0.0,
                 k * 360.0 / _HEADINGS,
@@ -204,8 +204,8 @@ def _what_fits(
             middle = (low + high + 1) // 2
             low, high = (middle, high) if fits(middle * 4) else (low, middle - 1)
         return f"With sensor.chip_px {low * 4} it fits"
-    small, large = 0, int(spec.view.gsd_m.max * 1000) - 1  # millimetres
-    if large > 0 and fits(gsd_m=0.001):
+    small, large = 0, int(spec.gsd_range().max * 1000) - 1  # millimetres
+    if large > 0 and not spec.fixed_pixel() and fits(gsd_m=0.001):
         small = 1
         while small < large:
             middle = (small + large + 1) // 2

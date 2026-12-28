@@ -123,18 +123,20 @@ for (const by of ['mouse', 'keyboard'] as const)
     expect(
       (await get(page.request, `${real.url}${api}/projects/${slug}/datasets`)).datasets,
     ).toHaveLength(0);
-    if (by === 'mouse') await page.getByRole('radio', { name: '20', exact: true }).click();
+    // away from the default of 20, one choice; the set's number goes back with the small images
+    if (by === 'mouse') await page.getByRole('radio', { name: '100', exact: true }).click();
     else {
-      await tabTo(page, '100', 'radio'); // the one checked is the group's stop
-      await page.keyboard.press('ArrowLeft');
+      await tabTo(page, '20', 'radio'); // the one checked is the group's stop
+      await page.keyboard.press('ArrowRight');
     }
     await expect(page).toHaveURL(/\/datasets\/[^/]+$/);
     const name = page.url().split('/').at(-1)!;
     // the page's own change is in before somebody else's
     const stored = `${real.url}${api}/projects/${slug}/documents/dataset/${name}`;
-    await expect.poll(async () => (await get(page.request, stored)).data.count).toBe(20);
+    await expect.poll(async () => (await get(page.request, stored)).data.count).toBe(100);
     // small images, so that the journey ends today
     await patch(page.request, `${real.url}${api}/projects/${slug}/documents/dataset/${name}`, {
+      count: 20,
       sensor: { chip_px: 64 },
     });
     await expect(page.getByRole('button', { name: 'Make 20 images' })).toBeEnabled();
@@ -203,6 +205,29 @@ test('WP-2.4g5.2 a slider changes the document, Undo takes it back, an edit else
   await expect(from).toHaveValue('30');
   // the refused save is the one expected complaint of the browser
   expect(problems.filter((p) => !p.includes('409'))).toEqual([]);
+});
+
+test('WP-2.11l car parks fill the image in a new set, and can be told not to', async ({
+  page,
+  request,
+}) => {
+  const problems = watch(page);
+  await createProject(request, 'g5l');
+  await request.post(`${api}/projects/g5l/datasets`, {
+    data: { kind: 'car-parks', name: 'cars' },
+  });
+  const url = `${api}/projects/g5l/documents/dataset/cars`;
+  const fill = async () => (await get(request, url)).data.car_park.fill_image;
+  expect(await fill()).toBe(true);
+  await page.goto('/p/g5l/datasets/cars');
+  await page.getByRole('button', { name: /^Fill image/ }).click();
+  await expect(page.getByRole('radio', { name: 'On', exact: true })).toBeChecked();
+  await shot(page, 'wp211l-fill-image-1440');
+  await page.getByRole('radio', { name: 'Off', exact: true }).check();
+  await expect.poll(fill).toBe(false);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(fill).toBe(true);
+  expect(problems).toEqual([]);
 });
 
 test('WP-2.4g5.3 too few is said, and its button removes it', async ({ page, real }) => {

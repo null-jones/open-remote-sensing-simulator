@@ -1,6 +1,7 @@
 """WP-1.13q: what layered ground is charged, and what is refused. No test depends on the
 speed of the machine: the constants are fitted with ``scripts/ground_cost.py``."""
 
+import math
 from typing import Any, get_args
 
 import pytest
@@ -229,3 +230,26 @@ def test_wp113q_the_message_says_what_costs_most_and_what_to_change() -> None:
     assert "spacing_m" in message
     assert "masks" in message
     assert message.count(". ") <= 1
+
+
+def test_wp210o_areas_side_by_side_cost_what_their_edges_do_stacked_ones_more() -> None:
+    def ramp(offset_m: float) -> dict[str, Any]:
+        areas = [
+            {
+                "outer_m": [
+                    [offset_m * i + 4 * math.cos(k * math.pi / 8), 4 * math.sin(k * math.pi / 8)]
+                    for k in range(16)
+                ],
+                "from": 0,
+                "to": 1,
+            }
+            for i in range(30)
+        ]
+        stops = [{"material": "m", "share": 0.5}] * 2
+        return {"type": "ramp", "stops": stops, "areas": areas}
+
+    apart, stacked = seconds(ramp(20.0)), seconds(ramp(0.0))
+    # 30 outlines on one spot: some hundreds of edge tests a point, 0.067 s each above the first 24;
+    # side by side a point meets one or two of them and is charged 0.01 s a test
+    assert stacked > 15.0
+    assert apart < 5.0

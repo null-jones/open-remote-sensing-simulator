@@ -45,6 +45,7 @@ from orss.errors import OrssError, RenderError, SpecError, SpecLoadError, SpecVa
 from orss.instrument.spec.models import (
     CORE_SUPPORT_LOG2,
     FULL_SUPPORT_LOG2,
+    FramingCamera,
     RegularBands,
     ResolvedBand,
     SensorSpec,
@@ -469,6 +470,30 @@ def _water_issues(
     ]
 
 
+def _image_size_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
+    """A run that asks for more of the sensor's image than there is."""
+    cut = None if run.acquisition is None else run.acquisition.image_size_px
+    if cut is None:
+        return []
+    camera = sensor.camera
+    if isinstance(camera, FramingCamera):
+        rows, columns = camera.rows, camera.columns
+    else:
+        rows, columns = camera.rows(), camera.columns()
+    if cut[0] <= rows and cut[1] <= columns:
+        return []
+    return [
+        Issue(
+            "run",
+            "/acquisition/image_size_px",
+            IssueCode.INVALID_RANGE,
+            f"asks for {cut[0]} rows by {cut[1]} columns of a sensor whose image has {rows} by "
+            f"{columns}: give at most that, or remove image_size_px",
+            f"{cut[0]} x {cut[1]}",
+        )
+    ]
+
+
 def _acquisition_issues(run: RunSpec, scene: SceneSpec, atmosphere: AtmosphereSpec) -> list[Issue]:
     return [
         issue
@@ -535,6 +560,7 @@ def validate_run_documents(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m,
             ),
             *_acquisition_issues(run, scene, atmosphere),
+            *_image_size_issues(run, sensor),
             *_aerosol_profile_issues(
                 effective_acquisition(run.acquisition, scene, sensor).sensor_altitude_m, atmosphere
             ),
@@ -738,8 +764,32 @@ def read_mesh_extents(
         for i, c in enumerate(entry.choices)
         if isinstance(c.geometry, Mesh)
     ]
+    unfetched = _unfetched_extents({p for _, p in wanted}, base_dir, scene_dir)
+    wanted = [w for w in wanted if w[1] not in unfetched]
     found, issues = _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
-    return _with_contacts(scene, found, issues, base_dir, scene_dir)
+    found, issues = _with_contacts(scene, found, issues, base_dir, scene_dir)
+    return {**found, **unfetched}, issues
+
+
+def _unfetched_extents(paths: set[str], base_dir: Path, scene_dir: str) -> dict[str, Bounds]:
+    """The extent, by their published size, of the meshes of published models that have not
+    been fetched: as with objects, their absence does not stop a check (running needs them),
+    and copies can be placed around them."""
+    absent = {p for p in paths if not (base_dir / scene_dir / p).is_file()}
+    if not absent:
+        return {}
+    from orss.services.models import published_assets  # it reads documents through here
+
+    library = published_assets()
+    if library is None:
+        return {}
+    found: dict[str, Bounds] = {}
+    for asset in (*library.assets.values(), *library.shadowed.values()):
+        for level in asset.levels:
+            if (path := asset.mesh_path(level)) in absent:
+                half = (asset.length_m / 2, asset.width_m / 2)
+                found[path] = ((-half[0], -half[1], 0.0), (*half, asset.height_m))
+    return found
 
 
 def _with_contacts(

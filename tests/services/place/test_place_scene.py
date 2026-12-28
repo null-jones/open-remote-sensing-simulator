@@ -474,7 +474,8 @@ def test_wp210c2_ac6_the_run_passes_check(project: Path, town: str) -> None:
     # here either, and no geometry problem is found (meshes not fetched are judged by nothing)
     # the picture is smaller than the box: things outside it are out of view, and nothing else
     assert {p.code for p in check.geometry.problems} <= {"out_of_view"}
-    assert {w.code.value for w in check.warnings} <= {"unverified_reference"}
+    # the canopies of woods and gardens overlap by design (WP-2.10p)
+    assert {w.code.value for w in check.warnings} <= {"unverified_reference", "overlap_possible"}
     run = yaml.safe_load(get_document(project, "run", "place").text)
     # 10:30 local mean solar time on 21 June, 5 degrees east
     assert run["acquisition"]["time_utc"] == "2024-06-21T10:10:00Z"

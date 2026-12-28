@@ -41,11 +41,13 @@ from orss.services.dataset_sets import dataset_jobs_of, project_sets_locked
 from orss.services.dataset_timing import (
     CHIP_FIXED_S,
     CHIP_S_PER_PIXEL_SAMPLE,
+    KIND_COST,
     Estimate,
     Timing,
     estimate_time,
     note_timing,
     read_timings,
+    sensor_seconds,
 )
 from orss.services.dataset_view import (
     CHIP_ID,
@@ -204,6 +206,9 @@ class ProjectDatasetPlan(_Model):
     estimated_time_s: float
     estimated_disk_bytes: int
     free_disk_bytes: int
+    fits_count: int = Field(
+        default=0, description="About the most images of this document the free disk takes."
+    )
     needs_confirm_long: bool
     next_step: str
     missing_models: tuple[MissingModel, ...] = Field(
@@ -289,7 +294,10 @@ class DatasetReport(_Model):
 def chip_seconds(spec: DatasetSpec, recipe: str) -> float:
     """The estimated seconds to make one image of ``recipe``."""
     spp = spec.samples_of(recipe)
-    return float(CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp)
+    model = KIND_COST.get(recipe, 1.0) * (
+        CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp
+    )
+    return float(model + sensor_seconds(spec))
 
 
 def estimate_of_spec(spec: DatasetSpec) -> tuple[float, int, dict[str, int], dict[str, int]]:
@@ -401,7 +409,7 @@ def describe_build_time(time: Estimate, made: int, count: int) -> str:
 def _document(root: str, name: str, revision: str | None = None) -> DatasetSpec:
     from orss.services.datasets import load_dataset
 
-    return load_dataset(get_document(root, "dataset", name, revision).text)
+    return load_dataset(get_document(root, "dataset", name, revision).text, root)
 
 
 def _pinned(inputs: Sequence[JobInput]) -> JobInput:
@@ -428,7 +436,8 @@ def estimate_build_dataset(
         return CostEstimate(time_s=60.0, confidence="low", basis="nothing is rendered")
     try:
         item = _pinned(inputs)
-        time, disk, _ = _cost(root, _document(root, item.name, item.revision_id))
+        spec = _document(root, item.name, item.revision_id)
+        time, disk, _ = _cost(root, spec)
     except OrssError:
         # the job says what is wrong
         return CostEstimate(time_s=1.0, confidence="low", basis="the dataset cannot be read")
@@ -451,15 +460,45 @@ def _why_confirm(seconds: float, disk: int, free: int) -> str:
     return " and ".join(reasons)
 
 
+#: of the free disk a set is planned to take at most
+_FITS_SHARE = 0.9
+
+
+def _fits(free: int, disk: int, count: int, made: int) -> int:
+    """About how many images of this document the free disk takes: a set holds every image,
+    the cache gains the new ones, so ``disk`` is for ``2 count - made`` images' worth."""
+    each = disk / max(1, 2 * count - made)
+    return int(_FITS_SHARE * free / (2 * each)) if each > 0 else 0
+
+
+def _why_no_room(disk: int, free: int, fits: int) -> str:
+    way = f"lower count to at most {fits}, or " if fits else ""
+    return (
+        f"this build needs about {disk / 1e9:.1f} GB of disk and {free / 1e9:.1f} GB is free: "
+        f"{way}free space (remove old runs and sets under About, Disk use, or `orss disk`)"
+    )
+
+
 def admit_build_dataset(
     parameters: BuildDatasetParameters, estimate: CostEstimate | None, root: str | None
 ) -> None:
-    """Refuse a very large build that nobody confirmed."""
-    if parameters.confirm_long or root is None or estimate is None:
+    """Refuse a build that will not fit on the disk, confirmed or not, and a very large one
+    that nobody confirmed."""
+    if root is None or estimate is None:
         return
     if estimate.time_s is None or estimate.disk_bytes is None:
         return  # the dataset cannot be read; the job says why
-    why = _why_confirm(estimate.time_s, estimate.disk_bytes, shutil.disk_usage(root).free)
+    free = shutil.disk_usage(root).free
+    # A resumed build has its made images on disk already, which the figure does not take off,
+    # so it is not held to it: if there is no room after all, the job stops and says so.
+    if parameters.resume_of is None and estimate.disk_bytes > free:
+        raise InvalidJobParametersError(
+            _why_no_room(estimate.disk_bytes, free, 0),
+            field_errors=[("count", "too many images for the free disk")],
+        )
+    if parameters.confirm_long:
+        return
+    why = _why_confirm(estimate.time_s, estimate.disk_bytes, free)
     if why:
         raise InvalidJobParametersError(
             f"this build needs {why}. Tell the user these figures; if they agree, submit again "
@@ -476,7 +515,7 @@ def count_dataset_objects(root: str, name: str) -> DatasetObjects:
     head = get_document(root, "dataset", name)
     library = asset_library(None)
     known = "" if library is None else " ".join(sorted(library.assets))
-    drawn, classes = cached_forecast(head.revision.revision_id, head.text, known)
+    drawn, classes = cached_forecast(head.revision.revision_id, head.text, known, str(root))
     return DatasetObjects(drawn=drawn, classes=classes)
 
 
@@ -535,7 +574,7 @@ def plan_project_dataset(
             without them the time is the model's.
         objects: also the expected objects per class, which takes some seconds more.
     """
-    from orss.services.datasets import input_warnings, plan_dataset
+    from orss.services.datasets import input_warnings, memory_shortage, plan_dataset
     from orss.services.recipes import asset_library
 
     spec = _document(root, name)
@@ -554,8 +593,11 @@ def plan_project_dataset(
     needs = data + (() if needed_model is None else (needed_model,))
     free = shutil.disk_usage(root).free
     confirm = bool(_why_confirm(time.central_s, disk, free))
-    if disk > free:
-        next_step = "free disk space or lower count: this build does not fit"
+    fits = _fits(free, disk, spec.count, len(made))
+    if memory_shortage(spec):
+        next_step = "this set does not fit this computer's memory; change it as the warning says"
+    elif disk > free:
+        next_step = _why_no_room(disk, free, fits)
     elif confirm:
         next_step = (
             "tell the user the time and disk, and if they agree start it with confirm_long: true"
@@ -584,6 +626,7 @@ def plan_project_dataset(
         estimated_time_s=round(time.central_s),
         estimated_disk_bytes=disk,
         free_disk_bytes=free,
+        fits_count=fits,
         needs_confirm_long=confirm,
         next_step=next_step,
         made=len(made),
@@ -622,7 +665,10 @@ def _journal_of(
                 "start": {**value["start"], "dataset": item.name, "revision_id": item.revision_id}
             }
         chip = value.get("chip", {})
-        if chip.get("state") == "made" and chip.get("seconds", 0) > 0:
+        # a named sensor's images take longer for reasons the record does not hold: keeping
+        # them would spoil the estimate of other sets
+        timed = not spec.sensor.is_named()
+        if timed and chip.get("state") == "made" and chip.get("seconds", 0) > 0:
             recipe = str(chip["recipe"])
             spp = spec.samples_of(recipe)
             note_timing(Timing(recipe, spec.sensor.chip_px, spp, chip["seconds"], preview))

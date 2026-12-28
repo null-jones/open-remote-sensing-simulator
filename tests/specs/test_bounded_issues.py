@@ -364,6 +364,22 @@ def test_a_combined_problem_error_summarises_only_a_few_problems() -> None:
     assert len(caught.value.context["problems"]) == 5000  # type: ignore[index]
 
 
+def test_a_list_cut_short_names_the_errors_before_the_warnings() -> None:
+    """An error among more warnings than are listed is not hidden behind "and 5 more"; the
+    issues themselves keep their order."""
+    from orss.errors import SpecValidationError
+
+    warned = [
+        Issue("scene", f"/materials/m{i}", IssueCode.INVALID_VALUE, "w", severity=Severity.WARNING)
+        for i in range(24)
+    ]
+    wrong = Issue("scene", "/objects/z", IssueCode.INVALID_VALUE, "the real problem")
+    said = SpecValidationError([*warned, wrong])
+    assert "the real problem" in str(said).splitlines()[1]
+    assert "... and 5 more" in str(said)
+    assert said.issues[-1] is wrong
+
+
 def test_too_short_after_failed_items_counts_as_no_issue() -> None:
     """WP-1.2b: the cheap counter agrees with the converter for "too short after validation"."""
     from orss.specs.issues import _issue_count

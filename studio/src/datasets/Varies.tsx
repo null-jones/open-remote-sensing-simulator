@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useLatest } from '../lib/latest';
-import { icons, Info, Slider } from '../ui';
+import { icons, Info, Segmented, Slider } from '../ui';
 import { said, scaleOf, unitOf, type Control, type Value } from './format';
 
 const SETTLE_MS = 400;
@@ -65,7 +65,15 @@ function Row(props: {
     <li>
       <button type="button" className="datasets-row" aria-expanded={open} onClick={props.onOpen}>
         <b>{control.title}</b>
-        <span>{said(control, value)}</span>
+        {typeof value === 'boolean' ? (
+          // a mark, not a word: the page's words are few
+          <span>
+            <span aria-hidden="true">{value ? '✓' : '–'}</span>
+            <span className="ui-sr">{said(control, value)}</span>
+          </span>
+        ) : (
+          <span>{said(control, value)}</span>
+        )}
         <icons.DownIcon />
       </button>
       {open && (
@@ -75,7 +83,17 @@ function Row(props: {
               <p>{control.about}</p>
             </Info>
           </div>
-          {typeof value === 'number' ? (
+          {typeof value === 'boolean' ? (
+            <Segmented
+              label={control.title}
+              value={value ? 'on' : 'off'}
+              onChange={(v) => set(v === 'on')}
+              options={[
+                { value: 'on', label: 'On', disabled: props.disabled },
+                { value: 'off', label: 'Off', disabled: props.disabled },
+              ]}
+            />
+          ) : typeof value === 'number' ? (
             slider(control.title, value, set)
           ) : (
             <>

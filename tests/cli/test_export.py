@@ -14,7 +14,7 @@ def test_export_makes_a_new_folder_beside_the_run_and_never_writes_over(tmp_path
     run, data = make_run(tmp_path / "myrun")
     result = CliRunner().invoke(app, ["export", str(run)])
     assert result.exit_code == 0, result.output
-    folder = tmp_path / "myrun_drone-camera-5-bands_sun40deg"
+    (folder,) = tmp_path.glob("myrun_drone-camera-5-bands_sun40deg_??????")  # ends in the run's id
     np.testing.assert_array_equal(tifffile.imread(folder / f"{folder.name}_radiance.tif"), data)
     assert "No place on the map" in " ".join(result.output.split())
     again = CliRunner().invoke(app, ["export", str(run), "--format", "envi", "--labels"])

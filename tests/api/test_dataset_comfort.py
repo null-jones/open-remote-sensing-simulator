@@ -33,11 +33,10 @@ def test_wp24g7_a_set_can_be_made_of_full_or_quick_quality_and_says_which(
     for name, asked in (("full", "full"), ("quick", "quick"), ("plain", None)):
         body = {"kind": "car-parks", "name": name} | ({"quality": asked} if asked else {})
         found = api.post("/projects/p/datasets", json=body).json()
-        assert found["quality"] == asked
+        assert found["quality"] == (asked or "quick")  # WP-2.18e: a new set is quick
     assert _samples(api, "full") == quality["full"]
     assert _samples(api, "quick") == quality["quick"]
-    # a document's own default is as it was, and is neither choice
-    assert _samples(api, "plain") == {"car_park": 96, "lawn": 32, "terminal": 32}
+    assert _samples(api, "plain") == quality["quick"]
     bad = {"kind": "car-parks", "quality": "best"}
     assert api.post("/projects/p/datasets", json=bad).status_code == 422
 

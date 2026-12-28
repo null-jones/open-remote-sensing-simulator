@@ -29,7 +29,7 @@ from numpy.typing import NDArray
 from orss.errors import RenderError
 from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io import Layer, Provenance, ZarrWriter, open_zarr_writer
-from orss.render.assembly import Environment, EnvironmentAccumulator
+from orss.render.assembly import Environment, EnvironmentAccumulator, largest_bounced
 from orss.services.run import pipeline as run_pipeline
 from orss.services.run.accuracy import SHADOWED, SUNLIT, assembly_factors, noise_layer_name
 from orss.services.run.by_rows import noise_summary_by_rows, picture_by_rows
@@ -91,7 +91,7 @@ class _Run:
             self.noise_factors = assembly_factors(
                 made.tables, environment, plan.transfer_nm, made.noise_nm
             )
-        #: largest isotropic-sky transfer of any pixel, at least 1
+        #: largest transfer of the sky thrown back by the surroundings of any pixel, at least 1
         self.k_iso_max = 1.0
         #: bit 0 set where a pixel is sunlit, bit 1 where it is shadowed
         self.category = np.zeros((self.rows, self.columns), np.uint8)
@@ -251,8 +251,7 @@ def _render(
     order = tiles if tile_order is None else list(tile_order(tiles))
 
     def measured(window: Window, tile: RenderTile) -> None:
-        largest = np.fmax.reduce(tile.transfer.k_sky[0], axis=None, initial=1.0)
-        run.k_iso_max = max(run.k_iso_max, float(largest))
+        run.k_iso_max = max(run.k_iso_max, largest_bounced(tile.transfer, run.made.tables))
         take(window, tile)
 
     def before(done: int) -> None:

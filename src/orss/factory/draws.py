@@ -20,6 +20,7 @@ from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
 from orss.factory.site import GAP_M, SiteFacts, overlaps, seen_offsets
 from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
+from orss.scene.recipes.parking.large import LEAST_SIDE_M, MOST_SIDE_M
 from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 
 __all__ = [
@@ -160,7 +161,52 @@ def _occupancy(spec: DatasetSpec, index: int, numbers: np.random.Generator) -> f
     return 0.0 if empty else drawn
 
 
+_FILL_SIDES = Range(min=1.05, max=1.35)
+"""A car park that fills its image is this much wider and deeper than the image (chosen)."""
+
+
+def _filling(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
+    """A car park made to the size of its image."""
+    layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
+    image_m = spec.sensor.chip_px * _view(spec, index).gsd_m
+    width, depth = (
+        round(min(max(image_m * _uniform(layout, _FILL_SIDES), LEAST_SIDE_M), MOST_SIDE_M), 2)
+        for _ in range(2)
+    )
+    uk = float(layout.random()) < spec.car_park.uk_share
+    return {
+        "layout": "large",
+        "lot_width_m": width,
+        "lot_depth_m": depth,
+        "standard": "uk" if uk and split != "test_assets" else "us",
+        "occupancy": _occupancy(spec, index, numbers),
+        "condition": _condition(numbers, spec.car_park.condition),
+        "seed": _seed(spec, index, _RECIPE_SEED),
+    }
+
+
+def fill_warning(spec: DatasetSpec) -> str | None:
+    """Why some car parks of ``fill_image`` will not fill their image: a lot is at most
+    ``MOST_SIDE_M`` a side, and an image can show more ground than that. ``None`` if none."""
+    if not spec.car_park.fill_image or spec.recipe == "site":
+        return None
+    named = spec.sensor.is_named()
+    pixel = "the sensor's ground pixel" if named else "view.gsd_m.max"
+    side_m = spec.sensor.chip_px * spec.gsd_range().max
+    seen_m = side_m / math.cos(math.radians(spec.view.off_nadir_deg.max))
+    if seen_m <= MOST_SIDE_M:
+        return None
+    return (
+        f"car_park.fill_image cannot fill the largest images: a car park is at most "
+        f"{MOST_SIDE_M:g} m a side, but sensor.chip_px x {pixel} is {side_m:.0f} m of "
+        f"ground ({seen_m:.0f} m at view.off_nadir_deg.max). Open ground will show round it; "
+        f"to avoid that, lower sensor.chip_px{'' if named else ' or view.gsd_m.max'}"
+    )
+
+
 def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
+    if spec.car_park.fill_image:
+        return _filling(spec, index, split)
     layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
     bays = _bay_counts(spec, split)
     count = bays[int(layout.integers(len(bays)))]
@@ -267,7 +313,7 @@ def _view(spec: DatasetSpec, index: int) -> ViewDraw:
     share = Range(min=-view.offset_share, max=view.offset_share)
     compass = Range(min=0.0, max=360.0)
     return ViewDraw(
-        _uniform(rng, view.gsd_m),
+        _uniform(rng, spec.gsd_range()),
         _uniform(rng, view.off_nadir_deg),
         _uniform(rng, compass) % 360.0,
         _uniform(rng, compass) % 360.0,
@@ -351,7 +397,7 @@ def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
     seen = seen_offsets(
         spec.sensor.chip_px,
         view.gsd_m,
-        spec.sensor.altitude_m,
+        spec.altitude_m(),
         view.off_nadir_deg,
         view.view_azimuth_deg,
         view.image_top_azimuth_deg,

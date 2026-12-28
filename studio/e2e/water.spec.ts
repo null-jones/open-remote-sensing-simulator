@@ -272,7 +272,8 @@ test('WP-8.5a: the Water group works with sediment and algae in the water', asyn
   await shots(page, 'w17-view-lake');
 });
 
-test('WP-8.3b: Set up with water keeps to 45 words', async ({ page, wet }) => {
+// The page's limit, as in setup.spec.ts.
+test('WP-8.3b: Set up with water keeps to 49 words', async ({ page, wet }) => {
   await pool(page, wet.url, 'w-words');
   await expect(page.getByRole('radio', { name: /^Full · / })).toBeAttached({ timeout: 60_000 });
   const words = await page.evaluate(() => {
@@ -290,7 +291,7 @@ test('WP-8.3b: Set up with water keeps to 45 words', async ({ page, wet }) => {
     return seen;
   });
   console.log(`words on Set up: ${words.length}: ${words.join(' ')}`);
-  expect(words.length).toBeLessThanOrEqual(45);
+  expect(words.length).toBeLessThanOrEqual(49);
 });
 
 test('WP-8.3b: a car park has no Water group', async ({ page, wet }) => {
