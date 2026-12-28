@@ -244,7 +244,7 @@ def driving_cars(
     way they travel. On a two-way lane a car keeps to its side (left for ``uk``), so half the
     lane stays open; none stands where lanes meet or on a crossing."""
     rng = stream(seed, "driving")
-    wanted = round(parked * float(rng.uniform(*_DRIVING_SHARE)))
+    wanted = int(parked * float(rng.uniform(*_DRIVING_SHARE)))  # never more than the share
     standard = "uk" if site.standard == "nl" else site.standard
     keeps_left = DIMS[site.standard].keeps_left
     fit = Standard(_PARALLEL_FIT_M, DIMS[site.standard].bay_depth_m, 0.0, 0.0, keeps_left)

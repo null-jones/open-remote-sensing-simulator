@@ -3,7 +3,10 @@
 import itertools
 import math
 
+import numpy as np
 import pytest
+from PIL import Image, ImageDraw
+from scipy.ndimage import distance_transform_edt
 from tests.scene.recipes.helpers import spec_of
 from tests.scene.recipes.parking.checks import check, on_paving
 from tests.scene.recipes.parking.geometry import box, inside, shared_area
@@ -130,9 +133,10 @@ def test_wp211l_c2_no_island_stands_alone_in_open_paving() -> None:
             if _bay_beside(bays, place, theta, 0.9):
                 continue
             assert place.length_m >= 8.9
+            half = place.length_m / 2 + 0.6
             grown = box(
-                (place.x - math.cos(theta) * 4.4, place.y - math.sin(theta) * 4.4),
-                (place.x + math.cos(theta) * 4.4, place.y + math.sin(theta) * 4.4),
+                (place.x - math.cos(theta) * half, place.y - math.sin(theta) * half),
+                (place.x + math.cos(theta) * half, place.y + math.sin(theta) * half),
                 place.width_m + 1.4,
             )
             assert any(shared_area(grown, q) > 0.0 for q in edges) or (
@@ -264,3 +268,66 @@ def test_wp211l_the_lot_size_goes_with_the_large_layout(
 ) -> None:
     with pytest.raises(InvalidRecipeParameterError, match=says):
         car_park(**values)
+
+
+def _emptiest_m(site: Site, cell_m: float = 0.5) -> float:
+    """The radius of the largest circle about a point of the lot that no bay, island, walkway,
+    footway or shelter reaches, to about ``cell_m``."""
+    xs, ys = [p[0] for p in site.outline], [p[1] for p in site.outline]
+    x0, y0 = min(xs), min(ys)
+    size = (int((max(xs) - x0) / cell_m) + 1, int((max(ys) - y0) / cell_m) + 1)
+
+    def pixels(polygon: tuple[tuple[float, float], ...]) -> Points:
+        return [((x - x0) / cell_m, (y - y0) / cell_m) for x, y in polygon]
+
+    bare = Image.new("1", size, 1)
+    draw = ImageDraw.Draw(bare)
+    for polygon in (
+        *(b.polygon for b in site.bays),
+        *(i.polygon for i in site.islands),
+        *site.walkways,
+        *site.paths,
+        *site.shelters,
+    ):
+        draw.polygon(pixels(polygon), fill=0)
+    lot = Image.new("1", size, 0)
+    ImageDraw.Draw(lot).polygon(pixels(site.outline), fill=1)
+    far = distance_transform_edt(np.asarray(bare))
+    return float(far[np.asarray(lot)].max()) * cell_m
+
+
+def _area_m2(polygon: tuple[tuple[float, float], ...]) -> float:
+    pairs = itertools.pairwise((*polygon, polygon[0]))
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in pairs)) / 2
+
+
+def test_wp211l_c2_a_large_lot_uses_its_area() -> None:
+    """A lot holds about as many bays as a laid-out one: 310 to 330 square feet a car, aisles
+    included (29 to 31 m2), by the University of Idaho NIATT lab manual, "Parking Stall Layout
+    Considerations". The bounds are wider (median 25 to 40 m2, 95 % below 50 m2) for the
+    loop, walkway and islands, and small lots. No point is far from a bay, island or footway:
+    9 m is a lane of 7 m and the spare beside it."""
+    rng = np.random.default_rng(211)
+    per_bay, empty = [], []
+    for n in range(60):
+        width, depth = rng.uniform(32.0, 210.0, 2)
+        site = make_large(float(width), float(depth), ("us", "uk", "nl")[n % 3], n)
+        per_bay.append(_area_m2(site.outline) / len(site.bays))
+        empty.append(_emptiest_m(site))
+    assert 25.0 <= np.median(per_bay) <= 40.0
+    assert np.percentile(per_bay, 95) < 50.0
+    assert np.percentile(empty, 95) <= 9.5  # half a metre for the raster
+
+
+def test_wp211l_c2_angled_rows_are_whole_rows() -> None:
+    leaning = 0
+    for site in _lots():
+        rows: dict[int, int] = {}
+        for bay in site.bays:
+            lane = site.aisles[bay.aisle]
+            along = math.atan2(lane.b[1] - lane.a[1], lane.b[0] - lane.a[0])
+            if abs(math.cos(math.radians(bay.axis_deg) - along)) > 0.2:
+                rows[bay.run] = rows.get(bay.run, 0) + 1
+        assert all(count >= 5 for count in rows.values()), rows
+        leaning += len(rows)
+    assert leaning > 10
