@@ -18,9 +18,12 @@ from orss.instrument.spec.models import (
     Optics,
     PartsBlur,
     Platform,
+    ReflectanceDn,
     RegularBands,
     ResolvedBand,
     SensorSpec,
+    SignalToNoise,
+    SnrBand,
     SuperGaussianShape,
 )
 
@@ -38,8 +41,11 @@ __all__ = [
     "Optics",
     "PartsBlur",
     "Platform",
+    "ReflectanceDn",
     "RegularBands",
     "ResolvedBand",
     "SensorSpec",
+    "SignalToNoise",
+    "SnrBand",
     "SuperGaussianShape",
 ]

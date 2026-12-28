@@ -571,6 +571,36 @@ def triangle_intersector(
     return (_EmbreeMesh if _choose(backend) == "embree" else _MitsubaMesh)(vertices, faces)
 
 
+class _SharedMesh(_EmbreeMesh):
+    """One mesh on the Embree device that every scene of :mod:`orss.render.embree_c` shares:
+    ``embreex`` makes a device for each of its scenes, and some hundreds of those crash."""
+
+    def __init__(self, vertices: Float32, faces: NDArray[np.uint32]) -> None:
+        self._shared = embree_c.Scene()
+        self._shared.add_triangles(0, vertices, faces)
+        self._shared.commit()
+
+    def intersect(self, origin: Float32, direction: Float32) -> Hits:
+        if not len(origin):
+            return _no_hits()
+        t, u, v, primitive, geometry, _ = self._shared.intersect(origin, direction)
+        index = np.flatnonzero(geometry != embree_c.INVALID)
+        face = primitive[index].astype(np.int64)
+        return Hits(index, t[index], np.zeros(len(index), np.int64), face, u[index], v[index])
+
+    def occluded(self, origin: Float32, direction: Float32) -> NDArray[np.bool_]:
+        if not len(origin):
+            return np.zeros(0, bool)
+        return self._shared.occluded(origin, direction)
+
+
+def shared_intersector(vertices: Float32, faces: NDArray[np.uint32]) -> Intersector:
+    """:func:`triangle_intersector` of which a scene may make thousands."""
+    if _choose("auto") == "embree" and embree_c.problem() is None:
+        return _SharedMesh(vertices, faces)
+    return triangle_intersector(vertices, faces)
+
+
 def _embree(geometry: Geometry) -> Intersector:
     """Flattened or instanced, as :func:`plan_storage` says; flattened, with a note, where
     Embree's instancing cannot be used."""

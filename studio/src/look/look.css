@@ -32,6 +32,60 @@
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-panel);
 }
+.look:is(.ui, #ui) .look-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-2);
+}
+/* The export dialog's choices: one a line, what belongs to one set in below it. */
+.export-choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-2);
+  & p {
+    margin: 0;
+  }
+}
+.export-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-2);
+}
+.export-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-2);
+  padding-left: var(--ui-5, 24px);
+}
+.export-files {
+  margin: 0 0 var(--ui-2);
+  padding: 0;
+  list-style: none;
+  & li {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ui-3);
+    overflow-wrap: anywhere;
+  }
+  & li span + span {
+    white-space: nowrap;
+    color: var(--ui-muted);
+  }
+}
+.export-progress {
+  height: 4px;
+  margin-top: var(--ui-2);
+  background: var(--ui-line);
+  & i {
+    display: block;
+    height: 100%;
+    background: var(--ui-accent);
+  }
+}
 .look:is(.ui, #ui) .look-made {
   display: flex;
   align-items: center;

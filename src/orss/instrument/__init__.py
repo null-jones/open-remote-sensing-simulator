@@ -15,6 +15,8 @@ smile, keystone, pushbroom geometry) are not modelled here.
   and quantisation, with a validity mask for no-data pixels.
 * :func:`simulate_dn`, :func:`simulate_dn_block`: radiance cube (or a tile of it) to digital
   numbers, streamed in row blocks; bit-identical at any block size.
+* :func:`simulate_ratio_dn`: noise and digital numbers from a published signal-to-noise ratio,
+  for a sensor without optics.
 * :func:`calibration`, :func:`radiance_from_dn`: digital numbers back to radiance.
 * :func:`analytic_snr`, :func:`snr_for_radiance`: the analytic noise budget and SNR.
 * :func:`detector_parameters_from_spec`, :func:`band_set_from_spec`: inputs from a sensor
@@ -94,6 +96,11 @@ if TYPE_CHECKING:
         photon_band_weights,
         signal_electrons,
     )
+    from orss.instrument.ratio import (
+        RatioNoise,
+        ratio_noise_from_spec,
+        simulate_ratio_dn,
+    )
     from orss.instrument.sensor_blur import (
         BlurStatementError,
         SensorBlur,
@@ -143,6 +150,9 @@ _MODULE_OF = {
     "simulate_dn": "orss.instrument.pipeline",
     "simulate_dn_block": "orss.instrument.pipeline",
     "Calibration": "orss.instrument.calibrated",
+    "RatioNoise": "orss.instrument.ratio",
+    "ratio_noise_from_spec": "orss.instrument.ratio",
+    "simulate_ratio_dn": "orss.instrument.ratio",
     "calibration": "orss.instrument.calibrated",
     "radiance_from_dn": "orss.instrument.calibrated",
     "BandRadiance": "orss.instrument.radiance",
@@ -191,6 +201,7 @@ __all__ = [
     "DnResult",
     "EdgeMtf",
     "FixedPatternMap",
+    "RatioNoise",
     "SeedLike",
     "SensorBlur",
     "SnrResult",
@@ -234,10 +245,12 @@ __all__ = [
     "pixel_mtf",
     "prnu_pattern",
     "radiance_from_dn",
+    "ratio_noise_from_spec",
     "row_generator",
     "signal_electrons",
     "simulate_dn",
     "simulate_dn_block",
+    "simulate_ratio_dn",
     "smear_mtf",
     "snr_for_radiance",
 ]

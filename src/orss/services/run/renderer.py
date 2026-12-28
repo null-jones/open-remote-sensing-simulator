@@ -21,7 +21,7 @@ from orss.geo import TerrainSurface
 from orss.render.camera import Camera as RenderCamera
 from orss.render.glint import sun_angular_radius_deg
 from orss.render.materials import Curve
-from orss.render.renderer import NoiseSamples, RenderSettings, estimate_render
+from orss.render.renderer import NoiseSamples, RenderSettings, TileFigures, estimate_render
 from orss.render.renderer import Renderer as PathRenderer
 from orss.render.scene import RenderScene, SpectrumResolver, compile_scene
 from orss.render.transfer import TransferBlock
@@ -106,6 +106,10 @@ class RenderRequest:
     noise_independent: bool = False
     #: the depth of the water under each pixel is wanted (scenes with water)
     water_depth: bool = False
+    #: tiles traced at once and what their histories may take together, bytes, where a memory
+    #: limit asks for less than the machine would; 0: the renderer's own. Not in the image
+    workers: int = 0
+    history_budget_bytes: int = 0
 
 
 class RunResolver(SpectrumResolver, Protocol):
@@ -175,9 +179,9 @@ class RenderBackend(Protocol):
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
-    ) -> tuple[int, int]:
-        """Peak bytes of tracing, without what the caller keeps of finished tiles, and what
-        comes on top in a process whose allocator keeps freed blocks."""
+    ) -> tuple[int, TileFigures]:
+        """Peak bytes of tracing, without what the caller keeps of finished tiles, and the
+        tiles in flight counted in it (with what comes on top where freed blocks are kept)."""
         ...
 
 
@@ -219,7 +223,7 @@ class PathHistoryBackend:
         n_wavelengths: int,
         noise_wavelength_nm: tuple[float, ...],
         shadow_splits: int = 4,
-    ) -> tuple[int, int]:
+    ) -> tuple[int, TileFigures]:
         found = estimate_render(
             scene,
             render_camera(camera),
@@ -227,7 +231,8 @@ class PathHistoryBackend:
             n_sky_bases,
             n_wavelengths,
         )
-        return found.peak_bytes - found.kept_bytes, found.kept_bytes
+        assert found.figures is not None  # noqa: S101 - estimate_render gives them
+        return found.peak_bytes - found.kept_bytes, found.figures
 
     def prepare(self, scene: RenderScene, request: RenderRequest) -> Renderer:
         return _PathHistories(scene, request)
@@ -273,19 +278,24 @@ class _PathHistories:
     def __init__(self, scene: RenderScene, request: RenderRequest) -> None:
         self.request = request
         self.camera = render_camera(request.camera)
+        settings = _settings(
+            request.samples_per_pixel,
+            request.seed,
+            request.noise_wavelength_nm,
+            surface_reflectance=request.surface_reflectance,
+            shadow_splits=request.shadow_splits,
+            noise_independent=request.noise_independent,
+        )
         self.renderer = PathRenderer(
             scene,
             self.camera,
             request.solar_zenith_deg,
             request.solar_azimuth_deg,
             request.sky_bases,
-            _settings(
-                request.samples_per_pixel,
-                request.seed,
-                request.noise_wavelength_nm,
-                surface_reflectance=request.surface_reflectance,
-                shadow_splits=request.shadow_splits,
-                noise_independent=request.noise_independent,
+            replace(
+                settings,
+                workers=request.workers,
+                history_budget_bytes=request.history_budget_bytes,
             ),
             required_nm=(float(request.wavelength_nm[0]), float(request.wavelength_nm[-1])),
             sun_angular_radius_deg=sun_angular_radius_deg(request.earth_sun_distance_au),

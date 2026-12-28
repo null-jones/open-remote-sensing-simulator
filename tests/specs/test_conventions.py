@@ -113,6 +113,9 @@ DIMENSIONLESS = {
     "test",
     "test_assets",
     "year",
+    "snr",  # signal over noise (CR-7)
+    "fixed_share",  # fraction 0-1 (CR-7)
+    "dn_per_unit_reflectance",  # digital numbers per unit of a fraction (CR-7)
 }
 UNIT_SUFFIXES = (
     "_per_ha",  # per hectare (scatter density)

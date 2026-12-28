@@ -77,11 +77,13 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `check_documents` | A project's runs (or one): errors, warnings, layout mistakes, a summary of what each run will see, hand-edited files |
 | `estimate_run` | Expected seconds for a saved run (low, typical, high), preview and full |
 | `view_plan` | A top-down picture of a run (PNG, under 200 kB) |
+| `get_spectrum` | Numbers from a run's image, with units, wavelengths and the renderer's noise: the spectrum at a pixel, or mean, spread and count over a region, a class or materials. At most 40 bands unless `all_bands` or `wavelengths_nm` asks. With only the project: image size, layers, classes, materials |
 | `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it (refused if no copy of the file could be kept) |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
 | `start_run` | Simulate a saved run (`preview` for a quick one); returns a job id and the estimate at once. Same job, limits and refusals as the HTTP route. Offered where `render.run` is registered (`orss mcp` registers it) |
-| `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture |
+| `export_run` | A finished run as GeoTIFF or ENVI (labels and picture if asked), in a new folder under `outputs/exports/`; a large one is a job |
+| `list_jobs`, `watch_job`, `cancel_job` | Offered when an operation can be started; `watch_job` shows a finished run's picture and warnings (its log too while it runs or when it failed) |
 | `plan_dataset`, `start_dataset`, `get_dataset_report`, `view_dataset_chip` | Datasets of labelled chips ([Datasets](datasets.md)). Offered where `dataset.build` is registered (`orss mcp` registers it) |
 
 After an edit of a scene, sensor or atmosphere the result names the runs that use it
