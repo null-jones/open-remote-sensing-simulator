@@ -378,6 +378,8 @@ class LivePreview:
         self._extra_budget = EXTRA_SHARE * total - self._extra
         # with one window at a time the renderer must not be shared with the run's threads
         refine = renderer.workers > 1 and not plan.preview
+        # refining traces tiles beside the run's, which a tight memory limit has no room for
+        refine = refine and not plan.estimate.tiles_in_flight
         self._refinement = self._refine_steps(wavelength) if refine else iter(())
         self._version = 0
         self._thread = threading.Thread(target=self._loop, name="live-preview", daemon=True)

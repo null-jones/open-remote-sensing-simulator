@@ -15,6 +15,8 @@ No version has been released yet. This is what ORSS does so far.
 - A second comparison, over the edge of a town, failed: six of seven limits set beforehand were missed and one could not be computed; in red light the simulated picture was 56 % too bright ([pictures, limits and causes](docs/science/validation/sentinel2.md)).
 - Scenes with up to 250,000 scattered copies (20,000 before); checking them takes less than half the time and memory.
 - The memory a run needs is counted, not guessed: the estimate before the run and the plan of the run agree, and a run that fits stays within its plan. On a Mac with little memory, a run that would not fit otherwise uses less memory and is up to a third slower; it says so.
+- A memory limit you set (`ORSS_MEMORY_BUDGET_GB`) is now planned for: ORSS works on fewer tiles at once, more slowly, and gives the same result; it refuses only when one tile at a time does not fit, and names the limit that would do.
+- A Rust core built from older sources is no longer loaded: ORSS uses its Python version and says to run `python scripts/rust.py build` (in a download: to get the current version).
 - A browser Studio (`orss studio`), a command line, an HTTP API and an MCP server for language models.
 - Datasets of labelled image chips from one command, or from the Studio: choose a scene, preview four images, watch the set being made, pause it, resume it or finish early.
 - Many chips of one scene you saved (`recipe: site`): the camera's place, the sun, the air (as in the other recipes; `vary_air: false` keeps one) and the scatter seeds are drawn, and splits share no ground and are kept `buffer_m` apart.
