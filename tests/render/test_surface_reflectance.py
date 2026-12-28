@@ -19,7 +19,6 @@ from orss.render.scene import RenderScene, build_scene, compile_scene
 from orss.scene.spec.models import SceneSpec
 
 #: these tests are about the Python tracer
-pytestmark = pytest.mark.usefixtures("python_tracer")
 
 SUN = (40.0, 150.0)
 GRID = 128  # reference rays per pixel side

@@ -493,7 +493,6 @@ def test_a_rough_surface_gets_only_the_part_of_the_sun_above_the_horizon():
 # --------------------------------------------------------------------------- dirty glazing
 
 
-@pytest.mark.usefixtures("python_tracer")
 def test_glint_on_glass_under_dirt_is_the_same_with_the_first_hit_split(monkeypatch):
     """Glazing with two kinds of dirt on it is a layered surface. Its camera hits on dirt are
     split over the diffuse materials (WP-1.10g); hits on glass must glint as before: by the

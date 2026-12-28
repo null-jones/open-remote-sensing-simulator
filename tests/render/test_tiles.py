@@ -17,7 +17,6 @@ from orss.render.renderer import Renderer, RenderSettings, estimate_render, tile
 from orss.render.scene import compile_scene
 
 #: these tests are about the Python tracer
-pytestmark = pytest.mark.usefixtures("python_tracer")
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
@@ -144,10 +143,11 @@ def test_noise_of_different_tiles_is_uncorrelated():
 def test_the_budget_sets_the_tiles_in_flight_and_the_estimate_grows_with_wavelengths():
     renderer = noisy_plate(workers=8, memory_budget_bytes=1)
     assert renderer.tiles_in_flight(400) == 1
-    each = tile_bytes(renderer.settings, 32, 32, 2, 400)
+    names = len(renderer.scene.labels.materials) + len(renderer.scene.labels.classes)
+    each = tile_bytes(renderer.settings, 32, 32, 2, 400, truth_names=names)
     # a scene with glass or metal carries a fourth sampling net, two bytes a sample
     pixels = min(renderer.settings.tile_size, 32) ** 2
-    with_glass = tile_bytes(renderer.settings, 32, 32, 2, 400, specular=True)
+    with_glass = tile_bytes(renderer.settings, 32, 32, 2, 400, specular=True, truth_names=names)
     assert with_glass - each == 2 * renderer.settings.samples_per_pixel * pixels
     roomy = noisy_plate(workers=8, memory_budget_bytes=3 * each)
     assert roomy.tiles_in_flight(400) == 3

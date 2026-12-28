@@ -18,7 +18,6 @@ from orss.render.renderer import Renderer, relative_standard_error
 from orss.render.sampling import ScrambledNet, SkyImportance
 
 #: these tests are about the Python tracer
-pytestmark = pytest.mark.usefixtures("python_tracer")
 
 pytest.importorskip("embreex", reason="the 'render' extra is not installed")
 
