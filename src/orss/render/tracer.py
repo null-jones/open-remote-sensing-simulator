@@ -445,7 +445,9 @@ class _Tracer:
             # tabulated skies of one sun share their bins, so each direction's is found once
             bins: dict[float, tuple[np.ndarray, np.ndarray]] = {}
             for j, basis in enumerate(self.sky):
-                if type(basis) is TabulatedSky and (sharp is None or j not in self.mirrored.columns):
+                if type(basis) is TabulatedSky and (
+                    sharp is None or j not in self.mirrored.columns
+                ):
                     turn = basis.solar_azimuth_deg
                     if turn not in bins:
                         bins[turn] = sky_bin_indices(zenith, azimuth, turn)

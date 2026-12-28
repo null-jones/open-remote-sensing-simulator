@@ -325,3 +325,26 @@ def test_wp14p_3_sky_sampling_does_not_look_at_the_shapes(tables: AtmosphereTabl
     assert len(without) == len(tables.sky_bases) - 4
     a, b = SkyImportance(tables.sky_bases), SkyImportance(without)
     assert a.probability.tobytes() == b.probability.tobytes()
+
+
+@pytest.mark.parametrize(("aod", "pressure_hpa"), [(0.0, 1013.0), (0.05, 600.0), (2.0, 1013.0)])
+def test_wp14p_the_bounce_is_negative_in_no_direction(aod: float, pressure_hpa: float) -> None:
+    """The weights have either sign; their sum of shapes, which a mirror reads directly, must
+    not: a negative radiance would be refused by the sensor. Up to the horizon."""
+    tables = DiscreteOrdinatesBackend(synthetic_solar_irradiance()).compute(
+        replace(state(aod), surface_pressure_hpa=pressure_hpa),
+        view(35.0),
+        SpectralGrid.regular(350.0, 2500.0, 25.0),
+    )
+    zenith = np.linspace(0.0, 90.0, 721)
+    azimuth = np.zeros_like(zenith)
+    assert tables.sky_bounce_weights is not None
+    for read in ("evaluate", "evaluate_mirror"):
+        shapes = np.array(
+            [
+                np.broadcast_to(getattr(b, read, b.evaluate)(zenith, azimuth), zenith.shape)
+                for b in tables.sky_bases
+            ]
+        )
+        # 0.2 is about the least of these states; b is of order 1
+        assert (tables.sky_bounce_weights.T @ shapes).min() > 0.1

@@ -94,10 +94,16 @@ def shape_bins(a: float) -> FloatArray:
     return np.asarray(rows * (math.pi / float(rows @ level)), dtype=np.float64)
 
 
+#: Mirrors see the shapes level beyond this zenith angle.
+_MIRROR_LIMIT_DEG = 89.0
+
+
 @functools.lru_cache(maxsize=8)
 def ground_lit_skies(solar_azimuth_deg: float) -> tuple[TabulatedSky, ...]:
     """The four shapes as sky bases (``ground_lit``): the same at every azimuth."""
-    cos = np.cos(np.radians(MIRROR_ZENITH_DEG))
+    # held level beyond the limit: past it, between the last profile angle and the horizon,
+    # nothing constrains the sum of the shapes, which can turn negative there
+    cos = np.cos(np.radians(np.minimum(MIRROR_ZENITH_DEG, _MIRROR_LIMIT_DEG)))
     skies = []
     for a in GROUND_SHAPE_OFFSETS:
         rows = shape_bins(a)

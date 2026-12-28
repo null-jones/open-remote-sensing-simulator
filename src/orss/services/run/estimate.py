@@ -115,8 +115,10 @@ def first_pass_size(rows: int, columns: int, spp: int, glint: bool) -> tuple[int
     return max(1, round(rows * shrink)), max(1, round(columns * shrink)), each
 
 
-#: Sky bases of the multiple-scattering atmosphere at most: isotropic and eight shapes.
-SKY_BASES = 9
+#: Sky bases of the multiple-scattering atmosphere without a gas table, at most: isotropic,
+#: eight shapes and the four of the ground-lit sky. A gas table adds two shapes of its own,
+#: which this count does not hold.
+SKY_BASES = 13
 
 _ATMOSPHERE_S = 4.0
 _BUILD_S = 2.5
