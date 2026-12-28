@@ -196,6 +196,33 @@
           "description": "Point [east, north] of the scene frame that the image is centred on; default [0, 0].",
           "title": "Scene centre offset (m)"
         },
+        "image_size_px": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "maximum": 65536,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "maximum": 65536,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Read only this many [rows, columns] of the sensor's image, around the point the image is centred on. The pixel size stays the sensor's; at most the sensor's own image size.",
+          "title": "Image size px"
+        },
         "map_grid": {
           "anyOf": [
             {

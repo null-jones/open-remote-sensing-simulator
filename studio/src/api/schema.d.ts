@@ -1363,6 +1363,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sensors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sensors
+         * @description Every shipped sensor by name, for choosing one.
+         */
+        get: operations["listSensors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/studio/hello": {
         parameters: {
             query?: never;
@@ -2651,6 +2671,29 @@ export interface components {
             ];
             /** Top Right M */
             top_right_m: [
+                number,
+                number
+            ];
+        };
+        /**
+         * Framing
+         * @description A scene that is small in the image, or an image cut to fit it.
+         */
+        Framing: {
+            /** Crop Image Size Px */
+            crop_image_size_px?: [
+                number,
+                number
+            ] | null;
+            /** Cropped */
+            cropped: boolean;
+            /** Image Px */
+            image_px: [
+                number,
+                number
+            ];
+            /** Scene Px */
+            scene_px: [
                 number,
                 number
             ];
@@ -4584,6 +4627,7 @@ export interface components {
          */
         RunReport: {
             counts: components["schemas"]["ObjectCounts"];
+            framing?: components["schemas"]["Framing"] | null;
             /** Inputs */
             inputs: components["schemas"]["PinnedInput"][];
             /**
@@ -4619,6 +4663,7 @@ export interface components {
              */
             simple_shapes: boolean;
             summary: components["schemas"]["RunSummary"];
+            sun_limit?: components["schemas"]["SunLimit"] | null;
             /** Terrain */
             terrain?: string | null;
             /** Text */
@@ -4738,7 +4783,7 @@ export interface components {
             camera: components["schemas"]["ViewCamera"] | null;
             /**
              * Checks
-             * @description Geometry check findings.
+             * @description Geometry check findings, but for objects smaller than a pixel.
              */
             checks: components["schemas"]["ViewCheck"][];
             /**
@@ -4787,6 +4832,11 @@ export interface components {
             /** Textures */
             textures: components["schemas"]["ViewTexture"][];
             /**
+             * Too Small
+             * @description Objects smaller than one pixel of the sensor: no mistake in the scene.
+             */
+            too_small: number;
+            /**
              * Triangles
              * @description Triangles drawn, every copy counted.
              */
@@ -4816,6 +4866,44 @@ export interface components {
             };
             /** Title */
             title: string;
+        };
+        /**
+         * SensorEntry
+         * @description A shipped sensor, described for choosing one by name.
+         */
+        SensorEntry: {
+            /** Altitude M */
+            altitude_m: number;
+            /** Bands */
+            bands: number;
+            /** Columns */
+            columns: number;
+            /** First Nm */
+            first_nm: number;
+            /** Frame */
+            frame: boolean;
+            /** Gsd M */
+            gsd_m: number;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "preset" | "example";
+            /** Last Nm */
+            last_nm: number;
+            /** Name */
+            name: string;
+            /** Numbers */
+            numbers: boolean;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "drone" | "aircraft" | "satellite";
+            /** Rows */
+            rows: number;
         };
         /**
          * ServiceErrorInfo
@@ -4917,6 +5005,18 @@ export interface components {
             name: string;
             /** North M */
             north_m: number;
+        };
+        /**
+         * SunLimit
+         * @description A sun too low for the atmosphere: the run is refused.
+         */
+        SunLimit: {
+            /** Max Zenith Deg */
+            max_zenith_deg: number;
+            /** Nearest Time Utc */
+            nearest_time_utc: string | null;
+            /** Solar Zenith Deg */
+            solar_zenith_deg: number;
         };
         /** SunPath */
         SunPath: {
@@ -9098,6 +9198,44 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    listSensors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorEntry"][];
                 };
             };
             /** @description The request was refused. */

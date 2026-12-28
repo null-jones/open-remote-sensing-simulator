@@ -757,6 +757,8 @@ class JobRunner:
         )
         estimate = _estimate_of(op, instance, *((root, job_inputs) if reads_documents else ()))
         _admit(op, instance, estimate, root)
+        if op.preflight is not None and root is not None and job_inputs:
+            op.preflight(instance, root, job_inputs)
         parameters_size = len(json.dumps(data, allow_nan=False).encode("utf-8"))
         if parameters_size > MAX_RECORD_BYTES // 2:
             raise InvalidJobParametersError(
@@ -779,6 +781,7 @@ class JobRunner:
                                 "one_at_a_time",
                                 "estimate_reads_project",
                                 "cancel_grace_s",
+                                "preflight",
                             )
                             if not getattr(op.spec, name)
                         },

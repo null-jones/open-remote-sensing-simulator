@@ -339,10 +339,15 @@ def _check_angles_and_grid(
     )
     for document, path, zenith in angles:
         if zenith > MAX_ZENITH_DEG:
+            sun = (
+                ""
+                if path.endswith("view_zenith_deg")
+                else f"the sun must be at least {90 - MAX_ZENITH_DEG:g} degrees above the horizon: "
+            )
             raise _refuse(
                 document,
                 path,
-                f"the atmosphere accepts zenith angles up to {MAX_ZENITH_DEG:g} degrees, "
+                f"{sun}the atmosphere accepts zenith angles up to {MAX_ZENITH_DEG:g} degrees, "
                 f"got {zenith:.2f}",
                 zenith,
             )

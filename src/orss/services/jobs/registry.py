@@ -102,6 +102,7 @@ class ResolvedOperation:
     result_model: type[BaseModel]
     estimator: Callable[..., CostEstimate] | None
     admission: Callable[..., None] | None = None
+    preflight: Callable[..., None] | None = None
 
 
 def _model_class(path: str, role: str, *, setting: str, value: object) -> type[BaseModel]:
@@ -145,7 +146,12 @@ def resolve_spec(spec: OperationSpec) -> ResolvedOperation:
         admission = import_object(spec.admit)
         if not callable(admission):
             raise OperationRegistrationError(f"admit {spec.admit!r} is not callable")
-    return ResolvedOperation(spec, function, parameters, result, estimator, admission)
+    preflight = None
+    if spec.preflight is not None:
+        preflight = import_object(spec.preflight)
+        if not callable(preflight):
+            raise OperationRegistrationError(f"preflight {spec.preflight!r} is not callable")
+    return ResolvedOperation(spec, function, parameters, result, estimator, admission, preflight)
 
 
 class OperationRegistry:

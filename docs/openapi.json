@@ -2569,6 +2569,72 @@
         "title": "Footprint",
         "type": "object"
       },
+      "Framing": {
+        "additionalProperties": false,
+        "description": "A scene that is small in the image, or an image cut to fit it.",
+        "properties": {
+          "crop_image_size_px": {
+            "anyOf": [
+              {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crop Image Size Px"
+          },
+          "cropped": {
+            "title": "Cropped",
+            "type": "boolean"
+          },
+          "image_px": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Image Px",
+            "type": "array"
+          },
+          "scene_px": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Scene Px",
+            "type": "array"
+          }
+        },
+        "required": [
+          "scene_px",
+          "image_px",
+          "cropped"
+        ],
+        "title": "Framing",
+        "type": "object"
+      },
       "Grid": {
         "additionalProperties": false,
         "properties": {
@@ -6810,6 +6876,16 @@
           "counts": {
             "$ref": "#/components/schemas/ObjectCounts"
           },
+          "framing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Framing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "inputs": {
             "items": {
               "$ref": "#/components/schemas/PinnedInput"
@@ -6875,6 +6951,16 @@
           },
           "summary": {
             "$ref": "#/components/schemas/RunSummary"
+          },
+          "sun_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SunLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "terrain": {
             "anyOf": [
@@ -7175,7 +7261,7 @@
             ]
           },
           "checks": {
-            "description": "Geometry check findings.",
+            "description": "Geometry check findings, but for objects smaller than a pixel.",
             "items": {
               "$ref": "#/components/schemas/ViewCheck"
             },
@@ -7291,6 +7377,11 @@
             "title": "Textures",
             "type": "array"
           },
+          "too_small": {
+            "description": "Objects smaller than one pixel of the sensor: no mistake in the scene.",
+            "title": "Too Small",
+            "type": "integer"
+          },
           "triangles": {
             "description": "Triangles drawn, every copy counted.",
             "title": "Triangles",
@@ -7326,6 +7417,7 @@
           "stored_triangles",
           "glb_bytes",
           "checks",
+          "too_small",
           "notes",
           "material_notice"
         ],
@@ -7382,6 +7474,90 @@
           "patch"
         ],
         "title": "SensorChoice",
+        "type": "object"
+      },
+      "SensorEntry": {
+        "additionalProperties": false,
+        "description": "A shipped sensor, described for choosing one by name.",
+        "properties": {
+          "altitude_m": {
+            "title": "Altitude M",
+            "type": "number"
+          },
+          "bands": {
+            "title": "Bands",
+            "type": "integer"
+          },
+          "columns": {
+            "title": "Columns",
+            "type": "integer"
+          },
+          "first_nm": {
+            "title": "First Nm",
+            "type": "number"
+          },
+          "frame": {
+            "title": "Frame",
+            "type": "boolean"
+          },
+          "gsd_m": {
+            "title": "Gsd M",
+            "type": "number"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "preset",
+              "example"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_nm": {
+            "title": "Last Nm",
+            "type": "number"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "numbers": {
+            "title": "Numbers",
+            "type": "boolean"
+          },
+          "platform": {
+            "enum": [
+              "drone",
+              "aircraft",
+              "satellite"
+            ],
+            "title": "Platform",
+            "type": "string"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "platform",
+          "bands",
+          "first_nm",
+          "last_nm",
+          "gsd_m",
+          "altitude_m",
+          "frame",
+          "columns",
+          "rows",
+          "numbers"
+        ],
+        "title": "SensorEntry",
         "type": "object"
       },
       "ServiceErrorInfo": {
@@ -7593,6 +7769,38 @@
           "north_m"
         ],
         "title": "Street",
+        "type": "object"
+      },
+      "SunLimit": {
+        "additionalProperties": false,
+        "description": "A sun too low for the atmosphere: the run is refused.",
+        "properties": {
+          "max_zenith_deg": {
+            "title": "Max Zenith Deg",
+            "type": "number"
+          },
+          "nearest_time_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nearest Time Utc"
+          },
+          "solar_zenith_deg": {
+            "title": "Solar Zenith Deg",
+            "type": "number"
+          }
+        },
+        "required": [
+          "solar_zenith_deg",
+          "max_zenith_deg",
+          "nearest_time_utc"
+        ],
+        "title": "SunLimit",
         "type": "object"
       },
       "SunPath": {
@@ -15157,6 +15365,52 @@
           }
         },
         "summary": "Schema",
+        "tags": [
+          "catalog"
+        ]
+      }
+    },
+    "/api/v1/sensors": {
+      "get": {
+        "description": "Every shipped sensor by name, for choosing one.",
+        "operationId": "listSensors",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SensorEntry"
+                  },
+                  "title": "Response Listsensors",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The request was refused."
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceErrorInfo"
+                }
+              }
+            },
+            "description": "The server failed."
+          }
+        },
+        "summary": "Sensors",
         "tags": [
           "catalog"
         ]
