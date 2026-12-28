@@ -10,6 +10,8 @@ from tests.scene.recipes.parking.geometry import box, inside, shared_area
 
 from orss.errors import InvalidRecipeParameterError
 from orss.scene.recipes import car_park
+from orss.scene.recipes.parking.boxes import Box, inscribed
+from orss.scene.recipes.parking.geometry import Polygon
 from orss.scene.recipes.parking.large import make_large
 from orss.scene.recipes.parking.site import Site
 
@@ -116,27 +118,38 @@ def test_wp211l_c2_every_walkway_strip_begins_and_ends_somewhere() -> None:
 
 
 def test_wp211l_c2_no_island_stands_alone_in_open_paving() -> None:
+    """A bay against its side, or a long strip by the edge of the lot or by a lane with rows
+    near."""
     for site in _lots():
-        near = [
-            *(b.polygon for b in site.bays),
-            *(box(a.a, a.b, a.width_m + 2.4) for a in site.aisles),
-            *(
-                box(p, q, 3.2)
-                for p, q in itertools.pairwise((*site.outline, site.outline[0]))
-            ),
-        ]
+        bays = [b.polygon for b in site.bays]
+        lanes = [box(a.a, a.b, a.width_m + 2.4) for a in site.aisles]
+        edges = [box(p, q, 3.4) for p, q in itertools.pairwise((*site.outline, site.outline[0]))]
         for island in site.islands:
-            assert any(shared_area(_grown(island.polygon, 0.8), q) > 0.0 for q in near)
+            place = inscribed(island.polygon)
+            theta = math.radians(place.angle_deg)
+            if _bay_beside(bays, place, theta, 0.9):
+                continue
+            assert place.length_m >= 8.9
+            grown = box(
+                (place.x - math.cos(theta) * 4.4, place.y - math.sin(theta) * 4.4),
+                (place.x + math.cos(theta) * 4.4, place.y + math.sin(theta) * 4.4),
+                place.width_m + 1.4,
+            )
+            assert any(shared_area(grown, q) > 0.0 for q in edges) or (
+                any(shared_area(grown, q) > 0.0 for q in lanes)
+                and _bay_beside(bays, place, theta, 8.2)
+            ), island
 
 
-def _grown(polygon: tuple[tuple[float, float], ...], by_m: float) -> Points:
-    x = sum(p[0] for p in polygon) / len(polygon)
-    y = sum(p[1] for p in polygon) / len(polygon)
-    out = []
-    for px, py in polygon:
-        far = math.dist((x, y), (px, py))
-        out.append((px + (px - x) / far * by_m, py + (py - y) / far * by_m))
-    return out
+def _bay_beside(bays: list[Polygon], place: Box, theta: float, within_m: float) -> bool:
+    out = place.width_m / 2 + within_m
+    across = (-math.sin(theta), math.cos(theta))
+    probe = box(
+        (place.x - across[0] * out, place.y - across[1] * out),
+        (place.x + across[0] * out, place.y + across[1] * out),
+        place.length_m * 0.6,
+    )
+    return any(shared_area(probe, q) > 0.0 for q in bays)
 
 
 def _vehicles(document: dict, driving: bool = False) -> list[Points]:  # type: ignore[type-arg]

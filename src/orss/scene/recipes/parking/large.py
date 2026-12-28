@@ -506,18 +506,26 @@ def _spread(
     return sorted(out)
 
 
-def _has_its_place(island: Polygon, rows: Occupied, sides: Occupied) -> bool:
-    """Whether an island ends or parts a row, its long side by a bay, or is a median of some
-    length along a main lane or the edge of the lot."""
+def _has_its_place(island: Polygon, rows: Occupied, bound: Occupied, main: Occupied) -> bool:
+    """Whether an island ends or parts a row, its long side by a bay; or is a long strip along
+    the edge of the lot; or is a median of some length beside a main lane with bays near."""
     box = inscribed(island)
     theta = math.radians(box.angle_deg)
     across = (-math.sin(theta), math.cos(theta))
-    middle = (box.x, box.y)
-    reach = box.width_m / 2 + 0.8
-    probe = segment_box(add(middle, across, -reach), add(middle, across, reach), box.length_m * 0.6)
-    if rows.hits(probe):
+
+    def bay_within(reach_m: float) -> bool:
+        middle = (box.x, box.y)
+        out = box.width_m / 2 + reach_m
+        return rows.hits(
+            segment_box(add(middle, across, -out), add(middle, across, out), box.length_m * 0.6)
+        )
+
+    if bay_within(0.8):
         return True
-    return box.length_m >= _MEDIAN_FROM_M and sides.hits(shrunk(island, -0.6))
+    if box.length_m < _MEDIAN_FROM_M:
+        return False
+    shape = shrunk(island, -0.6)
+    return bound.hits(shape) or (main.hits(shape) and bay_within(8.0))
 
 
 def make_large(
@@ -636,6 +644,11 @@ def make_large(
     )[accessible_bays(len(kept)) :]
     kept = tuple(replace(b, kind="car") if i in set(spare) else b for i, b in enumerate(kept))
     of_bay = tuple(zone_of(b) for b in kept)
+    # bare asphalt with no rows on it is not a section anyone surfaced apart
+    zones = [
+        z if of_bay.count(n) >= 6 else replace(z, surface="as the rest")
+        for n, z in enumerate(zones)
+    ]
 
     point, way = _street(lot, 6.6, float(stream(seed, "layout_street").uniform(4.0, 10.0)))
     across = (-way[1], way[0])
@@ -665,17 +678,15 @@ def make_large(
     taken = Occupied()
     for polygon in (*paths, *shelter_shapes, *footpaths, *lot.crossings):
         taken.add(polygon)
-    main = [  # the lanes round the lot and the drive-throughs, along which a median may run
-        segment_box(x.a, x.b, x.width_m + 2.0) for x in draft.aisles[: 1 + lot.drives]
-    ]
-    bound = [segment_box(a, b, 3.0) for a, b in itertools.pairwise((*lot.outline, lot.outline[0]))]
-    rows, sides = Occupied(), Occupied()
+    rows, bound, main = Occupied(), Occupied(), Occupied()
     for bay in kept:
         rows.add(bay.polygon)
-    for polygon in (*bound, *main):
-        sides.add(polygon)
+    for a, b in itertools.pairwise((*lot.outline, lot.outline[0])):
+        bound.add(segment_box(a, b, 3.0))
+    for x in draft.aisles[: 1 + lot.drives]:  # the lanes round the lot and the drive-throughs
+        main.add(segment_box(x.a, x.b, x.width_m + 2.0))
     for island in islands:
-        if not _has_its_place(island.polygon, rows, sides):
+        if not _has_its_place(island.polygon, rows, bound, main):
             continue  # alone in open paving
         if not taken.hits(island.polygon):
             taken.add(island.polygon)
