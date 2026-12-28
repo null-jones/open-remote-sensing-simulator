@@ -7,7 +7,7 @@ import pytest
 from tests.scene.recipes.fake_library import make_library
 
 from orss.factory.labels import SURFACES, surface_index
-from orss.scene.recipes import _common, car_park, lawn
+from orss.scene.recipes import _common, car_park, container_terminal, lawn
 from orss.scene.recipes.assets import AssetLibrary
 
 LAYOUTS = ("blocks", "angled", "l_shape", "ring", "strip", "roadside")
@@ -32,6 +32,7 @@ def test_wp113j_b2b_every_material_of_every_recipe_has_a_surface_group(
             common = {"spectra": spectra, "seed": seed, "condition": 1.0, "glossy": seed == 2}
             names |= _materials(lawn(given, **common))
             names |= _materials(car_park(given, bays=20, **common))
+            names |= _materials(car_park(given, bays=20, car_paint="coated", **common))
             for layout in LAYOUTS:
                 names |= _materials(car_park(given, layout=layout, bays=40, **common))
     ungrouped = []
@@ -41,6 +42,20 @@ def test_wp113j_b2b_every_material_of_every_recipe_has_a_surface_group(
         except Exception:
             ungrouped.append(name)
     assert ungrouped == []
+
+
+@pytest.mark.parametrize("spectra", ["natural", "illustrative"])
+def test_cr1_coated_materials_count_as_the_paint_they_coat(
+    spectra: str, library: AssetLibrary
+) -> None:
+    documents = [
+        car_park(library, bays=20, spectra=spectra, car_paint="coated", seed=1),
+        container_terminal(library, spectra=spectra, car_paint="coated", seed=1),
+    ]
+    coated = {n for d in documents for n in _materials(d) if n.endswith("_coated")}
+    assert coated
+    for name in sorted(coated):
+        assert surface_index(name) == surface_index(name.removesuffix("_coated")), name
 
 
 def test_wp113j_b2b_every_role_a_class_can_be_named_for_has_a_surface_group() -> None:

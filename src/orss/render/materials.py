@@ -52,6 +52,7 @@ __all__ = [
     "Specular",
     "Texture",
     "constant_curve",
+    "mixed_curve",
     "sample_texture",
 ]
 
@@ -178,6 +179,32 @@ def sample_texture(texture: Texture, uv: np.ndarray) -> NDArray[np.float32]:
     return out
 
 
+def mixed_curve(paint: Curve, dirt: Curve, amount: float) -> Curve:
+    """``(1 - amount) paint + amount dirt`` per wavelength, unknown (NaN) where either
+    spectrum with a share is.
+
+    For opaque Lambertian materials in fixed shares, the radiance is linear in each bounce's
+    reflectance and the choices at different bounces are independent, so reflecting with this
+    mean gives the same expected radiance as choosing one of the two for each path, without
+    the noise of choosing.
+    """
+    if amount <= 0:
+        return paint
+    if amount >= 1:
+        return dirt
+    key = f"mix:{paint.key}:{amount!r}:{dirt.key}"
+    grids = [c.wavelength_nm for c in (paint, dirt) if c.wavelength_nm is not None]
+    if not grids:
+        return Curve(key, None, (1 - amount) * paint.values + amount * dirt.values)
+    grid = np.unique(np.concatenate(grids))
+    grid = grid[(grid >= max(g[0] for g in grids)) & (grid <= min(g[-1] for g in grids))]
+    if not grid.size:  # no wavelength in common: unknown everywhere
+        grid, values = grids[0], np.full(grids[0].shape, np.nan)
+    else:
+        values = (1 - amount) * paint.evaluate(grid) + amount * dirt.evaluate(grid)
+    return Curve(key, grid, values)
+
+
 @dataclass(frozen=True, eq=False)
 class Lambertian:
     """Opaque diffuse reflector, optionally scaled by a greyscale map."""
@@ -221,6 +248,10 @@ class Gloss:
     albedo: Curve | None = None
     #: the factor on the lobe: the share of the surface that no dirt covers
     clear: float = 1.0
+    #: the part of ``albedo`` that is the lobe's: no map over the substrate changes it
+    coat_albedo: float = 0.0
+    #: what a path meets after a diffuse bounce, of a coat smoother than CAUSTIC_ALPHA
+    rough: Gloss | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -354,13 +385,18 @@ class MaterialTable:
         sharp = [
             i
             for i, x in enumerate(self.materials)
-            if isinstance(x, Specular) and x.alpha < CAUSTIC_ALPHA
+            if (isinstance(x, Specular) and x.alpha < CAUSTIC_ALPHA)
+            or (isinstance(x, Gloss) and x.rough is not None)
         ]
         packed: list[Material] = list(self.materials)
         for i in sharp:
             twin = self.materials[i]
-            assert isinstance(twin, Specular)  # noqa: S101 - by the filter above
-            packed.append(replace(twin, alpha=CAUSTIC_ALPHA))
+            if isinstance(twin, Gloss):
+                assert twin.rough is not None  # noqa: S101 - by the filter above
+                packed.append(twin.rough)
+            else:
+                assert isinstance(twin, Specular)  # noqa: S101 - by the filter above
+                packed.append(replace(twin, alpha=CAUSTIC_ALPHA))
         n = len(packed)
         self.caustic_twin = np.arange(n)
         self.caustic_twin[sharp] = np.arange(given, n)
@@ -418,9 +454,19 @@ class MaterialTable:
                 norms.append(norm)
         #: the symbol the surface-reflectance truth reads as each material's first spectrum
         self.truth_first = self.first.copy()
+        #: of a coat, the symbol of the constant its lobe adds to that, else NO_SYMBOL
+        self.coat_symbol = np.full(n, NO_SYMBOL, np.int64)
         for i, material in enumerate(packed):
             if isinstance(material, Gloss) and material.albedo is not None:
-                self.truth_first[i] = self._symbol(i, "reflectance", material.albedo)
+                whole, lobe = material.albedo, material.coat_albedo
+                under = Curve(
+                    f"{whole.key}:under:{lobe!r}",
+                    whole.wavelength_nm,
+                    np.clip(whole.values - lobe, 0.0, 1.0),
+                )
+                self.truth_first[i] = self._symbol(i, "reflectance", under)
+                if lobe > 0:
+                    self.coat_symbol[i] = self._symbol(i, "coat", constant_curve(lobe))
         self.gloss_g = np.array(tables).reshape(len(tables), TABLE_SIZE)
         self.gloss_norm = np.array(norms)
 

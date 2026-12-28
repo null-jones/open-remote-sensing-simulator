@@ -1593,7 +1593,7 @@ class Renderer:
 
     def _glint_provenance(self) -> dict[str, Any]:
         table = self.scene.materials
-        if not table.has_specular:
+        if not (table.has_specular or table.has_coat):
             return {}
         sharp = bool((table.caustic_twin != np.arange(len(table.caustic_twin))).any())
         specular = [isinstance(m, Specular) for m in table.materials]
@@ -1604,6 +1604,7 @@ class Renderer:
                 "glass_by_diffuse": glass and not all(specular),
                 "sun_angular_radius_deg": self.sun_angular_radius_deg,
                 "limb_darkening": "none",
+                **({"coated": True} if table.has_coat else {}),
                 "caustic_alpha": CAUSTIC_ALPHA
                 if sharp and self.settings.caustic_roughening
                 else None,

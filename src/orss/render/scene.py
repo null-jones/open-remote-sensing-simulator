@@ -34,7 +34,7 @@ from orss.render.geometry import (
     transform_matrix,
 )
 from orss.render.layered import MAX_LAYERED_LABELS, LayeredSurfaces, SurfaceEntry
-from orss.render.mapped import MappedSlots, mixed_curve
+from orss.render.mapped import MappedSlots
 from orss.render.materials import (
     BiLambertian,
     Curve,
@@ -620,10 +620,16 @@ def compile_scene(
             table = materials[rows[0]]
             if mixed and len(rows) == 2 and all(r in curves for r in rows):
                 amount = float(compiled.weights(np.zeros((1, 2)))[1, 0])
-                both = mixed_curve(curves[rows[0]], curves[rows[1]], amount)
                 under = names[rows[0]]
                 assert isinstance(under, str)  # noqa: S101 - a part has one material
-                table = opaque_surface(scene, under, both, notes, cover=amount)
+                table = opaque_surface(
+                    scene,
+                    under,
+                    curves[rows[0]],
+                    notes,
+                    cover=amount,
+                    dirt=curves[rows[1]],
+                )
             materials.append(table)
             names.append(names[rows[0]])
             labels = [-1 if c is None else classes.index(c) for c in compiled.row_classes]

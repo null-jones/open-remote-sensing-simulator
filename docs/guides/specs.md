@@ -552,9 +552,10 @@ materials:
 | `coat` field | Meaning | Default |
 |---|---|---|
 | `normal_reflectance` | the clear coat's reflectance at normal incidence, 0 to 0.2 | 0.04 |
-| `roughness` | GGX alpha, 0.01 to 1 | 0.03 |
+| `roughness` | GGX alpha, 0.02 to 1 | 0.03 |
+| `in_spectrum` | whether `reflectance` includes the coat's own reflection | `true` |
 
-The surface glints and shows the sky. `reflectance` stays the whole reflectance of the coated paint, as a spectrophotometer reads it (light 8° off the normal, the coat's reflection included): the coat's share is taken out of the spectrum, not added to it, and `surface_reflectance` is the spectrum. Where a spectrum is darker than the coat's reflection (some blacks and dark blues here), the coat reflects only what the spectrum holds, and the run says so. Without `coat` the material is matt. Dirt takes the gloss off the share it covers. Not for water bottoms; a slot whose map mixes in a second material stays matt. The Rust loop does not trace coats, so such a run uses the Python one ([method](../science/physics/rendering.md#coated-paint)).
+The surface glints and shows the sky. `reflectance` is the whole reflectance of the coated paint, as a spectrophotometer reads it (light 8° off the normal, the coat's reflection included): the coat's share is taken out of the spectrum, not added to it, and `surface_reflectance` is the spectrum. Where a spectrum is darker than the coat's reflection (some blacks and dark blues here), the surface is brighter than the spectrum, and the run says by how much. Give `in_spectrum: false` for a spectrum read without the reflection. Metallic flakes are not modelled. Without `coat` the material is matt. Dirt takes the gloss off the share it covers. Not for water bottoms; a slot whose map mixes in a second material stays matt. The Rust loop does not trace coats, so such a run uses the Python one ([method](../science/physics/rendering.md#coated-paint)).
 
 ### Glass and bare metal
 

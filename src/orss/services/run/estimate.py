@@ -594,8 +594,9 @@ def estimate_run(
     if streamed and run.surroundings is None:
         drawn = used_materials(bundle.expanded_scene)
         glint = any(
-            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
-            for name in drawn
+            isinstance(entry, GlassMaterial | MetalMaterial)
+            or (isinstance(entry, Material) and entry.coat is not None)
+            for entry in (bundle.expanded_scene.materials[name] for name in drawn)
         )
         small = first_pass_size(camera.rows, camera.columns, samples, glint)
         traced_samples = math.prod(small)

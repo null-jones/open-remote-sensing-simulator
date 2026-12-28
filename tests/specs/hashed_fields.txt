@@ -94,6 +94,7 @@ ClassSpectrum.draw
 ClassSpectrum.type
 Cluster.contrast
 Cluster.scale_m
+Coat.in_spectrum
 Coat.normal_reflectance
 Coat.roughness
 ConstantDepth.depth_m

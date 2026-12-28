@@ -187,6 +187,14 @@ _DRAWN: dict[str, tuple[float, ...]] = {
     "car_green": (0.04, 0.06, 0.15, 0.055, 0.14, 0.11, 0.08, 0.07),
 }
 
+_UNDER_COAT: dict[str, tuple[float, float]] = {
+    # The hand-drawn black is darker than a coat's own reflection (about 0.04), which a coated
+    # panel's reading includes. Drawn by hand again for under a coat: nearly flat, from the
+    # first figure at 350 nm to the second at 2500 nm. Black gloss paints are measured at
+    # 0.033 to 0.044.
+    "car_black": (0.042, 0.044),
+}
+
 _RED_EDGE_NM = (680.0, 700.0, 750.0)
 _GREEN: dict[str, tuple[float, float, float]] = {
     # Green vegetation also needs the chlorophyll absorption near 680 nm, the red edge and the
@@ -480,7 +488,20 @@ class Materials:
             return base
         name = f"{base}_coated"
         if name not in self.table:
-            self.table[name] = {**self.table[base], "coat": {}}
+            entry = {**self.table[base], "coat": {}}
+            if base in self.illustrative and role in _UNDER_COAT:
+                entry["reflectance"] = {
+                    **entry["reflectance"],
+                    "values": [
+                        round(float(v), 4)
+                        for v in np.interp(
+                            entry["reflectance"]["wavelength_nm"],
+                            (350.0, 2500.0),
+                            _UNDER_COAT[role],
+                        )
+                    ],
+                }
+            self.table[name] = entry
             if base in self.illustrative:
                 self.illustrative.append(name)
         return name

@@ -484,8 +484,9 @@ class LambertianBrdf(SpecModel):
 
 
 class Coat(SpecModel):
-    """A clear, glossy coat over a paint, as on a car body. ``reflectance`` stays the whole
-    reflectance of the coated paint: the coat's own reflection is taken out of it, not added."""
+    """A clear, glossy coat over a paint, as on a car body. By default ``reflectance`` is the
+    whole reflectance of the coated paint: the coat's own reflection is taken out of it, not
+    added."""
 
     normal_reflectance: float = Field(
         default=0.04,
@@ -497,10 +498,15 @@ class Coat(SpecModel):
     )
     roughness: float = Field(
         default=0.03,
-        ge=0.01,
+        ge=0.02,
         le=1.0,
         allow_inf_nan=False,
-        description="GGX roughness alpha of the coat, from 0.01 (nearly a mirror) to 1.",
+        description="GGX roughness alpha of the coat, from 0.02 (nearly a mirror) to 1.",
+    )
+    in_spectrum: bool = Field(
+        default=True,
+        description="Whether the material's reflectance includes the coat's own reflection, as "
+        "a sphere reading with the specular part does. False: it was excluded, and is added.",
     )
 
 

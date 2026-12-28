@@ -48,7 +48,10 @@ def test_cr1_4_coated_changes_only_the_body_paint_of_the_cars(
     # the same spectra, under a coat
     for name in names:
         base = name.removesuffix("_coated")
-        assert shiny["materials"][name] == {**shiny["materials"][base], "coat": {}}
+        under = shiny["materials"].get(base, matte["materials"][base])
+        if base == "illustrative_car_black":  # redrawn with the coat's reflection in it
+            under = {**under, "reflectance": shiny["materials"][name]["reflectance"]}
+        assert shiny["materials"][name] == {**under, "coat": {}}
     # the objects differ only in which of the two they name
     plain = {k: str(v).replace("_coated", "") for k, v in shiny["objects"].items()}
     assert plain == {k: str(v) for k, v in matte["objects"].items()}
@@ -75,3 +78,20 @@ def test_cr1_4_containers_and_hulls_are_not_car_paint() -> None:
 
 def test_cr1_4_a_lawn_has_no_car_to_coat() -> None:
     assert coated(lawn(seed=2, car_paint="coated")) == set()
+
+
+def test_cr1_the_coated_black_is_a_panel_with_the_reflection_and_the_matt_one_is_unchanged():
+    """A coat alone reflects about 0.04: the black under one is drawn above that."""
+    shiny = car_park(None, bays=40, spectra="illustrative", car_paint="coated", seed=3)
+    matte = car_park(None, bays=40, spectra="illustrative", seed=3)
+    materials = shiny["materials"]
+    black = materials["illustrative_car_black_coated"]["reflectance"]["values"]
+    assert 0.042 <= min(black) <= max(black) <= 0.045
+    old = matte["materials"]["illustrative_car_black"]["reflectance"]["values"]
+    assert min(old) == 0.030
+    assert (
+        materials.get("illustrative_car_black", matte["materials"]["illustrative_car_black"])[
+            "reflectance"
+        ]["values"]
+        == old
+    )

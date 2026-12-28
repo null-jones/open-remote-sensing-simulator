@@ -19,7 +19,7 @@ from orss.render.detail import (
 )
 from orss.render.geometry import TriangleMesh
 from orss.render.layered import SurfaceEntry
-from orss.render.materials import Curve, Material, Mixture
+from orss.render.materials import Curve, Material, Mixture, mixed_curve
 from orss.scene.layered import CompiledMaterial, CompiledScene, CompiledSurface
 from orss.scene.spec.models import GlassMaterial, MetalMaterial, SceneObject, SceneSpec, slot_maps
 from orss.scene.spec.surfaces import LayeredMaterial
@@ -34,32 +34,6 @@ MATT_MAPS_NOTE = (
     "surface maps are drawn as matt materials: windows and windscreens have no glint and do not "
     "change with view angle"
 )
-
-
-def mixed_curve(paint: Curve, dirt: Curve, amount: float) -> Curve:
-    """``(1 - amount) paint + amount dirt`` per wavelength, unknown (NaN) where either
-    spectrum with a share is.
-
-    For opaque Lambertian materials in fixed shares, the radiance is linear in each bounce's
-    reflectance and the choices at different bounces are independent, so reflecting with this
-    mean gives the same expected radiance as choosing one of the two for each path, without
-    the noise of choosing.
-    """
-    if amount <= 0:
-        return paint
-    if amount >= 1:
-        return dirt
-    key = f"mix:{paint.key}:{amount!r}:{dirt.key}"
-    grids = [c.wavelength_nm for c in (paint, dirt) if c.wavelength_nm is not None]
-    if not grids:
-        return Curve(key, None, (1 - amount) * paint.values + amount * dirt.values)
-    grid = np.unique(np.concatenate(grids))
-    grid = grid[(grid >= max(g[0] for g in grids)) & (grid <= min(g[-1] for g in grids))]
-    if not grid.size:  # no wavelength in common: unknown everywhere
-        grid, values = grids[0], np.full(grids[0].shape, np.nan)
-    else:
-        values = (1 - amount) * paint.evaluate(grid) + amount * dirt.evaluate(grid)
-    return Curve(key, grid, values)
 
 
 @dataclass
@@ -248,7 +222,13 @@ class MappedSlots:
                 assert factor is not None  # noqa: S101
                 cover = 0.0 if dirt is None else dirt[1]
                 made = opaque_surface(
-                    self.scene, name, curves_used[0], self._coat_notes, cover=cover, scale=factor
+                    self.scene,
+                    name,
+                    own[0],
+                    self._coat_notes,
+                    cover=cover,
+                    dirt=None if dirt_entry is None else self.curves[dirt_entry[1][1]],
+                    scale=factor,
                 )
             self._index[key] = len(self.materials)
             self.materials.append(made)

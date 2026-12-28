@@ -82,46 +82,52 @@ with 0.001 added so that the tabulation error cannot create energy.
 ### Coated paint
 
 A scene material with a `coat` is drawn as Gloss (`orss.render.coat`, CR-1). The spectrum `R`
-is read as the whole reflectance of the coated paint, the coat's own reflection included, under
-light 8° off the normal (the geometry of integrating spheres, CIE 15:2018). With `E` the albedo
-of the lobe (GGX, Schlick's `F`, `f0`) and `g` the substrate factor above, both at 8°:
+is read, by default, as the whole reflectance of the coated paint, the coat's own reflection
+included, under light 8° off the normal (the geometry of integrating spheres, CIE 15:2018).
+With `E` the albedo of the lobe (GGX, Schlick's `F`, `f0`) and `g` the substrate factor above,
+both at 8°, the clean paint under the coat has
 
 ```
-ρ = (R − c E) / g,   so that   c E + ρ g = R
+ρ_p = max(R − E, 0) / g,          so that   E + ρ_p g = max(R, E)
+ρ_p = min(R, 1 − E) / g           with in_spectrum: false (read without the reflection)
 ```
 
-`c` is the share of the surface that dirt leaves bare. So the surface returns exactly `R` under
-the light of the measurement, the coat is counted once, and `surface_reflectance` is `R`. For a
-spectrum measured *without* the specular part the coated surface is up to `E` (about 0.04) too
-dark; which geometry a library spectrum has is often not stated. Where `R < c E`, `ρ = 0` and
-`f0` is lowered until `c E = R`. At other angles the reflectance follows the model: more towards
-grazing, and never more than 1.
+The coat is neutral and keeps `f0` at every wavelength, so where a paint is darker than `E`
+(about 0.04) the surface is brighter than its spectrum, and the run says by how much. Dirt of
+reflectance `D` on a share `a` lies on the coat: the lobe loses that share, and the dirt is
+mixed in after the coat is taken out of the clean paint, so a dark paint keeps the dirt's colour:
+
+```
+ρ = (1 − a) ρ_p + a D / g,        lobe factor 1 − a
+```
+
+`surface_reflectance` is `(1 − a)·max(R, E) + a D`. A map over a coated slot scales what lies
+under the lobe, not the lobe. At other angles the reflectance follows the model: more towards
+grazing, and never more than 1. ECOSTRESS paint spectra include the reflection; for SLUM and
+USGS painted metal it is not known.
 
 `f0 = 0.04` is `((n − 1)/(n + 1))²` for `n` = 1.5; acrylic resins have `n` ≈ 1.49 (PMMA,
 Beadie et al., Appl. Opt. 54, F139, 2015; 1.4905 at 589 nm as usually tabulated). The roughness
-0.03 is chosen: published models of car paint treat the clear coat as smooth (Rump et al., 2008),
+0.03 is chosen (the lower limit is 0.02: below it a sun taken as a point is wrong by more
+than a few per cent): published models of car paint treat the clear coat as smooth (Rump et al., 2008),
 and no fitted GGX roughness of a clear coat was found; orange peel and the curve of the body
-inside a pixel widen the glint. Flakes, colour that changes with angle and the narrowing of
-angles inside the coat are not modelled.
+inside a pixel widen the glint.
+
+**Not modelled.** Metallic flakes: NIST measures 27 % directional-diffuse reflectance for a
+metallic grey, which here is spread evenly, so metallic cars lack their brightness near the
+mirror direction. Colour that changes with angle, and the narrowing of angles inside the coat.
+A flat panel glints too dim and too wide against a real smooth coat, because of the roughness.
 
 **Noise.** The sun is taken as a point at the lit hit and the sky is weighted against the
 surface's own sampling, so the glint itself is computed without chance picking it up and without
-bias. Sunlight that a coat throws onto other surfaces is found only by chance: it is left exact,
-not roughened as for glass, so it gives rare bright pixels. Measured on the car park at 0.1 m
-(128 × 96, 64 samples, 6 seeds from `SeedSequence(2028)`, sunlit pixels, 560 nm), standard
-deviation between renders over the mean:
-
-| Surface | Matt: median, root mean square | Coated: median, root mean square |
-|---|---|---|
-| Ground | 0.24 %, 0.68 % | 0.30 %, 2.5 % |
-| Vehicles | 0.24 %, 0.63 % | 0.63 %, 1.8 % |
-
-A few pixels make the root mean square: the worst ground pixel reached 80 % (matt 3.5 %). The
-coated render took about 9 % more processor time (4 to 17 % in three pairs on a shared machine),
-so at equal time the noise is about 4 % higher than shown. In a 384 × 288 picture 7 of 61 777
-ground pixels away from cars were more than 0.05 W m⁻² sr⁻¹ nm⁻¹ brighter than with matt paint.
-Glints on the cars reach about five times a white car, so a sensor set for white can saturate.
-Nothing is clipped or clamped. In the surroundings'
+bias. Sunlight that a coat throws onto other surfaces is found only by chance. So, as for glass
+and metal, a path that has bounced off something matt meets a coat of roughness 0.1
+(`RenderSettings.caustic_roughening`, on by default). **This is biased:** reflected patches are
+blurred, and the independent review of CR-1 found about 0.23 % less light on the ground, with
+about 13 times fewer samples needed for equal noise. A narrow reflection in a coat counts as a
+mirror's, so what a car mirrors is not blurred. Where a coat glints into a large pixel the noise
+estimate is unreliable (at 0.5 m and 64 samples renders differed by 33 %). Glints on cars reach
+several times a white car, so a sensor set for white can saturate. Nothing is clipped or clamped. In the surroundings'
 mean a glint counts as at most a white surface facing the sun, as for glass.
 
 ## Terrain

@@ -70,9 +70,14 @@ def _describe_coat(material: Material) -> str:
     coat = material.coat
     if coat is None:
         return ""
+    how = (
+        "taken out of the spectrum, not added"
+        if coat.in_spectrum
+        else "added to the spectrum, which was read without it"
+    )
     return (
         f"; under a clear coat (normal reflectance {coat.normal_reflectance:g}, "
-        f"roughness {coat.roughness:g}), taken out of the spectrum, not added"
+        f"roughness {coat.roughness:g}), {how}"
     )
 
 
@@ -304,7 +309,8 @@ def brief_notes(
 
 
 def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
-    """``(full, brief)`` text about a scene's glass and metal; ``record`` is the run's."""
+    """``(full, brief)`` text about a scene's glass, metal and coated paint; ``record`` is the
+    run's."""
     pixels, total = record["pixels"], record["of_pixels"]
     brief = f"{pixels} of {total} pixels glint."
     full = [f"{pixels} of {total} pixels glint: brighter than a white matt surface facing the sun."]
@@ -314,11 +320,19 @@ def glint_notes(record: dict[str, Any]) -> tuple[str, str]:
         brief += f" {text}"
     if pixels:
         full.append("In a pixel that glints the noise estimate can be up to three times too low.")
+    coated = record.get("coated")
     if record.get("caustic_alpha") is not None:
+        what = "glass, metal or coated paint" if coated else "glass or metal"
         full.append(
             "A glint that every sample missed does not show in the noise estimate. Sunlight "
-            "that glass or metal throws onto other surfaces is blurred (roughness "
+            f"that {what} throws onto other surfaces is blurred (roughness "
             f"{record['caustic_alpha']:g})."
+        )
+    if coated:
+        full.append(
+            "Coated paint can still throw rare bright single pixels on nearby surfaces. Where "
+            "it glints into a large pixel the noise estimate is unreliable: at 0.5 m pixels and "
+            "64 samples, renders differed by 33 %."
         )
     if record.get("glass_by_diffuse"):
         full.append(
