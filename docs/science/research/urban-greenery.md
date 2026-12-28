@@ -47,6 +47,15 @@ all vegetation).
 shrubs, hedges); the rest is lawn in gardens (chosen, after the 60 % lawn of [5]). What is mapped
 counts first: the builder only adds what is missing and never takes mapped greenery away.
 
+## How the builder counts it
+
+Settled while the builder was written, after the shares above:
+
+- **Gardens** are the ground near houses, and residential land that nothing else claims.
+- **The rough ground** under everything else counts as 0.7 grass (chosen).
+- **Crown areas** of the library's plants are measured on 0.25 m cells, so small gaps between
+  leaves count as crown, as in a forester's crown cover.
+
 ## References
 
 1. FAO, Forest Resources Assessment terms and definitions: forest above 10 % crown cover, open
