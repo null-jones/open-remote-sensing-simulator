@@ -61,7 +61,6 @@ from orss.services.material_classes import (
 from orss.services.run.accuracy import noise_wavelengths
 from orss.services.run.credits import AssetCredit, asset_credits, used_attributions
 from orss.services.run.estimate import (
-    SKY_BASES,
     PreviewSettings,
     RunEstimate,
     estimate_run,
@@ -69,6 +68,7 @@ from orss.services.run.estimate import (
     in_memory_mode,
     run_blur,
     run_camera,
+    sky_bases,
     surface_thread_bytes,
     traced_camera,
     with_gas_atmosphere,
@@ -915,7 +915,9 @@ def plan_run(
         compiled,
         traced_image,
         samples,
-        1 if bundle.atmosphere.model.type == "none" else SKY_BASES,
+        1
+        if bundle.atmosphere.model.type == "none"
+        else sky_bases(atmosphere.gas_table_sha256 is not None),
         transfer_nm.size,
         noise_nm,
         shadow_splits=run.shadow_splits,

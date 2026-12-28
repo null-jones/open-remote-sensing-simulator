@@ -541,7 +541,8 @@ brightest interior). A white metal returns 0.999.
 **Sampling.** One direction from a mixture of three densities: visible normals for the lobe,
 `g(cos_i) cos_i` for the second term, `cos_i` for the interior. Sample weights are bounded.
 **Sky light** is combined with this by multiple importance sampling (balance heuristic): when the
-sky has more than one basis, each vertex also draws a direction from the sky's shape, and each of
+sky has more than one basis (the shapes of the ground's bounce are left out of the density, so
+every other path is as it was), each vertex also draws a direction from the sky's shape, and each of
 the two estimates is weighted by its share of the summed densities. For a small `alpha` the lobe's
 density is far above the sky's inside the lobe, so lobe sampling carries the reflection of a smooth
 sky, and light sampling helps where a small bright part of the sky lies in the lobe's tail.

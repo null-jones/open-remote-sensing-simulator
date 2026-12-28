@@ -346,8 +346,9 @@ def test_every_irradiance_and_radiance_follows_the_inverse_square_law(
         for d in (1.0, distance_au)
     )
     unchanged = {"transmittance_up", "transmittance_up_diffuse", "spherical_albedo"}
+    unchanged.add("sky_bounce_weights")  # shares of the sky's shapes, no unit (WP-1.4p)
     arrays = near.to_arrays()
-    assert len(arrays) == (13 if with_gas else 9)
+    assert len(arrays) == (14 if with_gas else 10)  # one for the ground's bounce
     for name, at_one in arrays.items():
         factor = 1.0 if name in unchanged else distance_au**-2
         assert far.to_arrays()[name] == pytest.approx(factor * at_one, rel=1e-12, abs=0), name

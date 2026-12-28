@@ -29,7 +29,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
-from orss.atmosphere.sky import MirrorLookup
+from orss.atmosphere.sky import MirrorLookup, TabulatedSky, sky_bin_indices
 from orss.render import glint, specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
@@ -478,8 +478,21 @@ class _Tracer:
             zenith = np.minimum(zenith, 90.0)
             azimuth = np.degrees(np.arctan2(z[:, 0], z[:, 1])) % 360.0
             sharp = None if mirror is None or not self.mirrored.columns else mirror[up]
+            # tabulated skies of one sun share their bins, so each direction's is found once
+            bins: dict[float, tuple[np.ndarray, np.ndarray]] = {}
+            # and their values are made an array once; kept on first use
+            tables: dict[int, FloatArray] = self.__dict__.setdefault("_sky_tables", {})
             for j, basis in enumerate(self.sky):
-                if sharp is None or j not in self.mirrored.columns:
+                if type(basis) is TabulatedSky and (
+                    sharp is None or j not in self.mirrored.columns
+                ):
+                    turn = basis.solar_azimuth_deg
+                    if turn not in bins:
+                        bins[turn] = sky_bin_indices(zenith, azimuth, turn)
+                    if j not in tables:
+                        tables[j] = basis.table
+                    out[up, j] = tables[j][bins[turn]]
+                elif sharp is None or j not in self.mirrored.columns:
                     out[up, j] = basis.evaluate(zenith, azimuth)
                 elif not sharp.all():
                     rest = np.flatnonzero(up)[~sharp]

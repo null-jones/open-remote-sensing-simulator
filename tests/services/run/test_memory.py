@@ -245,3 +245,18 @@ def test_c1_only_callers_that_restart_plan_without_kept_blocks() -> None:
                     found.add(f"{path.relative_to(root).as_posix()}:{function.name}")
     found.discard("services/run/estimate.py:estimate_run")  # it passes its own on
     assert found == _RESTARTS
+
+
+def test_a_gas_table_s_two_sky_shapes_are_counted(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With a gas table the atmosphere has two sky shapes more, which the renderer traces."""
+    bundle = load_run_bundle(
+        write_run(plate_scene(), sensor_document(pixels=128), atmosphere="midlatitude_summer_clear")
+    )
+    monkeypatch.setenv("ORSS_GAS_TABLE", "")
+    without = estimate_run(bundle)
+    monkeypatch.setenv("ORSS_GAS_TABLE", "gas_table.npz")  # counted by name, not read
+    with_gas = estimate_run(bundle)
+    assert with_gas.scratch_bytes > without.scratch_bytes  # the transfer of two bases more
+    assert estimate_module.sky_bases(True) == estimate_module.sky_bases(False) + 2

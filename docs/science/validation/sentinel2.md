@@ -8,6 +8,8 @@ The place is a square of 2.44 km with houses, roads, water, woods and fields. Th
 
 *Left: real, contains modified Copernicus Sentinel data 2025. Right: **simulated**, © OpenStreetMap contributors. Both halves use the same limits per colour (red 0.035–0.20, green 0.06–0.20, blue 0.085–0.20), chosen for display after the result was known. This also hides most of the haze.*
 
+Both pictures were computed before ORSS gave the light that the ground and the air pass back and forth its own direction (brighter towards the horizon), and have not been recomputed; a small change is expected in this town, and it was not computed.
+
 ## Every limit, and what was measured
 
 Two simulated pictures were made and both judged. The **second**, made with the newer ORSS, is the headline: this was decided before the image was opened. The measured values are its own.
