@@ -323,9 +323,9 @@ def open_view(runner: JobRunner, job_id: str) -> BuildView:
     spec = None
     try:
         if finished:
-            spec = load_dataset((folder / "dataset.yaml").read_bytes())
+            spec = load_dataset((folder / "dataset.yaml").read_bytes(), folder)
         elif item:
-            spec = load_dataset(get_document(root, "dataset", name, item.revision_id).text)
+            spec = load_dataset(get_document(root, "dataset", name, item.revision_id).text, root)
     except (OSError, OrssError):
         spec = None
     chain = journal_chain(runner, root, status)

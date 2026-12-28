@@ -13,6 +13,7 @@ from orss.errors import AssetLibraryError
 from orss.factory.draws import SceneDraw
 from orss.factory.site import SiteModel
 from orss.factory.spec import DatasetSpec
+from orss.instrument.spec.models import GsdCamera, SensorSpec
 from orss.render.camera import Camera
 from orss.scene.recipes import CarParkParams, car_park, container_terminal, lawn
 from orss.scene.recipes._place import road_label
@@ -76,6 +77,8 @@ class SceneDocuments:
     ground seen outside is no part of it and carries no label. ``None``: all of it."""
     site: SiteScene | None = None
     """For a site dataset; ``scene`` is then empty."""
+    named_sensor: bool = False
+    """The set names a sensor: the chip then records more about its bands."""
 
 
 def check_held_out(spec: DatasetSpec, library: AssetLibrary) -> None:
@@ -157,7 +160,7 @@ def _footprint(
         size,
         size,
         draw.view.gsd_m,
-        spec.sensor.altitude_m,
+        spec.altitude_m(),
         draw.view.off_nadir_deg,
         draw.view.view_azimuth_deg,
         heading_deg=draw.view.image_top_azimuth_deg,
@@ -207,7 +210,8 @@ def _scene(
 ) -> dict[str, Any]:
     recipe = {"lawn": lawn, "terminal": container_terminal, "car_park": car_park}[draw.recipe]
     chosen = None if library is None else library_for(spec, draw.split, library)
-    document = dict(recipe(chosen, **parameters, pixel_m=draw.view.gsd_m))
+    # recipes go to 10 m; beyond it the level of detail no longer changes
+    document = dict(recipe(chosen, **parameters, pixel_m=min(draw.view.gsd_m, 10.0)))
     _label_by_asset(document)
     document["origin"] = {
         "latitude_deg": draw.sun.latitude_deg,
@@ -218,7 +222,29 @@ def _scene(
     return document
 
 
+def _named_sensor(named: SensorSpec, chip_px: int, gsd_m: float) -> dict[str, Any]:
+    """The named sensor's document with its picture ``chip_px`` pixels of ``gsd_m`` square."""
+    document = named.model_dump(mode="json", exclude_defaults=True)
+    document |= {"kind": "sensor", "schema_version": 0}
+    camera = named.camera
+    if isinstance(camera, GsdCamera):
+        document["camera"] = {
+            "type": "gsd",
+            "gsd_m": gsd_m,
+            "swath_m": round(chip_px * gsd_m, 9),
+        }
+        return document
+    focal_mm = round(named.platform.altitude_m * camera.pixel_pitch_um * 1e-3 / gsd_m, 6)
+    document["camera"] |= {"focal_length_mm": focal_mm, "columns": chip_px, "rows": chip_px}
+    if (aperture := named.optics.aperture_diameter_mm) is not None:
+        f_number = camera.focal_length_mm / aperture
+        document["optics"]["aperture_diameter_mm"] = round(focal_mm / f_number, 6)
+    return document
+
+
 def _sensor(spec: DatasetSpec, gsd_m: float) -> dict[str, Any]:
+    if (named := spec.named_sensor()) is not None:
+        return _named_sensor(named, spec.sensor.chip_px, gsd_m)
     sensor = spec.sensor
     focal_mm = round(sensor.altitude_m * sensor.pixel_pitch_um * 1e-3 / gsd_m, 6)
     return {
@@ -250,13 +276,13 @@ def blur_reach_px(spec: DatasetSpec) -> int:
     """Image pixels beyond a chip's sides that its camera's blur takes light from, at either
     end of ``view.gsd_m``."""
     from orss.instrument.sensor_blur import blur_from_sensor
-    from orss.instrument.spec.models import SensorSpec
 
     reach = 0
-    for gsd_m in (spec.view.gsd_m.min, spec.view.gsd_m.max):
+    gsd = spec.gsd_range()
+    for gsd_m in (gsd.min, gsd.max):
         sensor = SensorSpec.model_validate(_sensor(spec, gsd_m))
         blur = blur_from_sensor(
-            sensor, image_gsd_m=gsd_m, full_gsd_m=gsd_m, altitude_m=spec.sensor.altitude_m
+            sensor, image_gsd_m=gsd_m, full_gsd_m=gsd_m, altitude_m=spec.altitude_m()
         )
         reach = max(reach, blur.margin(spec.sensor.chip_px, spec.sensor.chip_px))
     return reach
@@ -278,7 +304,15 @@ def _atmosphere(draw: SceneDraw) -> dict[str, Any]:
     }
 
 
-def _run(draw: SceneDraw, centre: tuple[float, float]) -> dict[str, Any]:
+def _outputs(spec: DatasetSpec) -> list[str]:
+    """Without digital numbers for a named sensor that states neither noise nor aperture."""
+    named = spec.named_sensor()
+    if named is None or named.has_digital_numbers:
+        return list(OUTPUTS)
+    return [o for o in OUTPUTS if o != "dn"]
+
+
+def _run(spec: DatasetSpec, draw: SceneDraw, centre: tuple[float, float]) -> dict[str, Any]:
     return {
         "kind": "run",
         "schema_version": 0,
@@ -294,7 +328,7 @@ def _run(draw: SceneDraw, centre: tuple[float, float]) -> dict[str, Any]:
             "image_top_azimuth_deg": draw.view.image_top_azimuth_deg,
             "scene_centre_offset_m": list(centre),
         },
-        "outputs": list(OUTPUTS),
+        "outputs": _outputs(spec),
     }
 
 
@@ -316,7 +350,8 @@ def _site_documents(spec: DatasetSpec, draw: SceneDraw, site: SiteModel) -> Scen
         scene={},
         sensor=_sensor(spec, draw.view.gsd_m),
         atmosphere=_atmosphere(draw),
-        run=_run(draw, (x, y)),
+        run=_run(spec, draw, (x, y)),
+        named_sensor=spec.named_sensor() is not None,
         site=SiteScene(scene, expanded, site.folder),
     )
 
@@ -352,5 +387,6 @@ def scene_documents(
         scene=_scene(spec, draw, library, parameters),
         sensor=_sensor(spec, draw.view.gsd_m),
         atmosphere=_atmosphere(draw),
-        run=_run(draw, centre),
+        run=_run(spec, draw, centre),
+        named_sensor=spec.named_sensor() is not None,
     )

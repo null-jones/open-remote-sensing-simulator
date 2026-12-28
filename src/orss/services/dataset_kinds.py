@@ -464,7 +464,7 @@ def _sensor(kind: str) -> SensorChoice:
         id="drone-camera",
         title="Drone camera",
         gsd_m=NumberRange(min=gsd.min, max=gsd.max),
-        bands=len(camera.bands.items),
+        bands=document.band_count(),
         patch={
             "view": {"gsd_m": {"min": gsd.min, "max": gsd.max}},
             "sensor": camera.model_dump(mode="json"),

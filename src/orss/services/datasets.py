@@ -25,7 +25,10 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+from numpy.typing import NDArray
 from pydantic import ValidationError
+from pydantic_core import PydanticCustomError
 
 from orss import _os, rust_core
 from orss._folders import cache_dir
@@ -48,12 +51,13 @@ from orss.factory.checks import (
     read_json,
     set_report,
 )
-from orss.factory.chip import export_chip
+from orss.factory.chip import BandFacts, export_chip
 from orss.factory.documents import SceneDocuments, check_held_out, scene_documents
 from orss.factory.draws import SceneDraw, draw_facts, draw_scene, split_and_recipe
 from orss.factory.noise import HELD, SAMPLES_NEEDED, region_name
 from orss.factory.site import SiteModel
 from orss.factory.spec import DatasetSpec
+from orss.instrument import band_radiance
 from orss.instrument.spec.models import SensorSpec
 from orss.materials.pack import MaterialPack
 from orss.scene.recipes.assets import AssetLibrary, install_assets
@@ -61,10 +65,13 @@ from orss.scene.spec.models import SceneSpec
 from orss.services.data_files import gas_record, sun_record
 from orss.services.file_lock import held
 from orss.services.specs.serialization import dump_yaml, parse_yaml
-from orss.specs.issues import issues_from_validation_error
+from orss.specs.base import pointer_of
+from orss.specs.codes import IssueCode
+from orss.specs.issues import Issue, issues_from_validation_error
 
 if TYPE_CHECKING:
     from orss.services.models import NeededModel
+    from orss.services.run.plan import RunPlan
 
 __all__ = [
     "BuildReport",
@@ -83,6 +90,8 @@ __all__ = [
     "render_scene",
 ]
 
+# a named sensor's chip also holds image.npz and dn.tif, per pixel and band
+_BYTES_PIXEL_BAND_NAMED = 18
 # one chip on disk: a part per pixel (labels) and a part per pixel and band (the images),
 # above what 64, 128 and 256 pixel chips of five bands weighed
 _BYTES_PIXEL, _BYTES_PIXEL_BAND, _BYTES_CHIP = 40, 10, 30_000
@@ -90,6 +99,7 @@ _BYTES_PIXEL, _BYTES_PIXEL_BAND, _BYTES_CHIP = 40, 10, 30_000
 # the versions that can change a chip's values besides ORSS itself
 _PACKAGES = ("numpy", "scipy", "PythonicDISORT", "mitsuba", "drjit", "tifffile", "pillow")
 _MOST_FAILED = 0.1
+_MOST_SENSOR_BYTES = 4_000_000
 _PLAN_DRAWS = 2000
 _MARKER = "dataset.json"
 
@@ -97,8 +107,9 @@ Progress = Callable[[float, str], None]
 Journal = Callable[[Mapping[str, Any]], None]
 
 
-def load_dataset(text: str | bytes) -> DatasetSpec:
-    """Read a dataset document (YAML or JSON).
+def load_dataset(text: str | bytes, folder: str | os.PathLike[str] | None = None) -> DatasetSpec:
+    """Read a dataset document (YAML or JSON). ``folder`` is where ``sensor.document`` starts:
+    the dataset document's folder, or the project's.
 
     Raises:
         SpecLoadError: the text cannot be read.
@@ -106,11 +117,43 @@ def load_dataset(text: str | bytes) -> DatasetSpec:
     """
     data = parse_yaml(text, document="dataset").data
     try:
-        return DatasetSpec.model_validate(data)
+        spec = DatasetSpec.model_validate(data)
     except ValidationError as exc:
         raise SpecValidationError(
             issues_from_validation_error(exc, DatasetSpec, "dataset")
         ) from None
+    if spec.sensor.document is None or folder is None:
+        return spec
+    sensor = _read_sensor(Path(folder), spec.sensor.document)
+    try:
+        return spec.with_sensor_document(sensor)
+    except PydanticCustomError as exc:
+        problems = (exc.context or {}).get("problems", ())
+        raise SpecValidationError(
+            [Issue("dataset", pointer_of(p.path), p.code, p.message, p.value) for p in problems]
+        ) from None
+
+
+def _read_sensor(folder: Path, path: str) -> SensorSpec:
+    from orss.services.specs.documents import load_text
+
+    def refuse(message: str) -> SpecValidationError:
+        return SpecValidationError(
+            [Issue("dataset", "/sensor/document", IssueCode.REFERENCE_NOT_FOUND, message, path)]
+        )
+
+    target = (folder / path).resolve()
+    if folder.resolve() not in target.parents:
+        raise refuse("must stay within the folder of the dataset document")
+    try:
+        if target.stat().st_size > _MOST_SENSOR_BYTES:
+            raise refuse(f"is larger than {_MOST_SENSOR_BYTES} bytes")
+        text = target.read_bytes()
+    except OSError:
+        raise refuse(f"there is no sensor document {path} beside the dataset document") from None
+    found = load_text(text, kind="sensor", source=path)
+    assert isinstance(found, SensorSpec)  # noqa: S101 - the kind was asked for
+    return found
 
 
 @dataclass(frozen=True)
@@ -125,6 +168,8 @@ class Rendered:
     """What the run said limits its picture."""
     assets_dir: Path | None = None
     """Where the scene's mesh files are; the work folder if ``None``."""
+    bands: BandFacts | None = None
+    """For a set with a named sensor."""
 
 
 Renderer = Callable[..., Rendered]
@@ -155,7 +200,39 @@ def render_scene(
     plan = plan_run(bundle, work, pack=found, leaves=leaves)
     execute_run(plan, work / "run", check_cancelled=check_cancelled)
     said = tuple(dict.fromkeys(i.message.replace(str(work), ".") for i in plan.warnings))
-    return Rendered(work / "run", bundle.scene, bundle.sensor, plan.input_hash, said)
+    facts = _band_facts(plan) if documents.named_sensor else None
+    return Rendered(work / "run", bundle.scene, bundle.sensor, plan.input_hash, said, bands=facts)
+
+
+def _band_facts(plan: "RunPlan") -> BandFacts:
+    """The atmosphere's share of each band, from the tables of the run (read from their
+    cache). The share is ``(E_dir T_dir + E_sky T_dir + E_global t_diff) / E_toa`` with the
+    irradiances on the level ground: what a white, level ground adds to the apparent
+    reflectance, without the light between ground and sky."""
+    from orss.services.run.colour import irradiance_factor
+    from orss.services.run.pipeline import reflectance_per_radiance
+
+    tables = plan.atmosphere.compute_tables()
+    cos_sun = tables.geometry.cos_solar_zenith
+    views = np.array([b.horizontal_irradiance_factor for b in tables.sky_bases])
+    arriving = (
+        tables.two_way_direct_w_m2_nm * cos_sun
+        + views @ tables.two_way_sky_w_m2_sr_nm
+        + tables.transmittance_up_diffuse * tables.global_horizontal_irradiance_w_m2_nm()
+    )
+
+    def mean(spectrum: "NDArray[np.float64]") -> "NDArray[np.float64]":
+        found = band_radiance(spectrum, plan.grid, plan.band_set)
+        return np.asarray(found.mean_radiance_w_m2_sr_nm, np.float64)
+
+    share = mean(arriving) / mean(tables.solar_irradiance_toa_w_m2_nm * cos_sun)
+    ratio = plan.ratio
+    return BandFacts(
+        np.asarray(share, np.float64),
+        irradiance_factor(plan, tables),
+        ratio,
+        None if ratio is None else reflectance_per_radiance(plan, tables),
+    )
 
 
 def _render_site(
@@ -179,8 +256,9 @@ def _render_site(
             i.message.replace(str(work), ".").replace(str(folder), ".") for i in plan.warnings
         )
     )
+    facts = _band_facts(plan) if documents.named_sensor else None
     return Rendered(
-        work / "run", bundle.expanded_scene, bundle.sensor, plan.input_hash, said, folder
+        work / "run", bundle.expanded_scene, bundle.sensor, plan.input_hash, said, folder, facts
     )
 
 
@@ -189,8 +267,9 @@ def _chip_id(index: int) -> str:
 
 
 def _chip_bytes(spec: DatasetSpec) -> int:
-    bands = len(spec.sensor.bands.items)
-    return spec.sensor.chip_px**2 * (_BYTES_PIXEL + _BYTES_PIXEL_BAND * bands) + _BYTES_CHIP
+    each = _BYTES_PIXEL_BAND_NAMED if spec.sensor.is_named() else _BYTES_PIXEL_BAND
+    pixel = _BYTES_PIXEL + each * spec.band_count()
+    return spec.sensor.chip_px**2 * pixel + _BYTES_CHIP
 
 
 def _existing(path: Path) -> Path:
@@ -219,6 +298,29 @@ def _check_disk(spec: DatasetSpec, folder: Path, out: Path, link: bool) -> None:
                 f"{missing} chips to render need about {need / 1e9:.2f} GB and {place} has "
                 f"{free / 1e9:.2f} GB free"
             )
+
+
+def memory_shortage(spec: DatasetSpec) -> str | None:
+    """Why one chip does not fit in this computer's memory, with ways out; None if it does."""
+    from orss.services.dataset_timing import chip_memory_bytes
+    from orss.services.run.estimate import memory_budget_bytes
+
+    need, budget = chip_memory_bytes(spec), memory_budget_bytes()
+    if need <= budget:
+        return None
+    return (
+        f"one chip needs about {need / 1e9:.0f} GB of memory and {budget / 1e9:.0f} GB can be "
+        f"used (80 % of this machine, or ORSS_MEMORY_BUDGET_GB): lower sensor.chip_px (now "
+        f"{spec.sensor.chip_px}), take a sensor with fewer bands (now {spec.band_count()}), or "
+        "build on a computer with more memory"
+    )
+
+
+def _check_memory(spec: DatasetSpec) -> None:
+    if why := memory_shortage(spec):
+        raise SpecValidationError(
+            [Issue("dataset", "/sensor/chip_px", IssueCode.TOO_LARGE, why, spec.sensor.chip_px)]
+        )
 
 
 def noise_outlook(recipe: str, samples: int) -> str:
@@ -307,6 +409,9 @@ def plan_dataset(
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
     recipes = counts([recipe for _, recipe in draws])
+    said = (*said, *spec.scale_warnings())
+    if short := memory_shortage(spec):
+        said = (*said, f"the build will be refused: {short}")
     from orss.services.models import dataset_requests, needed_models
 
     requests = dataset_requests(spec, library, scenes=scenes)
@@ -422,7 +527,22 @@ def _plain(spec: DatasetSpec, **dump: Any) -> dict[str, Any]:
         data.pop("site", None)
     if spec.car_park.fill_image is None:
         data.get("car_park", {}).pop("fill_image", None)
+    _plain_sensor(spec, data)
     return data
+
+
+def _plain_sensor(spec: DatasetSpec, data: dict[str, Any]) -> None:
+    """A named sensor is written without the defaults it replaces, which the document may not
+    hold; a set of ``bands`` without the names, as before there were any."""
+    sensor = data.get("sensor", {})
+    if not spec.sensor.is_named():
+        sensor.pop("preset", None)
+        sensor.pop("document", None)
+        return
+    keep = {"chip_px", "preset", "document"}
+    data["sensor"] = {k: v for k, v in sensor.items() if k in keep and v is not None}
+    if "gsd_m" not in spec.view.model_fields_set:
+        data.get("view", {}).pop("gsd_m", None)
 
 
 def _build_key(
@@ -452,6 +572,10 @@ def _build_key(
             + (f":{asset.plays}:{asset.kind}" if asset.plays else "")
             for name, asset in sorted(library.assets.items())
         ]
+    if spec.sensor.document is not None:  # presets are part of the code's fingerprint
+        named = spec.named_sensor()
+        assert named is not None  # noqa: S101 - the set names a document
+        parts.append(named.model_dump_json())
     if site is not None:
         parts.append(site.digest)
     if gas := os.environ.get("ORSS_GAS_TABLE"):
@@ -550,6 +674,7 @@ def _make_chip(
             sources=sources,
             extent=documents.extent,
             other_surfaces=site is not None,
+            bands=made.bands,
         )
         if site is not None:
             _require_unchanged(site)  # right before the chip is stored under the site's key
@@ -827,6 +952,7 @@ def _build(
     journal: Journal,
     site: SiteModel | None,
 ) -> BuildReport:
+    _check_memory(spec)
     folder = root / _build_key(spec, library, pack, leaves, site)
     _check_disk(spec, folder, target, link)
 
@@ -1002,9 +1128,19 @@ def _write_set(
             warnings=warnings,
             stopped=stopped,
         )
-        (staging / "dataset.yaml").write_text(
-            dump_yaml(_plain(spec, exclude_defaults=False)), encoding="utf-8"
-        )
+        written_spec = _plain(spec, exclude_defaults=False)
+        if spec.sensor.document is not None:  # the set holds the sensor it was made with
+            named = spec.named_sensor()
+            assert named is not None  # noqa: S101 - the set names a document
+            written_spec["sensor"]["document"] = "sensor.yaml"
+            (staging / "sensor.yaml").write_text(
+                dump_yaml(
+                    named.model_dump(mode="json", exclude_defaults=True)
+                    | {"kind": "sensor", "schema_version": 0}
+                ),
+                encoding="utf-8",
+            )
+        (staging / "dataset.yaml").write_text(dump_yaml(written_spec), encoding="utf-8")
         (staging / _MARKER).write_text(
             json.dumps(
                 {
@@ -1126,7 +1262,7 @@ def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
     if not (folder / _MARKER).is_file():
         raise OrssError(f"{folder} is not a dataset: it has no {_MARKER}")
     try:
-        spec = load_dataset((folder / "dataset.yaml").read_bytes())
+        spec = load_dataset((folder / "dataset.yaml").read_bytes(), folder)
         chips = {p.name: p for p in sorted((folder / "chips").iterdir()) if p.is_dir()}
     except OSError as exc:
         raise OrssError(f"{folder} cannot be read: {exc}") from None

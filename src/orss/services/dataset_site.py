@@ -414,10 +414,10 @@ def open_site(
             "area_m",
         )
     top = model.facts.top_m
-    if top >= _TOP_SHARE * spec.sensor.altitude_m:
+    if top >= _TOP_SHARE * spec.altitude_m():
         raise _refuse(
             f"the scene is {top:.0f} m high and the camera flies at "
-            f"{spec.sensor.altitude_m:g} m; raise sensor.altitude_m"
+            f"{spec.altitude_m():g} m; raise sensor.altitude_m"
         )
     if plan.vary_sun and model.facts.origin is not None:
         _check_sun(spec, model.facts.origin[0])

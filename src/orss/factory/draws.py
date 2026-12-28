@@ -294,7 +294,7 @@ def _view(spec: DatasetSpec, index: int) -> ViewDraw:
     share = Range(min=-view.offset_share, max=view.offset_share)
     compass = Range(min=0.0, max=360.0)
     return ViewDraw(
-        _uniform(rng, view.gsd_m),
+        _uniform(rng, spec.gsd_range()),
         _uniform(rng, view.off_nadir_deg),
         _uniform(rng, compass) % 360.0,
         _uniform(rng, compass) % 360.0,
@@ -378,7 +378,7 @@ def _site_scene(spec: DatasetSpec, index: int, facts: SiteFacts) -> SceneDraw:
     seen = seen_offsets(
         spec.sensor.chip_px,
         view.gsd_m,
-        spec.sensor.altitude_m,
+        spec.altitude_m(),
         view.off_nadir_deg,
         view.view_azimuth_deg,
         view.image_top_azimuth_deg,

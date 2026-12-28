@@ -13,9 +13,18 @@ from functools import lru_cache
 from typing import Annotated, Any, ClassVar, Literal, Self
 
 import numpy as np
-from pydantic import AllowInfNan, Field, Strict, model_validator
+from pydantic import AllowInfNan, Field, PrivateAttr, Strict, model_validator
 
-from orss.instrument.spec.models import BandList, Blur, Detector, PartsBlur
+from orss.errors import OrssError
+from orss.factory import sensor as named
+from orss.instrument.spec.models import (
+    BandList,
+    Blur,
+    Detector,
+    GsdCamera,
+    PartsBlur,
+    SensorSpec,
+)
 from orss.scene.recipes import CarParkParams
 from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 from orss.specs.base import (
@@ -445,10 +454,23 @@ def _bands() -> BandList:
 _SILICON_NM = (400.0, 1000.0)  # what a silicon camera detects, roughly
 
 
+_OWN_FIELDS = (
+    "bands",
+    "detector",
+    "f_number",
+    "transmission",
+    "altitude_m",
+    "pixel_pitch_um",
+    "blur",
+)
+"""What a named sensor brings itself."""
+
+
 class ChipSensor(SpecModel):
-    """The one camera of the dataset: a framing camera whose focal length follows from the
-    ground pixel drawn. The default is the generic five-band camera of
-    examples/sensors/uav_multispectral.yaml (illustrative numbers, not a product)."""
+    """The one camera of the dataset. Either the bands and numbers below (a framing camera
+    whose focal length follows from the ground pixel drawn; the default is the generic
+    five-band camera of examples/sensors/uav_multispectral.yaml, illustrative numbers, not a
+    product), or a sensor named by ``preset`` or ``document``, with ``chip_px`` only."""
 
     null_means_none: ClassVar[frozenset[str]] = frozenset({"blur"})
 
@@ -490,8 +512,60 @@ class ChipSensor(SpecModel):
         "and the images are sharper than any camera's.",
     )
 
+    preset: Annotated[str | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="A shipped sensor, such as 'sentinel2a_msi' or 'generic_vnir_swir_10nm', "
+        "instead of bands and the camera's numbers: its bands, noise or detector, blur, "
+        "altitude and ground pixel.",
+    )
+    document: Annotated[RelativePath | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="A sensor document, a path from the folder of the dataset document; "
+        "instead of 'preset'.",
+    )
+
+    def is_named(self) -> bool:
+        return self.preset is not None or self.document is not None
+
+    def _named_problems(self) -> list[Problem]:
+        problems = []
+        if self.preset is not None and self.document is not None:
+            problems.append(
+                Problem(
+                    ("document",),
+                    IssueCode.CONFLICTING_FIELDS,
+                    "give preset or document, not both",
+                    self.document,
+                )
+            )
+        for name in _OWN_FIELDS:
+            if name in self.model_fields_set:
+                problems.append(
+                    Problem(
+                        (name,),
+                        IssueCode.CONFLICTING_FIELDS,
+                        "must be left out with a named sensor, which has its own; only chip_px "
+                        "goes with preset or document",
+                        None,
+                    )
+                )
+        if self.preset is not None and self.preset not in named.preset_names():
+            problems.append(
+                Problem(
+                    ("preset",),
+                    IssueCode.REFERENCE_NOT_FOUND,
+                    "there is no such sensor preset; sensor presets are "
+                    + ", ".join(named.preset_names()),
+                    self.preset[:80],
+                )
+            )
+        return problems
+
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.is_named():
+            raise_problems(self._named_problems())
+            return self
         low, high = _SILICON_NM
         problems = [
             Problem(
@@ -647,6 +721,95 @@ class DatasetSpec(SpecModel):
         default_factory=Samples, description="Render samples; more is less noise."
     )
 
+    _sensor_document: SensorSpec | None = PrivateAttr(default=None)
+
+    def named_sensor(self) -> SensorSpec | None:
+        """The sensor document the set names, or None for one of ``bands``.
+
+        Raises:
+            OrssError: a ``sensor.document`` that was not read (load with its folder).
+        """
+        if self.sensor.preset is not None:
+            return named.preset_sensor(self.sensor.preset)
+        if self.sensor.document is None:
+            return None
+        if self._sensor_document is None:
+            raise OrssError(
+                f"the sensor document {self.sensor.document} has not been read; load the "
+                "dataset with its folder"
+            )
+        return self._sensor_document
+
+    def with_sensor_document(self, sensor: SensorSpec) -> "DatasetSpec":
+        """A copy that holds what ``sensor.document`` says, checked against the set."""
+        copy = self.model_copy()
+        copy._sensor_document = sensor
+        raise_problems(copy.sensor_fit_problems(sensor))
+        return copy
+
+    def fixed_pixel(self) -> bool:
+        """Whether the ground pixel is the named sensor's own and cannot be drawn."""
+        sensor = self.named_sensor()
+        return sensor is not None and isinstance(sensor.camera, GsdCamera)
+
+    def gsd_range(self) -> Range:
+        """The ground pixels drawn: ``view.gsd_m``, or the named sensor's own."""
+        sensor = self.named_sensor()
+        if sensor is None or (not self.fixed_pixel() and "gsd_m" in self.view.model_fields_set):
+            return self.view.gsd_m
+        gsd = named.gsd_of(sensor)
+        return Range(min=gsd, max=gsd)
+
+    def altitude_m(self) -> float:
+        sensor = self.named_sensor()
+        return self.sensor.altitude_m if sensor is None else sensor.platform.altitude_m
+
+    def band_count(self) -> int:
+        sensor = self.named_sensor()
+        return len(self.sensor.bands.items) if sensor is None else len(sensor.band_table())
+
+    def _scene_sizes(self, gsd_m: float) -> dict[str, float]:
+        lawn = max(self.lawn.width_m.max, self.lawn.depth_m.max)
+        return named.scene_sizes_m(
+            self.car_park.bays.max,
+            bool(self.car_park.fill_image),
+            gsd_m * self.sensor.chip_px,
+            lawn,
+            self.terminal.surroundings_m,
+            self.lawn.share,
+            self.terminal.share,
+            self.splits.test_assets,
+        )
+
+    def scale_warnings(self) -> tuple[str, ...]:
+        """What to know about a named sensor whose chips are much larger than the scenes."""
+        if self.named_sensor() is None or self.recipe == "site":
+            return ()
+        gsd = self.gsd_range().max
+        found = named.small_scene_warnings(self._scene_sizes(gsd), gsd, self.sensor.chip_px)
+        return tuple(found)
+
+    def sensor_fit_problems(self, sensor: SensorSpec) -> list[Problem]:
+        """What keeps ``sensor`` from this set."""
+        field = "document" if self.sensor.preset is None else "preset"
+        problems = []
+        if isinstance(sensor.camera, GsdCamera) and "gsd_m" in self.view.model_fields_set:
+            problems.append(
+                Problem(
+                    ("view", "gsd_m"),
+                    IssueCode.CONFLICTING_FIELDS,
+                    f"must be left out: the sensor records pixels of {sensor.camera.gsd_m:g} m",
+                    None,
+                )
+            )
+        if self.recipe != "site" and not problems:
+            gsd = named.gsd_of(sensor)
+            if not isinstance(sensor.camera, GsdCamera) and "gsd_m" in self.view.model_fields_set:
+                gsd = self.view.gsd_m.max
+            if why := named.small_scene_problem(self._scene_sizes(gsd), gsd):
+                problems.append(Problem(("sensor", field), IssueCode.OUT_OF_RANGE, why, gsd))
+        return problems
+
     @model_validator(mode="before")
     @classmethod
     def _site_defaults(cls, data: Any) -> Any:
@@ -690,6 +853,8 @@ class DatasetSpec(SpecModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.sensor.preset is not None:
+            raise_problems(self.sensor_fit_problems(named.preset_sensor(self.sensor.preset)))
         if self.recipe == "site":
             raise_problems(self._site_problems())
             return self

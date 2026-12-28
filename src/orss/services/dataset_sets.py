@@ -139,7 +139,7 @@ class DeletedDataset(_Model):
 def _spec(root: str, name: str, revision: str | None = None) -> DatasetSpec:
     from orss.services.datasets import load_dataset
 
-    return load_dataset(get_document(root, "dataset", name, revision).text)
+    return load_dataset(get_document(root, "dataset", name, revision).text, root)
 
 
 def _title(name: str, spec: DatasetSpec) -> str:

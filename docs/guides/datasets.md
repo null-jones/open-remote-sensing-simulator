@@ -27,10 +27,84 @@ or wrong field is refused with its path and what would be valid.
 | Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
 | Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 3.8 cm or 0.4 to 1.1 cm; continental, urban, maritime |
 | View | ground pixel 0.10 to 0.15 m, up to 20° off nadir from any azimuth, any image heading, centre moved by up to a quarter of the paved area |
-| Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2 |
+| Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2, or [any sensor](#any-frame-sensor) |
 
 None of these distributions is a measurement of real car parks or weather, and the look of a
 car park near condition 0.9 is not checked against photographs.
+
+## Any frame sensor
+
+Instead of `bands` and the camera's numbers, name a sensor:
+
+```yaml
+kind: dataset
+schema_version: 0
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal: {share: 1, surroundings_m: 600}
+view: {off_nadir_deg: {min: 0, max: 5}, offset_share: 0.1}
+sensor: {preset: sentinel2a_msi, chip_px: 96}
+```
+
+`sensor.preset` takes a [shipped sensor](sensors.md), `sensor.document` your own
+[sensor document](own-sensor.md) (a path from the dataset document's folder, or the project's).
+Only `chip_px` goes beside it: the bands, the detector or the published noise, the blur, the
+altitude and the ground pixel are the sensor's. A camera given by its optics (such as
+`generic_vnir_swir_10nm`, 211 bands, 1 m from 3000 m) may still draw `view.gsd_m`, keeping its
+f-number; a camera given by its ground pixel (the satellites) may not. The set keeps a copy of a
+sensor document as `sensor.yaml`.
+
+**Small scenes under a large pixel.** A car park of 48 bays is about 30 m across: three pixels
+of Sentinel-2. A set whose car parks, lawns or terminals are narrower than 8 pixels (a chosen
+figure) is refused, with the ways out: a finer sensor, `car_park.fill_image: true` (lots up to
+260 m) with a larger `chip_px`, or container terminals (with `surroundings_m` 600 to 700 for
+land around them). Where a scene is under half of a chip's side, the plan and the card say so.
+**The rest of such a chip is bare ground of one material, not a neighbourhood**, and at 10 m or
+more few vehicles reach 20 pixels, so nearly all of them are `iscrowd`: train on the class and
+surface layers, not on vehicle boxes.
+
+**Noise and digital numbers.** A sensor with a published signal-to-noise ratio (Sentinel-2,
+Landsat 8) or with an aperture (Dragonette, the generic spectrometer) gives its noise and its
+digital numbers, `dn.tif`. A sensor that states neither (WorldView Legion, or your document
+without them) gives images without sensor noise and no `dn.tif`, and the card says so; the
+renderer's own grain remains.
+
+**Bands the air closes**, such as 1375 nm or the water vapour at 1900 nm, are kept and marked:
+`chip.json` gives `band_ground_share` (the apparent reflectance a white ground would add at the
+sensor) and `bands_without_ground` (bands under 0.05, chosen), and the card lists them. There
+`image.tif` holds air and noise, not the ground. Nothing is divided by the small number.
+
+**Files.** Besides those of [one chip](#one-chip), such a chip holds `image.npz` with `image`
+`(rows, columns, bands)`, `wavelength_nm`, `fwhm_nm` and `band_names`; every TIFF's
+description gives `wavelength_nm` and `fwhm_nm`; the card gives the mean and standard
+deviation of each band over the training split. With NumPy:
+
+```python
+import numpy as np
+
+chip = np.load("mini/chips/00000/image.npz")
+image, wavelength_nm = chip["image"], chip["wavelength_nm"]
+red = image[:, :, np.argmin(abs(wavelength_nm - 665))]
+print(image.shape, chip["fwhm_nm"][:3], np.nanmean(red))
+```
+
+With tifffile (installed with ORSS):
+
+```python
+import json, tifffile
+
+with tifffile.TiffFile("mini/chips/00000/image.tif") as tiff:
+    image, about = tiff.asarray(), json.loads(tiff.pages[0].description)
+print(image.shape, about["wavelength_nm"][:3], about["fwhm_nm"][:3])
+```
+
+**Cost.** Time, disk and memory grow with the bands. The plan and the estimate count them, and a
+set whose chip does not fit this computer's memory is refused with the ways out.
+
+MEASURED
 
 ## Car parks that fill the image
 
