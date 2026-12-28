@@ -102,9 +102,17 @@ print(image.shape, about["wavelength_nm"][:3], about["fwhm_nm"][:3])
 ```
 
 **Cost.** Time, disk and memory grow with the bands. The plan and the estimate count them, and a
-set whose chip does not fit this computer's memory is refused with the ways out.
+set whose chip does not fit this computer's memory is refused with the ways out. Measured: a
+128-pixel chip of the 211 bands takes about 47 MB on disk and 4.7 GB of memory; a 96-pixel
+Sentinel-2 chip about 1 MB and 4.2 GB.
 
-MEASURED
+**How fine the spectrum is computed.** The run takes a 1 nm grid and computes the scene's light
+every 5 nm. Three 64-pixel chips of the 211 bands were computed again with 0.25 nm and 1 nm: in
+the open bands, water vapour included, the mean apparent reflectance of a band differed by at
+most 0.00013 (0.25 % of the value, at most; largest at the oxygen line, 760 nm), and no pixel
+by more than 0.0006. This compares grids, not the gas table itself.
+
+In closed bands a pixel may read below zero: it is noise around nearly no light.
 
 ## Car parks that fill the image
 
