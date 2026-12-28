@@ -1,17 +1,17 @@
 /** Earlier runs: a strip of small pictures; choosing one shows it, and it can be removed. */
-import { useMutation, useQueries, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
-import { Failure, Link, projectHref } from '../components/ui';
+import { Failure, Link, projectHref, when } from '../components/ui';
 import { stageHref } from '../frame/stages';
-import { jobOf, jobTitle } from '../lib/jobs';
+import { jobOf } from '../lib/jobs';
+import { runNames } from '../lib/runNames';
 import { navigate } from '../lib/router';
 import { ACTIVE } from '../lib/states';
 import { Button, Dialog, IconButton } from '../ui';
 import { CloseIcon } from '../ui/icons';
-import { apart, clockText, fullDate, settingsOf, stateWord } from './runs';
-import { productQuery } from './queries';
+import { fullDate, stateWord } from './runs';
 
 type Job = Schema<'JobStatus'>;
 type Product = Schema<'ProductSummary'>;
@@ -34,13 +34,7 @@ export function History(props: {
   const [shown, setShown] = useState(STEP);
   const [asking, setAsking] = useState<Job>();
   const list = jobs.slice(0, Math.max(shown, jobs.findIndex((j) => j.job_id === chosen) + 1));
-  const details = useQueries({
-    queries: list.map((job) => {
-      const made = madeBy(job, products);
-      return { ...productQuery(slug, made?.product_id ?? ''), enabled: !!made };
-    }),
-  });
-  const notes = apart(list.map((job, i) => settingsOf(job, details[i]?.data)));
+  const names = runNames(jobs, products ?? []);
   const strip = useRef<HTMLElement>(null);
 
   const length = list.length;
@@ -74,7 +68,7 @@ export function History(props: {
   return (
     <nav ref={strip} className="simulate-runs" aria-label="Earlier runs">
       <ul>
-        {list.map((job, i) => {
+        {list.map((job) => {
           const current = job.job_id === chosen;
           // A finished run whose picture is gone, or was never one, has a word too.
           const word = stateWord(job) ?? (madeBy(job, products) ? undefined : 'Finished');
@@ -90,18 +84,14 @@ export function History(props: {
                     />
                   )}
                 </span>
+                <span className="simulate-name">{names.get(job.job_id)}</span>
                 <time
                   className="simulate-when"
                   dateTime={job.submitted_utc}
                   title={fullDate(job.submitted_utc)}
                 >
-                  {clockText(job.submitted_utc)}
+                  {when(job.submitted_utc)}
                 </time>
-                {notes[i]!.length > 0 && (
-                  <span className="simulate-notes" title={notes[i]!.join(' · ')}>
-                    {notes[i]!.join(' · ')}
-                  </span>
-                )}
               </Link>
               {current && !ACTIVE.has(job.state) && (
                 <IconButton
@@ -144,7 +134,7 @@ export function History(props: {
           }
         >
           <p>
-            {jobTitle(asking)}, {clockText(asking.submitted_utc)}. This cannot be undone.
+            {names.get(asking.job_id)}, {when(asking.submitted_utc)}. This cannot be undone.
             {madeBy(asking, products) ? ' Its files stay, and its picture stays in Look.' : ''}
           </p>
         </Dialog>

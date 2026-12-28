@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Schema } from '../api/client';
-import { apart, clockText, settingsLine, settingsOf, stateWord, sunText } from './runs';
+import { settingsLine, settingsOf, stateWord, sunText } from './runs';
 
 type Job = Schema<'JobStatus'>;
 
@@ -64,38 +64,10 @@ describe('sunText', () => {
   });
 });
 
-describe('apart', () => {
-  it('says only what differs, and always that a run was quick', () => {
-    const same = { scene: 'yard', air: 'clear' };
-    expect(
-      apart([
-        { ...same, sensor: 'rgb', quick: true },
-        { ...same, sensor: 'nir', quick: false },
-        { ...same, quick: false },
-      ]),
-    ).toEqual([['Quick', 'rgb'], ['nir'], []]);
-    expect(apart([{ scene: 'yard', quick: true }])).toEqual([['Quick']]);
-    expect(apart([{ scene: 'yard' }, { scene: 'yard' }])).toEqual([[], []]);
-  });
-});
-
 describe('stateWord', () => {
   it('stands in for a picture except where there is one', () => {
     expect(stateWord(job('a', 'b'))).toBeUndefined();
     expect(stateWord(job('a', 'b', 'cancelled'))).toBe('Stopped');
     expect(stateWord(job('a', 'b', 'failed'))).toBe('Failed');
-  });
-});
-
-describe('clockText', () => {
-  // Built from local parts, so that the test means the same in every time zone.
-  const at = (y: number, mo: number, d: number, h: number, mi: number) =>
-    new Date(y, mo, d, h, mi).toISOString();
-  const now = new Date(2026, 5, 21, 18, 0);
-
-  it('is the time alone today, and has the date and the year when they are others', () => {
-    expect(clockText(at(2026, 5, 21, 9, 5), now)).toBe('09:05');
-    expect(clockText(at(2026, 5, 20, 23, 59), now)).toBe('20 Jun 23:59');
-    expect(clockText(at(2025, 5, 21, 9, 5), now)).toBe('21 Jun 2025 09:05');
   });
 });

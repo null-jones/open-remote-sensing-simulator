@@ -815,3 +815,22 @@
     }
   }
 }
+
+/* What is only for whoever wants codes and paths. */
+.technical {
+  margin-top: var(--ui-2);
+  & summary {
+    color: var(--ui-muted);
+    cursor: pointer;
+    font-size: var(--ui-text-s);
+  }
+  & p,
+  & dd,
+  & code {
+    overflow-wrap: anywhere;
+  }
+  & .log {
+    max-height: 30vh;
+    overflow: auto;
+  }
+}

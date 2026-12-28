@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 
 import { Link, projectHref, when } from '../components/ui';
 import { EXAMPLES } from '../lib/example';
-import { jobTitle } from '../lib/jobs';
+import { runNames } from '../lib/runNames';
 import { Button, icons, Info } from '../ui';
 import { Examples } from './Examples';
 import { NewProject } from './NewProject';
@@ -56,6 +56,7 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
   const all = useProjects().data?.projects ?? [];
   const needle = filter.trim().toLowerCase();
   const { jobs, products } = useWork(slug);
+  const names = runNames(jobs, products);
   return (
     <>
       {jobs.length > 0 && (
@@ -65,7 +66,7 @@ function Contents({ slug, onNew }: { slug: string; onNew: () => void }) {
             {jobs.slice(0, EARLIER).map((job) => (
               <li key={job.job_id}>
                 <Link to={runHref(slug, job, products)}>
-                  <span>{jobTitle(job)}</span>
+                  <span>{names.get(job.job_id)}</span>
                   <span className="ui-label">
                     {job.state === 'succeeded' ? when(job.submitted_utc) : job.state}
                   </span>
