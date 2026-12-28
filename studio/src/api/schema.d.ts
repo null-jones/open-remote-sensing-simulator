@@ -218,6 +218,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{job_id}/dataset/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Check
+         * @description Read every file of a finished set again and say whether it is complete and fit to
+         *     release.
+         */
+        get: operations["checkDataset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}/dataset/chips": {
         parameters: {
             query?: never;
@@ -551,7 +572,8 @@ export interface paths {
         delete: operations["deleteProject"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Project */
+        patch: operations["renameProject"];
         trace?: never;
     };
     "/api/v1/projects/{slug}/datasets": {
@@ -808,6 +830,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{slug}/exports/{export_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download
+         * @description The one file of the export, or all its files as a zip.
+         */
+        get: operations["downloadExport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/exports/{export_id}/show": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Show
+         * @description Open the export's folder in the file browser of the computer ORSS runs on.
+         */
+        post: operations["showExport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{slug}/file-edits": {
         parameters: {
             query?: never;
@@ -820,6 +882,23 @@ export interface paths {
          * @description Files under ``documents/`` that do not hold their document's current revision.
          */
         get: operations["listFileEdits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/footprint": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Project Footprint */
+        get: operations["getProjectFootprint"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1034,6 +1113,27 @@ export interface paths {
         get: operations["getProduct"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/products/{product_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Options */
+        get: operations["getExportOptions"];
+        put?: never;
+        /**
+         * Export
+         * @description Write the files; a large export is a job whose result names them.
+         */
+        post: operations["exportProduct"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1363,6 +1463,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sensors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sensors
+         * @description Every shipped sensor by name, for choosing one.
+         */
+        get: operations["listSensors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/studio/hello": {
         parameters: {
             query?: never;
@@ -1413,6 +1533,23 @@ export interface paths {
         };
         /** Path */
         get: operations["getSunPath"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/unused-example": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find Unused Example */
+        get: operations["findUnusedExample"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1958,6 +2095,29 @@ export interface components {
              */
             total_bytes: number;
         };
+        /**
+         * DatasetCheck
+         * @description A finished set read again, every file of it (what ``orss dataset check`` does).
+         */
+        DatasetCheck: {
+            /** Chips */
+            chips: number;
+            /** Complete */
+            complete: boolean;
+            /** Failed Checks */
+            failed_checks: number;
+            /** First Failed Checks */
+            first_failed_checks: string[];
+            /** For Release */
+            for_release: boolean;
+            /**
+             * Over Noise Rule
+             * @description Chips with noise above the release rule.
+             */
+            over_noise_rule: number;
+            /** Warnings */
+            warnings: string[];
+        };
         /** DatasetKind */
         DatasetKind: {
             /** About */
@@ -2295,6 +2455,11 @@ export interface components {
              * @default []
              */
             data_issues: components["schemas"]["IssueInfo"][];
+            /**
+             * Digital Numbers
+             * @description Of a sensor that validates: whether a run with it can write digital numbers ('dn'). Null for other documents.
+             */
+            digital_numbers?: boolean | null;
             /** Is Current */
             is_current: boolean;
             kind: components["schemas"]["DocumentKind"];
@@ -2511,6 +2676,138 @@ export interface components {
             /** Path */
             path: string;
         };
+        /** ExportCube */
+        ExportCube: {
+            /** Bands */
+            bands: number;
+            /**
+             * Bytes
+             * @description Size of the values: the GeoTIFF and ENVI data file.
+             */
+            bytes: number;
+            /** Dtype */
+            dtype: string;
+            /** Layer */
+            layer: string;
+            /** Unit */
+            unit: string;
+        };
+        /** ExportFile */
+        ExportFile: {
+            /** Bytes */
+            bytes: number;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ExportOffer
+         * @description What the product can be exported as, and whether this computer's folder can be shown.
+         */
+        ExportOffer: {
+            /** Can Show */
+            can_show: boolean;
+            /** Cubes */
+            cubes: components["schemas"]["ExportCube"][];
+            /** Georeferenced */
+            georeferenced: boolean;
+            /**
+             * Ground
+             * @description The ground pixel size, in words.
+             */
+            ground: string;
+            /** Label Bytes */
+            label_bytes: number;
+            /** Label Layers */
+            label_layers: string[];
+            /** Other Layers */
+            other_layers: components["schemas"]["ExportCube"][];
+            /**
+             * Picture Bytes
+             * @description At most; the PNG is compressed.
+             */
+            picture_bytes: number;
+        };
+        /**
+         * ExportRequest
+         * @description What to export.
+         */
+        ExportRequest: {
+            /**
+             * Format
+             * @default geotiff
+             * @enum {string}
+             */
+            format: "geotiff" | "envi";
+            /**
+             * Interleave
+             * @description Of an ENVI cube.
+             * @default bil
+             * @enum {string}
+             */
+            interleave: "bil" | "bsq";
+            /**
+             * Labels
+             * @description The label layers, each a GeoTIFF.
+             * @default false
+             */
+            labels: boolean;
+            /**
+             * Layer
+             * @description A layer with bands, such as radiance; null writes no cube.
+             * @default radiance
+             */
+            layer: string | null;
+            /** @description How the picture looks; null: the run's quicklook.png. */
+            look?: components["schemas"]["PictureLook"] | null;
+            /**
+             * Other Layers
+             * @description Layers that are neither a cube with wavelengths nor labels, such as abundance, saturated, shadow_fraction, height or noise; each a GeoTIFF.
+             * @default []
+             */
+            other_layers: string[];
+            /**
+             * Picture
+             * @description A PNG of the picture.
+             * @default false
+             */
+            picture: boolean;
+        };
+        /**
+         * ExportResult
+         * @description An export that was written.
+         */
+        ExportResult: {
+            /** Bytes */
+            bytes: number;
+            /**
+             * Download Name
+             * @description What a download of the folder is called.
+             */
+            download_name: string;
+            /**
+             * Export Id
+             * @description The folder's name.
+             */
+            export_id: string;
+            /** Files */
+            files: components["schemas"]["ExportFile"][];
+            /** Notes */
+            notes: string[];
+            /**
+             * Path
+             * @description The folder, relative to the project; else its name.
+             */
+            path: string;
+        };
+        /**
+         * ExportStarted
+         * @description The export that was written, or the job that is writing it.
+         */
+        ExportStarted: {
+            /** Job Id */
+            job_id?: string | null;
+            result?: components["schemas"]["ExportResult"] | null;
+        };
         /** FailureCause */
         FailureCause: {
             /** Cause */
@@ -2655,6 +2952,29 @@ export interface components {
                 number
             ];
         };
+        /**
+         * Framing
+         * @description A scene that is small in the image, or an image cut to fit it.
+         */
+        Framing: {
+            /** Crop Image Size Px */
+            crop_image_size_px?: [
+                number,
+                number
+            ] | null;
+            /** Cropped */
+            cropped: boolean;
+            /** Image Px */
+            image_px: [
+                number,
+                number
+            ];
+            /** Scene Px */
+            scene_px: [
+                number,
+                number
+            ];
+        };
         /** Grid */
         Grid: {
             /** Count */
@@ -2665,6 +2985,22 @@ export interface components {
             step_nm: number;
             /** Stop Nm */
             stop_nm: number;
+        };
+        /**
+         * GroundFrame
+         * @description Where each pixel is on the ground, for carrying a pixel from one image to another.
+         *
+         *     ``x = transform[0] + transform[1] * u + transform[2] * v`` and
+         *     ``y = transform[3] + transform[4] * u + transform[5] * v`` for the point ``u`` pixels right
+         *     and ``v`` down from the image's upper left corner (a pixel's centre is at half units),
+         *     metres. Only images with the same ``crs`` share positions. It is of the flat ground the camera
+         *     looks at: things raised above it lean away from the image centre.
+         */
+        GroundFrame: {
+            /** Crs */
+            crs: string;
+            /** Transform */
+            transform: number[];
         };
         /**
          * HandEdit
@@ -3801,6 +4137,29 @@ export interface components {
             value: number | null;
         };
         /**
+         * PictureLook
+         * @description The picture as a viewer shows it. Without ``lo`` and ``hi`` the 2nd to 98th
+         *     percentile is used.
+         */
+        PictureLook: {
+            /** Bands */
+            bands?: number[] | null;
+            /**
+             * Gamma
+             * @default 1
+             */
+            gamma: number;
+            /** Hi */
+            hi?: number[] | null;
+            /**
+             * Layer
+             * @default radiance
+             */
+            layer: string;
+            /** Lo */
+            lo?: number[] | null;
+        };
+        /**
          * PinnedInput
          * @description What the run used for its scene, sensor or atmosphere.
          */
@@ -3976,6 +4335,8 @@ export interface components {
             georeference: {
                 [key: string]: components["schemas"]["JsonValue"];
             } | null;
+            /** @description Null where it is not known where the pixels lie. */
+            ground?: components["schemas"]["GroundFrame"] | null;
             /** Layers */
             layers: components["schemas"]["LayerInfo"][];
             /** Partial */
@@ -4004,6 +4365,11 @@ export interface components {
         };
         /** ProductSummary */
         ProductSummary: {
+            /**
+             * Air
+             * @description Title of the atmosphere.
+             */
+            air?: string | null;
             /** Cols */
             cols?: number | null;
             /**
@@ -4031,6 +4397,11 @@ export interface components {
              * @description Path below outputs/ with '/' written as '~'.
              */
             product_id: string;
+            /**
+             * Quick
+             * @description A preview: coarse and noisy.
+             */
+            quick?: boolean | null;
             /** Rows */
             rows?: number | null;
             /**
@@ -4038,6 +4409,21 @@ export interface components {
              * @description Title of the scene it pictures.
              */
             scene?: string | null;
+            /**
+             * Sensor
+             * @description Title of the sensor.
+             */
+            sensor?: string | null;
+            /**
+             * Sun Elevation Deg
+             * @description Height of the sun above the horizon, degrees.
+             */
+            sun_elevation_deg?: number | null;
+            /**
+             * Time Utc
+             * @description Time the sun was computed for.
+             */
+            time_utc?: string | null;
         };
         /**
          * ProjectCreate
@@ -4052,6 +4438,12 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Distinct Name
+             * @description Number the name where another project has it: 'Car park 2'.
+             * @default false
+             */
+            distinct_name: boolean;
             /** Name */
             name: string;
             /** Slug */
@@ -4182,6 +4574,34 @@ export interface components {
             slug?: string | null;
         };
         /**
+         * ProjectFootprint
+         * @description What deleting a project would remove.
+         */
+        ProjectFootprint: {
+            /**
+             * Bytes
+             * @description Their total size; a link counts as itself.
+             */
+            bytes: number;
+            /**
+             * Documents
+             * @description Saved documents (scene, sensor, atmosphere, run).
+             */
+            documents: number;
+            /**
+             * Files
+             * @description Files in the project, links not followed.
+             */
+            files: number;
+            /** Name */
+            name: string;
+            /**
+             * Outputs
+             * @description Entries of outputs/: one for each run that wrote files.
+             */
+            outputs: number;
+        };
+        /**
          * ProjectList
          * @description A page of the projects directly inside a directory or a workspace, and entries that look
          *     like projects but are unreadable (with the reason, as :class:`Problem`).
@@ -4253,6 +4673,19 @@ export interface components {
              * @constant
              */
             schema_version: 0;
+        };
+        /**
+         * ProjectRename
+         * @example {
+         *       "name": "Harbour"
+         *     }
+         */
+        ProjectRename: {
+            /**
+             * Name
+             * @description One line. A name another project has gets a number.
+             */
+            name: string;
         };
         /**
          * ProjectSummary
@@ -4584,6 +5017,7 @@ export interface components {
          */
         RunReport: {
             counts: components["schemas"]["ObjectCounts"];
+            framing?: components["schemas"]["Framing"] | null;
             /** Inputs */
             inputs: components["schemas"]["PinnedInput"][];
             /**
@@ -4619,6 +5053,7 @@ export interface components {
              */
             simple_shapes: boolean;
             summary: components["schemas"]["RunSummary"];
+            sun_limit?: components["schemas"]["SunLimit"] | null;
             /** Terrain */
             terrain?: string | null;
             /** Text */
@@ -4738,7 +5173,7 @@ export interface components {
             camera: components["schemas"]["ViewCamera"] | null;
             /**
              * Checks
-             * @description Geometry check findings.
+             * @description Geometry check findings, but for objects smaller than a pixel.
              */
             checks: components["schemas"]["ViewCheck"][];
             /**
@@ -4787,6 +5222,11 @@ export interface components {
             /** Textures */
             textures: components["schemas"]["ViewTexture"][];
             /**
+             * Too Small
+             * @description Objects smaller than one pixel of the sensor: no mistake in the scene.
+             */
+            too_small: number;
+            /**
              * Triangles
              * @description Triangles drawn, every copy counted.
              */
@@ -4816,6 +5256,44 @@ export interface components {
             };
             /** Title */
             title: string;
+        };
+        /**
+         * SensorEntry
+         * @description A shipped sensor, described for choosing one by name.
+         */
+        SensorEntry: {
+            /** Altitude M */
+            altitude_m: number;
+            /** Bands */
+            bands: number;
+            /** Columns */
+            columns: number;
+            /** First Nm */
+            first_nm: number;
+            /** Frame */
+            frame: boolean;
+            /** Gsd M */
+            gsd_m: number;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "preset" | "example";
+            /** Last Nm */
+            last_nm: number;
+            /** Name */
+            name: string;
+            /** Numbers */
+            numbers: boolean;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "drone" | "aircraft" | "satellite";
+            /** Rows */
+            rows: number;
         };
         /**
          * ServiceErrorInfo
@@ -4917,6 +5395,18 @@ export interface components {
             name: string;
             /** North M */
             north_m: number;
+        };
+        /**
+         * SunLimit
+         * @description A sun too low for the atmosphere: the run is refused.
+         */
+        SunLimit: {
+            /** Max Zenith Deg */
+            max_zenith_deg: number;
+            /** Nearest Time Utc */
+            nearest_time_utc: string | null;
+            /** Solar Zenith Deg */
+            solar_zenith_deg: number;
         };
         /** SunPath */
         SunPath: {
@@ -5072,6 +5562,14 @@ export interface components {
              * @description Of the pixels asked about, 0 to 1; null where the product cannot tell.
              */
             share: number | null;
+        };
+        /** UnusedExample */
+        UnusedExample: {
+            /**
+             * Slug
+             * @description An example project that nothing has been done with, to open again.
+             */
+            slug: string | null;
         };
         /** UploadPiece */
         UploadPiece: {
@@ -5235,6 +5733,11 @@ export interface components {
              * @description False: its size is unknown, only its place.
              */
             drawn: boolean;
+            /**
+             * Floating
+             * @description It floats: the water stays out of its hull.
+             */
+            floating: boolean;
             /** Group */
             group: string | null;
             /**
@@ -6080,6 +6583,46 @@ export interface operations {
             };
         };
     };
+    checkDataset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetCheck"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listDatasetChips: {
         parameters: {
             query?: {
@@ -6882,6 +7425,7 @@ export interface operations {
         parameters: {
             query?: {
                 force?: boolean;
+                stop_jobs?: boolean;
             };
             header?: never;
             path: {
@@ -6898,6 +7442,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteResult"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    renameProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectSummary"];
                 };
             };
             /** @description The request was refused. */
@@ -7670,6 +8258,86 @@ export interface operations {
             };
         };
     };
+    downloadExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    showExport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listFileEdits: {
         parameters: {
             query?: never;
@@ -7688,6 +8356,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileEdit"][];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getProjectFootprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFootprint"];
                 };
             };
             /** @description The request was refused. */
@@ -8252,6 +8960,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductDetails"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    getExportOptions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportOffer"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    exportProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportStarted"];
                 };
             };
             /** @description The request was refused. */
@@ -9120,6 +9914,44 @@ export interface operations {
             };
         };
     };
+    listSensors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SensorEntry"][];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     helloStudio: {
         parameters: {
             query: {
@@ -9222,6 +10054,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SunPath"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    findUnusedExample: {
+        parameters: {
+            query: {
+                which: "car-park" | "flat-site";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnusedExample"];
                 };
             };
             /** @description The request was refused. */

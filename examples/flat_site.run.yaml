@@ -1,0 +1,13 @@
+# The flat calibration site seen by the drone camera, high enough to hold all three panels.
+# Needs no spectral library and no 3D models. The Studio's "Flat site example".
+kind: run
+schema_version: 0
+metadata:
+  name: Flat site, drone, clear
+scene: {path: scenes/flat_site.yaml}
+sensor: {path: sensors/uav_multispectral.yaml}
+atmosphere: {preset: midlatitude_summer_clear}
+acquisition:
+  sensor_altitude_m: 160
+seed: 20241221
+outputs: [radiance, surface_reflectance, class_mask]

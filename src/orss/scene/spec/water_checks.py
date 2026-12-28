@@ -112,15 +112,18 @@ def _has_water(area: AreaShape) -> bool:
 
 
 def _glossy(scene: "SceneSpec", name: str) -> str | None:
-    """The glass or metal that the material ``name`` draws, if any."""
+    """The glass, metal or coated paint that the material ``name`` draws, if any."""
     from orss.scene.layered import _walk
-    from orss.scene.spec.models import GlassMaterial, MetalMaterial
+    from orss.scene.spec.models import GlassMaterial, Material, MetalMaterial
 
     if name not in scene.materials:
         return None  # an unknown reference is reported on its own
     plain, _ = _walk(scene, {name}, {})
     for used in sorted(plain):
-        if isinstance(scene.materials.get(used), GlassMaterial | MetalMaterial):
+        entry = scene.materials.get(used)
+        if isinstance(entry, GlassMaterial | MetalMaterial):
+            return used
+        if isinstance(entry, Material) and entry.coat is not None:
             return used
     return None
 
@@ -214,7 +217,7 @@ def water_errors(scene: "SceneSpec") -> list[Problem]:
                 Problem(
                     path,
                     IssueCode.NOT_YET_SUPPORTED,
-                    f"glass and metal bottoms are not there yet: {glossy!r}{what} is one. "
+                    f"glass, metal and coated bottoms are not there yet: {glossy!r}{what} is one. "
                     "Give a matt material",
                     name,
                 )

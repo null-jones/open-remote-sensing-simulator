@@ -374,7 +374,7 @@ def test_among_areas_of_one_rank_the_smaller_lies_on_the_larger(order: int) -> N
         "land_use_2",
     ]
     inner = next(x for x in layers(scene) if x["name"] == top(scene, 0, 0))
-    assert inner["blend"][0]["material"] == "soil"
+    assert inner["blend"][0]["material"].startswith("soil_")
 
 
 def test_bridges_and_layers_order_the_roads() -> None:

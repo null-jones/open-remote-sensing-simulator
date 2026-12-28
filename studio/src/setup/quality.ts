@@ -29,12 +29,19 @@ export function simulateState(
   quality: Quality,
   error: boolean,
   blocked: boolean,
+  /** The sun is given by its angles, not by a time. */
+  angles = false,
 ): { off: boolean; why?: string } {
+  const limit = report?.sun_limit;
   const why = error
     ? 'The documents have errors.'
     : report?.problems.some((p) => p.code === 'sun_below_horizon')
       ? 'The sun is down at this time'
-      : undefined;
+      : limit
+        ? angles
+          ? `Zenith must be at most ${limit.max_zenith_deg}°`
+          : `The sun must be at least ${90 - limit.max_zenith_deg}° high`
+        : undefined;
   const off = !report || !!why || !!report.materials_problem || refused(report, quality) || blocked;
   return { off, why };
 }

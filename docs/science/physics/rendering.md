@@ -79,6 +79,60 @@ scatter twice between microfacets: with `alpha` = 1 and `f0` = 1 the lobe return
 `E` is tabulated at 128 cosines by quadrature over the visible normals (Heitz, JCGT 7(4), 2018),
 with 0.001 added so that the tabulation error cannot create energy.
 
+### Coated paint
+
+A scene material with a `coat` is drawn as Gloss (`orss.render.coat`, CR-1). The spectrum `R`
+is read, by default, as the whole reflectance of the coated paint, the coat's own reflection
+included, under light 8° off the normal (the geometry of integrating spheres, CIE 15:2018).
+With `E` the albedo of the lobe (GGX, Schlick's `F`, `f0`) and `g` the substrate factor above,
+both at 8°, the clean paint under the coat has
+
+```
+ρ_p = max(R − E, 0) / g,          so that   E + ρ_p g = max(R, E)
+ρ_p = min(R, 1 − E) / g           with in_spectrum: false (read without the reflection)
+```
+
+The coat is neutral and keeps `f0` at every wavelength, so where a paint is darker than `E`
+(about 0.04) the surface is brighter than its spectrum, and the run says by how much. Dirt of
+reflectance `D` on a share `a` lies on the coat: the lobe loses that share, and the dirt is
+mixed in after the coat is taken out of the clean paint, so a dark paint keeps the dirt's colour:
+
+```
+ρ = (1 − a) ρ_p + a D / g,        lobe factor 1 − a
+```
+
+`surface_reflectance` is `(1 − a)·max(R, E) + a D`. A map over a coated slot scales what lies
+under the lobe, not the lobe. At other angles the reflectance follows the model: more towards
+grazing, and never more than 1. ECOSTRESS paint spectra include the reflection; for SLUM and
+USGS painted metal it is not known.
+
+`f0 = 0.04` is `((n − 1)/(n + 1))²` for `n` = 1.5; acrylic resins have `n` ≈ 1.49 (PMMA,
+Beadie et al., Appl. Opt. 54, F139, 2015; 1.4905 at 589 nm as usually tabulated). The roughness
+0.03 is chosen (the lower limit is 0.02: below it a sun taken as a point is wrong by more
+than a few per cent): published models of car paint treat the clear coat as smooth (Rump et al., 2008),
+and no fitted GGX roughness of a clear coat was found; orange peel and the curve of the body
+inside a pixel widen the glint.
+
+**Not modelled.** Metallic flakes: NIST measures 27 % directional-diffuse reflectance for a
+metallic grey, which here is spread evenly, so metallic cars lack their brightness near the
+mirror direction. Colour that changes with angle, and the narrowing of angles inside the coat.
+A flat panel glints too dim and too wide against a real smooth coat, because of the roughness.
+
+**Noise.** The sun is taken as a point at the lit hit and the sky is weighted against the
+surface's own sampling, so the glint itself is computed without chance picking it up and without
+bias. Sunlight that a coat throws onto other surfaces is found only by chance. So, as for glass
+and metal, a path that has bounced off something matt meets a coat of roughness 0.1
+(`RenderSettings.caustic_roughening`, on by default). **This is biased:** reflected patches are
+blurred, and the independent review of CR-1 found about 0.23 % less light on the ground, with
+about 13 times fewer samples needed for equal noise. On the car park at
+0.1 m (128 × 96, 64 samples, 6 seeds from `SeedSequence(2028)`, sunlit pixels, 560 nm) the root
+mean square of the difference between renders was 1.1 % of the mean on the ground (matt 0.68 %)
+and 1.6 % on vehicles (matt 0.63 %). A narrow reflection in a coat counts as a
+mirror's, so what a car mirrors is not blurred. Where a coat glints into a large pixel the noise
+estimate is unreliable (at 0.5 m and 64 samples renders differed by 33 %). Glints on cars reach
+several times a white car, so a sensor set for white can saturate. Nothing is clipped or clamped. In the surroundings'
+mean a glint counts as at most a white surface facing the sun, as for glass.
+
 ## Terrain
 
 `Renderer(..., terrain=TerrainSurface)` puts the mesh of `orss.geo` (two triangles a cell of
@@ -201,6 +255,21 @@ Python tracer only; the plan asks which loop will run (`ORSS_CORE`, the core pre
 the Python tracer where the scene's documents do not show what the core can trace. The planned
 figure is the fixed parts and, at most, B; less for a small run, by its samples (`tile_figures`). `scripts/tile_memory.py` measures peaks against it, one tile or (`--workers`)
 all of an image (macOS arm64; not checked on Linux).
+
+**A given limit** (`ORSS_MEMORY_BUDGET_GB`). The run is planned as above; where that is within
+the limit, nothing changes. Where it is not, the tiles in flight n go down from the plan's and
+the histories get B bytes (`orss.services.run.estimate.in_memory_mode`):
+
+    rest + n F + B (+ 0.6 B where freed blocks are kept) <= limit
+    B <= min(B_plan, n L),   B >= min(B_plan, n L, (n + 1) L / 2)
+
+with F the fixed part of a tile, L the most one tile may take, B_plan the budget above and rest
+what does not depend on n. The largest such n is taken; the lower bound on B leaves room for the
+further tiles' histories, so that they do not only wait. Where a program that keeps no freed
+blocks can be had, such a run uses it. Samples, tile size and table limit do not change, so the
+result is the same to the bit. No such n: the run is refused with the figure for n = 1, B = L,
+which is the smallest limit that would do. The live preview does not refine under such a plan.
+Without the variable, nothing here applies.
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32

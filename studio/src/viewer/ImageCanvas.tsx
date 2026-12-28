@@ -75,7 +75,13 @@ interface Props {
   onSelect: (rect: Rect, area: boolean, add: boolean) => void;
   onHover: (pixel: { row: number; col: number } | null) => void;
   view: View | null;
-  onView: (view: View) => void;
+  /** `fitted`: the view follows the size of the stage and was not chosen by hand. */
+  onView: (view: View, fitted?: boolean) => void;
+  onSize?: (size: Size) => void;
+  /** The view comes from outside and already follows the stage: neither fit nor recentre. */
+  anchored?: boolean;
+  /** The person asked for the fitted view by the keyboard. */
+  onFit?: () => void;
 }
 
 type Drag =
@@ -83,7 +89,7 @@ type Drag =
   | { kind: 'area'; from: { row: number; col: number }; x: number; y: number; moved: boolean };
 
 export function ImageCanvas(props: Props) {
-  const { image, view, onView } = props;
+  const { image, view, onView, onSize, anchored } = props;
   useTheme();
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -99,11 +105,14 @@ export function ImageCanvas(props: Props) {
   const latest = useRef({ view, size });
   latest.current = { view, size };
 
+  const sized = useRef(onSize);
+  sized.current = onSize;
   useEffect(() => {
     const element = stage.current!;
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry!.contentRect;
       setSize({ width, height });
+      sized.current?.({ width, height });
     });
     observer.observe(element);
     return () => observer.disconnect();
@@ -117,20 +126,20 @@ export function ImageCanvas(props: Props) {
     const before = lastSize.current;
     lastSize.current = size;
     const { view: now } = latest.current;
-    if (!now || now === fitted.current || before.width === 0 || before === size) return;
+    if (anchored || !now || now === fitted.current || before.width === 0 || before === size) return;
     onView({
       ...now,
       x: now.x + (size.width - before.width) / 2,
       y: now.y + (size.height - before.height) / 2,
     });
-  }, [size, onView]);
+  }, [size, onView, anchored]);
   useEffect(() => {
-    if (size.width === 0 || (view && view !== fitted.current)) return;
+    if (anchored || size.width === 0 || (view && view !== fitted.current)) return;
     const next = fit(image, size);
     if (view && next.scale === view.scale && next.x === view.x && next.y === view.y) return;
     fitted.current = next;
-    onView(next);
-  }, [view, size, image, onView]);
+    onView(next, true);
+  }, [view, size, image, onView, anchored]);
 
   useEffect(() => {
     const element = canvas.current!;
@@ -383,7 +392,8 @@ export function ImageCanvas(props: Props) {
     else if (event.key === '-' || event.key === '_') onView(zoomAt(view, 0.8, centre.x, centre.y));
     else if (event.key === '0') {
       fitted.current = fit(image, size);
-      onView(fitted.current);
+      onView(fitted.current, true);
+      props.onFit?.();
     } else if (event.key === '1') onView(zoomAt(view, 1 / view.scale, centre.x, centre.y));
     else if (event.key === 'r') setAnchor(anchor ? undefined : here);
     else if (event.key === 'Escape') setAnchor(undefined);

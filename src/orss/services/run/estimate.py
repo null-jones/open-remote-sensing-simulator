@@ -24,11 +24,17 @@ from orss.instrument.streams import COLUMN_GROUP_WIDTH
 from orss.io.zarr_io import default_chunk_shape
 from orss.render import rust_loop
 from orss.render.detail import MAX_SCENE_TEXELS
-from orss.render.renderer import PROCESS_BYTES, Rays, RenderSettings, tile_figures
+from orss.render.renderer import (
+    PROCESS_BYTES,
+    Rays,
+    RenderSettings,
+    TileFigures,
+    tile_figures,
+)
 from orss.render.water_document import bottom_materials
 from orss.render.water_trace import water_tile_bytes
 from orss.scene.placement import SEATING_BYTES
-from orss.scene.spec.models import GlassMaterial, Mesh, MetalMaterial, TerrainGround
+from orss.scene.spec.models import GlassMaterial, Material, Mesh, MetalMaterial, TerrainGround
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
 from orss.scene.surface import CACHE_BYTES
 from orss.scene.surface.areas import InsideAreas
@@ -201,6 +207,11 @@ class RunEstimate:
     thrifty: bool = False
     """The run fits only in a program that keeps no freed blocks (macOS), which ``orss`` and
     its jobs become; ``memory_bytes`` is what it takes there."""
+    tiles_in_flight: int = 0
+    """Tiles to trace at once under a given memory limit that the machine's own plan does not
+    fit; 0: as the machine allows."""
+    history_budget_bytes: int = 0
+    """Likewise, what the path histories of the tiles in flight may take together."""
 
     @property
     def typical_s(self) -> float:
@@ -222,6 +233,12 @@ class RunEstimate:
                 "disk while it runs"
             )
             + ("; less memory, up to a third slower" if self.thrifty else "")
+            + (
+                f"; {self.tiles_in_flight} tile{'s' if self.tiles_in_flight > 1 else ''} at a "
+                "time to keep to the memory limit, so slower"
+                if self.tiles_in_flight
+                else ""
+            )
             + (
                 f"; {_duration(self.surfaces_s)} of it evaluating layered surfaces"
                 if self.surfaces_s
@@ -312,27 +329,102 @@ def traced_camera(camera: Camera, margin_px: int) -> Camera:
     return replace(camera, rows=camera.rows + 2 * margin_px, columns=camera.columns + 2 * margin_px)
 
 
-def in_memory_mode(estimate: RunEstimate, kept_bytes: int, restarts: bool = False) -> RunEstimate:
+def in_memory_mode(
+    estimate: RunEstimate,
+    figures: TileFigures,
+    restarts: bool = False,
+    per_tile_bytes: int = 0,
+    workers: int = 0,
+) -> RunEstimate:
     """``estimate``, whose ``memory_bytes`` leave kept blocks out, in the mode that would be
     used: with them as long as the run fits so (full speed, nothing changed); else without,
-    where ``restarts`` and this program or its jobs can be started to keep none. A run that fits
-    neither way is refused with the smaller figure."""
+    where ``restarts`` and this program or its jobs can be started to keep none. Under a given
+    limit (``ORSS_MEMORY_BUDGET_GB``) that neither fits, fewer tiles at once and a smaller
+    budget for their histories are planned (:func:`_within`), which changes the time and never
+    the result. A run that fits no way is refused with the smallest figure.
+
+    ``figures`` are the tiles counted in ``memory_bytes``; ``per_tile_bytes`` is what each of
+    ``workers`` threads adds besides them there.
+    """
+    budget = memory_budget_bytes()
     if _os.is_thrifty():
-        return replace(estimate, thrifty=True)
-    total = estimate.memory_bytes + kept_bytes
-    if restarts and total > memory_budget_bytes() and kept_bytes and _os.can_be_thrifty():
-        return replace(estimate, thrifty=True)
-    return replace(estimate, memory_bytes=total)
+        found = replace(estimate, thrifty=True)
+    else:
+        kept = figures.kept_bytes
+        total = estimate.memory_bytes + kept
+        if restarts and total > budget and kept and _os.can_be_thrifty():
+            found = replace(estimate, thrifty=True)
+        else:
+            found = replace(estimate, memory_bytes=total)
+    if found.memory_bytes <= budget or given_memory_limit_bytes() is None:
+        return found
+    rest = estimate.memory_bytes - figures.total_bytes - per_tile_bytes * workers
+    return _within(estimate, figures, budget, restarts, rest, per_tile_bytes)
 
 
-def memory_budget_bytes() -> int:
-    """``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine's memory."""
+def _within(
+    estimate: RunEstimate,
+    figures: TileFigures,
+    budget: int,
+    restarts: bool,
+    rest: int,
+    per_tile_bytes: int,
+) -> RunEstimate:
+    """The plan of most tiles at once, up to the machine's own, that keeps to ``budget``; else
+    the leanest one, one tile, for the refusal to state.
+
+    The rule (docs/science/physics/rendering.md, "Memory"): the histories of ``n`` tiles get
+    at least ``(n + 1) / 2`` of the most one may take (no more than ``n`` of it, nor than the
+    machine's own plan), so that the further tiles do not only wait for the first. Neither the
+    tiles nor their histories' budget change the image; its samples, tile size and table limit
+    stay as they are.
+    """
+    each = figures.fixed_bytes + per_tile_bytes
+    most = figures.most_bytes
+    # A program that keeps no freed blocks, wherever one can be had: what a tight limit is short
+    # of is memory, and the start of the run, which adds what the scene's meshes take, then
+    # finds the same room in the restarted program.
+    can_restart = restarts and figures.kept_bytes > 0 and _os.can_be_thrifty()
+    thrifty = _os.is_thrifty() or can_restart
+    with_kept = not thrifty
+
+    def kept_beside(histories: int) -> int:
+        return TileFigures(1, 0, histories, most).kept_bytes if with_kept else 0
+
+    for tiles in range(figures.in_flight, 0, -1):
+        least = min(figures.history_bytes, tiles * most, (tiles + 1) * most // 2)
+        room = budget - rest - tiles * each
+        histories = min(figures.history_bytes, tiles * most, max(room, 0))
+        if histories and histories + kept_beside(histories) > room:  # kept come out of the room
+            histories = int(room * histories / (histories + kept_beside(histories)))
+        if histories >= least:
+            break
+    else:
+        tiles, histories = 1, most
+    return replace(
+        estimate,
+        memory_bytes=rest + tiles * each + histories + kept_beside(histories),
+        thrifty=thrifty,
+        tiles_in_flight=tiles,
+        history_budget_bytes=histories,
+    )
+
+
+def given_memory_limit_bytes() -> int | None:
+    """``ORSS_MEMORY_BUDGET_GB`` in bytes; None where it is not set or not a number."""
     given = os.environ.get(MEMORY_BUDGET_VARIABLE)
     if given:
         try:
             return int(float(given) * 1e9)
         except (ValueError, OverflowError):
             pass
+    return None
+
+
+def memory_budget_bytes() -> int:
+    """``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine's memory."""
+    if (given := given_memory_limit_bytes()) is not None:
+        return given
     try:
         return int(0.8 * _os.physical_memory_bytes())
     except (AttributeError, ValueError, OSError):  # pragma: no cover - it cannot be told
@@ -504,8 +596,9 @@ def estimate_run(
     if streamed and run.surroundings is None:
         drawn = used_materials(bundle.expanded_scene)
         glint = any(
-            isinstance(bundle.expanded_scene.materials[name], GlassMaterial | MetalMaterial)
-            for name in drawn
+            isinstance(entry, GlassMaterial | MetalMaterial)
+            or (isinstance(entry, Material) and entry.coat is not None)
+            for entry in (bundle.expanded_scene.materials[name] for name in drawn)
         )
         small = first_pass_size(camera.rows, camera.columns, samples, glint)
         traced_samples = math.prod(small)
@@ -514,7 +607,7 @@ def estimate_run(
         # the radiance each band's dark pixel is judged from, and a copy of it
         first_pass_bytes = min(frame_pixels, DARK_SAMPLE_PIXELS) * bands * 4 * 2
     if streamed:
-        dn_bytes = max(1, min(4, (bundle.sensor.detector.bit_depth + 7) // 8))
+        dn_bytes = max(1, min(4, (bundle.sensor.dn_bit_depth + 7) // 8))
         arrays: list[tuple[tuple[int, ...], int]] = [
             ((bands,), 4) for name in _SPECTRAL if name in outputs
         ]
@@ -557,11 +650,13 @@ def estimate_run(
     # scene is made of says which loop will trace it, and what its rays can leave
     made_of = bundle.expanded_scene.materials.values()
     glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
+    coated = any(isinstance(m, Material) and m.coat is not None for m in made_of)
     wet = bundle.scene.water
     core_traces = rust_loop.chosen() and not (
         # what the core leaves to the Python tracer; a layered surface may hold a gloss or a
         # ramp, which only the compiled scene would show, so it is counted the dearer way
         glass_or_metal
+        or coated
         or surfaces
         or wet is not None
         or isinstance(bundle.expanded_scene.ground, TerrainGround)
@@ -570,7 +665,7 @@ def estimate_run(
     split = 2 * materials if surfaces else 0
     rays = Rays.of(
         glass_or_metal=glass_or_metal,
-        gloss=bool(surfaces),  # which only layered surfaces have
+        gloss=coated or bool(surfaces),  # a layered surface may hold one
         water_spectra=bed,
         scatters=True,
         bed_spectra=bed,
@@ -626,4 +721,10 @@ def estimate_run(
         streamed=streamed,
         beside_bytes=beside,
     )
-    return in_memory_mode(estimate, figures.kept_bytes, restarts)
+    return in_memory_mode(
+        estimate,
+        figures,
+        restarts,
+        per_tile_bytes=_SURFACE_WORK_BYTES if surfaces else 0,
+        workers=workers,
+    )

@@ -15,6 +15,7 @@ returns them; without them ``name`` is ``None``.
 
 import hashlib
 import io
+import json
 import math
 import os
 import re
@@ -53,6 +54,8 @@ from orss.truth.names import instance_name
 __all__ = [
     "MAX_LABEL_CLASSES",
     "MAX_REGION_SAMPLES",
+    "ClassSpectrum",
+    "GroundFrame",
     "ImageInfo",
     "LabelLegend",
     "LayerImage",
@@ -62,6 +65,7 @@ __all__ = [
     "ProductSummary",
     "RegionSpectrum",
     "Spectrum",
+    "class_spectrum",
     "describe_product",
     "label_image",
     "label_legend",
@@ -70,6 +74,7 @@ __all__ = [
     "product_revision",
     "region_spectrum",
     "render_layer",
+    "renderer_noise",
 ]
 
 MAX_REGION_SAMPLES: Final = 250_000_000
@@ -102,6 +107,13 @@ class ProductSummary(_Model):
     cols: int | None = None
     layers: tuple[str, ...] = ()
     scene: str | None = Field(default=None, description="Title of the scene it pictures.")
+    sensor: str | None = Field(default=None, description="Title of the sensor.")
+    air: str | None = Field(default=None, description="Title of the atmosphere.")
+    time_utc: str | None = Field(default=None, description="Time the sun was computed for.")
+    sun_elevation_deg: float | None = Field(
+        default=None, description="Height of the sun above the horizon, degrees."
+    )
+    quick: bool | None = Field(default=None, description="A preview: coarse and noisy.")
     problem: str | None = Field(default=None, description="Why the product cannot be read.")
 
 
@@ -130,6 +142,19 @@ class LayerInfo(_Model):
     is_label: bool = Field(description="Integer or bool mask: use the label image and legend.")
 
 
+class GroundFrame(_Model):
+    """Where each pixel is on the ground, for carrying a pixel from one image to another.
+
+    ``x = transform[0] + transform[1] * u + transform[2] * v`` and
+    ``y = transform[3] + transform[4] * u + transform[5] * v`` for the point ``u`` pixels right
+    and ``v`` down from the image's upper left corner (a pixel's centre is at half units),
+    metres. Only images with the same ``crs`` share positions. It is of the flat ground the camera
+    looks at: things raised above it lean away from the image centre."""
+
+    crs: str
+    transform: list[float] = Field(min_length=6, max_length=6)
+
+
 class ProductDetails(_Model):
     product_id: str
     path: str
@@ -139,6 +164,9 @@ class ProductDetails(_Model):
     layers: tuple[LayerInfo, ...]
     provenance: dict[str, JsonValue]
     georeference: dict[str, JsonValue] | None
+    ground: GroundFrame | None = Field(
+        default=None, description="Null where it is not known where the pixels lie."
+    )
 
 
 class Spectrum(_Model):
@@ -159,6 +187,19 @@ class RegionSpectrum(_Model):
     cols: int
     wavelength_nm: tuple[float, ...] | None
     mean: tuple[float | None, ...] = Field(description="Per band, over the valid pixels.")
+    std: tuple[float | None, ...] = Field(
+        description="Per band, population standard deviation (ddof=0) of the valid pixels."
+    )
+    count: tuple[int, ...] = Field(description="Per band, number of valid pixels.")
+
+
+class ClassSpectrum(_Model):
+    layer: str
+    unit: str
+    class_name: str
+    pixels: int = Field(description="Pixels the mask gives to the class.")
+    wavelength_nm: tuple[float, ...] | None
+    mean: tuple[float | None, ...]
     std: tuple[float | None, ...] = Field(
         description="Per band, population standard deviation (ddof=0) of the valid pixels."
     )
@@ -356,14 +397,13 @@ def list_products(
         )
         try:
             with open_product(root, product_id) as product:
-                made = product.provenance.extra.get("settings") if product.provenance else None
-                title = made.get("scene") if isinstance(made, Mapping) else None
+                extra = product.provenance.extra if product.provenance else {}
                 summary = summary.model_copy(
                     update={
                         "rows": product.rows,
                         "cols": product.cols,
                         "layers": product.names,
-                        "scene": title if isinstance(title, str) else None,
+                        **_made_with(extra),
                     }
                 )
         except OrssError as exc:
@@ -375,6 +415,81 @@ def list_products(
         total=len(ids),
         has_more=more,
         next_cursor=encode_cursor("products", f"{ages[page[-1]]}:{page[-1]}") if more else None,
+    )
+
+
+def _made_with(extra: Mapping[str, Any]) -> dict[str, Any]:
+    """What a run recorded of itself, as fields of :class:`ProductSummary`. A record from an
+    older version, or a damaged one, leaves a field out."""
+    found: dict[str, Any] = {}
+    settings = extra.get("settings")
+    if isinstance(settings, Mapping):
+        for field in ("scene", "sensor", "air"):
+            if isinstance(value := settings.get(field), str) and value:
+                found[field] = value
+    acquisition = extra.get("acquisition")
+    zenith = None
+    if isinstance(acquisition, Mapping):
+        if isinstance(time := acquisition.get("time_utc"), str):
+            found["time_utc"] = time
+        zenith = _number(acquisition.get("solar_zenith_deg"))
+    if zenith is None and isinstance(settings, Mapping):
+        zenith = _number(settings.get("sun_zenith_deg"))
+    if zenith is not None:
+        found["sun_elevation_deg"] = 90.0 - zenith
+    if isinstance(preview := extra.get("preview"), bool):
+        found["quick"] = preview
+    return found
+
+
+def _number(value: object) -> float | None:
+    if isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _ground_frame(
+    extra: Mapping[str, Any], georeference: Mapping[str, Any] | None
+) -> GroundFrame | None:
+    """The map transform of a product with a place; else, for a camera that looks straight down
+    at flat ground, the scene's own frame from the camera the run recorded."""
+    if georeference is not None:
+        mapped = georeference.get("map")
+        if not isinstance(mapped, Mapping) or not isinstance(mapped.get("crs"), Mapping):
+            return None
+        transform = mapped.get("transform")
+        if not isinstance(transform, list | tuple) or len(transform) != 6:
+            return None
+        x0, a, b, y0, d, e = (_number(v) for v in transform)
+        if x0 is None or a is None or b is None or y0 is None or d is None or e is None:
+            return None
+        crs = json.dumps(_plain(mapped["crs"]), sort_keys=True)
+        return GroundFrame(crs=crs, transform=[x0, a, b, y0, d, e])
+    camera, acquisition = extra.get("camera"), extra.get("acquisition")
+    if not isinstance(camera, Mapping) or not isinstance(acquisition, Mapping):
+        return None
+    offset = acquisition.get("scene_centre_offset_m")
+    if _number(acquisition.get("view_zenith_deg")) != 0 or not (
+        isinstance(offset, list | tuple) and len(offset) == 2
+    ):
+        return None
+    rows, columns = _number(camera.get("rows")), _number(camera.get("columns"))
+    gsd = _number(camera.get("nadir_gsd_m"))
+    tx, ty = (_number(v) for v in offset)
+    if rows is None or columns is None or gsd is None or tx is None or ty is None:
+        return None
+    heading = math.radians(_number(acquisition.get("image_top_azimuth_deg")) or 0.0)
+    cos, sin = math.cos(heading), math.sin(heading)
+    return GroundFrame(
+        crs="scene",
+        transform=[
+            tx - gsd * (columns * cos - rows * sin) / 2,
+            gsd * cos,
+            -gsd * sin,
+            ty + gsd * (columns * sin + rows * cos) / 2,
+            -gsd * sin,
+            -gsd * cos,
+        ],
     )
 
 
@@ -435,6 +550,7 @@ def describe_product(project: str | os.PathLike[str], product_id: str) -> Produc
             layers=tuple(_layer_info(product[name]) for name in product.names),
             provenance=_plain_object(product.provenance.to_dict()),
             georeference=None if georeference is None else _plain_object(georeference),
+            ground=_ground_frame(product.provenance.extra, georeference),
         )
 
 
@@ -525,29 +641,7 @@ def region_spectrum(
                 f"a region of {rows} x {cols} pixels x {bands} bands exceeds "
                 f"{MAX_REGION_SAMPLES} values; choose a smaller rectangle"
             )
-        count = np.zeros(bands, dtype=np.int64)
-        mean = np.zeros(bands)
-        m2 = np.zeros(bands)
-        step = max(1, min(cube.chunks[0], _BLOCK_ROWS))
-        start = row
-        while start < row + rows:
-            stop = min(row + rows, (start // step + 1) * step)  # whole chunk rows
-            block = cube[start:stop, col : col + cols, :].reshape(-1, bands)
-            valid = _valid(block, cube)
-            data = np.where(valid, block, 0).astype(np.float64)
-            n = valid.sum(axis=0)
-            block_mean = data.sum(axis=0) / np.maximum(n, 1)
-            data -= block_mean
-            data[~valid] = 0.0
-            block_m2 = np.einsum("ij,ij->j", data, data)
-            # Chan, Golub and LeVeque's pairwise update of mean and sum of squares.
-            total = count + n
-            delta = block_mean - mean
-            weight = n / np.maximum(total, 1)
-            mean = mean + delta * weight
-            m2 = m2 + block_m2 + delta * delta * count * weight
-            count = total
-            start = stop
+        mean, std, count = _statistics(cube, row, col, rows, cols)
         keep = count > 0
         return RegionSpectrum(
             layer=layer,
@@ -558,9 +652,146 @@ def region_spectrum(
             cols=cols,
             wavelength_nm=_wavelengths(cube),
             mean=_optional(mean, keep),
-            std=_optional(np.sqrt(m2 / np.maximum(count, 1)), keep),
+            std=_optional(std, keep),
             count=tuple(int(n) for n in count),
         )
+
+
+def _statistics(
+    cube: ZarrLayer,
+    row: int,
+    col: int,
+    rows: int,
+    cols: int,
+    chosen: NDArray[np.bool_] | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
+    """Mean, population standard deviation and number of valid pixels per band over a
+    rectangle, read in blocks; ``chosen`` (rows x cols) keeps only some of its pixels."""
+    bands = cube.shape[2]
+    count = np.zeros(bands, dtype=np.int64)
+    mean = np.zeros(bands)
+    m2 = np.zeros(bands)
+    step = max(1, min(cube.chunks[0], _BLOCK_ROWS))
+    start = row
+    while start < row + rows:
+        stop = min(row + rows, (start // step + 1) * step)  # whole chunk rows
+        block = cube[start:stop, col : col + cols, :].reshape(-1, bands)
+        valid = _valid(block, cube)
+        if chosen is not None:
+            valid &= chosen[start - row : stop - row].reshape(-1, 1)
+        data = np.where(valid, block, 0).astype(np.float64)
+        n = valid.sum(axis=0)
+        block_mean = data.sum(axis=0) / np.maximum(n, 1)
+        data -= block_mean
+        data[~valid] = 0.0
+        block_m2 = np.einsum("ij,ij->j", data, data)
+        # Chan, Golub and LeVeque's pairwise update of mean and sum of squares.
+        total = count + n
+        delta = block_mean - mean
+        weight = n / np.maximum(total, 1)
+        mean = mean + delta * weight
+        m2 = m2 + block_m2 + delta * delta * count * weight
+        count = total
+        start = stop
+    return mean, np.sqrt(m2 / np.maximum(count, 1)), count
+
+
+def class_spectrum(
+    project: str | os.PathLike[str],
+    product_id: str,
+    layer: str,
+    class_name: str | Sequence[str],
+    *,
+    mask: str = "class_mask",
+) -> ClassSpectrum:
+    """Mean and standard deviation per band over the pixels that the label layer ``mask`` gives
+    to ``class_name``, or to any of several names (those of :func:`label_legend`; case is
+    ignored).
+
+    Raises:
+        ProductNotFoundError, InvalidProductError (no pixel of that class; the message lists
+        the classes there are), LimitExceededError (as :func:`region_spectrum`).
+    """
+    legend = label_legend(project, product_id, mask)
+    asked = [class_name] if isinstance(class_name, str) else list(class_name)
+    # a class without a name is asked for by its number, as the legend lists it
+    keys = {c.value: c.name.casefold() if c.name else str(c.value) for c in legend.classes}
+    unknown = [n for n in asked if n.casefold() not in keys.values()]
+    if unknown or not asked:
+        names = sorted({c.name or str(c.value) for c in legend.classes})
+        raise InvalidProductError(
+            f"no class {escape_text(repr((unknown or [''])[0]), 100)} in this image's {mask}; "
+            f"names there are {names[:50]}"
+        )
+    wanted = {n.casefold() for n in asked}
+    found = [c for c in legend.classes if keys[c.value] in wanted]
+    with open_product(Path(project), product_id) as product:
+        cube = _cube(product, layer)
+        height, width, bands = cube.shape
+        if height * width * bands > MAX_REGION_SAMPLES:
+            raise LimitExceededError(
+                f"layer {layer!r} has more than {MAX_REGION_SAMPLES} values; ask for a region"
+            )
+        plane = _label_plane(_layer(product, mask), None)
+        chosen = np.isin(plane, [c.value for c in found])
+        at_rows, at_cols = np.nonzero(chosen)
+        row, col = int(at_rows.min()), int(at_cols.min())
+        rows, cols = int(at_rows.max()) - row + 1, int(at_cols.max()) - col + 1
+        mean, std, count = _statistics(
+            cube, row, col, rows, cols, chosen[row : row + rows, col : col + cols]
+        )
+        keep = count > 0
+        return ClassSpectrum(
+            layer=layer,
+            unit=cube.unit,
+            class_name=", ".join(dict.fromkeys(c.name or str(c.value) for c in found)),
+            pixels=int(chosen.sum()),
+            wavelength_nm=_wavelengths(cube),
+            mean=_optional(mean, keep),
+            std=_optional(std, keep),
+            count=tuple(int(n) for n in count),
+        )
+
+
+def renderer_noise(
+    project: str | os.PathLike[str],
+    product_id: str,
+    *,
+    region: tuple[int, int, int, int] | None = None,
+    class_name: str | Sequence[str] | None = None,
+    mask: str = "class_mask",
+) -> tuple[tuple[float, float], ...]:
+    """``(wavelength_nm, root mean square relative standard error of one pixel)`` for each
+    noise layer of the product, over ``region`` (row, col, rows, cols) or the pixels of
+    ``class_name``; the whole image when neither is given. Empty where the run estimated no
+    noise."""
+    with open_product(Path(project), product_id) as product:
+        names = [n for n in product.names if _NOISE_LAYER.fullmatch(n)]
+        chosen = None
+        if class_name is not None and names:
+            table = _class_names(product.provenance.extra, mask)
+            asked = [class_name] if isinstance(class_name, str) else class_name
+            wanted = {n.casefold() for n in asked}
+            ids = [int(k) for k, v in table.items() if str(v).casefold() in wanted]
+            ids += [int(n) for n in wanted if re.fullmatch(r"-?\d{1,9}", n) and n not in table]
+            chosen = np.isin(_label_plane(_layer(product, mask), None), ids)
+        found = []
+        for name in names:
+            plane = product[name]
+            if len(plane.shape) != 2 or plane.shape[0] * plane.shape[1] > MAX_REGION_SAMPLES:
+                continue
+            values = np.asarray(plane[:, :], dtype=np.float64)
+            if region is not None:
+                row, col, rows, cols = region
+                values = values[row : row + rows, col : col + cols]
+            elif chosen is not None:
+                values = values[chosen]
+            values = values[np.isfinite(values)]
+            if values.size:
+                match = _NOISE_LAYER.fullmatch(name)
+                assert match is not None  # noqa: S101 - filtered above
+                found.append((float(match[1]), float(np.sqrt(np.mean(values**2)))))
+        return tuple(sorted(found))
 
 
 # ---------------------------------------------------------------------- images

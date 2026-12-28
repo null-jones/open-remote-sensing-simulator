@@ -1,5 +1,6 @@
 """Products for the image viewer, checked against numpy on the arrays that were written."""
 
+import dataclasses
 import io
 import json
 import time
@@ -8,8 +9,11 @@ from pathlib import Path
 import httpx
 import numpy as np
 import pytest
-from apihelpers import Server, cube_layer, mask_layer, write_product
+from apihelpers import PROVENANCE, Server, cube_layer, mask_layer, write_product
 from PIL import Image
+
+from orss.io import Product, write_zarr
+from orss.render.camera import Camera
 
 ROWS, COLS, BANDS = 40, 50, 6
 CUBE = (
@@ -201,3 +205,79 @@ def test_the_pixels_to_look_at_first(client: httpx.Client, outputs: Path) -> Non
     assert all(LABELS[p["row"], p["col"]] == p["value"] for p in picks)
     assert client.get(f"{URL}/picks").json() == found
     assert client.get("/projects/survey/products/job-9~none.zarr/picks").status_code == 404
+
+
+def _write_recorded(directory: Path, extra: dict[str, object], **kwargs: object) -> None:
+    provenance = dataclasses.replace(PROVENANCE, extra=extra)
+    directory.mkdir(parents=True, exist_ok=True)
+    write_zarr(Product((cube_layer(CUBE),), provenance, **kwargs), directory, "cube.zarr")  # type: ignore[arg-type]
+
+
+def _made(**acquisition: object) -> dict[str, object]:
+    return {
+        "settings": {"scene": "Car park", "sensor": "Drone camera", "air": "Summer, clear"},
+        "preview": True,
+        "acquisition": {
+            "time_utc": "2024-06-21T10:30:00Z",
+            "solar_zenith_deg": 30.0,
+            "view_zenith_deg": 0.0,
+            "scene_centre_offset_m": [3.0, -2.0],
+            "image_top_azimuth_deg": 30.0,
+        }
+        | acquisition,
+        "camera": {"rows": ROWS, "columns": COLS, "nadir_gsd_m": 0.25},
+    }
+
+
+def test_a_listed_product_says_what_it_was_made_with(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    outputs = server.workspace / "survey" / "outputs"
+    _write_recorded(outputs / "job-1", _made())
+    (found,) = client.get("/projects/survey/products").json()["products"]
+    assert (found["scene"], found["sensor"], found["air"]) == (
+        "Car park",
+        "Drone camera",
+        "Summer, clear",
+    )
+    assert found["time_utc"] == "2024-06-21T10:30:00Z"
+    assert found["sun_elevation_deg"] == pytest.approx(60.0, abs=1e-12)
+    assert found["quick"] is True
+
+
+def test_the_ground_of_a_pixel_is_where_the_camera_sees_it(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    """Against the renderer's own camera: the rays through the corners of the image, met with
+    the ground, for a turned frame off the middle of the scene."""
+    outputs = server.workspace / "survey" / "outputs"
+    _write_recorded(outputs / "job-1", _made())
+    ground = client.get(URL).json()["ground"]
+    assert ground["crs"] == "scene"
+    x0, a, b, y0, d, e = ground["transform"]
+    camera = Camera(ROWS, COLS, 0.25, altitude_m=100.0, heading_deg=30.0, target_m=(3, -2, 0))
+    for u, v in [(0, 0), (COLS, 0), (0, ROWS), (COLS, ROWS), (7.5, 11.5)]:
+        origin, direction = camera.rays(np.array(u), np.array(v))
+        met = origin - direction * (origin[2] / direction[2])
+        # exact on flat ground looked at straight down; 1e-9 m is rounding
+        assert [x0 + a * u + b * v, y0 + d * u + e * v] == pytest.approx(met[:2], abs=1e-9)
+
+
+def test_the_ground_is_not_known_for_a_tilted_camera_or_a_bad_record(
+    client: httpx.Client, server: Server, project: str
+) -> None:
+    outputs = server.workspace / "survey" / "outputs"
+    _write_recorded(outputs / "job-1", _made(view_zenith_deg=10.0))
+    assert client.get(URL).json()["ground"] is None
+    _write_recorded(outputs / "job-2", _made(scene_centre_offset_m=[1.0]))
+    assert client.get("/projects/survey/products/job-2~cube.zarr").json()["ground"] is None
+    crs = {"type": "utm", "epsg": 32633}
+    mapped = {"map": {"crs": crs, "transform": [500.0, 2.0, 0.0, 900.0, 0.0, -2.0]}}
+    _write_recorded(outputs / "job-3", _made(), georeference=mapped)
+    ground = client.get("/projects/survey/products/job-3~cube.zarr").json()["ground"]
+    assert ground["transform"] == [500.0, 2.0, 0.0, 900.0, 0.0, -2.0]
+    assert json.loads(ground["crs"]) == crs
+    _write_recorded(
+        outputs / "job-4", _made(), georeference={"map": {"crs": crs, "transform": None}}
+    )
+    assert client.get("/projects/survey/products/job-4~cube.zarr").json()["ground"] is None

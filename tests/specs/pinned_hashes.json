@@ -23,9 +23,13 @@
   "content": "109787e0590cf6d438309c7750e5d3d69e5719fe8e8fc1b4eb274cb5d81bd2cb",
   "input": "sha256:c210abced70c1d8053bddef92af06bb46d189a8352080d83ae97c2bb022611a4"
  },
+ "flat_site.run.yaml": {
+  "content": "5e616b006281f0a6ec577f03333ae64d2ab21d6c07f21c514e1048f001e5a8ea",
+  "input": "sha256:7d52a0f70c73eb690968309f11472fe20c37d388f8049295a99fd5231d1a14f8"
+ },
  "flat_site_sentinel2.run.yaml": {
   "content": "473efe182a1d8c1fae7e2facb7e7abc2439ab53ed3418133cac45a78ac1f3de0",
-  "input": "sha256:0347ec5d5c81ae478708d7690f3d954e864d84e2e3057b7ac29578a0d3b957af"
+  "input": "sha256:46e2b892427efe2cbe1686f1be27517f3885896a1c13548253cb1e50f58249b2"
  },
  "orchard.run.yaml": {
   "content": "76485c79f2a97ab5d012487d2a29486eb84980e40f0ae8e8d10313b3641de14d",
@@ -37,7 +41,7 @@
  },
  "recipe:car_park-default": {
   "content": "3ecd49aa64c9b987e12006fadfe151ae850cb1639129d4365f7a06e6882ba0cb",
-  "input": "sha256:7e8abde62f1ce4b0b9359c67c3775ce16e9b4945bf968a5864e43d77f9ab7df5",
+  "input": "sha256:a41cfd56a115d1fbbda1d7e5b8edc5687db0bab5bf7a399beda1c1140e4f407b",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -206,7 +210,7 @@
  },
  "recipe:car_park-other": {
   "content": "ac7541bf45c2702a04b0e822a135aba4d0ed1b1542a319059a3b89483b58b3c7",
-  "input": "sha256:2dd607a69c90d832816303150cd58cf808331e8e4c23a801330a874bd0cab48c",
+  "input": "sha256:5090171e1cb0fad54f2f182d5a9e7a5ccdf7cf22bc4af7c5dbfeba65285a53a1",
   "layers": {
    "island_surface": [
     "name:leaves",
@@ -375,7 +379,7 @@
  },
  "recipe:lawn-default": {
   "content": "82bab564013a4063c57ae67db043776a75a731f2650e094f08e9a7a04c77eaa0",
-  "input": "sha256:b46a15bdc44cb39b72992e364e250ab031b75fb1e79d35c81488fbffff23ef55",
+  "input": "sha256:ad7b069b07536a5cd0ed093c142df2dc97d4719c7f833ce600f73bd1e1da469e",
   "layers": {
    "lawn": [
     "name:leaves",
@@ -397,7 +401,7 @@
  },
  "recipe:lawn-other": {
   "content": "dd99635d86e6d73f4219f49882325b2f14c44fae2e07d7f3e584e210db041b07",
-  "input": "sha256:3ff99432310604e81a70b20d7a08df7f0a13610b001ec1876fa63ead8017b6fd",
+  "input": "sha256:8d641a7bdb9a7ac1279a3ff719859ca1d8ab047671fa04065b7b78fc1d87c45d",
   "layers": {
    "lawn": [
     "name:leaves",

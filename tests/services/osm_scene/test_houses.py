@@ -70,8 +70,10 @@ FIXTURE: list[Way] = [
     ([(-40, 20), (-31, 20), (-35, 28)], _house()),
 ]
 
-#: the document the builder wrote before this package (integrate/sixth), floats to 6 places
-PLAIN_DIGEST = "efadc68add3a37ae1184f113ad21bae92fe61e5dcdfb5393f500917f87beefbe"
+#: the document of the plain builder, floats to 6 places. Last changed by WP-2.10q: only the
+#: materials and the ground's layers differ (measured paving and soil drawn by age); the objects
+#: are those of before
+PLAIN_DIGEST = "8421d90efebca395f79090d420fe9d476ed38889f5d64658a17ac94e0e21b935"
 
 
 def _rounded(value: Any) -> Any:

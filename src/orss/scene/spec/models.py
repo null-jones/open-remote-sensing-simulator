@@ -28,9 +28,11 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     Tag,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -112,6 +114,7 @@ __all__ = [
     "MESH_EXTENSIONS",
     "Box",
     "ClassSpectrum",
+    "Coat",
     "ConstantSpectrum",
     "Cylinder",
     "ElevationFile",
@@ -480,6 +483,33 @@ class LambertianBrdf(SpecModel):
     )
 
 
+class Coat(SpecModel):
+    """A clear, glossy coat over a paint, as on a car body. By default ``reflectance`` is the
+    whole reflectance of the coated paint: the coat's own reflection is taken out of it, not
+    added."""
+
+    normal_reflectance: float = Field(
+        default=0.04,
+        ge=0.0,
+        le=0.2,
+        allow_inf_nan=False,
+        description="The coat's reflectance at normal incidence, a fraction: 0.04 for a clear "
+        "coat of refractive index 1.5.",
+    )
+    roughness: float = Field(
+        default=0.03,
+        ge=0.02,
+        le=1.0,
+        allow_inf_nan=False,
+        description="GGX roughness alpha of the coat, from 0.02 (nearly a mirror) to 1.",
+    )
+    in_spectrum: bool = Field(
+        default=True,
+        description="Whether the material's reflectance includes the coat's own reflection, as "
+        "a sphere reading with the specular part does. False: it was excluded, and is added.",
+    )
+
+
 class Material(SpecModel):
     """A surface material: a reflectance spectrum and an angular (BRDF) model."""
 
@@ -491,6 +521,18 @@ class Material(SpecModel):
     brdf: LambertianBrdf = Field(
         default=LambertianBrdf(), title="BRDF", description="Angular reflectance model; Lambertian."
     )
+    coat: Annotated[Coat | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="A clear coat that shines, over the reflectance: {} for a car's. Without it "
+        "the surface is matt.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _without_no_coat(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("coat") is None:  # documents without one keep their bytes
+            out.pop("coat", None)
+        return out
 
 
 Roughness = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
@@ -1089,6 +1131,13 @@ _MATERIAL_OR_DRAWN: dict[str, Any] = {
 _MATERIAL_HELP = "Id of an entry in the scene's materials table. Optional only with 'slots'."
 
 
+_FLOATING_HELP = (
+    "It floats: where its hull closes round a space at the water level, the water stays out "
+    "of it, as out of an open boat. Set the height so that its waterline is at the water's "
+    "level. Parts of one group float as one. Without water it changes nothing."
+)
+
+
 class SceneObject(SpecModel):
     """One placed object with its material and its labels. Its id is its key in ``objects``."""
 
@@ -1149,6 +1198,9 @@ class SceneObject(SpecModel):
     dirt: Dirt | None = Field(
         default=None, description="Dirt over this fraction of the object, evenly mixed in."
     )
+    floating: Annotated[StrictBool, Added(NEW_FIELD, neutral=False)] = Field(
+        default=False, description=_FLOATING_HELP
+    )
 
     @model_validator(mode="after")
     def _check_surface(self) -> Self:
@@ -1192,6 +1244,9 @@ class ScatterChoice(SpecModel):
     semantic_class: Id = Field(description="Label class of each copy, for example 'vehicle'.")
     weight: FiniteFloat = Field(
         default=1.0, gt=0, le=1e6, description="Relative frequency among the choices."
+    )
+    floating: Annotated[StrictBool, Added(NEW_FIELD, neutral=False)] = Field(
+        default=False, description=_FLOATING_HELP
     )
     z_m: Coordinate | None = Field(
         default=None,

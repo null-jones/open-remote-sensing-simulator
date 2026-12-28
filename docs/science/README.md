@@ -20,7 +20,7 @@ K_sky_j(λ) = Σ_h w_sky_j(h) Π_{s ∈ h} ρ_s(λ)        [1]
 
 `h` is a set of reflectances met along a path and `w` its weight. No choice along a path depends on a spectrum, so one trace serves every wavelength, and all bands share the same sampling noise. Paths end after 24 reflections at most; from the fifth, Russian roulette stops some and reweights the rest.
 
-The tracer is ORSS's own, in Python with Intel Embree for the ray hits. Surfaces in a scene file are Lambertian, leaves also transmit, and a material can be [glass or bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot yet be written in a scene.
+The tracer is ORSS's own, in Python with Intel Embree for the ray hits. Surfaces in a scene file are Lambertian, leaves also transmit, and a material can be [glass or bare metal](../guides/specs.md#glass-and-bare-metal). A paint can have a [clear coat](../guides/specs.md#coated-paint); metallic flakes are not modelled.
 
 The sampling noise of a pixel falls at least as fast as one over the square root of the samples, and often faster, because the paths are spread more evenly than chance would. By default a run writes an estimate of it for every pixel, at two wavelengths (560 and 840 nm, or the sensor's nearest).
 
@@ -60,7 +60,7 @@ Read: [materials](physics/materials.md), [gap filling and its measured errors](p
 
 A scene can give a ground or an object a surface of several layers: paint, patches, cracks, stains, soil, worn grass. Procedural fields decide how much of each layer covers each point, and the renderer mixes their reflectances there. The labels carry the same fractions (`abundance`). The patterns and amounts are partly from published measurements and partly chosen; the recipes mark which.
 
-Read: [layered surfaces in a scene](../guides/specs.md#layered-surfaces), [recipes](../guides/recipes.md), [evidence for the amounts](research/surface-variation.md), [the decision](../development/adr/0002-surface-variation.md).
+Read: [layered surfaces in a scene](../guides/specs.md#layered-surfaces), [recipes](../guides/recipes.md), [evidence for the amounts](research/surface-variation.md), [paving and soil in map scenes](paving-survey.md), [the decision](../development/adr/0002-surface-variation.md).
 
 ## Water
 

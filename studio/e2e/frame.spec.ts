@@ -285,7 +285,7 @@ test('the menu switches, makes projects and leads to earlier runs', async ({ pag
 
   await openMenu(page);
   await menu(page).getByRole('button', { name: 'Flat site example' }).click();
-  await expect(page).toHaveURL(/\/p\/example[-\d]*\/view3d\/run\/flat_site_sentinel2/);
+  await expect(page).toHaveURL(/\/p\/example[-\d]*\/view3d\/run\/flat_site$/);
   await expect(menu(page)).toBeHidden();
   await openMenu(page);
   await menu(page).getByRole('link', { name: 'All projects' }).click();

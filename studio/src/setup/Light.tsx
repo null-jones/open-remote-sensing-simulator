@@ -19,6 +19,7 @@ function Typed(props: {
 }) {
   const [draft, setDraft] = useState<string>();
   const [refused, setRefused] = useState(false);
+  const hint = props.type === 'time' ? 'Time as 14:30' : 'A date from 1900';
   const apply = () => {
     if (draft === undefined) return;
     if (draft && !readClock(draft, props.type)) return setRefused(true);
@@ -28,30 +29,35 @@ function Typed(props: {
   const latest = useLatest(apply);
   useEffect(() => () => latest.current(), [latest]);
   return (
-    <span className="ui-field" data-bad={refused || undefined}>
-      <input
-        // A plain field for the time: a browser's own writes "10:30 AM" beside "UTC".
-        type={props.type === 'date' ? 'date' : 'text'}
-        inputMode={props.type === 'time' ? 'numeric' : undefined}
-        size={props.type === 'time' ? 5 : undefined}
-        aria-label={props.label}
-        aria-invalid={refused || undefined}
-        title={refused ? (props.type === 'time' ? 'HH:MM' : 'A year from 1900') : undefined}
-        value={draft ?? props.value}
-        disabled={props.disabled}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setRefused(false);
-        }}
-        onBlur={apply}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') apply();
-          if (e.key === 'Escape') {
-            setDraft(undefined);
+    <span className="setup-typed">
+      <span className="ui-field" data-bad={refused || undefined}>
+        <input
+          // A plain field for the time: a browser's own writes "10:30 AM" beside "UTC".
+          type={props.type === 'date' ? 'date' : 'text'}
+          inputMode={props.type === 'time' ? 'numeric' : undefined}
+          size={props.type === 'time' ? 5 : undefined}
+          aria-label={props.label}
+          aria-invalid={refused || undefined}
+          title={refused ? hint : undefined}
+          value={draft ?? props.value}
+          disabled={props.disabled}
+          onChange={(e) => {
+            setDraft(e.target.value);
             setRefused(false);
-          }
-        }}
-      />
+          }}
+          onBlur={apply}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') apply();
+            if (e.key === 'Escape') {
+              setDraft(undefined);
+              setRefused(false);
+            }
+          }}
+        />
+      </span>
+      <span role="alert" className="ui-problem">
+        {refused ? hint : ''}
+      </span>
     </span>
   );
 }

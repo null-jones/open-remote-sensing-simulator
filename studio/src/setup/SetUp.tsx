@@ -13,14 +13,15 @@ import { Toasts } from '../ui';
 import { Air, airName, type AirRef } from './Air';
 import { Bands } from './Bands';
 import { Cards } from './Cards';
+import { SCENES } from './choices';
 import { forget, undoLast, useStoredNow, useSave, useStored } from './documents';
 import { Fold } from './Fold';
 import { Light, lightInShort, SunHeight } from './Light';
-import { fileStem } from './names';
+import { fileStem, sceneTitle } from './names';
 import { useQuality, useTimes } from './quality';
 import { Simulate } from './Simulate';
 import { Start } from './Start';
-import { sunOf } from './sun';
+import { sunOf, type Change } from './sun';
 import type { Water as Body } from './waterBody';
 import { Water, WaterSummary } from './Water';
 import './setup.css';
@@ -144,14 +145,27 @@ function Controls(props: {
     .filter((d) => drafts.includes(d))
     .map((d) => d.split('/') as [string, string]);
   const disabled = unsaved.length > 0;
+  const sceneNamed = (scene.data?.data as { metadata?: { name?: string | null } } | undefined)
+    ?.metadata?.name;
+  const sceneLabel =
+    SCENES.find((s) => s.name === sceneName)?.label ??
+    (sceneNamed ? sceneTitle(sceneNamed) : (sceneName ?? 'Scene'));
+  /** A change of the sun, made from the sun as it is by then. */
+  const sunChange = (make: (now: NonNullable<typeof sun>) => Change | undefined) => {
+    const now = sunNow(latest('run', run), latest('scene', sceneName!));
+    const change = now && make(now);
+    if (change) save(change.in, change.in === 'run' ? run : sceneName!, change.patch);
+  };
 
   return (
     <>
       {data && (
         <Cards
           slug={slug}
+          project={props.project}
           run={run}
           data={data}
+          imageColumns={report.isPlaceholderData ? undefined : report.data?.summary.image.columns}
           gsdM={report.isPlaceholderData ? undefined : report.data?.summary.pixel.nadir_gsd_m}
           shownGsdM={shownGsdM}
           view={props.view}
@@ -182,11 +196,7 @@ function Controls(props: {
               sun={sun}
               zenithDeg={report.data?.summary.sun?.solar_zenith_deg}
               disabled={disabled}
-              onChange={(make) => {
-                const now = sunNow(latest('run', run), latest('scene', sceneName!));
-                const change = now && make(now);
-                if (change) save(change.in, change.in === 'run' ? run : sceneName!, change.patch);
-              }}
+              onChange={sunChange}
             />
           </Fold>
         )}
@@ -229,6 +239,15 @@ function Controls(props: {
           quality={quality}
           onQuality={setQuality}
           blocked={disabled}
+          sceneLabel={sceneLabel}
+          angles={sun?.mode === 'angles'}
+          onTime={(time) =>
+            sunChange((now) => (now.mode === 'time' ? now.setTime(time) : undefined))
+          }
+          onZenith={(solar_zenith_deg) =>
+            sunChange((now) => (now.mode === 'angles' ? now.set({ solar_zenith_deg }) : undefined))
+          }
+          onCrop={(size) => save('run', run, { acquisition: { image_size_px: size } })}
         />
       </aside>
     </>

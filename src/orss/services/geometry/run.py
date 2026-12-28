@@ -348,6 +348,21 @@ def materials_needed_problem(check: RunCheck) -> str | None:
     return materials_problem() if needed else None
 
 
+def _sun_refusal(check: RunCheck) -> str | None:
+    """Why the atmosphere cannot compute this run's sun, as a run would say."""
+    # Imported here: it takes its models from this module.
+    from orss.services.geometry.advice import sun_limit
+
+    limit = sun_limit(check)
+    if limit is None:
+        return None
+    return (
+        f"the sun must be at least {90 - limit.max_zenith_deg:g} degrees above the horizon: the "
+        f"atmosphere accepts zenith angles up to {limit.max_zenith_deg:g} degrees, got "
+        f"{limit.solar_zenith_deg:.2f}"
+    )
+
+
 def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
     """For a preview and a full run separately: would it start, and if not, why. The same
     tests the start of a run makes: its product's size, the material pack, memory and disk."""
@@ -359,6 +374,7 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
 
     materials = materials_needed_problem(check)
     models = " ".join(i.message for i in missing_models_of(check))
+    sun = _sun_refusal(check)
 
     def quality(preview: bool) -> QualityCheck:
         refused = product_issues(check.bundle, preview=preview)
@@ -366,6 +382,8 @@ def run_qualities(check: RunCheck, output: str | os.PathLike[str]) -> Qualities:
             return QualityCheck(can_run=False, reason=" ".join(i.message for i in refused))
         if models:
             return QualityCheck(can_run=False, reason=models)
+        if sun is not None:
+            return QualityCheck(can_run=False, reason=sun)
         if materials is not None:
             return QualityCheck(can_run=False, reason=materials)
         if spectra := spectra_issues(check.bundle, preview=preview):

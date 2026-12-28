@@ -17,7 +17,11 @@ export function NewProject({ taken, onClose }: { taken: string[]; onClose: () =>
   const folder = slug ?? (name.trim() ? freeSlug(slugify(name), taken) : '');
   const create = useMutation({
     mutationFn: () =>
-      unwrap(api.POST('/api/v1/projects', { body: { slug: folder, name, description } })),
+      unwrap(
+        api.POST('/api/v1/projects', {
+          body: { slug: folder, name, description, distinct_name: true },
+        }),
+      ),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['projects'] });
       onClose();

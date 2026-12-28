@@ -3,11 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
-import { Failure, Loading, when } from '../components/ui';
-import { jobOf, jobTitle, useJobs } from '../lib/jobs';
+import { Failure, Loading, projectHref, when } from '../components/ui';
+import { jobOf, useJobs } from '../lib/jobs';
+import { navigate } from '../lib/router';
+import { runNames } from '../lib/runNames';
 import { Button, Caveats, Info, Segmented, icons } from '../ui';
 import { ImageCanvas, type Mark, type Tool } from '../viewer/ImageCanvas';
-import { format, unitLabel, zoomAt, type View } from '../viewer/math';
+import { format, unitLabel, zoomAt } from '../viewer/math';
 import { shapeOf } from '../viewer/shapes';
 import { useDisplay, type Product } from '../viewer/useDisplay';
 import { useImages } from '../viewer/useImages';
@@ -15,9 +17,12 @@ import { pinColor, useMaskAt, useSelections, useValueAt } from '../viewer/useSel
 import { classText, valueText } from '../viewer/values';
 import { caveatsOf, type KeyCaveat } from './caveats';
 import { Display } from './Display';
+import { Export } from './Export';
 import { Labels, type Overlay } from './Labels';
 import './look.css';
 import { PinPanel } from './PinPanel';
+import { placeOf, recall, remember, selectionAt, spotOf, type Gaze } from './place';
+import { useLinked } from './useLinked';
 import { useStartPins, usePinFacts, useTyped } from './pins';
 import { materialName, tellApart } from './names';
 import { creditsOf, extraOf, settingsOf } from './record';
@@ -84,15 +89,35 @@ function Loaded(props: {
 
   // Radiance is what the sensor sees; a person compares surfaces by their reflectance.
   const reflectance = product.layers.find((l) => l.name === 'surface_reflectance');
-  const [curvesOf, setCurvesOf] = useState<string>();
+  // What the last picture left behind: the pixels, the part in view and the chart's quantity.
+  const place = useMemo(() => placeOf(product), [product]);
+  const [from] = useState(() => {
+    const found = recall(slug);
+    const same = found?.key === place.key;
+    const spots = same ? found!.spots : [];
+    const here = spots.flatMap((spot) => selectionAt(spot, place) ?? []);
+    const lost = (found?.spots.length ?? 0) - here.length;
+    return {
+      here,
+      /** Pixels that were picked have no place on this picture. */
+      lost,
+      // Someone who cleared them all, on this ground, keeps it so.
+      settled: same && lost === 0,
+      curvesOf: found?.curvesOf,
+      gaze: same ? found!.gaze : null,
+      chosen: same ? found!.chosen : undefined,
+    };
+  });
+  const [curvesOf, setCurvesOf] = useState<string | undefined>(from.curvesOf);
   const choices =
     layer?.name === 'radiance' && reflectance ? [reflectance, layer] : layer ? [layer] : [];
   const curveLayer = choices.find((l) => l.name === curvesOf) ?? choices[0];
-  const picked = useSelections(slug, id, curveLayer);
+  const picked = useSelections(slug, id, curveLayer, from.here);
 
   const jobs = useJobs(slug).data?.jobs ?? [];
   const path = props.products.find((p) => p.product_id === id)?.path;
   const made = path ? jobOf(jobs, path) : undefined;
+  const names = runNames(jobs, props.products);
   const result = useQuery({
     queryKey: ['job-result', made?.job_id],
     enabled: made?.state === 'succeeded',
@@ -105,7 +130,7 @@ function Loaded(props: {
     { key_caveats?: KeyCaveat[]; key_warnings?: string[] } | undefined;
   const caveats = caveatsOf(run?.key_caveats, run?.key_warnings ?? [], product.partial);
 
-  const picks = useStartPins(slug, id, picked);
+  const picks = useStartPins(slug, id, picked, from.settled);
   const facts = usePinFacts(
     slug,
     id,
@@ -115,7 +140,7 @@ function Loaded(props: {
     extraOf(product).labels?.abundance,
     picked.selections,
   );
-  const [chosen, setChosen] = useState<number>();
+  const [chosen, setChosen] = useState<number | undefined>(from.chosen);
   const newest = picked.selections.at(-1)?.slot;
   const before = useRef(0);
   useEffect(() => {
@@ -136,7 +161,20 @@ function Loaded(props: {
 
   const typed = useTyped(slug, id, picked.selections);
 
-  const [view, setView] = useState<View | null>(null);
+  const [gaze, setGaze] = useState<Gaze | null>(from.gaze);
+  const { view, onView, onSize, onFit, anchored } = useLinked(place, gaze, setGaze);
+  const found = picks.data !== undefined || from.settled;
+  useEffect(() => {
+    // Until the first pixels are there, the last picture's stay remembered.
+    if (!picked.selections.length && !found) return;
+    remember(slug, {
+      key: place.key,
+      spots: picked.selections.map((s) => spotOf(s, place)),
+      gaze,
+      curvesOf,
+      chosen,
+    });
+  }, [slug, place, picked.selections, found, gaze, curvesOf, chosen]);
   const [tool, setTool] = useState<Tool>('inspect');
   // The next tap adds a spot where it would have moved the one there is: a phone has no Shift.
   const [adding, setAdding] = useState(false);
@@ -188,22 +226,22 @@ function Loaded(props: {
     wavelengths.length ? `${format(wavelengths[b], 5)} nm` : `band ${b}`;
   const zoom = (factor: number) => {
     const box = stageBox.current!.getBoundingClientRect();
-    if (view) setView(zoomAt(view, factor, box.width / 2, box.height / 2));
+    if (view) onView(zoomAt(view, factor, box.width / 2, box.height / 2));
   };
   const { sharp } = images;
   const settings = settingsOf(product, made?.inputs);
   const pictures = props.products.map((p) => {
     const job = jobOf(jobs, p.path);
-    // A name someone gave the run, else the scene's title.
-    const title = job?.label || p.scene;
-    const name = job
-      ? `${title ?? jobTitle(job)} · ${when(job.submitted_utc)}`
-      : (title ?? p.path.replace('outputs/', ''));
+    const since = job ? ` (${when(job.submitted_utc)})` : '';
     return {
       value: p.product_id,
-      label: `${name}${p.partial ? ' (partial)' : ''}${p.problem ? ' (unreadable)' : ''}`,
+      label: `${names.get(p.product_id)}${since}${p.partial ? ' (partial)' : ''}${p.problem ? ' (unreadable)' : ''}`,
     };
   });
+  // Another to set beside this one: the next older, else the newest of the others.
+  const readable = props.products.filter((p) => !p.problem);
+  const mine = readable.findIndex((p) => p.product_id === id);
+  const other = readable.length > 1 ? readable[(mine + 1) % readable.length] : undefined;
   const shownText =
     state.shown.length === 3
       ? `R ${bandText(state.shown[0]!)} · G ${bandText(state.shown[1]!)} · B ${bandText(state.shown[2]!)}`
@@ -240,17 +278,45 @@ function Loaded(props: {
           </p>
           <Credits credits={creditsOf(product)} />
         </div>
-        {!state.masksOnly && state.presets.length > 1 && (
-          <Segmented
-            label="Colours"
-            value={preset?.id ?? ''}
-            onChange={(v) => {
-              const p = state.presets.find((q) => q.id === v);
-              if (p) state.set({ mode: 'rgb', rgb: p.bands });
-            }}
-            options={state.presets.slice(0, 3).map((p) => ({ value: p.id, label: p.label }))}
+        <div className="look-actions">
+          {!state.masksOnly && state.presets.length > 1 && (
+            <Segmented
+              label="Colours"
+              value={preset?.id ?? ''}
+              onChange={(v) => {
+                const p = state.presets.find((q) => q.id === v);
+                if (p) state.set({ mode: 'rgb', rgb: p.bands });
+              }}
+              options={state.presets.slice(0, 3).map((p) => ({ value: p.id, label: p.label }))}
+            />
+          )}
+          {other && (
+            <Button
+              onClick={() =>
+                navigate(
+                  `${projectHref(slug, 'images', id)}?with=${encodeURIComponent(other.product_id)}`,
+                )
+              }
+            >
+              Compare
+            </Button>
+          )}
+          <Export
+            slug={slug}
+            id={id}
+            look={
+              state.masksOnly || !sharp || sharp.stretch.some(([a, b]) => a === null || b === null)
+                ? null
+                : {
+                    layer: layer.name,
+                    bands: layer.bands ? [...state.shown] : null,
+                    lo: sharp.stretch.map(([a]) => a!),
+                    hi: sharp.stretch.map(([, b]) => b!),
+                    gamma: state.gamma,
+                  }
+            }
           />
-        )}
+        </div>
       </header>
 
       <div className="look-picture">
@@ -268,7 +334,10 @@ function Loaded(props: {
             }}
             onHover={setHover}
             view={view}
-            onView={setView}
+            onView={onView}
+            onSize={onSize}
+            onFit={onFit}
+            anchored={anchored}
           />
           {images.busy && (
             <div className="rendering" role="status">
@@ -294,7 +363,7 @@ function Loaded(props: {
           >
             Pan
           </Button>
-          <Button kind="quiet" onClick={() => setView(null)}>
+          <Button kind="quiet" onClick={onFit}>
             Fit
           </Button>
           <Button kind="quiet" onClick={() => view && zoom(1 / view.scale)}>
@@ -362,6 +431,11 @@ function Loaded(props: {
         // What says no more than the name is not said twice.
         chips={chips.map((c, i) => (c === named[i] || c === '…' ? '' : c))}
         names={named}
+        note={
+          from.lost > 0
+            ? `${from.lost} pixel${from.lost > 1 ? 's' : ''} not on this picture`
+            : undefined
+        }
       />
 
       <aside className="look-side" aria-label="Details">

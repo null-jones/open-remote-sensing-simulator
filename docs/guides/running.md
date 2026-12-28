@@ -169,7 +169,11 @@ returned at once says "less memory, up to a third slower" and runs that way. The
 with Embree; treat it as rough. The memory figure is a guard, "at most about": it takes the light paths of the tiles
 in flight at the most they may take, so a run can peak well below it. A run
 that would need more memory than 80 % of the machine's (`ORSS_MEMORY_BUDGET_GB` overrides it) or
-more disk than is free is refused before anything is loaded or rendered.
+more disk than is free is refused before anything is loaded or rendered. Under a limit given in
+that variable, fewer tiles are traced at once where needed
+([if it is too large](large-images.md#if-it-is-too-large)). `orss check` reads no meshes, so a
+limit a few hundred MB above its figure can still be refused at the start of the run, which names
+the figure that would do.
 
 A large run is written as it is rendered. When its scratch files would pass 8 GB, and the run
 writes `radiance`, tiles are assembled as they come and go straight into the product, with no
@@ -434,7 +438,7 @@ What was compared with what, and the full list of what is not modelled:
   37 % (O2 A). At 5 nm these are 1 % or less.
 - Surfaces in a scene are Lambertian, and leaves also transmit, unless a material is glass or
   bare metal ([Spec documents](specs.md#glass-and-bare-metal)). Layered surfaces (wear, patches,
-  damage) are rendered. Glossy paint cannot yet be written in a scene.
+  damage) are rendered. Paint shines only with a [`coat`](specs.md#coated-paint).
 - One surroundings reflectance for the whole image.
 - The top of the image points north unless the run sets `acquisition.image_top_azimuth_deg`
   ([Spec documents](specs.md)).

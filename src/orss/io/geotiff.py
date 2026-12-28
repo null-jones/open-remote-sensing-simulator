@@ -12,9 +12,10 @@ from __future__ import annotations
 import contextlib
 import os
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 import numpy as np
 import tifffile
@@ -23,12 +24,17 @@ from numpy.typing import NDArray
 from orss.errors import InvalidProductError, ProductWriteError, TargetExistsError
 from orss.io._fs import check_path_arg
 
-__all__ = ["geotiff_tags", "write_geotiff"]
+__all__ = ["geotiff_tags", "write_geotiff", "write_geotiff_cube"]
 
 _SHORT, _ASCII, _DOUBLE = "H", "s", "d"
 _GEO_KEY_DIRECTORY, _GEO_DOUBLES, _GEO_ASCII = 34735, 34736, 34737
 _PIXEL_SCALE, _TIEPOINT, _TRANSFORMATION = 33550, 33922, 34264
+_GDAL_METADATA = 42112
 _GDAL_NODATA = 42113
+#: Most bytes of one strip of a cube: what a reader holds to get at one pixel.
+_STRIP_BYTES = 8 * 2**20
+#: Above this a classic TIFF cannot address the file.
+_CLASSIC_BYTES = 3_900_000_000
 
 
 def geotiff_tags(georeference: Mapping[str, Any], rows: int, columns: int) -> list[tuple[Any, ...]]:
@@ -172,4 +178,117 @@ def write_geotiff(
         if partial is not None:
             with contextlib.suppress(OSError):
                 Path(partial).unlink()
+    return target
+
+
+def _ascii(text: str) -> str:
+    return escape(text).encode("ascii", "xmlcharrefreplace").decode("ascii")
+
+
+def _band_metadata(band_items: Sequence[Mapping[str, str]], unit: str) -> str:
+    """GDAL's XML of metadata: what ``gdalinfo`` and rasterio show as band descriptions,
+    units and tags."""
+    lines = [f'<Item name="units">{_ascii(unit)}</Item>']
+    for index, items in enumerate(band_items):
+        for name, value in items.items():
+            role = {"DESCRIPTION": ' role="description"', "UNITTYPE": ' role="unittype"'}.get(
+                name, ""
+            )
+            lines.append(f'<Item name="{name}" sample="{index}"{role}>{_ascii(value)}</Item>')
+    return "<GDALMetadata>\n" + "\n".join(lines) + "\n</GDALMetadata>"
+
+
+def _rows_per_strip(block_rows: int, row_bytes: int) -> int:
+    """The largest divisor of ``block_rows`` whose strip is at most :data:`_STRIP_BYTES`."""
+    most = max(1, _STRIP_BYTES // max(row_bytes, 1))
+    for rows in range(min(most, block_rows), 0, -1):
+        if block_rows % rows == 0:
+            return rows
+    return 1
+
+
+def _strips(
+    blocks: Iterable[NDArray[Any]], strip_rows: int, rows: int, dtype: np.dtype[Any]
+) -> Iterator[NDArray[Any]]:
+    """The blocks of rows cut into strips of ``strip_rows``; the last may be shorter."""
+    held: NDArray[Any] | None = None
+    given = 0
+    for block in blocks:
+        held = block if held is None else np.concatenate((held, block))
+        while held.shape[0] >= strip_rows:
+            yield np.ascontiguousarray(held[:strip_rows], dtype=dtype)
+            given += strip_rows
+            held = held[strip_rows:]
+        held = held.copy() if held.shape[0] else None
+    if held is not None:
+        given += held.shape[0]
+        yield np.ascontiguousarray(held, dtype=dtype)
+    if given != rows:
+        raise InvalidProductError(f"the blocks hold {given} rows, not {rows}")
+
+
+def write_geotiff_cube(
+    path: str | os.PathLike[str],
+    blocks: Iterable[NDArray[Any]],
+    shape: tuple[int, int, int],
+    dtype: np.dtype[Any],
+    georeference: Mapping[str, Any] | None,
+    *,
+    block_rows: int,
+    band_items: Sequence[Mapping[str, str]],
+    unit: str,
+    nodata: str | None = None,
+    description: str = "",
+) -> Path:
+    """Write a ``(rows, columns, bands)`` cube as a GeoTIFF without holding it: ``blocks``
+    gives its rows from the top, ``block_rows`` at a time (the last may be shorter).
+
+    The values are stored unchanged and uncompressed, band-interleaved by pixel, so the size
+    is known before writing. Without a ``georeference`` the file has no position at all.
+    ``band_items`` holds GDAL metadata of each band; ``DESCRIPTION`` and ``UNITTYPE`` are its
+    band name and unit. ``nodata`` is the text of the ``GDAL_NODATA`` tag.
+
+    Raises:
+        TargetExistsError: ``path`` exists.
+        InvalidProductError: ``blocks`` do not add up to ``shape``.
+        ProductWriteError: the file system refused; nothing partial is left.
+    """
+    rows, columns, bands = shape
+    kind = np.dtype(dtype)
+    stored = np.dtype(np.uint8) if kind == np.bool_ else kind.newbyteorder("=")
+    tags: list[tuple[Any, ...]] = []
+    if georeference is not None:
+        tags += geotiff_tags(georeference, rows, columns)
+    xml = _band_metadata(band_items, unit)
+    tags.append((_GDAL_METADATA, _ASCII, 0, xml, True))
+    if nodata is not None:
+        tags.append((_GDAL_NODATA, _ASCII, 0, nodata, True))
+    target = Path(check_path_arg(path, "path"))
+    if target.exists():
+        raise TargetExistsError(f"{target.name} exists")
+    row_bytes = columns * bands * stored.itemsize
+    strip_rows = _rows_per_strip(min(block_rows, rows), row_bytes)
+    strips: Iterator[NDArray[Any]] = _strips(blocks, strip_rows, rows, stored)
+    if bands == 1:
+        strips = (strip[:, :, 0] for strip in strips)
+    try:
+        tifffile.imwrite(
+            target,
+            strips,
+            shape=(rows, columns) if bands == 1 else shape,
+            dtype=stored,
+            photometric="minisblack",
+            planarconfig=None if bands == 1 else "contig",
+            rowsperstrip=strip_rows,
+            bigtiff=rows * row_bytes > _CLASSIC_BYTES,
+            metadata=None,
+            description=description or None,
+            extratags=tags,
+        )
+    except OSError as exc:
+        target.unlink(missing_ok=True)
+        raise ProductWriteError(f"writing {target.name} failed: {exc.strerror or exc}") from exc
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
     return target

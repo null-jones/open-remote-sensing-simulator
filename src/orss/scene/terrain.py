@@ -322,14 +322,17 @@ def post_spacing_m(surface: TerrainSurface) -> float:
     return max(mesh_spacing_m(surface)) * surface.subdivision
 
 
-def resolution_statement(surface: TerrainSurface, path: str, pixel_m: float) -> str:
+def resolution_statement(
+    surface: TerrainSurface, path: str, pixel_m: float, *, name_file: bool = True
+) -> str:
     """Which elevation was used and how far apart its posts are against ``pixel_m``, the
-    pixel on the ground, in one sentence."""
+    pixel on the ground, in one sentence. ``name_file``: say which file and datum."""
     posts = post_spacing_m(surface)
     datum = surface.vertical_datum or "unknown datum"
     thinned = surface.thinning.step
     of = f"{path}, {datum}" + (f", thinned to every {thinned}th post" if thinned > 1 else "")
-    head = f"{posts:.3g} m elevation under {pixel_m:.3g} m pixels ({of}): "
+    head = f"{posts:.3g} m elevation under {pixel_m:.3g} m pixels"
+    head += f" ({of}): " if name_file else ": "
     finer = f"; banks or ditches narrower than {2 * posts:.3g} m are not in the ground"
     if surface.subdivision > 1:
         return head + "slopes are smooth between the posts" + finer

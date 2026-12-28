@@ -65,6 +65,7 @@ from orss.render.streams import SPECULAR as SPECULAR_NUMBERS
 from orss.render.terrain import TerrainMesh
 
 if TYPE_CHECKING:
+    from orss.render.water_hulls import DryHulls
     from orss.render.water_trace import WaterTrace
 
 __all__ = ["TraceResult", "TraceScene", "TraceSettings", "trace_block"]
@@ -103,6 +104,7 @@ class TraceScene:
     terrain: TerrainMesh | None = None  # instead of the plane
     layered: LayeredSurfaces | None = None
     water: WaterTrace | None = None  # part of the plane is a water surface (ADR-0009)
+    dry: DryHulls | None = None  # but not inside these floating hulls
     ground_z: float = 0.0  # height of the plane: 0, or the water's level where water is all
 
 
@@ -361,6 +363,8 @@ class _Tracer:
                     :, 2
                 ]
             to_ground[~(to_ground > 0)] = np.inf
+            if self.scene.dry is not None:
+                self._pass_dry(origin, direction, distance, to_ground)
         else:
             to_ground, facet = terrain.hits(origin, direction)
         # an object lying on the ground wins over the ground
@@ -411,6 +415,40 @@ class _Tracer:
             material[from_object] = surface.material
             instance[from_object] = found.instance[k]
         return index, _Surface(point, geometric, shading, uv, material, instance)
+
+    def _pass_dry(
+        self,
+        origin: Float32,
+        direction: Float32,
+        distance: np.ndarray,
+        to_ground: np.ndarray,
+    ) -> None:
+        """Takes away the water where it is kept out: rays pass it there. A ray from below is
+        in a hull and passes too; one from above passes only to an object, so that a leak
+        shows water."""
+        assert self.scene.dry is not None  # noqa: S101
+        up = direction[:, 2] > 0
+        to_ground[up] = np.inf
+        at = np.flatnonzero(np.isfinite(to_ground) & np.isfinite(distance) & ~up)
+        at = at[distance[at] > to_ground[at]]
+        if len(at):
+            to_ground[at[self.dry_crossing(origin[at], direction[at], to_ground[at])]] = np.inf
+
+    def dry_crossing(self, origin: Float32, direction: Float32, t: np.ndarray) -> np.ndarray:
+        """Whether each ray, at distance ``t``, crosses the level where the water is kept out."""
+        assert self.scene.dry is not None  # noqa: S101
+        xy = origin[:, :2].astype(np.float64) + t[:, None] * direction[:, :2]
+        return self.scene.dry.covers(xy + self.scene.geometry.origin_m[:2])
+
+    def shut_out(self, origin: Float32, direction: Float32) -> np.ndarray:
+        """Which rays from under the level meet no sky or sun: all but those that leave it
+        upwards where the water is kept out, as from the inside of a hull."""
+        under = origin[:, 2] < self.scene.ground_z
+        if self.scene.dry is not None and under.any():
+            at = np.flatnonzero(under & (direction[:, 2] > 0))
+            t = (self.scene.ground_z - origin[at, 2]) / direction[at, 2]
+            under[at] = ~self.dry_crossing(origin[at], direction[at], t)
+        return under
 
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
@@ -571,6 +609,10 @@ def trace_block(
                 if bounce == 0:
                     truth.miss(gone.pixel // groups)
                 elif sky:
+                    if scene.dry is not None:  # no sky through a leak in a hull
+                        gone = gone.take(
+                            np.flatnonzero(~tracer.shut_out(gone.origin, gone.direction))
+                        )
                     tracer.count_edge(1, gone.origin, gone.direction)
                     mirrored_sky = gone.narrow if tracer.mirrors else None
                     weight = tracer.sky_values(gone.direction, mirrored_sky) * (
@@ -748,7 +790,7 @@ def _scatter(
     table = tracer.scene.materials
     settings = tracer.settings
     material = surface.material
-    if table.has_specular and settings.caustic_roughening:
+    if (table.has_specular or table.has_coat) and settings.caustic_roughening:
         material = np.where(paths.diffused, table.caustic_twin[material], material)
     kind = table.kind[material]
     # both normals towards the side the ray came from
@@ -875,7 +917,8 @@ def _scatter(
         table, material, symbol, shading, wo, cos_o, u, gloss_pick, tint, narrow
     )
     extra = None
-    sharp = np.zeros(len(material), bool)
+    # a narrow reflection in a coat is a mirror's: what it shows is not blurred
+    sharp = narrow & (table.caustic_twin[material] != material)
     if len(fresnel):
         sampled, chosen_symbols, gain, sharp[fresnel] = specular.sample(
             table,
@@ -1195,7 +1238,7 @@ def _visible(
             if count:
                 tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
         elif ground_above:
-            blocked |= origin[:, 2] < tracer.scene.ground_z
+            blocked |= tracer.shut_out(origin, direction)
         lit[need] = ~blocked
     return np.flatnonzero(lit), lit
 
@@ -1260,7 +1303,7 @@ def _light_records(
             table.alpha[material[glossy]],
             vertex.cos_o[index][glossy],
         )
-        value = value * vertex.weight[index][glossy]
+        value = value * vertex.weight[index][glossy] * table.lobe[material[glossy]]
         part = paths.take(glossy)
         f0 = table.second[material[glossy]]
         white = np.full(len(glossy), NO_SYMBOL)
@@ -1512,6 +1555,7 @@ def _sample_gloss(
     cos_i = _dot(normal, wi)
     pdf = _bsdf_density(table, material[index], normal, out, wi, cos_o[index])
     value, s = _ggx_term(normal, out, wi, a, cos_o[index])
+    value = value * table.lobe[material[index]]
     ok = cos_i > 0
     substrate = _substrate(table, material[index], cos_o[index], cos_i)
     diffuse = np.where(ok, cos_i / math.pi * substrate, 0.0)
@@ -1630,7 +1674,7 @@ class _TruthSums:
             layered = [part for part in parts if not part[4]]
             share = own * scale
             self._add_shares(
-                pixel, surface.material, (1 - mix) * share * tint, mix * share, layered
+                pixel, surface.material, (1 - mix) * share * tint, mix * share, own, layered
             )
         self.classes += np.bincount(
             pixel * scene.n_classes + self.classes_of[slot], minlength=self.classes.size
@@ -1667,13 +1711,15 @@ class _TruthSums:
         material: np.ndarray,
         first: np.ndarray,
         second: np.ndarray,
+        own: np.ndarray,
         parts: list[Part],
     ) -> None:
         """Which spectra make up the reflectance of these first hits.
 
         ``first`` and ``second`` are the shares of each hit's own two spectra (0 on a layered
         surface, whose ``parts`` carry it instead, and 0 for the second unless it is a mixture:
-        that of a leaf or a gloss is not a reflectance).
+        that of a leaf or a gloss is not a reflectance). ``own`` is the hit's share before any
+        map: the lobe of a coat is added by it.
         """
         table = self.scene.materials
         keys: list[np.ndarray] = []
@@ -1682,19 +1728,22 @@ class _TruthSums:
         def add(where: np.ndarray, symbol: ArrayLike, share: np.ndarray) -> None:
             # Most layers are absent from most hits (92 rows in the worn car park): only what
             # is there is kept, or this would take hundreds of MB in each thread.
-            there = np.flatnonzero(share > 0)
+            symbol = np.broadcast_to(symbol, share.shape)
+            there = np.flatnonzero((share > 0) & (symbol != NO_SYMBOL))
             if there.size:
-                symbols = np.broadcast_to(symbol, share.shape)[there]
+                symbols = symbol[there]
                 keys.append(where[there] * self.n_symbols + symbols)
                 values.append(share[there].astype(np.float64))
 
-        add(pixel, table.first[material], first)
+        add(pixel, table.truth_first[material], first)
+        add(pixel, table.coat_symbol[material], own)
         add(pixel, table.second[material], second)
         for at, rows, fractions, _, _ in parts:
             where = pixel[at]
             for row, fraction in zip(rows, fractions, strict=True):
                 mix = table.mix[row]
-                add(where, table.first[row], fraction * (1 - mix))
+                add(where, table.truth_first[row], fraction * (1 - mix))
+                add(where, table.coat_symbol[row], fraction)
                 if mix > 0:
                     add(where, table.second[row], fraction * mix)
         assert self.shares is not None  # noqa: S101

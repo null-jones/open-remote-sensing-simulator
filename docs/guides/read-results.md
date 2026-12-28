@@ -8,6 +8,28 @@
 
 A run writes a **product**: `product.zarr`, a folder that holds **layers**. A [layer](../learn/glossary.md#layer) is an image: one value, or one for each band, in every pixel.
 
+## With the download
+
+1. In the Studio, open the picture, press **Export**, then **Save files**. Your browser saves a **zip** with a **GeoTIFF** (one band for each wavelength, with the values unchanged) and the credits, `ATTRIBUTION.md`. A run with no credits gives the GeoTIFF alone. **ENVI**, **Labels**, **Picture (PNG)** and **More layers** are choices in the same box. Unpack the zip.
+2. Open the file in QGIS, ENVI or your own Python. With `pip install rasterio`, in the unpacked folder (your file's name will differ):
+
+```python
+import glob
+
+import rasterio
+
+with rasterio.open(glob.glob("*_radiance.tif")[0]) as image:
+    cube = image.read()  # bands, rows, columns
+    wavelength_nm = [float(image.tags(band)["wavelength"]) for band in image.indexes]
+
+print(cube.shape, wavelength_nm)
+print(cube[:, 100, 150])  # one pixel in every band: row 100, column 150
+```
+
+A scene with a place on the map gives a placed GeoTIFF. Any other gives a file with no position, and rasterio warns of that.
+
+The rest of this page reads `product.zarr` itself, from a [source install](install.md).
+
 ## Make a product
 
 Open a terminal in the folder of ORSS. Type this once. After it, the commands `orss` and `python` work:

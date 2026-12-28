@@ -5,7 +5,7 @@ import re
 import secrets
 import shutil
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
 
@@ -54,9 +54,11 @@ from orss.services.specs.serialization import dump_yaml
 __all__ = [
     "create_project",
     "describe_project",
+    "distinct_name",
     "list_project_page",
     "list_projects",
     "open_project",
+    "rename_project",
 ]
 
 LAYOUT_DESCRIPTION = {
@@ -175,6 +177,44 @@ def create_project(
             shutil.rmtree(path, ignore_errors=True)
         raise
     return _summary(open_layout(path))
+
+
+@public
+def rename_project(root: str | os.PathLike[str], name: str) -> ProjectSummary:
+    """Give a project another name. Only ``project.yaml`` changes; documents, history and
+    outputs stay, and so does the directory.
+
+    Raises:
+        InvalidProjectError: ``name`` is not one line of text.
+        ProjectNotFoundError, UnsafePathError: as :func:`open_project`.
+    """
+    layout = open_layout(root)
+    try:
+        manifest = ProjectManifest.model_validate({**layout.manifest.model_dump(), "name": name})
+    except ValidationError as exc:
+        detail = "; ".join(
+            f"{'/'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
+        )
+        raise InvalidProjectError(f"invalid project {detail}") from None
+    data = dump_yaml(manifest.model_dump(mode="json")).encode("utf-8")
+    try:
+        with atomic_file(layout.root, MANIFEST_NAME, overwrite=True) as handle:
+            handle.write(data)
+    except OSError as exc:
+        raise ProjectIOError(f"cannot rename the project: {exc.strerror or exc.errno}") from exc
+    return _summary(open_layout(layout.root))
+
+
+def distinct_name(name: str, taken: Collection[str]) -> str:
+    """``name``, or ``name 2``, ``name 3``, ... so that it differs from every name in
+    ``taken``, ignoring case and spaces at the ends."""
+    used = {t.strip().casefold() for t in taken}
+    if name.strip().casefold() not in used:
+        return name
+    number = 2
+    while f"{name.strip()} {number}".casefold() in used:
+        number += 1
+    return f"{name.strip()} {number}"
 
 
 @public

@@ -17,7 +17,12 @@ import mcp_types as types
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from orss.errors import AssetLibraryError, SpecLoadError, SpecValidationError
+from orss.errors import (
+    AssetLibraryError,
+    InvalidJobRequestError,
+    SpecLoadError,
+    SpecValidationError,
+)
 from orss.mcp import content, results
 from orss.mcp.content import DocumentKind
 from orss.services.catalog import PresetKind, get_preset, get_schema
@@ -28,9 +33,12 @@ from orss.services.dataset_jobs import (
     plan_project_dataset,
 )
 from orss.services.drafts import DraftStore, patch_draft
+from orss.services.export import ExportRequest
+from orss.services.export_job import begin_export
 from orss.services.geometry import (
     RunCheck,
     check_project_run,
+    framing_line,
     run_effects,
     run_qualities,
     with_disk_warning,
@@ -38,6 +46,7 @@ from orss.services.geometry import (
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.model_jobs import ModelFetchParameters, ModelId, start_model_fetch
 from orss.services.models import SceneModels, missing_in_scene, needed_models, written_by_orss
+from orss.services.numbers import read_numbers
 from orss.services.projects import (
     IssueInfo,
     SaveResult,
@@ -280,6 +289,42 @@ class StartRun(_Args):
     preview: bool = Field(
         default=False,
         description="Quick low-quality version, at most 320 pixels a side; use it first.",
+    )
+
+
+class GetSpectrum(_Args):
+    project: str = Project
+    product: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The job_id of the run, or a product id. Default: the newest image.",
+    )
+    layer: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Default surface_reflectance (surface reflectance) if the run made it, else "
+        "radiance.",
+    )
+    row: int | None = Field(default=None, description="Pixel, or top of a region; 0 is the top.")
+    col: int | None = Field(default=None, description="Pixel, or left of a region.")
+    rows: int | None = Field(default=None, description="With cols: the region's height.")
+    cols: int | None = None
+    class_name: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Instead of a place: all pixels of a class, such as grass.",
+    )
+    materials: list[str] | None = Field(
+        default=None,
+        max_length=60,
+        description="Instead of a place: all pixels mainly of these materials (of the "
+        "material_id layer), for what has no class of its own, such as the grass of a car park.",
+    )
+    wavelengths_nm: list[float] | None = Field(
+        default=None, max_length=200, description="Only the bands nearest these."
+    )
+    all_bands: bool = Field(
+        default=False, description="Every band, instead of at most 40 (a long answer)."
     )
 
 
@@ -659,6 +704,7 @@ def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
         "revision": pinned.run.number,
         "uses": references,
         "summary": check.brief(),
+        **({"framing": small} if (small := framing_line(check)) else {}),
         **_with_layout(
             results.issues(
                 (
@@ -888,7 +934,12 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
     if status.state == "succeeded" and status.operation == "dataset.build":
         data["next_step"] = f"get_dataset_report(job_id={args.job_id!r})"
     if status.state == "succeeded":
-        data["result"] = context.runner.result(args.job_id).result
+        result = dict(context.runner.result(args.job_id).result or {})
+        if status.operation == "render.run":
+            # said already: the log repeats the warnings, key_caveats the key_warnings
+            data.pop("log_tail")
+            result.pop("key_caveats", None)
+        data["result"] = result
         if status.operation == "render.run" and status.project and status.output_path:
             picture = job_picture(context.workspace.path(status.project), status.output_path)
             if picture is not None and len(picture) <= results.MAX_IMAGE_BYTES:
@@ -896,8 +947,57 @@ def _watch_job(context: Context, args: WatchJob) -> types.CallToolResult:
     return results.result(data, images=images)
 
 
+class ExportRun(_Args):
+    job_id: str = Field(description="The job id start_run returned.", max_length=64)
+    format: Literal["geotiff", "envi"] = "geotiff"
+    layer: str | None = Field(
+        default="radiance", description="A layer with bands; null: no cube.", max_length=64
+    )
+    labels: StrictBool = Field(default=False, description="Also the label layers.")
+    picture: StrictBool = Field(default=False, description="Also the picture, as a PNG.")
+    other_layers: list[str] = Field(
+        default_factory=list,
+        description="Also these, such as abundance or height, as GeoTIFF.",
+        max_length=32,
+    )
+
+
+def _export_run(context: Context, args: ExportRun) -> types.CallToolResult:
+    status = context.runner.status(args.job_id)
+    if status.project is None or status.output_path is None or status.state != "succeeded":
+        raise InvalidJobRequestError("export_run needs a run of a project that succeeded")
+    product_id = status.output_path.removeprefix("outputs/").replace("/", "~") + "~product.zarr"
+    request = ExportRequest(
+        format=args.format,
+        layer=args.layer,
+        labels=args.labels,
+        picture=args.picture,
+        other_layers=tuple(args.other_layers),
+    )
+    started = begin_export(
+        context.runner,
+        status.project,
+        context.workspace.path(status.project),
+        product_id,
+        request,
+    )
+    data = started.model_dump(mode="json", exclude_none=True)
+    if started.job_id is not None:
+        data["next_step"] = f"watch_job(job_id={started.job_id!r}): its result names the files"
+    return results.result(data)
+
+
 def _cancel_job(context: Context, args: CancelJob) -> types.CallToolResult:
     return results.result(_job(context.runner.cancel(args.job_id)))
+
+
+def _get_spectrum(context: Context, args: GetSpectrum) -> types.CallToolResult:
+    asked = args.model_dump(exclude={"project"})
+    for name in ("wavelengths_nm", "materials"):
+        if asked[name] is not None:
+            asked[name] = tuple(asked[name])
+    numbers = read_numbers(context.workspace.path(args.project), **asked)
+    return results.result(numbers.model_dump(mode="json", exclude_none=True))
 
 
 _HISTORY_FIELDS = {"timestamp_utc", "author", "message"}
@@ -1270,6 +1370,15 @@ TOOLS: tuple[ToolSpec, ...] = (
         _estimate_run,
     ),
     ToolSpec(
+        "get_spectrum",
+        "Numbers from a rendered image, with units and wavelengths: the spectrum at a pixel, "
+        "or the mean, spread and count over a region, a class or materials. With only the "
+        "project it lists the image size, layers, classes and materials. "
+        "NDVI = (nir - red) / (nir + red).",
+        GetSpectrum,
+        _get_spectrum,
+    ),
+    ToolSpec(
         "resolve_file_edit",
         "For a file under documents/ that was edited by hand (a file_differs problem): take "
         "the edit in as a new revision, or discard it.",
@@ -1325,6 +1434,16 @@ TOOLS: tuple[ToolSpec, ...] = (
         "Ask a queued or running job to stop. Safe to repeat.",
         CancelJob,
         _cancel_job,
+        read_only=False,
+        needs_operations=True,
+    ),
+    ToolSpec(
+        "export_run",
+        "Write a finished run as GeoTIFF or ENVI files (labels and picture if asked) into a new "
+        "folder under the project's outputs/exports/, for other software. Never writes over "
+        "anything. A large one returns a job_id to watch.",
+        ExportRun,
+        _export_run,
         read_only=False,
         needs_operations=True,
     ),

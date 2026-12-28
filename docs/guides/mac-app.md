@@ -30,4 +30,6 @@ Do not turn Gatekeeper or another protection off for it. You can compare the dow
 
 The licences are in the `Licences` folder of the disk image.
 
+The application also holds the command line: see [With the download](command-line.md#with-the-download).
+
 **Next:** [Your first image](getting-started.md)
