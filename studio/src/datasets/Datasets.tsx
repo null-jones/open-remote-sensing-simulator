@@ -688,10 +688,6 @@ function Page(props: {
         />
 
         <div className="datasets-next">
-          {/* which images the figures are for: a preview's time left stands on the same screen */}
-          <p className="ui-label datasets-mix">
-            {count} images{lawns != null && ` · ${lawns} lawns`}
-          </p>
           <div className="datasets-cost">
             <span>
               {time ? (
@@ -710,6 +706,10 @@ function Page(props: {
               )}
             </span>
             <Info title="Time and disk">
+              <p>
+                For all {count} images
+                {lawns != null && `: ${count - lawns} car parks and ${lawns} lawns`}.
+              </p>
               <p>
                 {time?.basis === 'images'
                   ? 'Timed on images made on this computer.'

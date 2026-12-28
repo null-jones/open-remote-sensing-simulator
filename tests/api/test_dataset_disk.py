@@ -33,7 +33,7 @@ from orss.services.dataset_timing import (
     Timing,
     estimate_time,
 )
-from orss.services.datasets import plan_dataset
+from orss.services.datasets import load_dataset, plan_dataset
 from orss.services.disk_use import delete_disk_item, disk_use
 from orss.services.jobs import JobRunner
 from orss.services.jobs.models import CostEstimate
@@ -243,3 +243,22 @@ def test_wp218e_4_one_kinds_images_stand_in_for_another_by_what_each_costs(kind:
 
 def _reference(px: int, spp: int) -> float:
     return CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * px**2 * spp
+
+
+def test_wp218e_4_a_named_sensors_figures_count_its_bands_and_say_what_is_not_measured() -> None:
+    """Sentinel-2's 13 bands (merged work CR-2): more disk per image than the drone camera's
+    bands alone would give, and the plan says that the time is not measured."""
+    spec = load_dataset(
+        "kind: dataset\nschema_version: 0\nseed: 3\ncount: 4\n"
+        "sensor: {preset: sentinel2a_msi, chip_px: 64}\nlawn: {share: 0}\n"
+        "terminal: {share: 1, surroundings_m: 600}\nheld_out_assets: []\n"
+        "splits: {train: 4, val: 0, test: 0, test_assets: 0}\n"
+    )
+    plan = plan_dataset(spec)
+    assert any("not measured" in w for w in plan.site_warnings)
+    drone = plan_dataset(dataset_document("terminals", 3, 4, quality="quick"))
+    assert not any("not measured" in w for w in drone.site_warnings)
+    # per pixel: 64 px chips against the drone set's, of the same number of images
+    assert (
+        plan.bytes / 64**2 > drone.bytes / dataset_document("terminals", 3, 4).sensor.chip_px ** 2
+    )

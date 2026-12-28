@@ -23,16 +23,17 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   await expect(page.getByRole('radio', { name: 'Quick' })).toBeChecked();
   await expect(page.locator('.datasets-cost')).toContainText(/[MG]B · [\d.]+ [MG]B free/);
   await expect(button(page, /^Lawns\s*20%/)).toBeVisible();
-  // the time says which images it is for
-  await expect(page.locator('.datasets-mix')).toContainText('20 images');
   // the mix is the person's: a share of 0 leaves car parks only
   await button(page, /^Lawns/).click();
   const share = page.getByRole('textbox', { name: 'Lawns, exact' });
   await share.fill('40');
   await share.press('Enter');
-  await expect(page.locator('.datasets-mix')).toHaveText(/^20 images · \d+ lawns$/, {
+  // how many of each, and which images the time is for, behind the icon
+  await button(page, 'About Time and disk').click();
+  await expect(page.getByText(/For all 20 images: \d+ car parks and \d+ lawns/)).toBeVisible({
     timeout: LONG,
   });
+  await page.keyboard.press('Escape');
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
     await expect(page.locator('.datasets-cost')).toContainText(/free/);
@@ -45,7 +46,8 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   await share.fill('0');
   await share.press('Enter');
-  await expect(page.locator('.datasets-mix')).toHaveText('20 images', { timeout: LONG });
+  await button(page, 'About Time and disk').click();
+  await expect(page.getByText(/For all 20 images\s*\./)).toBeVisible({ timeout: LONG });
   expect(problems).toEqual([]);
 });
 

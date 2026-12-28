@@ -158,8 +158,12 @@ def test_wp27_half_the_free_disk_needs_the_users_yes(
     from orss.services import dataset_jobs
 
     assert save(api, "cars", document()).status_code == 201
+    disk = api.get("/projects/p/datasets/cars/plan").json()["estimated_disk_bytes"]
+    free = disk * 3 // 2  # it fits, and is over half of it (WP-2.18e refuses what does not fit)
     monkeypatch.setattr(
-        dataset_jobs.shutil, "disk_usage", lambda _: dataset_jobs.shutil._ntuple_diskusage(1, 0, 1)
+        dataset_jobs.shutil,
+        "disk_usage",
+        lambda _: dataset_jobs.shutil._ntuple_diskusage(free, 0, free),
     )
     refused = submit(api, "cars")
     assert refused.status_code == 422, refused.text
