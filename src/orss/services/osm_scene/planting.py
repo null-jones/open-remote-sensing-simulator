@@ -12,7 +12,7 @@ import itertools
 import math
 from collections.abc import Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import numpy.typing as npt
@@ -364,8 +364,14 @@ class _Ground:
         cells = self.cells(names) & (self.to_wall >= clearance_m)
         return float(cells.sum()) * self.raster.cell_m**2
 
-    def region(self) -> dict[str, Any]:
-        x0, y0, x1, y1 = self.rect_m
+    def region(self, names: Sequence[str]) -> dict[str, Any]:
+        """The smallest rectangle of the box holding every cell where the layers show."""
+        rows, columns = np.nonzero(self.cells(names))
+        west, south, east, north = self.rect_m
+        cell = self.raster.cell_m
+        x0, y0 = west + float(columns.min()) * cell, south + float(rows.min()) * cell
+        x1 = min(west + float(columns.max() + 1) * cell, east)
+        y1 = min(south + float(rows.max() + 1) * cell, north)
         return {
             "type": "rectangle",
             "center_m": [geometry.mm((x0 + x1) / 2), geometry.mm((y0 + y1) / 2)],
@@ -376,6 +382,157 @@ class _Ground:
 _MOST_PACKED = 0.3
 """Of the free ground, what discs of the spacing may fill: random placement jams near 0.55."""
 _LEAST_M2 = 40.0
+
+
+def _density(
+    ground: _Ground, on: Sequence[str], kinds: Sequence[_Kind], cover: float, spacing_m: float
+) -> tuple[float, float]:
+    """Plants a square metre of the layers ``on`` so that crowns strewn at random, which
+    overlap, cover ``cover`` of them, and their area in m2. ``(0, 0)`` where there is no room."""
+    if not on or cover <= 0:
+        return 0.0, 0.0
+    allowed = ground.area_m2(on)
+    free = ground.area_m2(on, _reach_m(kinds))
+    if allowed < _LEAST_M2 or free < _LEAST_M2:
+        return 0.0, 0.0
+    density = -math.log(1 - min(cover, 0.95)) / _mean_cover(kinds)
+    disc = math.pi * (spacing_m / 2) ** 2
+    return min(density, _MOST_PACKED * free / (disc * allowed)), allowed
+
+
+_CLEAR_OF_DRAWN_M = 1.0
+_Invented = tuple[str, dict[str, Any], "Source | None", set[str]]
+
+
+def _dot(
+    ground: _Ground,
+    name: str,
+    on: Sequence[str],
+    kinds: Sequence[_Kind],
+    cover: float,
+    spacing_m: float,
+    seed: int,
+    models: _Models,
+    taken: Taken,
+    rows: bool = False,
+) -> tuple[list[_Invented], float]:
+    """Like :func:`_strew`, but each plant an object of its own, at a place the builder picks
+    (in rows ``spacing_m`` apart with ``rows``): looking for ground is slow among many layers.
+    Returns the plants and the cover expected."""
+    density, allowed = _density(ground, on, kinds, cover, spacing_m)
+    wanted = round(1.5 * density * allowed)
+    if rows:
+        allowed = ground.area_m2(on)
+        wanted = 0 if allowed < _LEAST_M2 else round(2 * allowed / spacing_m**2) + 1
+    if not wanted:
+        return [], 0.0
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 13, _seed(seed, name)]))
+    free = ground.cells(on) & (ground.to_wall >= _reach_m(kinds))
+    x0, y0 = ground.rect_m[0], ground.rect_m[1]
+    cell = ground.raster.cell_m
+    total = sum(k.weight for k in kinds)
+    weights = [k.weight / total for k in kinds]
+    near: dict[tuple[int, int], list[Point]] = {}
+    found: list[_Invented] = []
+    under = _Crowns(ground, on)
+    # crowns that keep apart overlap less than strewn ones: stop at the cover, not the number
+    goal = 1 - math.exp(-density * _mean_cover(kinds))
+    for x, y in _places(free, x0, y0, cell, spacing_m if rows else None, rng):
+        if len(found) >= wanted or (not rows and under.share() >= goal):
+            break
+        key = (math.floor(x / spacing_m), math.floor(y / spacing_m))
+        if not rows and any(
+            math.dist((x, y), other) < spacing_m
+            for i in (-1, 0, 1)
+            for j in (-1, 0, 1)
+            for other in near.get((key[0] + i, key[1] + j), ())
+        ):
+            continue
+        if not (
+            _within((x, y), ground.rect_m)
+            and taken.clear((x, y), _TRUNK_M, _ON_PAVEMENTS)
+            and taken.drawn.clear((x, y), _CLEAR_OF_DRAWN_M)
+        ):
+            continue
+        near.setdefault(key, []).append((x, y))
+        kind = kinds[int(rng.choice(len(kinds), p=weights))]
+        entry, radius = _plant_at(kind, models, (x, y), rng)
+        under.add((x, y), radius)
+        assumed = {"planting", "species", "size", "position"}
+        found.append((f"{name}_{len(found)}", entry, None, assumed))
+    return found, under.share()
+
+
+def _places(
+    free: npt.NDArray[np.bool_],
+    x0: float,
+    y0: float,
+    cell_m: float,
+    rows_m: float | None,
+    rng: np.random.Generator,
+) -> Iterator[Point]:
+    """Places on the free cells: at random, or on a grid ``rows_m`` apart."""
+    if rows_m is None:
+        rows, columns = np.nonzero(free)
+        for index in rng.permutation(len(rows)):
+            yield (
+                x0 + (float(columns[index]) + float(rng.random())) * cell_m,
+                y0 + (float(rows[index]) + float(rng.random())) * cell_m,
+            )
+        return
+    height, width = free.shape
+    for i in range(int(height * cell_m / rows_m)):
+        for j in range(int(width * cell_m / rows_m)):
+            x, y = (j + 0.5) * rows_m, (i + 0.5) * rows_m
+            if free[int(y / cell_m), int(x / cell_m)]:
+                yield x0 + x, y0 + y
+
+
+class _Crowns:
+    """How much of the layers ``on`` lies under the crowns placed, on 0.5 m cells."""
+
+    def __init__(self, ground: _Ground, on: Sequence[str]) -> None:
+        self.raster = unmapped.Raster.over(ground.rect_m, 0.5)
+        cells = ground.cells(on)
+        i = np.minimum(np.arange(self.raster.rows) // 2, cells.shape[0] - 1)
+        j = np.minimum(np.arange(self.raster.columns) // 2, cells.shape[1] - 1)
+        self.open = cells[np.ix_(i, j)]
+        self.total = max(int(self.open.sum()), 1)
+        self.covered = 0
+
+    def add(self, at: Point, radius_m: float) -> None:
+        x, y = at
+        i, j, gx, gy = self.raster.window((x - radius_m, y - radius_m, x + radius_m, y + radius_m))
+        new = self.open[i, j] & (np.hypot(gx - x, gy - y) <= radius_m)
+        self.covered += int(new.sum())
+        self.open[i, j] &= ~new
+
+    def share(self) -> float:
+        return self.covered / self.total
+
+
+def _plant_at(
+    kind: _Kind, models: _Models, at: Point, rng: np.random.Generator
+) -> tuple[dict[str, Any], float]:
+    """One plant, and the radius of a disc as large as its crown seen from above."""
+    where = (geometry.mm(at[0]), geometry.mm(at[1]))
+    scale = round(float(rng.uniform(*kind.scale)), 3)
+    heading = round(float(rng.uniform(0.0, 360.0)), 1)
+    unit = math.pi * kind.radius_m**2 if kind.asset is None else greenery.cover_m2(kind.asset)
+    radius = math.sqrt(unit / math.pi) * scale
+    if kind.bare:  # before the model: a bare crown is a trunk
+        trunk = _choice(kind, models)
+        del trunk["weight"]
+        trunk["transform"] = {"translation_m": [*where, trunk["geometry"]["height_m"] / 2]}
+        return trunk, radius
+    if kind.asset is not None:
+        return models.mesh(kind.asset, where, heading, kind.label, scale), radius
+    entry = _choice(kind, models)
+    del entry["weight"]
+    ball = geometry.mm(kind.radius_m * scale)
+    entry["geometry"] = {"type": "sphere", "radius_m": ball}
+    entry["transform"] = {"translation_m": [*where, ball]}
+    return entry, ball
 
 
 def _strew(
@@ -392,26 +549,17 @@ def _strew(
 ) -> float:
     """A scatter entry of ``kinds`` over the layers ``on``, so dense that their crowns cover
     ``cover`` of it, seen from above. Returns the cover expected."""
-    if not on or cover <= 0:
+    density, allowed = _density(ground, on, kinds, cover, spacing_m)
+    if not round(density * allowed):
         return 0.0
-    allowed = ground.area_m2(on)
-    free = ground.area_m2(on, _reach_m(kinds))
-    if allowed < _LEAST_M2 or free < _LEAST_M2:
-        return 0.0
-    each = _mean_cover(kinds)
-    density = -math.log(1 - min(cover, 0.95)) / each  # crowns strewn at random overlap
-    disc = math.pi * (spacing_m / 2) ** 2
-    density = min(density, _MOST_PACKED * free / (disc * allowed))
     scales = sorted({k.scale for k in kinds})
     low, high = min(s[0] for s in scales), max(s[1] for s in scales)
     if len(scales) > 1:  # one scale range an entry: the middle of the choices'
         low = sum(k.weight * k.scale[0] for k in kinds) / sum(k.weight for k in kinds)
         high = sum(k.weight * k.scale[1] for k in kinds) / sum(k.weight for k in kinds)
-    if not round(density * allowed):
-        return 0.0
     out.scatter[name] = {
         "choices": [_choice(k, models) for k in kinds],
-        "region": ground.region(),
+        "region": ground.region(on),
         "density_per_ha": round(density * 10_000, 3),
         "min_spacing_m": spacing_m,
         "scale": [round(low, 3), round(high, 3)],
@@ -420,7 +568,7 @@ def _strew(
     }
     out.copies[name] = round(density * allowed)
     out.assumed[name] = {assumed, "species", "size", "position"}
-    return 1 - math.exp(-density * each)
+    return 1 - math.exp(-density * _mean_cover(kinds))
 
 
 _WOOD_SCALE = (1.6, 2.4)
@@ -428,18 +576,31 @@ _SHRUB_M2 = {"scrub": 0.60, "heath": 0.20}
 _UNDERSTOREY = 0.15
 
 
-def _woods(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
+class _Stand(NamedTuple):
+    """One kind of planting over some ground layers: a wood, its shrubs, an orchard."""
+
+    name: str
+    on: list[str]
+    kinds: list[_Kind]
+    cover: float
+    spacing_m: float
+    assumed: str
+    rows: bool = False
+
+
+def _wood_stands(ground: _Ground, models: _Models, understorey: bool) -> list[_Stand]:
+    found = []
     for kind in ("closed", "open", "scrub", "heath"):
         cover = greenery.WOOD_COVER[kind]
         for leaf in ("broad", "needle", "mixed"):
             on = ground.layers(f"wood_{kind}_{leaf}")
             if not on:
                 continue
+            dormant = models.bare and leaf == "broad"
             if kind in _SHRUB_M2:
-                if not (models.bare and leaf == "broad"):
-                    kinds = _shrubs(models, (0.8, 1.4))
-                    _strew(out, f"{kind}_{leaf}", ground, on, kinds, cover, 1.0, seed, models,
-                           "shrubs")  # fmt: skip
+                if not dormant:
+                    shrubs = _shrubs(models, (0.8, 1.4))
+                    found.append(_Stand(f"{kind}_{leaf}", on, shrubs, cover, 1.0, "shrubs"))
                 continue
             trees: list[_Kind] = []
             for needles, share in ((False, 1.0), (True, 0.0)) if leaf == "broad" else (
@@ -447,43 +608,91 @@ def _woods(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
             ):  # fmt: skip
                 if share:
                     trees += _trees(models, needles, _WOOD_SCALE, share)
-            _strew(out, f"wood_{kind}_{leaf}", ground, on, trees, cover, 2.2, seed, models,
-                   "trees")  # fmt: skip
-            if not (models.bare and leaf == "broad"):
-                _strew(out, f"understorey_{kind}_{leaf}", ground, on, _shrubs(models, (0.8, 1.3)),
-                       _UNDERSTOREY, 1.2, seed, models, "shrubs")  # fmt: skip
-
-
-def _orchards(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
+            shrubbed = understorey and not dormant
+            # the shrubs under them are part of the stated cover
+            over = 1 - (1 - cover) / (1 - _UNDERSTOREY) if shrubbed else cover
+            found.append(_Stand(f"wood_{kind}_{leaf}", on, trees, over, 2.2, "trees"))
+            if shrubbed:
+                shrubs = _shrubs(models, (0.8, 1.3))
+                name = f"understorey_{kind}_{leaf}"
+                found.append(_Stand(name, on, shrubs, _UNDERSTOREY, 1.2, "shrubs"))
     on = ground.layers("orchard")
-    if not on or ground.area_m2(on) < _LEAST_M2:
+    if on:
+        kinds = _trees(models, False, (0.9, 1.1))
+        spacing = geometry.mm(math.sqrt(_mean_cover(kinds) / greenery.ORCHARD_COVER))
+        cover = greenery.ORCHARD_COVER
+        found.append(_Stand("orchard", on, kinds, cover, spacing, "trees", rows=True))
+    return found
+
+
+def _wanted(ground: _Ground, stand: _Stand) -> int:
+    """About how many plants the stand is."""
+    if stand.rows:
+        area = ground.area_m2(stand.on)
+        return 0 if area < _LEAST_M2 else round(area / stand.spacing_m**2)
+    density, allowed = _density(ground, stand.on, stand.kinds, stand.cover, stand.spacing_m)
+    return round(density * allowed)
+
+
+def _plant_stands(
+    out: Planted,
+    ground: _Ground,
+    stands: Sequence[_Stand],
+    models: _Models,
+    seed: int,
+    taken: Taken,
+    room: int,
+) -> None:
+    """Woods and orchards: each plant an object where the scene has room for all of them, and
+    scatter entries, which are many copies but slow to place among many layers, where not."""
+    as_objects = sum(_wanted(ground, s) for s in stands) <= room
+    for stand in stands:
+        if as_objects:
+            plants, _ = _dot(
+                ground, stand.name, stand.on, stand.kinds, stand.cover, stand.spacing_m, seed,
+                models, taken, rows=stand.rows,
+            )  # fmt: skip
+            for name, entry, source, _ in plants:
+                out.add(name, entry, source, {stand.assumed, "species", "size", "position"})
+        elif stand.rows:
+            _strew_rows(out, ground, stand, models, seed)
+        else:
+            _strew(out, stand.name, ground, stand.on, stand.kinds, stand.cover, stand.spacing_m,
+                   seed, models, stand.assumed)  # fmt: skip
+
+
+def _strew_rows(out: Planted, ground: _Ground, stand: _Stand, models: _Models, seed: int) -> None:
+    if not _wanted(ground, stand):
         return
-    kinds = _trees(models, False, (0.9, 1.1))
-    spacing = geometry.mm(math.sqrt(_mean_cover(kinds) / greenery.ORCHARD_COVER))
-    out.scatter["orchard"] = {
-        "choices": [_choice(k, models) for k in kinds],
-        "region": ground.region(),
+    spacing = stand.spacing_m
+    out.scatter[stand.name] = {
+        "choices": [_choice(k, models) for k in stand.kinds],
+        "region": ground.region(stand.on),
         "layout": {"type": "rows", "spacing_along_m": spacing, "spacing_between_m": spacing},
         "scale": [0.9, 1.1],
-        "seed": _seed(seed, "orchard"),
-        "on": on,
+        "seed": _seed(seed, stand.name),
+        "on": stand.on,
     }
-    out.copies["orchard"] = round(ground.area_m2(on) / spacing**2)
-    out.assumed["orchard"] = {"trees", "species", "size", "position"}
+    out.copies[stand.name] = _wanted(ground, stand)
+    out.assumed[stand.name] = {stand.assumed, "species", "size", "position"}
 
 
 _GARDEN_TREE_SCALE = (0.7, 1.1)
 
 
+def _garden_kinds(models: _Models) -> list[_Kind]:
+    return _trees(models, False, _GARDEN_TREE_SCALE, 1.0) + _shrubs(models, (0.7, 1.2), 2.0)
+
+
 def _gardens(
-    out: Planted, ground: _Ground, plan: greenery.Plan, models: _Models, seed: int
-) -> dict[str, float]:
+    ground: _Ground, plan: greenery.Plan, models: _Models, seed: int, taken: Taken
+) -> tuple[list[_Invented], dict[str, float]]:
     """Shrubs and small trees in the gardens of each zone, to the cover still lacking there.
-    Returns the share expected by zone kind."""
+    Returns them and the share of vegetation expected by zone kind."""
+    found: list[_Invented] = []
     built = {}
     for kind in plan.lawn:
         on = ground.layers(f"garden_ground_{kind}")
-        kinds = _trees(models, False, _GARDEN_TREE_SCALE, 1.0) + _shrubs(models, (0.7, 1.2), 2.0)
         allowed = ground.area_m2(on)
         lacking = plan.missing_m2(kind)
         cover = 0.0
@@ -491,17 +700,20 @@ def _gardens(
             # over lawn a crown adds less than over paving
             cover = min(lacking / (allowed * (1 - plan.lawn[kind] * 0.9)), 0.6)
         cells = int(plan.cells(kind).sum()) * plan.raster.cell_m**2
-        added = _strew(out, f"garden_plants_{kind}", ground, on, kinds, cover, 1.5, seed, models,
-                       "planting") * allowed * (1 - plan.lawn[kind] * 0.9)  # fmt: skip
+        name = f"garden_plant_{kind}"
+        kinds = _garden_kinds(models)
+        plants, added = _dot(ground, name, on, kinds, cover, 1.5, seed, models, taken)
+        found += plants
+        added *= allowed * (1 - plan.lawn[kind] * 0.9)
         built[kind] = min(plan.share(kind) + added / max(cells, 1.0), 1.0)
-    return built
+    return found, built
 
 
-def _mapped_gardens(out: Planted, ground: _Ground, models: _Models, seed: int) -> None:
+def _mapped_gardens(ground: _Ground, models: _Models, seed: int, taken: Taken) -> list[_Invented]:
     """A mapped garden is green ground; some of it is under shrubs and small trees."""
     on = ground.layers("leisure_garden")
-    kinds = _trees(models, False, _GARDEN_TREE_SCALE, 1.0) + _shrubs(models, (0.7, 1.2), 2.0)
-    _strew(out, "garden_mapped", ground, on, kinds, 0.25, 1.5, seed, models, "planting")
+    kinds = _garden_kinds(models)
+    return _dot(ground, "garden_plant_mapped", on, kinds, 0.25, 1.5, seed, models, taken)[0]
 
 
 _STREETS = frozenset(
@@ -706,6 +918,7 @@ def plant(
     cars: Mapping[str, Mapping[str, Any]],
     built: int,
     scatter: bool,
+    understorey: bool,
     assume_planting: bool,
     report: BuildReport,
     drawn: Footprints,
@@ -803,32 +1016,34 @@ def plant(
         invented += _front_hedges(
             features, plan, options, rect_m, seed, taken, [d for d, _ in doors], use
         )
+    ground = _Ground(layers, rect_m, walls)
+    room = max(MAX_OBJECTS - built - len(cars) - len(out.objects) - len(invented), 0)
+    _plant_stands(out, ground, _wood_stands(ground, models, understorey), models, seed, taken, room)
+    said: list[str] = []
+    if plan is not None:
+        invented += _mapped_gardens(ground, models, seed, taken)
+        plants, shares = _gardens(ground, plan, models, seed, taken)
+        invented += plants
+        said = [
+            f"{kind} ground ({greenery.ZONES[plan.kinds[kind]].label}) aimed at "
+            f"{plan.target[kind]:.0%}, about {share:.0%} built"
+            for kind, share in shares.items()
+        ]
     room = max(MAX_OBJECTS - built - len(cars) - len(out.objects), 0)
     if len(invented) > room:
         hedged = any(name.startswith("front_hedge") for name, *_ in invented)
         pieces = " (hedge pieces among them)" if hedged else ""
         line = (
-            f"{len(invented) - room} of {len(invented)} assumed tree(s) left out{pieces}, "
-            "evenly: a scene holds only so many objects"
+            f"{len(invented) - room} of {len(invented)} assumed tree(s) and shrub(s) left out"
+            f"{pieces}, evenly: a scene holds only so many objects"
         )
         report.note(line)
         out.given_up = (line,)
         invented = [invented[i * len(invented) // room] for i in range(room)]
     for name, entry, source_, assumed in invented:
         out.add(name, entry, source_, assumed)
-    ground = _Ground(layers, rect_m, walls)
-    _woods(out, ground, models, seed)
-    _orchards(out, ground, models, seed)
-    if plan is not None:
-        _mapped_gardens(out, ground, models, seed)
-        shares = _gardens(out, ground, plan, models, seed)
-        said = [
-            f"{kind} ground ({greenery.ZONES[plan.kinds[kind]].label}) aimed at "
-            f"{plan.target[kind]:.0%}, about {share:.0%} built"
-            for kind, share in shares.items()
-        ]
-        if said:
-            report.note(f"vegetation seen from above, mapped and invented: {'; '.join(said)}")
+    if said:
+        report.note(f"vegetation seen from above, mapped and invented: {'; '.join(said)}")
     _note_assumed(out, report)
     return out, dropped
 
@@ -860,8 +1075,8 @@ def _note_assumed(out: Planted, report: BuildReport) -> None:
     """Say what of the trees and posts is not from the map."""
     if out.copies:
         report.note(
-            f"about {sum(out.copies.values())} more tree(s) and shrub(s) strewn in woods, "
-            "orchards and gardens: their number, places, species and sizes are assumed"
+            f"about {sum(out.copies.values())} more tree(s) and shrub(s) strewn in woods "
+            "and orchards: their number, places, species and sizes are assumed"
         )
     kinds = [e["semantic_class"] for e in out.objects.values()]
     if trees := kinds.count("tree"):
@@ -869,6 +1084,11 @@ def _note_assumed(out: Planted, report: BuildReport) -> None:
             f"{trees} tree(s): species and size assumed (a mapped height or crown is used), and "
             "for those not mapped one by one, their number and places"
         )
+    if shrubs := sum(
+        name.startswith("garden_plant") and entry["semantic_class"] == "shrub"
+        for name, entry in out.objects.items()
+    ):
+        report.note(f"{shrubs} garden shrub(s): planting, species, size and place assumed")
     if poles := kinds.count("pole"):
         report.note(f"{poles} lamp post(s): model assumed, and height where not mapped")
 

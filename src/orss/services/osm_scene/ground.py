@@ -86,6 +86,7 @@ _CLASSES = {
     "wetland": "wetland",
     "leisure": "leisure",
 }
+_MOST_WOOD_LAYERS = 5
 CELL_M = 1.0
 KERB_M = 0.12
 RIM_M = 0.6
@@ -424,11 +425,22 @@ def _ground_areas(features: Features, out: Layers, report: BuildReport,
         if classified := _classify(area, options, report):
             found.append((_RANKS[classified[0]], -_size(area.polygons), area, classified))
     found.sort(key=lambda f: (f[0], f[1], f[2].source.kind, f[2].source.id))
+    # a scene holds few ground layers: many sorts of wood are planted as fewer
+    if len({key for _, _, _, (_, c, key, _) in found if c == "wood"}) > _MOST_WOOD_LAYERS:
+        found = [
+            (r, n, area, (rank, c, key.split(":")[0] + ":mixed" if c == "wood" else key, a))
+            for r, n, area, (rank, c, key, a) in found
+        ]
     groups: list[tuple[int, _Group]] = []
     for rank, _, area, (_, category, key, assumed) in found:
         box = geometry.bounds([p for polygon in area.polygons for p in polygon.outer])
         group = None
-        for other_rank, candidate in reversed(groups):
+        if category in ("wood", "orchard"):  # one layer a sort, however the areas overlap
+            group = next(
+                (g for r, g in groups if r == rank and (g.category, g.key) == (category, key)),
+                None,
+            )
+        for other_rank, candidate in reversed(groups) if group is None else ():
             if other_rank != rank:
                 break
             if (candidate.category, candidate.key) == (category, key):

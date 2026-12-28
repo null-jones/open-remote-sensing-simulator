@@ -279,7 +279,7 @@ def test_woods_hold_trees_clear_of_the_water_and_the_shed_in_them() -> None:
         assert -40 <= y <= 40
         assert not (-11 < x < 11 and -11 < y < 11)
         assert not (19 < x < 31 and 19 < y < 31)
-    record = scene.document["provenance"]["objects"]["wood_closed_broad"]
+    record = scene.document["provenance"]["objects"]["wood_closed_broad_0"]
     assert record["assumed"] == ["position", "size", "species", "trees"]
     places = list(trees.values())
     assert min(math.dist(a, b) for a, b in itertools.combinations(places, 2)) > 2.19
@@ -290,10 +290,9 @@ def test_gardens_by_houses_hold_small_trees_and_shrubs() -> None:
     for x in (-30, 0, 30):
         made.box(x, 0, x + 8, 8, building="house")
     scene = built(made)
-    plants = scene.document["scatter"]["garden_plants_residential"]
-    assert {c["semantic_class"] for c in plants["choices"]} == {"tree", "shrub"}
-    assert plants["on"] == ["garden_ground_residential"]
-    places = copies(scene, "garden_plants_")
+    plants = named(scene, "garden_plant_residential_")
+    assert {e["semantic_class"] for e in plants.values()} == {"tree", "shrub"}
+    places = copies(scene, "garden_plant_")
     assert places
     houses = [(x, 0, x + 8, 8) for x in (-30, 0, 30)]
     for x, y in places.values():
@@ -329,8 +328,8 @@ def test_library_trees_are_the_finer_level_at_every_pixel(tmp_path: Path) -> Non
     for pixel_m in (0.05, 0.3):
         options = BuilderOptions(wear=0, pixel_m=pixel_m)
         scene = scene_from_extract(parse_osm(made.extract_xml()), bbox, 1, options, library)
-        choices = scene.document["scatter"]["wood_closed_broad"]["choices"]
-        assert {c["geometry"]["path"].rsplit("/", 1)[1] for c in choices} == {"l1.glb"}
+        trees = named(scene, "wood_closed_broad_").values()
+        assert {e["geometry"]["path"].rsplit("/", 1)[1] for e in trees} == {"l1.glb"}
 
 
 def test_a_hedge_is_solid_to_its_mapped_width_and_stops_at_a_building() -> None:

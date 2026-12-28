@@ -53,6 +53,7 @@ Settled while the builder was written, after the shares above:
 
 - **Gardens** are the ground near houses, and residential land that nothing else claims.
 - **The rough ground** under everything else counts as 0.7 grass (chosen).
+- **Woods**: the stated cover counts the shrubs under the trees (0.15 of the floor, chosen).
 - **Crown areas** of the library's plants are measured on 0.25 m cells, so small gaps between
   leaves count as crown, as in a forester's crown cover.
 
@@ -65,8 +66,9 @@ Of the builder (`BuilderOptions`):
 - `climate`: `forest`, `grassland` or `desert`.
 - `month`: 1 to 12. In a winter month deciduous trees are bare trunks; branches are not modelled.
 
-The invented plants are scatter entries in the scene (front hedges and street trees are
-objects), and the build report gives the shares per kind of area.
+The invented plants are objects of the scene, and the build report gives the shares per kind of
+area. A scene holds 5,000 objects: in a large box, woods and orchards become scatter entries, and
+street, garden and hedge plants are thinned evenly (the report says how many).
 
 ## References
 

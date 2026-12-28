@@ -83,9 +83,8 @@ def test_a_deciduous_wood_is_bare_in_winter_and_a_conifer_wood_is_not() -> None:
     assert covers(wood(), 50.0, month=1).max() < 0.02
     assert covers(wood(natural="wood", leaf_type="needleleaved"), 50.0, month=1).min() > 0.8
     assert covers(wood(), 50.0, month=7).min() > 0.8
-    built = build(wood(), 50.0, month=1)
-    (entry,) = built.document["scatter"].values()
-    assert [c["geometry"]["type"] for c in entry["choices"]] == ["cylinder"]
+    objects = build(wood(), 50.0, month=1).document["objects"]
+    assert {entry["geometry"]["type"] for entry in objects.values()} == {"cylinder"}
 
 
 @pytest.mark.parametrize(
@@ -202,7 +201,7 @@ def test_nothing_invented_stands_on_a_road_in_a_house_or_before_a_door(seed: int
         if o.semantic_class in ("tree", "shrub") and o.geometry.type == "sphere"
     }
     assert any(n.startswith("street_tree") for n in stems)
-    assert any(n.startswith("garden_plants") for n in stems)
+    assert any(n.startswith("garden_plant_") for n in stems)
     for name, at in stems.items():
         for line in roads:
             for a, b in itertools.pairwise(line["points_m"]):
@@ -214,7 +213,7 @@ def test_nothing_invented_stands_on_a_road_in_a_house_or_before_a_door(seed: int
         for x, y in entry["geometry"]["outer_m"]:
             assert not any(geometry.inside((x, y), g["outer_m"]) for g in houses)
     # labels: every copy has its own instance id and its class
-    ids = [o.instance_id for n, o in found.items() if n.startswith("garden_plants")]
+    ids = [o.instance_id for n, o in found.items() if n.startswith("garden_plant_")]
     assert len(ids) == len(set(ids))
 
 
@@ -238,7 +237,7 @@ def test_a_mapped_tree_wins_over_the_invented_row() -> None:
 def test_the_same_seed_gives_the_same_greenery_and_another_seed_another() -> None:
     first, again, other = (build(town(), 100.0, seed) for seed in (7, 7, 8))
     assert first.document == again.document
-    assert first.document["scatter"] != other.document["scatter"]
+    assert first.document["objects"] != other.document["objects"]
     assert cover.expanded(first).keys() == cover.expanded(again).keys()
 
 
@@ -246,7 +245,17 @@ def test_an_orchard_is_planted_in_rows() -> None:
     made = Map()
     made.box(-60, -60, 60, 60, landuse="orchard")
     built = build(made, 50.0)
-    assert built.document["scatter"]["orchard"]["layout"]["type"] == "rows"
+    places = np.array(
+        [
+            entry["transform"]["translation_m"][:2]
+            for name, entry in built.document["objects"].items()
+            if name.startswith("orchard_")
+        ]
+    )
+    # in rows: few northings, one spacing apart
+    rows = np.unique(places[:, 1])
+    assert len(rows) < 0.2 * len(places)
+    assert np.diff(rows) == pytest.approx(np.diff(rows)[0], abs=0.01)
     raster = Raster.over((-44, -44, 44, 44), 0.25)
     assert cover.crowns(built, raster).mean() == pytest.approx(greenery.ORCHARD_COVER, abs=0.08)
 
@@ -292,3 +301,38 @@ def test_a_town_of_library_plants_is_as_green_as_published() -> None:
     found = np.array([share(build(town(), 100.0, seed, root), 100.0, root) for seed in SEEDS])
     assert z(found, zone.low) > 5, found
     assert z(-found, -zone.high) > 5, found
+
+
+# --------------------------------------------------------------------------- ground layers
+
+
+def _dense_town() -> Map:
+    """A town of many small woods of every sort, orchards, gardens and house rows that overlap."""
+    made = town()
+    sorts: list[dict[str, str]] = [
+        {"natural": "wood"},
+        {"natural": "wood", "leaf_type": "needleleaved"},
+        {"natural": "wood", "leaf_type": "mixed"},
+        {"natural": "scrub"},
+        {"natural": "heath"},
+        {"natural": "wood", "density": "open"},
+        {"landuse": "forest"},
+        {"landuse": "orchard"},
+        {"leisure": "garden"},
+        {"natural": "scrub", "leaf_type": "needleleaved"},
+        {"leisure": "park"},
+    ]
+    for k in range(77):
+        x, y = -105 + 19 * (k % 11), -100 + 29 * (k // 11)
+        made.box(x, y, x + 24, y + 16, **sorts[(k + k // 11) % len(sorts)])
+    return made
+
+
+def test_greenery_adds_few_ground_layers_however_many_areas() -> None:
+    # a scene holds 64 ground layers: planting must not take one a garden or wood
+    made = _dense_town()
+    plain = ground(build(made, 100.0, greenery="off"))
+    green = ground(build(made, 100.0))
+    assert len(green) <= len(plain) + 8, [x["name"] for x in green]
+    woods = [x["name"] for x in green if x["name"].startswith(("wood_", "orchard"))]
+    assert len(woods) <= 8, woods

@@ -284,6 +284,7 @@ def test_about_3500_houses_fit_a_scene_and_4900_do_not() -> None:
         (
             "/objects",
             [
+                "shrubs under the trees",
                 "assumed trees",
                 "chimneys and roof windows",
                 "windows and doors",

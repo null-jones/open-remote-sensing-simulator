@@ -82,6 +82,7 @@ class _Detail:
     patches: bool = True
     kerbs: bool = True
     scatter: bool = True
+    understorey: bool = True
     pitched: bool = True
     parts: bool = True
     openings: bool = True
@@ -104,6 +105,10 @@ class _Detail:
             if self.wear and worn:
                 return dataclasses.replace(self, wear=False), "the roads' wear is left out"
             return None
+        if self.scatter and self.understorey:
+            return dataclasses.replace(
+                self, understorey=False
+            ), "the shrubs under the trees of woods are left out"
         if self.scatter:
             return dataclasses.replace(self, scatter=False), "the assumed trees are left out"
         if self.parts:
@@ -259,8 +264,8 @@ def _build(
         _door_paths(ground["layers"], objects, use, layer_assumed)
     planted, dropped = plant(
         features, rect_m, seed, library, options.pixel_m, recipe, parks, plan, ground["layers"],
-        objects, options, added.objects, len(objects), detail.scatter, options.assume_planting,
-        report, drawn, use,
+        objects, options, added.objects, len(objects), detail.scatter, detail.understorey,
+        options.assume_planting, report, drawn, use,
     )  # fmt: skip
     if dropped:
         where = "a building, water, a way or a hedge"
