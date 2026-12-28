@@ -130,6 +130,10 @@ for (const by of ['mouse', 'keyboard'] as const)
     } else {
       await tabTo(page, '20', 'radio'); // the one checked is the group's stop
       await page.keyboard.press('ArrowRight');
+      // the first choice makes the set: the next one waits for its page
+      await expect(page).toHaveURL(/\/datasets\/[^/]+$/);
+      await expect(page.getByRole('radio', { name: '100', exact: true })).toBeChecked();
+      await tabTo(page, '100', 'radio');
       await page.keyboard.press('ArrowLeft');
     }
     await expect(page).toHaveURL(/\/datasets\/[^/]+$/);

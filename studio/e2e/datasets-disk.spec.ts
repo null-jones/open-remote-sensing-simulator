@@ -30,12 +30,9 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   const share = page.getByRole('textbox', { name: 'Lawns, exact' });
   await share.fill('40');
   await share.press('Enter');
-  await expect(page.locator('.datasets-mix')).toHaveText(
-    /^20 images · \d+ car parks · \d+ lawns$/,
-    {
-      timeout: LONG,
-    },
-  );
+  await expect(page.locator('.datasets-mix')).toHaveText(/^20 images · \d+ lawns$/, {
+    timeout: LONG,
+  });
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
     await expect(page.locator('.datasets-cost')).toContainText(/free/);
