@@ -54,27 +54,41 @@ STOPS: tuple[tuple[str, float, tuple[str, ...]], ...] = (
     ("dirt", 0.04, ("ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic",)),
 )  # fmt: skip
 
-# the part of the ramp a field of each state uses (the green part holds the dense swards, with a
-# little thin; the dry part the dry swards and soil), and, by care, how far it is shifted
-PARTS: dict[State, tuple[float, float]] = {
-    "green": (0.0, 0.47),
-    "mixed": (0.30, 0.76),
-    "dry": (0.68, 1.0),
+# A field is a short stretch of the ramp: where its middle may lie, by state (the green fields
+# among the dense swards, the dry ones among the dead grass and soil) ...
+CENTRES: dict[State, tuple[float, float]] = {
+    "green": (0.08, 0.32),
+    "mixed": (0.42, 0.64),
+    "dry": (0.78, 0.90),
 }
+# ... how far care moves it ...
 _SHIFT: dict[Care, float] = {
-    "sports": -0.10,
+    "sports": -0.04,
     "lawn": 0.0,
-    "verge": 0.08,
-    "meadow": 0.06,
-    "pasture": 0.06,
+    "verge": 0.04,
+    "meadow": 0.03,
+    "pasture": 0.03,
 }
-JITTER = 0.05
-"""A field's part is moved by up to this, so that fields of one state differ too."""
+# ... and how long it is: what is mown often is more even than what is not. Assumed.
+WIDTHS: dict[Care, float] = {
+    "sports": 0.06,
+    "lawn": 0.10,
+    "verge": 0.16,
+    "pasture": 0.20,
+    "meadow": 0.24,
+}
+DRY_WIDER = 1.5
+"""Dead grass, thatch and bare soil lie side by side in a dry sward, so it is less even."""
 
-SCALES_M = [9.0, 2.5, 0.7, 0.22]
-MIX = 0.1
-BRIGHTNESS = {"cv": 0.05, "scales_m": [0.7, 0.25, 0.08]}
-"""The sizes and the mottle that mapped grass had before (a lawn and pasture mix)."""
+SCALES_M = [48.0, 16.0, 5.0, 1.6, 0.5]
+"""Drift over tens of metres, patches of metres and tufts below one (each scale's share of the
+variation goes with its size, ``orss.scene.surface.noise``)."""
+MIX = 0.25
+"""Wide enough that one stop passes into the next without an edge."""
+WARP = {"amplitude_m": 3.0, "scale_m": 11.0}
+"""Bends the patches, so that they are not of one shape."""
+BRIGHTNESS = {"cv": 0.04, "scales_m": [1.6, 0.5, 0.15]}
+"""Light and shade of tufts."""
 
 
 def month_of(season: Season, latitude_deg: float) -> int:
@@ -127,14 +141,11 @@ class Swards:
         name = f"{source.kind} {source.id} {number}"
         state = self.state(name, care)
         self.drawn[state] += 1
-        start, stop = PARTS[state]
-        move = _SHIFT[care] + float(stream(self.seed, f"grass move {name}").uniform(-1, 1)) * JITTER
-        # reflected at the ramp's ends, so that no two fields are held at one place there
-        if move < -start:
-            move = -2.0 * start - move
-        elif move > 1.0 - stop:
-            move = 2.0 * (1.0 - stop) - move
-        return round(start + move, 4), round(stop + move, 4)
+        low, high = CENTRES[state]
+        middle = float(stream(self.seed, f"grass move {name}").uniform(low, high)) + _SHIFT[care]
+        width = WIDTHS[care] * (DRY_WIDER if state == "dry" else 1.0)
+        start = min(max(middle - width / 2, 0.0), 1.0 - width)
+        return round(start, 4), round(start + width, 4)
 
     def spectra(self) -> dict[str, str]:
         """The spectrum of each stop of the ramp."""
@@ -146,8 +157,10 @@ class Swards:
 
     def patch_spectrum(self, care: Care) -> str:
         """The spectrum of a whole scene's grass of one care where it is no field of its own:
-        of the likeliest state, because one draw would turn every garden of a scene at once."""
-        role: dict[State, str] = {"green": "grass_lush", "mixed": "grass_thin", "dry": "grass_dry"}
+        of the likeliest state, because one draw would turn every garden of a scene at once.
+        These patches lie beside soil and paving, so a green one is a thin sward: a dense one
+        would stand out in blobs."""
+        role: dict[State, str] = {"green": "grass_thin", "mixed": "turf_pale", "dry": "grass_dry"}
         state: State = self.grass if self.grass != "auto" else self.likeliest(care)
         return self.spectra()[role[state]]
 

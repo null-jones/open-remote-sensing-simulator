@@ -72,7 +72,7 @@ FIXTURE: list[Way] = [
 
 #: the document the builder wrote before this package (integrate/sixth), floats to 6 places,
 #: with the grass spectra of WP-2.10o in place of a draw from a class
-PLAIN_DIGEST = "91c1f12597218daa2422d78e7c2da8e65723ff7a345df0f771c6a6b3454265e8"
+PLAIN_DIGEST = "31a50b3bbdcac5d4a01ca60f47d4971821ee116b187e472a2a977892db3f7fbf"
 
 
 def _rounded(value: Any) -> Any:

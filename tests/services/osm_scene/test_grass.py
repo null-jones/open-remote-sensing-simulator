@@ -11,7 +11,7 @@ from orss.scene.layered import compile_scene
 from orss.scene.spec.models import SceneSpec
 from orss.scene.surface.ramp import ramp_mean_weights
 from orss.services.osm_scene import BuilderOptions, BuiltScene
-from orss.services.osm_scene.grass import MIX, PARTS, STOPS, Swards, care_of, month_of
+from orss.services.osm_scene.grass import CENTRES, DRY_WIDER, MIX, STOPS, WIDTHS, Swards, care_of, month_of
 
 # (green B03, red B04, NIR B08) of the stops' spectra through the Sentinel-2A bands of the
 # preset, gaps of the spectra bridged by a straight line (checked against the pack below)
@@ -30,6 +30,10 @@ BANDS: dict[str, tuple[float, float, float]] = {
     "ecostress:soil.mollisol.argiustoll.none.all.90p128s.jhu.becknic": (0.169, 0.227, 0.319),
 }
 SHARES = [share for _, share, _ in STOPS]
+EDGE_OF_MAIN = 0.025
+"""The mean step between neighbouring metres, over the mean, that a field may have. In renders at
+1 m main's mapped grass had 0.013 and this rule about 0.010; a render's blur halves what the bare
+surface gives, so this is main's figure on the surface."""
 FIELDS = 3000
 
 
@@ -95,10 +99,11 @@ def test_wp210o_c2_the_scene_says_what_it_assumed() -> None:
 @pytest.mark.parametrize("state", ["green", "mixed", "dry"])
 def test_wp210o_c2_the_user_can_say_the_state(state: str) -> None:
     built = fields().build(options=BuilderOptions(grass=state))
-    start, stop = PARTS[state]  # type: ignore[index]
-    for low, high in parts(built):
-        assert abs(low - start) <= 0.17
-        assert high - low == pytest.approx(stop - start, abs=2e-4)
+    low, high = CENTRES[state]  # type: ignore[index]
+    widest = max(WIDTHS.values()) * DRY_WIDER
+    for start, stop in parts(built):
+        assert low - 0.05 <= (start + stop) / 2 <= high + 0.1  # care and the ramp's ends
+        assert stop - start <= widest + 2e-4
     assert f"all grass is assumed {state}" in built.document["metadata"]["description"].lower()
 
 
@@ -210,3 +215,59 @@ def test_wp210o_c5_a_dense_town_of_lawns_adds_no_layer() -> None:
     ground = built.document["materials"]["ground_surface"]
     assert [(x["name"], len(x["areas"])) for x in ramps(built)] == [("grass", 144)]
     assert len(ground["layers"]) == 1  # however many areas and states
+
+
+def green_pictures(seed: int, **options: str) -> dict[str, "np.ndarray[Any, Any]"]:
+    """The green-band reflectance of the inside of one field of each care, every 0.2 m."""
+    built = fields().build(seed=seed, options=BuilderOptions(**options))  # type: ignore[arg-type]
+    scene = compile_scene(SceneSpec.model_validate(built.document))
+    surface = scene.surface(0)
+    values = []
+    for index in surface.indices:
+        material = scene.materials[index]
+        ids = getattr(material.spectrum, "spectrum_ids", None)
+        values.append(BANDS[ids[0]][0] * material.factor if ids and ids[0] in BANDS else np.nan)
+    band = np.array(values)
+    found = {}
+    for name, (x0, y0) in {"lawn": (-88, -38), "meadow": (-55, 15), "sports": (15, 15)}.items():
+        east, north = np.meshgrid(x0 + 0.1 + 0.2 * np.arange(100), y0 + 0.1 + 0.2 * np.arange(100))
+        weights = surface.weights(np.column_stack([east.ravel(), north.ravel()])).T
+        used = weights.max(axis=0) > 0
+        found[name] = (weights[:, used] @ band[used]).reshape(100, 100)
+    return found
+
+
+def blocks(picture: "np.ndarray[Any, Any]", size: int) -> "np.ndarray[Any, Any]":
+    count = len(picture) // size
+    cut = picture[: count * size, : count * size]
+    return cut.reshape(count, size, count, size).mean(axis=(1, 3))
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3, 4])
+def test_wp210o_c3_a_field_varies_a_little_and_at_more_than_one_size(seed: int) -> None:
+    for care, picture in green_pictures(seed, grass="green").items():
+        metre, ten = blocks(picture, 5), blocks(picture, 50)
+        mean = metre.mean()
+        # little of it far from the field's own green: two flat colours would give about half
+        assert np.mean(np.abs(metre / mean - 1.0) > 0.10) < 0.03, care
+        # at 1 m: about as even as main's mapped grass (0.03), rougher where not mown
+        assert metre.std() / mean < (0.06 if care == "meadow" else 0.045), care
+        assert metre.std() / mean > 0.008, care
+        # no edge: neighbouring metres differ no more than main's (renders, about 0.03)
+        steps = np.abs(np.diff(metre, axis=0)).mean() + np.abs(np.diff(metre, axis=1)).mean()
+        assert steps / 2 / mean < EDGE_OF_MAIN, care
+    # still something at 10 m: a pattern of one small size would average away
+    ratios = [
+        blocks(p, 50).std() / blocks(p, 5).std()
+        for p in green_pictures(seed, grass="green").values()
+    ]
+    assert np.mean(ratios) > 0.2
+
+
+def test_wp210o_c3_mown_grass_is_more_even_than_a_meadow() -> None:
+    spread = dict.fromkeys(("lawn", "meadow", "sports"), 0.0)
+    for seed in range(6):
+        for care, picture in green_pictures(seed, grass="green").items():
+            spread[care] += float(blocks(picture, 5).std() / picture.mean())
+    assert spread["meadow"] > 1.3 * spread["lawn"]
+    assert WIDTHS["sports"] < WIDTHS["lawn"] < WIDTHS["meadow"]

@@ -26,6 +26,29 @@ the green; pasture 0.8 of the green.
 The shares are a **judgment from the sources below, not a climatology**. They were written down
 and committed before any scene was compared with a satellite picture, and are fitted to none.
 
+Shares in per cent, green / mixed / dry (from the code):
+
+| Latitude, care | Jan | Apr | Jun | Aug | Oct |
+|---|---|---|---|---|---|
+| 0°, lawn | 85 / 12 / 3 | 85 / 12 / 3 | 85 / 12 / 3 | 85 / 12 / 3 | 85 / 12 / 3 |
+| 30°, lawn | 20 / 35 / 45 | 65 / 25 / 10 | 55 / 25 / 20 | 40 / 25 / 35 | 50 / 30 / 20 |
+| 45°, lawn | 25 / 55 / 20 | 70 / 25 / 5 | 75 / 20 / 5 | 45 / 25 / 30 | 60 / 30 / 10 |
+| 52°, lawn | 22 / 58 / 20 | 66 / 26 / 7 | 78 / 17 / 4 | 59 / 22 / 20 | 64 / 29 / 8 |
+| 52°, meadow | 19 / 61 / 20 | 60 / 33 / 7 | 71 / 25 / 4 | 53 / 27 / 20 | 57 / 35 / 8 |
+| 60°, lawn | 14 / 48 / 38 | 44 / 26 / 30 | 78 / 17 / 4 | 68 / 20 / 12 | 48 / 32 / 20 |
+
+At 52° in June one field in 25 is dry (a drought, a cut hay field): possible and rare. A place
+with ten fields then has one among them about one time in three.
+
+## Within one field
+
+A field is a short stretch of the ramp, so it keeps near its own state: drift over tens of
+metres, patches of metres and tufts below one, with soft passages. What is mown often is more
+even (sports, then lawns) than what is not (pasture, meadow); a dry sward is less even. These
+sizes and the evenness are **assumed**; they are set so that a mown field varies in green by
+about 0.02 to 0.04 of its mean at 1 m, as the mapped grass did before, and no source was used
+for that figure.
+
 ## What the sources say
 
 - Cool-season turf grows best at air temperatures of about 16 to 24 °C (60 to 75 °F) and
@@ -69,9 +92,9 @@ managed lawn. The dry ones are USGS grass samples.
 | dry, brown | 0.14 | 0.16 | 0.21 | USGS *Aetr* dead grass |
 | bare | | 0.22 | 0.33 | dark grassland soil |
 
-A field of each state takes a part of one ramp over these (`grass` module): the green part
-holds the dense and some thin swards, the mixed part the dense to golden, the dry part the dry
-swards and soil.
+A field of each state takes a short part of one ramp over these (`grass` module): a green
+field lies among the dense swards, a mixed one among the thin and pale ones, a dry one among
+the dead grass and soil.
 
 Grass that is no single mapped area (gardens, yards, rough ground) takes one spectrum per care
 for the whole scene, of the likeliest state for the place and month.
@@ -81,5 +104,5 @@ for the whole scene, of the likeliest state for the place and month.
 - Latitude stands for climate: a wet coast and a dry interior at one latitude read the same, as
   do an irrigated park and an unwatered one (except sports turf).
 - Snow, hay cutting dates, grazing rotation and single warm or dry years are not modelled.
-- Below about 10 m the sward differs within a field as `open_ground` draws it; the states are
-  per field, not per metre.
+- The states are per field. Within one, only the sward's small variation above is drawn; mowing
+  stripes, wheel tracks and bare goal mouths are not.

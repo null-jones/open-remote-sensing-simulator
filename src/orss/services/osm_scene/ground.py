@@ -25,7 +25,7 @@ from orss.scene.spec.surfaces import (
 from orss.services.osm_scene import assumptions, geometry, hedges, unmapped
 from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
-from orss.services.osm_scene.grass import BRIGHTNESS, MIX, SCALES_M, STOPS, Swards
+from orss.services.osm_scene.grass import BRIGHTNESS, MIX, SCALES_M, STOPS, WARP, Swards
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.parking import is_aisle
@@ -241,6 +241,7 @@ class Layers:
             "scales_m": list(SCALES_M),
             "mix": MIX,
             "brightness": dict(BRIGHTNESS),
+            "warp": dict(WARP),
             "areas": [
                 {**area, "from": start, "to": stop}
                 for area, (start, stop) in zip(areas, parts, strict=True)
