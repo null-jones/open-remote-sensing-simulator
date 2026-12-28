@@ -461,7 +461,7 @@ def test_wp210c2_trees_left_out_for_the_limit_are_said_to_be_simplified(
     monkeypatch.setattr("orss.services.osm_scene.planting.MAX_OBJECTS", 30)
     result = make_place_scene(project, parameters(project, town))
     (said,) = result.simplified
-    assert "assumed tree(s) left out" in said
+    assert "assumed tree(s) and shrub(s) left out" in said
     assert said in result.assumed
 
 

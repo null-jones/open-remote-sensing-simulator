@@ -30,7 +30,7 @@ from orss.scene.recipes._common import RecipeParams
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.spec.common import MAX_SEED
 from orss.scene.spec.models import MAX_OBJECTS
-from orss.scene.spec.surfaces import MAX_LAYERS
+from orss.scene.spec.surfaces import MAX_LAYERS, MAX_WIDTH_LINES
 from orss.services.osm_scene import assumptions, geometry, houses
 from orss.services.osm_scene.buildings import (
     ElementKey,
@@ -51,7 +51,7 @@ from orss.services.osm_scene.ground import (
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.parking import CarPark, bays_in, car_parks, furnish
-from orss.services.osm_scene.planting import plant
+from orss.services.osm_scene.planting import door_points, plant
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
 from orss.specs.codes import IssueCode
@@ -59,6 +59,9 @@ from orss.specs.issues import Issue
 
 _TOLERANCES_M = (0.1, 0.3)
 _SIZE_CODES = frozenset([IssueCode.TOO_LARGE, IssueCode.TOO_MANY, IssueCode.TOO_DEEP])
+_ASSUMED_SHARES = (0.5, 0.25)
+"""Steps down in assumed planting before any of it is dropped altogether: a document holds
+only so many values, and 5 000 planted objects with their provenance already fill them."""
 _MARGIN_M = assumptions.MAX_LINE_M / 2
 """Half the widest line: a road whose centre is this far outside can reach in."""
 _MOST_METRES = 50_000.0
@@ -84,13 +87,23 @@ class _Detail:
     patches: bool = True
     kerbs: bool = True
     scatter: bool = True
+    understorey: bool = True
+    scattered_woods: bool = True
+    assumed_share: float = 1.0
+    """Part of the assumed trees and shrubs that are placed."""
     pitched: bool = True
     parts: bool = True
     openings: bool = True
 
-    def less(self, costly: bool, worn: bool) -> "tuple[_Detail, str] | None":
+    def less(
+        self, costly: bool, worn: bool, strewing: bool = False
+    ) -> "tuple[_Detail, str] | None":
         """The next step down, with what it gives up; ``None`` at the end."""
         finer = [t for t in _TOLERANCES_M if t > self.tolerance_m]
+        if strewing and self.scattered_woods:  # placing strewn woods is what costs too much
+            return dataclasses.replace(
+                self, scattered_woods=False
+            ), "woods are planted as thinned objects"
         if costly:  # plants and ids cost the ground nothing; simpler edges are hardly seen
             if finer:
                 return self._simpler(finer[0])
@@ -106,6 +119,15 @@ class _Detail:
             if self.wear and worn:
                 return dataclasses.replace(self, wear=False), "the roads' wear is left out"
             return None
+        fewer = next((s for s in _ASSUMED_SHARES if s < self.assumed_share), None)
+        if self.scatter and fewer is not None:
+            return dataclasses.replace(
+                self, assumed_share=fewer
+            ), f"only {fewer:.0%} of the assumed trees and shrubs are placed"
+        if self.scatter and self.understorey:
+            return dataclasses.replace(
+                self, understorey=False
+            ), "the shrubs under the trees of woods are left out"
         if self.scatter:
             return dataclasses.replace(self, scatter=False), "the assumed trees are left out"
         if self.parts:
@@ -136,6 +158,9 @@ class BuiltScene:
     given_up: tuple[str, ...] = ()
     """What was left out or simplified so that the scene is within its limits, a line each;
     empty for a scene built in full."""
+    strewn: Mapping[str, int] = dataclasses.field(default_factory=dict)
+    """About how many copies the scatter entries place, by semantic class: they are not among
+    the document's objects."""
 
 
 def element_id(source: Source) -> str:
@@ -223,7 +248,7 @@ def _build(
     report = copy.deepcopy(prepared)
     use = Materials(options.materials, merged)
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
-    ground, layer_sources, layer_assumed, gardens = build_ground(
+    ground, layer_sources, layer_assumed, plan = build_ground(
         features, rect_m, options, use, report, detail.tolerance_m, shared,
         underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches, seed=seed,
     )  # fmt: skip
@@ -255,9 +280,14 @@ def _build(
         report, rect_m,
     )  # fmt: skip
     step("trees, hedges and lamps")
+    if plan is not None:
+        _door_paths(ground["layers"], objects, use, layer_assumed, seed)
     planted, dropped = plant(
-        features, rect_m, seed, library, options.pixel_m, recipe, parks, gardens, added.objects,
-        len(objects), detail.scatter, options.assume_planting, report, drawn, use,
+        features, rect_m, seed, library, options.pixel_m, recipe, parks, plan, ground["layers"],
+        objects, options, added.objects, len(objects), detail.scatter, detail.understorey,
+        detail.assumed_share,
+        detail.scattered_woods,
+        options.assume_planting, report, drawn, use,
     )  # fmt: skip
     if dropped:
         where = "a building, water, a way or a hedge"
@@ -285,6 +315,13 @@ def _build(
         stains = name == "oil_stains" or name.startswith("drip_lines")
         layer_assumed[name] = {"cars"} if stains else {"bay positions"}
     _not_built(features, report)
+    latitude = features.origin_latitude_deg
+    month = options.month
+    if month and _lowest_zenith_deg(latitude, month) > _SUN_ZENITH_DEG:
+        report.note(
+            f"the scene's sun, {_SUN_ZENITH_DEG:g} deg from overhead, is never that high "
+            f"here in month {month}: give the run its own sun or time"
+        )
     report.extend(features.report())
     report.lost("with unusable geometry", len(features.skipped))
     report.lost("with tags ORSS does not draw", sum(u.count for u in features.unused))
@@ -292,9 +329,14 @@ def _build(
         "A scene built from OpenStreetMap data.",
         f"{features.attribution}, {features.licence} ({features.licence_url}).",
     ]
+    lines += [
+        f"{line[0].upper()}{line[1:]}."
+        for line in report.lines_left_out
+        if line.startswith(("grass is assumed", "all grass is assumed"))
+    ]
     if parks:
         lines.append("Parking bays, their lines and the cars are invented, not mapped.")
-    if planted.objects:
+    if planted.objects or planted.scatter:
         lines.append(
             "Species and sizes of plants are assumed, as are trees in woods and gardens that "
             "are not mapped one by one."
@@ -325,11 +367,12 @@ def _build(
             "latitude_deg": features.origin_latitude_deg,
             "longitude_deg": features.origin_longitude_deg,
         },
-        "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 160.0},
+        "sun": {"type": "angles", "solar_zenith_deg": _SUN_ZENITH_DEG, "solar_azimuth_deg": 160.0},
         "seed": seed,
         "ground": {"material": "ground_surface", "semantic_class": "ground"},
-        **_details(recipe, objects),
+        **_details(recipe, objects, planted.scatter),
         "objects": objects,
+        **({"scatter": planted.scatter} if planted.scatter else {}),
         "materials": {**use.table, "ground_surface": ground},
     }
     return BuiltScene(
@@ -339,13 +382,87 @@ def _build(
         object_sources,
         layer_sources,
         given_up=planted.given_up,
+        strewn=_by_class(planted.copies, planted.scatter),
     )
 
 
-def _details(recipe: RecipeMaterials, objects: Mapping[str, Any]) -> dict[str, Any]:
+def _by_class(
+    copies: Mapping[str, int], scatter: Mapping[str, Mapping[str, Any]]
+) -> dict[str, int]:
+    found: dict[str, float] = {}
+    for name, count in copies.items():
+        choices = scatter[name]["choices"]
+        total = sum(c["weight"] for c in choices)
+        for choice in choices:
+            label = choice["semantic_class"]
+            found[label] = found.get(label, 0.0) + count * choice["weight"] / total
+    return {label: round(n) for label, n in sorted(found.items()) if round(n)}
+
+
+_SUN_ZENITH_DEG = 40.0
+"""The sun of a built scene; a run brings its own."""
+
+
+def _lowest_zenith_deg(latitude_deg: float, month: int) -> float:
+    """The smallest solar zenith angle of any noon in ``month``: ``|latitude - declination|``,
+    with Cooper's declination, 23.45 deg x sin(360 (284 + day) / 365) (Cooper 1969, Solar
+    Energy 12, 333; good to about a degree)."""
+    first = sum((31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[: month - 1]) + 1
+    declinations = [
+        23.45 * math.sin(math.radians(360.0 * (284 + day) / 365.0))
+        for day in range(first, first + 31)
+    ]
+    return min(abs(latitude_deg - d) for d in declinations)
+
+
+_DOOR_PATH_M = (1.2, 4.0)
+"""Width and length of the path from a door (chosen)."""
+
+
+def _door_paths(
+    layers: list[dict[str, Any]],
+    objects: Mapping[str, Any],
+    use: Materials,
+    assumed: dict[str, set[str]],
+    seed: int,
+) -> None:
+    """A paved path out of each door, over the garden ground and under what is mapped: nothing
+    is planted on it."""
+    gardens = [i for i, x in enumerate(layers) if x["name"].startswith("garden_ground")]
+    width, length = _DOOR_PATH_M
+    lines = [
+        {
+            "points_m": [
+                [geometry.mm(x), geometry.mm(y)],
+                [geometry.mm(x + u * length), geometry.mm(y + v * length)],
+            ],
+            "width_m": width,
+        }
+        for (x, y), (u, v) in door_points(objects)
+    ]
+    if not gardens or not lines:
+        return
+    for n in range(0, len(lines), MAX_WIDTH_LINES):
+        name = f"door_paths_{n // MAX_WIDTH_LINES + 1}"
+        layer = {
+            "type": "noise",
+            "material": use(use.variant(seed, "concrete_paver", "door paths")),
+            "coverage": 1,
+            "scales_m": [1.0],
+            "name": name,
+            "masks": [{"type": "inside_areas", "lines": lines[n : n + MAX_WIDTH_LINES]}],
+        }
+        layers.insert(max(gardens) + 1, layer)
+        assumed[name] = {"ground cover"}
+
+
+def _details(
+    recipe: RecipeMaterials, objects: Mapping[str, Any], scatter: Mapping[str, Any]
+) -> dict[str, Any]:
     """The sets of surface maps the placed models name, as the recipes write them; a set whose
     only car was left out is not written."""
     named = {entry.get("detail") for entry in objects.values()}
+    named |= {c.get("detail") for entry in scatter.values() for c in entry["choices"]}
     found = {key: value for key, value in recipe.details.items() if key in named}
     return {"details": found} if found else {}
 
@@ -452,7 +569,9 @@ def build_scene(
                 f"the built scene has an error at {other.path}: {other.message[:300]}"
                 f"{_culprit(other, built)}"
             )
-        coarser = detail.less(_costly(errors[0]), options.wear > 0)
+        coarser = detail.less(
+            _costly(errors[0]), options.wear > 0, errors[0].path.startswith("/scatter/")
+        )
         if coarser is None:
             raise SceneTooLargeError(
                 "the scene of this rectangle is beyond the limits even without detail: use a "

@@ -1252,6 +1252,29 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 "specks at 64) and renders in Python, which is slower.",
             ),
         ] = False,
+        month: Annotated[
+            int | None,
+            typer.Option(
+                "--month",
+                help="1 to 12, for the grass and the leaves at the place's latitude; unset is "
+                "early summer, in leaf.",
+            ),
+        ] = None,
+        climate: Annotated[
+            str,
+            typer.Option(
+                "--climate",
+                help="forest, grassland or desert: the natural cover of the region.",
+            ),
+        ] = "forest",
+        grass: Annotated[
+            str,
+            typer.Option(
+                "--grass",
+                help="green, mixed or dry grass everywhere; auto draws each mapped area by "
+                "place and month.",
+            ),
+        ] = "auto",
         assets: Annotated[list[Path] | None, _ASSETS] = None,
     ) -> None:
         """A place from OpenStreetMap: ground, roads and buildings. ORSS downloads nothing.
@@ -1283,6 +1306,9 @@ def _add_osm_command(new_app: typer.Typer) -> None:
                 library=asset_library(assets),
                 buildings=buildings,
                 glass_windows=glass_windows,
+                month=month,
+                climate=climate,
+                grass=grass,
             )
         except OsmFileError as exc:
             typer.echo(f"error: {exc}", err=True)

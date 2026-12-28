@@ -764,8 +764,32 @@ def read_mesh_extents(
         for i, c in enumerate(entry.choices)
         if isinstance(c.geometry, Mesh)
     ]
+    unfetched = _unfetched_extents({p for _, p in wanted}, base_dir, scene_dir)
+    wanted = [w for w in wanted if w[1] not in unfetched]
     found, issues = _read_meshes(wanted, read_mesh_bounds, base_dir, scene_dir)
-    return _with_contacts(scene, found, issues, base_dir, scene_dir)
+    found, issues = _with_contacts(scene, found, issues, base_dir, scene_dir)
+    return {**found, **unfetched}, issues
+
+
+def _unfetched_extents(paths: set[str], base_dir: Path, scene_dir: str) -> dict[str, Bounds]:
+    """The extent, by their published size, of the meshes of published models that have not
+    been fetched: as with objects, their absence does not stop a check (running needs them),
+    and copies can be placed around them."""
+    absent = {p for p in paths if not (base_dir / scene_dir / p).is_file()}
+    if not absent:
+        return {}
+    from orss.services.models import published_assets  # it reads documents through here
+
+    library = published_assets()
+    if library is None:
+        return {}
+    found: dict[str, Bounds] = {}
+    for asset in (*library.assets.values(), *library.shadowed.values()):
+        for level in asset.levels:
+            if (path := asset.mesh_path(level)) in absent:
+                half = (asset.length_m / 2, asset.width_m / 2)
+                found[path] = ((-half[0], -half[1], 0.0), (*half, asset.height_m))
+    return found
 
 
 def _with_contacts(

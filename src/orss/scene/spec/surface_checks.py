@@ -669,7 +669,7 @@ def _provenance_problems(scene: "SceneSpec") -> Iterator[Problem]:
         return
     layers = {layer.name for _, surface in surfaces_of(scene) for layer in surface.layers}
     for field, names, known in (
-        ("objects", scene.provenance.objects, scene.objects),
+        ("objects", scene.provenance.objects, {*scene.objects, *scene.scatter}),
         ("layers", scene.provenance.layers, layers),
     ):
         missing = [n for n in names if n not in known]

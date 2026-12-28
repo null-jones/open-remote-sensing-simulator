@@ -414,7 +414,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `sun` | `type: angles`: `solar_zenith_deg`, `solar_azimuth_deg`, `earth_sun_distance_au` (0.97 to 1.03, default 1). `type: time`: `time_utc` (ISO 8601 with seconds, `Z` or `+00:00`) |
 | `seed` | Seed for random surfaces and per-object draws, default 0 |
 | `ground` | `material`, `semantic_class` (default `ground`), `type`: `flat` (default) or [`terrain`](#terrain). Its instance id is 0 |
-| `objects` | By object id, at most 5000; 250 000 with the copies of `scatter` |
+| `objects` | By object id (or scatter id, for what a scatter entry placed), at most 5000; 250 000 with the copies of `scatter` |
 | `scatter` | [Many copies](#scatter) |
 | `details` | Named sets of maps over the surfaces of models, one for each model; an object's `detail` may name one. `none` draws the whole scene without maps |
 | `water` | A level body of water over a bottom, pure or with things in it ([water](water.md)). Without it there is no water |
