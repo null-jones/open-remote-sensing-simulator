@@ -389,7 +389,8 @@ def test_wp14p_a_bins_shape_is_weighted_by_the_light_thrown_back(wavelength_nm: 
 
 def test_wp14p_mirrors_see_the_shapes_level_beyond_89_degrees(tables: AtmosphereTables) -> None:
     """Past the last angle of the fit nothing constrains the sum of the shapes, which would
-    turn negative for some air at 89 to 90 degrees: mirrors read each shape as at 89."""
+    turn negative for some air at the horizon, and is less accurate from 89 degrees on: mirrors
+    read each shape as at 89."""
     lit = [b for b in tables.sky_bases if isinstance(b, TabulatedSky) and b.ground_lit]
     assert len(lit) == 4
     zenith = np.array([89.0, 89.5, 89.77, 90.0])
