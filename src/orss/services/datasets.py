@@ -350,6 +350,29 @@ def noise_outlook(recipe: str, samples: int) -> str:
     return f"{recipe}: {samples} samples per pixel; in trial scenes {how}, {found} ({note})"
 
 
+def named_sensor_notes(spec: DatasetSpec) -> tuple[str, ...]:
+    """What a plan must say of a named sensor beside its numbers."""
+    sensor = spec.named_sensor()
+    if sensor is None:
+        return ()
+    notes = ["the time shown for a named sensor is a rough figure, not measured"]
+    if sensor.has_digital_numbers:
+        table = sensor.band_table()
+        judged = any(abs(b.center_nm - w) <= b.fwhm_nm / 2 for b in table for w in (560, 840))
+        if not judged:
+            notes.append(
+                "the renderer's noise is measured at 560 and 840 nm only, where this sensor has "
+                "no band: it cannot be judged, and the set is not cleared for release"
+            )
+        elif sensor.noise is None and len(table) >= 100:
+            notes.append(
+                "narrow bands collect little light, so the renderer's noise is large beside the "
+                "sensor's: a releasable set needs many more samples_per_pixel (for the 211-band "
+                "example about 700 for a car park instead of 96; an estimate)"
+            )
+    return tuple(notes)
+
+
 @dataclass(frozen=True)
 class DatasetPlan:
     """What a build would make, without rendering."""
@@ -412,7 +435,7 @@ def plan_dataset(
         return {k: round(v * scale) for k, v in sorted(Counter(names).items())}
 
     recipes = counts([recipe for _, recipe in draws])
-    said = (*said, *spec.scale_warnings())
+    said = (*said, *spec.scale_warnings(), *named_sensor_notes(spec))
     if short := memory_shortage(spec):
         said = (*said, f"the build will be refused: {short}")
     from orss.services.models import dataset_requests, needed_models

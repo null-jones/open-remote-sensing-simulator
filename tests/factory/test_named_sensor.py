@@ -28,6 +28,7 @@ from orss.factory.spec import DatasetSpec
 from orss.instrument import band_set_from_spec
 from orss.instrument.spec.models import SensorSpec
 from orss.scene.recipes.assets import AssetLibrary
+from orss.services import dataset_jobs
 from orss.services.dataset_timing import chip_memory_bytes, estimate_time
 from orss.services.datasets import (
     _band_facts,
@@ -614,3 +615,31 @@ def test_cr2_a6_the_card_of_a_preset_cites_it_names_assumptions_and_keeps_its_do
     assert len(record["band_gsd_m"]) == len(record["bands_nm"])
     with np.load(tmp_path / "set" / "chips" / "00000" / "image.npz") as held:
         assert held["gsd_m"].tolist() == record["band_gsd_m"]
+
+
+def test_cr2_a4_the_plan_says_what_is_not_measured_and_cannot_be_judged(tmp_path: Path) -> None:
+    hyper = dataset(sensor={"preset": "generic_vnir_swir_10nm", "chip_px": 64}, **CAR_PARKS)
+    said = " ".join(plan_dataset(hyper).site_warnings)
+    assert "not measured" in said
+    assert "about 700" in said
+    text = DETECTOR.replace("center_nm: 560", "center_nm: 1610").replace(
+        "center_nm: 840", "center_nm: 2200"
+    )
+    swir_only = " ".join(plan_dataset(swir(tmp_path, text, LINES)).site_warnings)
+    assert "cannot be judged" in swir_only
+    assert plan_dataset(dataset()).site_warnings == ()
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_cr2_a4_only_the_drone_cameras_timings_are_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, named: bool
+) -> None:
+    kept: list[Any] = []
+    monkeypatch.setattr(dataset_jobs, "note_timing", kept.append)
+    monkeypatch.setattr(dataset_jobs, "append_line", lambda *_: None)
+    spec = swir(tmp_path) if named else dataset()
+    context = SimpleNamespace(output_path=lambda name: tmp_path / name)
+    item = SimpleNamespace(name="d", revision_id="r")
+    journal = dataset_jobs._journal_of(context, item, spec, preview=False)  # type: ignore[arg-type]
+    journal({"chip": {"state": "made", "seconds": 30.0, "recipe": "car_park"}})
+    assert len(kept) == (0 if named else 1)

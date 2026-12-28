@@ -108,7 +108,14 @@ with tifffile.TiffFile("mini/chips/00000/image.tif") as tiff:
 print(image.shape, about["wavelength_nm"][:3], about["fwhm_nm"][:3])
 ```
 
-**Cost.** Time, disk and memory grow with the bands. The plan and the estimate count them, and a
+**Samples.** Narrow bands collect little light, so beside the sensor's noise the renderer's is
+large: the 211-band example needs far more `samples_per_pixel` to be releasable (about 700 for a
+car park instead of 96, from noise falling as 1/sqrt(n); an estimate, not tried). The
+renderer's noise is measured at 560 and 840 nm only; for a sensor with no band there it cannot
+be judged.
+
+**Cost.** Times for a named sensor are not measured: the estimate is a rough figure. Time, disk
+and memory grow with the bands. The plan and the estimate count them, and a
 set whose chip does not fit this computer's memory is refused with the ways out. Measured: a
 128-pixel chip of the 211 bands takes about 47 MB on disk and 4.7 GB of memory; a 96-pixel
 Sentinel-2 chip about 1 MB and 4.2 GB.

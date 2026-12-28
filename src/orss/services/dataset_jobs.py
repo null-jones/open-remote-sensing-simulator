@@ -627,12 +627,13 @@ def _journal_of(
                 "start": {**value["start"], "dataset": item.name, "revision_id": item.revision_id}
             }
         chip = value.get("chip", {})
-        if chip.get("state") == "made" and chip.get("seconds", 0) > 0:
+        # a named sensor's images take longer for reasons the record does not hold: keeping
+        # them would spoil the estimate of other sets
+        timed = not spec.sensor.is_named()
+        if timed and chip.get("state") == "made" and chip.get("seconds", 0) > 0:
             recipe = str(chip["recipe"])
             spp = spec.samples_of(recipe)
-            # without a named sensor's extra, so that the record fits every set
-            seconds = max(chip["seconds"] - sensor_seconds(spec), 1.0)
-            note_timing(Timing(recipe, spec.sensor.chip_px, spp, seconds, preview))
+            note_timing(Timing(recipe, spec.sensor.chip_px, spp, chip["seconds"], preview))
         append_line(context.output_path(JOURNAL), value)
 
     return journal
