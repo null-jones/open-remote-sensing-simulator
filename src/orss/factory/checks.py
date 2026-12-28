@@ -51,7 +51,12 @@ __all__ = [
 CHECKED_FILES = ("chip.json", "annotations.json", "attributions.json", "ATTRIBUTION.md")
 """The files of a chip that are hashed byte for byte; the images are hashed by their values,
 in ``chip.json``."""
-_ADDED_FILES = (INSTANCES_NAME,)  # hashed like CHECKED_FILES where a chip has them
+# the chips of a named sensor also have image.npz and dn.tif (digital numbers where it has them)
+_ADDED_FILES = (
+    INSTANCES_NAME,
+    "image.npz",
+    "dn.tif",
+)  # hashed like CHECKED_FILES where a chip has them
 _THUMBNAIL = 16
 _COARSE = 4
 _ALIKE_LEVELS = 2.0  # mean difference of 8-bit levels between two thumbnails; chosen
@@ -126,7 +131,8 @@ def changed_files(folder: Path) -> list[str]:
     """The files of a chip whose values are not those hashed in its ``chip.json``: edited,
     missing or unreadable."""
     try:
-        hashes = dict(read_json(folder / "chip.json")["sha256_of_values"])
+        chip = read_json(folder / "chip.json")
+        hashes = dict(chip["sha256_of_values"])
     except _DAMAGE:
         return ["chip.json"]
     out = stray_files(folder)
@@ -145,6 +151,35 @@ def changed_files(folder: Path) -> list[str]:
                 out.append(path.name)
         except _DAMAGE:
             out.append(name)
+    return out + _changed_named_files(folder, chip, hashes)
+
+
+def _changed_named_files(
+    folder: Path, chip: Mapping[str, Any], hashes: Mapping[str, str]
+) -> list[str]:
+    """``dn.tif`` and ``image.npz``, which only the chips of a named sensor have."""
+    out: list[str] = []
+    if "dn" in hashes:
+        try:
+            if value_digest(tifffile.imread(folder / "dn.tif")) != hashes["dn"]:
+                out.append("dn.tif")
+        except _DAMAGE:
+            out.append("dn.tif")
+    if "fwhm_nm" in chip:
+        try:
+            with np.load(folder / "image.npz") as held:  # refuses pickles
+                same = value_digest(held["image"]) == hashes["image"] and all(
+                    held[name].tolist() == chip[key]
+                    for name, key in (
+                        ("wavelength_nm", "bands_nm"),
+                        ("fwhm_nm", "fwhm_nm"),
+                        ("band_names", "band_names"),
+                    )
+                )
+            if not same:
+                out.append("image.npz")
+        except _DAMAGE:
+            out.append("image.npz")
     return out
 
 

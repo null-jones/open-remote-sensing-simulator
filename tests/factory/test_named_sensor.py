@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,9 @@ from orss.services.datasets import (
     _band_facts,
     _plain,
     build_dataset,
+    check_dataset,
     dataset_chip,
+    finish_dataset,
     load_dataset,
     plan_dataset,
 )
@@ -333,3 +336,64 @@ def test_cr2_a3_a_coarse_detector_band_is_calibrated_by_the_light_it_collects(
     # spectral grids the made-up run and the calibration integrate on
     allowed = per_dn * factor + 1e-3 * radiance * factor
     assert np.all(np.abs(image - radiance * factor) <= allowed)
+
+
+@pytest.mark.parametrize("sensor", [SWIR, DETECTOR], ids=["silent", "detector"])
+def test_cr2_a3_a_named_set_passes_its_checks_is_reused_and_resumes(
+    tmp_path: Path, sensor: str
+) -> None:
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    spec = swir(tmp_path, sensor, LINES)
+    renders: list[int] = []
+    stop = [True]
+
+    def render(*args: Any, **kwargs: Any) -> Any:
+        if stop[0] and len(renders) == 2:
+            raise KeyboardInterrupt
+        renders.append(1)
+        return fake_render(*args, **kwargs)
+
+    def build(out: str) -> Any:
+        return build_dataset(
+            spec, tmp_path / out, library=library, cache=tmp_path / "cache", render=render
+        )
+
+    with pytest.raises(KeyboardInterrupt):
+        build("first")
+    assert len(renders) == 2
+    (folder,) = (p for p in (tmp_path / "cache").iterdir() if p.is_dir())
+    early = finish_dataset(spec, tmp_path / "early", folder, sources={})
+    assert (early.chips, early.fails) == (2, ())
+    stop[0] = False
+    resumed = build("second")
+    assert (resumed.chips, resumed.reused, len(renders)) == (6, 2, 6)
+    again = build("third")
+    assert (again.reused, len(renders)) == (6, 6)
+    assert again.fails == ()
+    assert check_dataset(tmp_path / "third")["fails"] == []
+    # one edited file is found
+    chip = next((tmp_path / "third" / "chips").iterdir())
+    name = "dn.tif" if (chip / "dn.tif").is_file() else "image.npz"
+    (chip / name).write_bytes(b"not it")
+    assert check_dataset(tmp_path / "third")["fails"]
+
+
+def test_cr2_a3_a_second_worker_keeps_the_first_ones_chips(tmp_path: Path) -> None:
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    spec = swir(tmp_path, DETECTOR, LINES)
+    renders: list[int] = []
+
+    def render(*args: Any, **kwargs: Any) -> Any:
+        renders.append(1)
+        return fake_render(*args, **kwargs)
+
+    def build(out: str) -> Any:
+        return build_dataset(
+            spec, tmp_path / out, library=library, cache=tmp_path / "cache", render=render
+        )
+
+    with ThreadPoolExecutor(2) as workers:
+        reports = list(workers.map(build, ("one", "two")))
+    assert len(renders) == 6  # each chip once between them
+    assert [r.fails for r in reports] == [(), ()]
+    assert sum(r.reused for r in reports) == 6
