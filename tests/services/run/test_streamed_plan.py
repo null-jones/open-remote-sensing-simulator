@@ -93,10 +93,12 @@ def test_chunks_are_counted_only_where_a_block_leaves_them_unfinished() -> None:
 @pytest.mark.parametrize(
     ("core", "limit_bytes"),
     [
-        ("rust", 5.5e9),  # 7.7 GB when a row of 256-pixel chunks of every layer was counted
+        # 6.4 and 6.9 GB today, 1.0 GB of it for the four sky bases of the ground-lit sky; 9.6 and
+        # 10.1 GB when a row of 256-pixel chunks of every layer is counted
+        ("rust", 6.6e9),
         # the Python tracer holds up to 2 M records of 270 B beside them, waiting to be
         # merged, which the core's loop does not: half a GB more
-        ("python", 6.0e9),
+        ("python", 7.1e9),
     ],
 )
 def test_a_cube_of_many_bands_is_not_refused_for_chunks_it_never_holds(
