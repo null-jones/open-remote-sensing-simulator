@@ -1,22 +1,20 @@
 """The materials a built scene uses: measured classes of the starter pack where one exists,
 else spectra drawn by hand and named ``illustrative_``."""
 
+from collections.abc import Mapping
 from typing import Any
+
+from orss.services.osm_scene import paving
 
 WAVELENGTHS_NM = (350.0, 450.0, 550.0, 650.0, 850.0, 1650.0, 2200.0, 2600.0)
 
 CLASSES: dict[str, str] = {
-    "concrete": "pavement.concrete",
-    "brick_paver": "pavement.brick_paver",
     "lawn": "surface.lawn",
     "pasture": "surface.pasture",
     "dry_grass": "surface.dry_grassland",
     "litter": "vegetation.dry_litter",
     "leaves": "vegetation.leaf_broadleaf",
-    "soil": "soil.dry.sandy_loam",
-    "loam": "soil.dry.loam",
     "sand": "sand.dry",
-    "cobble": "rock.granite",
     "aggregate": "rock.granite",
     "timber": "timber.weathered",
     "brick_wall": "wall.brick",
@@ -27,11 +25,9 @@ CLASSES: dict[str, str] = {
     "bitumen": "roof.bitumen_membrane",
 }
 
-# Named spectra where a class holds colours that do not fit: the paver class includes a yellow
-# block, and the painted metal class dark and blue paint.
-# Asphalt: the aged-asphalt spectra of the pack are all brownish; slum:A008 is the most neutral.
-# Worn asphalt is painted as it with its stone showing (ground.ASPHALT_MIX): both are measured.
-# Aggregate is the most neutral granite, not the whole class.
+# Named spectra where a class holds colours that do not fit: the painted metal class has dark
+# and blue paint. Paving, concrete, setts and soil are drawn from orss.services.osm_scene.paving.
+# Aggregate, the dust on painted metal roofs, is the most neutral granite, not the whole class.
 SPECTRA: dict[str, tuple[str, ...]] = {
     # one colour of tile for a row of houses
     "clay_tile_r002": ("slum:R002_sw",),
@@ -39,12 +35,7 @@ SPECTRA: dict[str, tuple[str, ...]] = {
     "clay_tile_r010": ("slum:R010_sw",),
     "clay_tile_r012": ("slum:R012_sw",),
     "concrete_tile_r006": ("slum:R006_sw",),
-    "asphalt": ("slum:A008_sw",),
     "aggregate": ("ecostress:rock.igneous.felsic.solid.vswir.ward13.jpl.perkin",),
-    "concrete_paver": (
-        "slum:C008_sw",
-        "slum:C002_sw",
-    ),
     "metal_light": ("usgs_splib07:splib07a_Painted_Aluminum_GDS333_LgGr_ASDFRa_AREF",),
     # of detailed buildings: one colour of brick, painted metal, painted trim; slate is drawn as
     # a slate-grey concrete tile, as the pack has no slate
@@ -74,21 +65,41 @@ DRAWN: dict[str, tuple[float, ...]] = {
 
 
 class Materials:
-    """The materials table of a document, filled as roles are used."""
+    """The materials table of a document, filled as roles are used.
 
-    def __init__(self) -> None:
+    ``overrides`` binds a surface family (``orss.services.osm_scene.paving``) to one material
+    class or spectral-library id, in place of the draw by age.
+    """
+
+    def __init__(self, overrides: Mapping[str, str] | None = None) -> None:
         self.table: dict[str, Any] = {}
+        self.overrides = dict(overrides or {})
+
+    def variant(self, seed: int, role: str, key: str) -> str:
+        """The role to paint the surface called ``key`` with: a draw from the family ``role``."""
+        if role in self.overrides:
+            return role
+        return paving.draw(seed, role, key)
 
     def __call__(self, role: str) -> str:
         key = f"illustrative_{role}" if role in DRAWN else role
         if key not in self.table:
             spectrum: dict[str, Any]
-            if role in DRAWN:
+            if role in self.overrides:
+                named = self.overrides[role]
+                spectrum = (
+                    {"type": "library", "spectrum_ids": [named]}
+                    if ":" in named
+                    else {"type": "class", "class": named, "draw": "per_scene"}
+                )
+            elif role in DRAWN:
                 spectrum = {
                     "type": "tabulated",
                     "wavelength_nm": list(WAVELENGTHS_NM),
                     "values": list(DRAWN[role]),
                 }
+            elif role in paving.SPECTRA:
+                spectrum = {"type": "library", "spectrum_ids": [paving.SPECTRA[role]]}
             elif role in SPECTRA:
                 spectrum = {"type": "library", "spectrum_ids": list(SPECTRA[role])}
             else:
