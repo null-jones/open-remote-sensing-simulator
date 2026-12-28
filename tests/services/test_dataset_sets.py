@@ -82,7 +82,7 @@ def test_wp24g1_1_the_kinds_say_what_a_page_draws() -> None:
     for kind in kinds:
         assert set(kind.first.values) == {c.id for c in kind.controls}
         assert kind.first.time.low_s < kind.first.time.high_s
-        assert (kind.first.count, kind.first.time.measured_here) == (100, False)
+        assert (kind.first.count, kind.first.time.measured_here) == (20, False)
         assert min(kind.first.bytes, kind.first.time.low_s) > 0
         assert kind_of(dataset_document(kind.id, 1)) == kind.id
         for sensor in kind.sensors:
@@ -107,9 +107,9 @@ def test_wp24g1_2_two_sets_of_one_kind_get_different_seeds_and_a_list_with_state
     assert seeds == [1, 2, 3]
     listed = list_datasets(runner, root, "p")
     assert [(s.name, s.title, s.kind, s.state, s.count, s.made) for s in listed.datasets] == [
-        ("car-parks", "Car parks", "car-parks", "draft", 100, 0),
-        ("car-parks-2", "Car parks 2", "car-parks", "draft", 100, 0),
-        ("lawns", "Lawns", "lawns", "draft", 100, 0),
+        ("car-parks", "Car parks", "car-parks", "draft", 20, 0),
+        ("car-parks-2", "Car parks 2", "car-parks", "draft", 20, 0),
+        ("lawns", "Lawns", "lawns", "draft", 20, 0),
     ]
 
 
