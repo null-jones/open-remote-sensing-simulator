@@ -14,7 +14,8 @@ import pyarrow.parquet as pq
 import pytest
 
 from orss.materials.starter import starter_pack
-from orss.services.osm_scene import paving
+from orss.scene import paving
+from orss.services.osm_scene.materials import DRAWN
 
 pytestmark = pytest.mark.external
 
@@ -83,24 +84,59 @@ def in_use() -> dict[str, np.ndarray]:
 
 
 @_SKIP
+def test_the_mean_of_asphalt_follows_the_pixels_its_shares_were_chosen_from(
+    spectra: dict[str, Any], in_use: dict[str, np.ndarray]
+) -> None:
+    """Not an independent check: the shares were chosen to match these pixels. It guards the
+    agreement; the published range below is the only independent check of asphalt."""
+    mean, _, _ = _family(spectra, "asphalt")
+    measured = in_use["Asphalt"].mean(axis=0)
+    # 0.02: about the atmospheric correction of airborne pixels (none published) and half the
+    # range of LBNL's aged asphalt
+    assert mean[2] == pytest.approx(measured[2], abs=0.02)  # 650 nm
+    assert mean[3] == pytest.approx(measured[3], abs=0.04)  # 850 nm
+
+
+@_SKIP
 @pytest.mark.parametrize(
-    ("family", "surface", "tolerance"),
-    # 0.02 and 0.03: about the atmospheric correction of airborne pixels (no figure published
-    # with the library) and half the range of LBNL's aged asphalt
-    [
-        ("asphalt", "Asphalt", 0.02),
-        ("concrete_paver", "Concrete", 0.03),
-        ("soil", "Bare Soil", 0.03),
-    ],
+    ("family", "surface"), [("concrete_paver", "Concrete"), ("soil", "Bare Soil")]
 )
-def test_the_mean_of_a_family_is_that_of_surfaces_in_use(
-    spectra: dict[str, Any], in_use: dict[str, np.ndarray], family: str, surface: str,
-    tolerance: float,
-) -> None:  # fmt: skip
+def test_the_red_of_a_family_is_that_of_surfaces_in_use(
+    spectra: dict[str, Any], in_use: dict[str, np.ndarray], family: str, surface: str
+) -> None:
     mean, _, _ = _family(spectra, family)
     measured = in_use[surface].mean(axis=0)
-    assert mean[2] == pytest.approx(measured[2], abs=tolerance)  # 650 nm
-    assert mean[3] == pytest.approx(measured[3], abs=2 * tolerance)  # 850 nm
+    assert mean[2] == pytest.approx(measured[2], abs=0.03)  # 650 nm
+    assert mean[3] == pytest.approx(measured[3], abs=0.06)  # 850 nm
+
+
+@_SKIP
+@pytest.mark.parametrize(
+    ("family", "surface", "band", "drawn", "pixels"),
+    # the misses the survey states: no spectrum of the pack does better
+    [
+        ("concrete", "Concrete", 2, 0.222, 0.186),
+        ("soil", "Bare Soil", 4, 0.342, 0.249),
+        ("soil", "Bare Soil", 5, 0.321, 0.226),
+    ],
+)
+def test_the_stated_misses_are_those_of_the_draws(
+    spectra: dict[str, Any], in_use: dict[str, np.ndarray], family: str, surface: str,
+    band: int, drawn: float, pixels: float,
+) -> None:  # fmt: skip
+    assert _family(spectra, family)[0][band] == pytest.approx(drawn, abs=2e-3)
+    assert in_use[surface].mean(axis=0)[band] == pytest.approx(pixels, abs=2e-3)
+
+
+@_SKIP
+def test_water_lies_among_the_measured_lake_pixels(in_use: dict[str, np.ndarray]) -> None:
+    low, high = np.percentile(in_use["Lake/pond"], [5, 95], axis=0)
+    median = np.median(in_use["Lake/pond"], axis=0)
+    drawn = np.array(DRAWN["water"][1:7])
+    assert (low < drawn).all()
+    assert (drawn < high).all()
+    # the written figures are the medians, to two or three figures (460 nm stands for 450)
+    assert drawn[1:] == pytest.approx(median[1:], abs=6e-4)
 
 
 @_SKIP

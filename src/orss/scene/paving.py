@@ -11,6 +11,8 @@ A person can name a family's material instead (``BuilderOptions.materials``).
 """
 
 import hashlib
+from collections import Counter
+from collections.abc import Mapping
 from typing import NamedTuple
 
 import numpy as np
@@ -27,7 +29,6 @@ _USGS = "usgs_splib07:splib07a_"
 _ECO = "ecostress:"
 _GRANITE_H1 = "rock.igneous.felsic.solid.all.granite_h1.jhu.becknic"
 _LIME = "rock.sedimentary.limestone.solid.vswir.ward{}.jpl.perkin"
-_CONCRETE_RUNWAY = "manmade.concrete.constructionconcrete.solid.all.0598uuucnc.jhu.becknic"
 _SOIL = "soil.{}.none.all.{}.jhu.becknic"
 
 FAMILIES: dict[str, dict[str, Variant]] = {
@@ -44,9 +45,8 @@ FAMILIES: dict[str, dict[str, Variant]] = {
         "asphalt_a005": Variant(f"{_SLUM}A005_sw", 0.2 / 3, "old, stone showing"),
     },
     "concrete": {
-        "concrete_c002": Variant(f"{_SLUM}C002_sw", 0.2, "new"),
+        "concrete_c002": Variant(f"{_SLUM}C002_sw", 0.5, "new"),
         "concrete_c008": Variant(f"{_SLUM}C008_sw", 0.5, "weathered, rough"),
-        "concrete_runway": Variant(f"{_ECO}{_CONCRETE_RUNWAY}", 0.3, "weathered"),
     },
     # paving stones of concrete and fired brick, as laid in towns
     "concrete_paver": {
@@ -114,3 +114,26 @@ def draw(seed: int, family: str, key: str) -> str:
     rng = np.random.default_rng(np.random.SeedSequence([seed, _STREAM, *words]))
     shares = np.array([v.share for v in variants.values()])
     return str(rng.choice(list(variants), p=shares / shares.sum()))
+
+
+def fewer(used: Mapping[str, tuple[int, float]], over: int) -> dict[str, str]:
+    """Which variants to merge away so that about ``over`` layers are saved: the least painted
+    first, each into the most painted of its family, never the last of a family.
+
+    ``used`` gives each variant of a scene's ground as ``(layers painted with it, painted
+    m2)``. Returns ``{merged variant: the variant it is painted as}``, empty when nothing is
+    left to merge. A tie is settled by the name, so the answer depends on nothing else.
+    """
+    left = Counter(family_of(name) for name in used)
+    gone: list[str] = []
+    for name in sorted(used, key=lambda n: (used[n][1], n)):
+        if over <= 0:
+            break
+        family = family_of(name)
+        if left[family] > 1:
+            left[family] -= 1
+            gone.append(name)
+            over -= used[name][0]
+    kept = sorted(set(used) - set(gone), key=lambda n: (-used[n][1], n))
+    most = {family_of(name): name for name in reversed(kept)}
+    return {name: most[family_of(name)] for name in gone}

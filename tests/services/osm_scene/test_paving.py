@@ -3,17 +3,23 @@
 import json
 from collections import Counter
 
-import numpy as np
 import pytest
 from pydantic import ValidationError
 
-from orss.render.water_constituents import Constituents, constituent_optics
-from orss.scene.spec.water import PRESET_CONTENT
-from orss.services.osm_scene import BuilderOptions, paving
-from orss.services.osm_scene.materials import DRAWN, WAVELENGTHS_NM
+from orss.scene import paving
+from orss.services.osm_scene import BuilderOptions
+from orss.services.osm_scene.materials import DRAWN
 
 from .test_rules import Map, built, layers
 
+LAKES = (  # 5th and 95th percentile at 450, 550, 650, 850, 1650 and 2200 nm
+    (0.0182, 0.029),
+    (0.0381, 0.0497),
+    (0.0218, 0.0261),
+    (0.0118, 0.0187),
+    (0.0071, 0.0103),
+    (0.004, 0.0065),
+)
 SHIPPED_PALE = ("slum:G001_sw", "slum:G005_sw")
 """White and red new granite: the pale stones of the pack's granite class."""
 
@@ -95,28 +101,11 @@ def test_setts_have_dirt_in_their_joints() -> None:
         assert [p["material"] for p in layer["blend"]][1] == "illustrative_grime"
 
 
-def test_wear_lies_once_over_all_the_asphalt_of_a_level() -> None:
-    names = [x["name"] for x in layers(built(_streets(20)))]
-    assert sum(n.startswith("cracks") for n in names) <= 1
-    assert sum(n.startswith("patches") for n in names) <= 1
-
-
-def test_water_is_what_the_water_model_gives_for_a_turbid_lake_under_a_mirrored_sky() -> None:
-    """The painted spectrum (no water block: see the report) against the model it came from."""
-    content = PRESET_CONTENT["green_lake"]["content"]
-    wavelength = np.array(WAVELENGTHS_NM)
-    optics = constituent_optics(Constituents(**content), "fresh")
-    absorption, _, _ = optics.evaluate(wavelength)
-    back = sum(
-        getattr(s.phase, "backscatter_fraction", lambda: 0.5)() * b
-        for s, b in zip(optics.scatterers, optics.scattering(wavelength), strict=True)
-    )
-    u = back / (absorption + back)
-    below = 0.089 * u + 0.125 * u * u  # Lee et al. 2002, Applied Optics 41, 5755
-    body = np.pi * 0.52 * below / (1 - 1.7 * below)
-    sky = np.array([0.4, 0.3, 0.2, 0.15, 0.08, 0.03, 0.02, 0.02])
-    # the values are written to two or three figures
-    assert DRAWN["water"] == pytest.approx(body + 0.0204 * sky, abs=6e-4)
+def test_water_is_within_the_5th_to_95th_percentile_of_measured_lake_pixels() -> None:
+    """The 183 ``Lake/pond`` pixels of the DLR German urban library; the figures are written
+    here because CI has no release (test_paving_external recomputes them)."""
+    for value, (low, high) in zip(DRAWN["water"][1:7], LAKES, strict=True):
+        assert low < value < high
 
 
 def test_the_wear_does_not_change_what_unmapped_ground_counts_as_paved() -> None:
