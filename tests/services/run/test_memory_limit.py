@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.services.run.conftest import RunWriter, sensor_document
+from tests.services.run.conftest import RunWriter, plate_scene, sensor_document
 from tests.services.run.test_live import layered_scene
 from tests.services.run.test_streamed import _layers
 
+from orss import rust_core
 from orss.errors import RunResourceError
-from orss.render import renderer
+from orss.render import renderer, rust_loop
 from orss.services.run import estimate as estimate_module
 from orss.services.run import plan as planning
 from orss.services.run.estimate import RunEstimate, estimate_run
@@ -207,15 +208,115 @@ print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * scale, plan.estimate.
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
-def test_wp116j_the_measured_peak_keeps_to_the_limit(
+def _large_picture(write_run: RunWriter) -> Path:
+    """One band and one sample: the picture and the layers outweigh the tiles."""
+    sensor = sensor_document(pixels=3072)
+    sensor["bands"]["items"] = sensor["bands"]["items"][:1]
+    return write_run(plate_scene(), sensor, samples_per_pixel=1, name="large")
+
+
+def _many_materials(write_run: RunWriter, count: int = 1000) -> Path:
+    """Truth layers of ``count`` materials at 512 px, a box of each."""
+    scene = plate_scene()
+    scene["objects"] = {}
+    for i in range(1, count):
+        scene["materials"][f"m{i}"] = {"reflectance": 0.2 + 0.5 * i / count}
+        scene["objects"][f"o{i}"] = {
+            "geometry": {"type": "box", "size_m": [0.3, 0.3, 0.3]},
+            "transform": {"translation_m": [(i % 40) * 3.0 - 60, (i // 40) * 3.0 - 40, 0.15]},
+            "material": f"m{i}",
+            "semantic_class": "building",
+            "instance_id": i,
+        }
+    return write_run(scene, sensor_document(pixels=512), samples_per_pixel=1, name="many")
+
+
+def test_wp116k_a_large_picture_is_counted_however_few_the_tiles(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What puts the picture together is never taken off for tiles that are then not traced."""
+    path = write_run(plate_scene(), sensor_document(pixels=3072), samples_per_pixel=1)
+    least = renderer.PROCESS_BYTES + estimate_module.memory_beside_renderer(3072**2)
+    checked = _smallest(path, monkeypatch)
+    assert not checked.streamed
+    assert checked.memory_bytes >= least
+    assert plan_run(load_run_bundle(path), path.parent).estimate.memory_bytes >= least
+
+
+def test_wp116k_the_truth_layers_of_each_tile_are_counted(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """28 bytes per pixel and material: at least one 128 px tile's worth for 998 more, in the
+    check and in the plan."""
+    found = {}
+    for count in (2, 1000):
+        path = _many_materials(write_run, count)
+        checked = _smallest(path, monkeypatch).memory_bytes
+        planned = plan_run(load_run_bundle(path), path.parent).estimate.memory_bytes
+        found[count] = (checked, planned)
+    for few, many in zip(found[2], found[1000], strict=True):
+        assert many - few >= 28 * 128 * 128 * 998
+
+
+@pytest.mark.parametrize("core", ["python", "rust"])
+def test_wp116k_the_check_of_layered_ground_takes_the_loop_of_the_plan(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, core: str
+) -> None:
+    """The check before loading is no more than a twentieth from the plan, so it refuses no
+    run that the plan would fit."""
+    if core == "rust" and rust_core.module() is None:
+        pytest.skip("the Rust core is not built")
+    monkeypatch.setenv("ORSS_CORE", core)
+    path = _many_tiles(write_run)
+    checked = _smallest(path, monkeypatch).memory_bytes
+    planned = plan_run(load_run_bundle(path), path.parent).estimate.memory_bytes
+    assert checked == pytest.approx(planned, rel=0.05, abs=0)
+
+
+def test_wp116k_the_check_counts_the_rust_copy_of_the_meshes(
     write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """3 million triangles: 197 bytes each more where the Rust loop traces."""
+    scene = plate_scene()
+    scene["objects"] = {
+        "tree": {
+            "geometry": {"type": "mesh", "path": "tree.glb"},
+            "material": "grey",
+            "semantic_class": "tree",
+            "instance_id": 1,
+        }
+    }
+    path = write_run(scene, sensor_document(pixels=64), name="mesh")
+    monkeypatch.setattr(estimate_module, "count_mesh_triangles", lambda _: 3_000_000)
+    found = {}
+    for traces in (False, True):
+        monkeypatch.setattr(rust_loop, "chosen", lambda traces=traces: traces)
+        monkeypatch.setattr(renderer, "history_bytes", lambda *a, **k: 0)
+        found[traces] = estimate_run(load_run_bundle(path), scene_dir=path.parent).memory_bytes
+    assert found[True] - found[False] >= 197 * 3_000_000
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no resource module")
+@pytest.mark.parametrize("core", ["python", "rust"])
+@pytest.mark.parametrize("case", ["layered", "large picture", "many materials"])
+def test_wp116j_the_measured_peak_keeps_to_the_limit(
+    write_run: RunWriter,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    case: str,
+    core: str,
+) -> None:
     """WP-1.16j AC2: a run in a process of its own under the smallest limit that is accepted
-    stays below that limit and a tenth."""
-    # one tile at this limit is the Python tracer's; the Rust loop fits two
-    monkeypatch.setenv("ORSS_CORE", "python")
-    path = _many_tiles(write_run)
+    stays below that limit and a tenth; so does one whose picture (WP-1.16k) or truth layers
+    are large beside its tiles."""
+    if core == "rust" and rust_core.module() is None:
+        pytest.skip("the Rust core is not built")
+    monkeypatch.setenv("ORSS_CORE", core)
+    path = {
+        "layered": _many_tiles,
+        "large picture": _large_picture,
+        "many materials": _many_materials,
+    }[case](write_run)
     least = _smallest(path, monkeypatch)
     _limit(monkeypatch, 1e6)
     needed = plan_run(load_run_bundle(path), path.parent).estimate.memory_bytes
@@ -229,5 +330,5 @@ def test_wp116j_the_measured_peak_keeps_to_the_limit(
         check=True,
     ).stdout.split()
     peak, tiles = int(found[0]), int(found[1])
-    assert tiles == 1
+    assert tiles >= 1
     assert peak < 1.1 * limit, (peak, limit)

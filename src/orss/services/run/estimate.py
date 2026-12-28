@@ -214,8 +214,11 @@ class RunEstimate:
     streamed: bool = False
     """The image is assembled and written as its tiles come, with no scratch files."""
     beside_bytes: int = 0
-    """Part of ``memory_bytes`` the run holds besides tracing: strips and the picture, or for a
-    streamed run its blocks in work, its unfinished chunks and what it holds for each pixel."""
+    """Part of ``memory_bytes`` the run holds while it traces: for a streamed run its blocks in
+    work, its unfinished chunks and what it holds for each pixel."""
+    after_bytes: int = 0
+    """What a run that is not streamed holds to put its picture together once its tiles are
+    done. ``memory_bytes`` counts the larger of it and the tiles, never both."""
     thrifty: bool = False
     """The run fits only in a program that keeps no freed blocks (macOS), which ``orss`` and
     its jobs become; ``memory_bytes`` is what it takes there."""
@@ -348,7 +351,8 @@ def in_memory_mode(
     per_tile_bytes: int = 0,
     workers: int = 0,
 ) -> RunEstimate:
-    """``estimate``, whose ``memory_bytes`` leave kept blocks out, in the mode that would be
+    """``estimate``, whose ``memory_bytes`` leave kept blocks out and count the larger of the
+    tiles and ``after_bytes``, in the mode that would be
     used: with them as long as the run fits so (full speed, nothing changed); else without,
     where ``restarts`` and this program or its jobs can be started to keep none. Where neither
     fits the limit (``ORSS_MEMORY_BUDGET_GB``, else 80 % of the machine), fewer tiles at once
@@ -359,18 +363,20 @@ def in_memory_mode(
     ``workers`` threads adds besides them there.
     """
     budget = memory_budget_bytes()
+    tiles = figures.total_bytes + per_tile_bytes * workers
+    after = estimate.after_bytes
+    rest = estimate.memory_bytes - max(tiles, after)
     if _os.is_thrifty():
         found = replace(estimate, thrifty=True)
     else:
         kept = figures.kept_bytes
-        total = estimate.memory_bytes + kept
+        total = rest + max(tiles + kept, after)
         if restarts and total > budget and kept and _os.can_be_thrifty():
             found = replace(estimate, thrifty=True)
         else:
             found = replace(estimate, memory_bytes=total)
     if found.memory_bytes <= budget:
         return found
-    rest = estimate.memory_bytes - figures.total_bytes - per_tile_bytes * workers
     return _within(estimate, figures, budget, restarts, rest, per_tile_bytes)
 
 
@@ -403,6 +409,7 @@ def _within(
     def kept_beside(histories: int) -> int:
         return TileFigures(1, 0, histories, most).kept_bytes if with_kept else 0
 
+    after = estimate.after_bytes  # made when the tiles are done, so never beside them
     for tiles in range(figures.in_flight, 0, -1):
         least = min(figures.history_bytes, tiles * most, (tiles + 1) * most // 2)
         room = budget - rest - tiles * each
@@ -415,7 +422,7 @@ def _within(
         tiles, histories = 1, most
     return replace(
         estimate,
-        memory_bytes=rest + tiles * each + histories + kept_beside(histories),
+        memory_bytes=rest + max(tiles * each + histories + kept_beside(histories), after),
         thrifty=thrifty,
         tiles_in_flight=tiles,
         history_budget_bytes=histories,
@@ -766,14 +773,14 @@ def estimate_run(
         rays=rays,
         truth_names=materials + _class_count(bundle.expanded_scene),
     )
-    if not streamed:  # put together after its tiles: only what that needs beyond them
-        beside = max(beside - figures.total_bytes, 0)
+    after = 0
+    if not streamed:  # put together after its tiles
+        after, beside = beside, 0
     if water_solves:  # the columns solved while the run is prepared, and kept
         beside += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
-    memory = PROCESS_BYTES + figures.total_bytes + beside
-    memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     per_thread = surface_thread_bytes(bundle)
-    memory += workers * per_thread
+    memory = PROCESS_BYTES + beside + max(figures.total_bytes + workers * per_thread, after)
+    memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     if core_traces:  # its own copy of the texture images; that of the triangles is with them
         memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     ground, terrain_bytes = bundle.expanded_scene.ground, 0
@@ -801,6 +808,7 @@ def estimate_run(
         follow_bytes=follow_bytes,
         streamed=streamed,
         beside_bytes=beside,
+        after_bytes=after,
     )
     return in_memory_mode(
         estimate,

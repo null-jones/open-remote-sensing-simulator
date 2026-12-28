@@ -925,7 +925,8 @@ def plan_run(
     estimate = replace(
         estimate,
         memory_bytes=traced
-        + workers * per_thread
+        - figures.total_bytes
+        + max(figures.total_bytes + workers * per_thread, estimate.after_bytes)
         + estimate.beside_bytes
         + follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
         follow_bytes=follow_memory_bytes(bundle.expanded_scene, base / scene_dir),
