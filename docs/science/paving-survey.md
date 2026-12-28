@@ -70,6 +70,17 @@ house roofs red or brown clay and concrete tile, metal roofs light painted alumi
 dust. None is plainly wrong for a place where nothing is known, so nothing was changed. The pack's
 pale new shingle and bright concrete tile (R008) stay possible as class draws.
 
+## Water in map scenes
+
+Canals, rivers and lakes are still a painted surface, now with the spectrum the water model gives
+for a turbid inland lake (the `green_lake` preset: 8 mg/L minerals, 25 mg/m³ chlorophyll,
+dissolved matter 0.8 m⁻¹), deep, plus the sky mirrored in the surface (Fresnel 0.0204 times the
+sky's share of the light, assumed 0.4 at 350 nm to 0.02 at 2200 nm). It gives 0.014, 0.034, 0.023
+and 0.004 at 450, 550, 650 and 850 nm (before, drawn by hand: 0.025, 0.045, 0.035, 0.012). A
+`water` block ([water guide](../guides/water.md)) is not used: it renders in Python, much slower,
+and needs a bottom under every body. The model's absorption below 700 nm is itself illustrative.
+No sun glint, waves or clouds in the mirror.
+
 ## The spectra surveyed
 
 All the pack's paving, concrete, brick, stone, soil, roof and painted-metal spectra. All are
