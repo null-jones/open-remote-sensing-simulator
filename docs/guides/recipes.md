@@ -397,7 +397,16 @@ of a large lot can bring back something another setting left out.
 | `strip` | A long narrow lot, one aisle | 4 to 100 | 0.13 |
 | `roadside` | Parallel bays along a street with houses and drives | 4 to 60 | 0.10 |
 
-All but `roadside` lie beside a street (5.5 to 7 m wide) that crosses the scene, with entrance
+`large` is not in `any` and takes no `bays`: give `lot_width_m` and `lot_depth_m` (32 to 260 m)
+and it holds what fits. A store stands beyond one edge with a road and a footway before it,
+drive-throughs run from the street with planted strips, cross aisles part the lot into sections
+with their own row direction, occupancy, paint and surface, lots of 58 m and more have a loop
+round the edge, and there are trolley shelters, crossings, charging posts and yellow-marked bays
+near the door. A lot of some hundred bays gives up, after the list above and only as needed,
+footway cracks and darker slabs, the drip line, leaves under trees and the paving strips. It is
+what a dataset uses with [`fill_image`](datasets.md#car-parks-that-fill-the-image).
+
+All but `roadside` and `large` lie beside a street (5.5 to 7 m wide) that crosses the scene, with entrance
 roads, kerbs and a footway; half are mirrored, and **the whole site is turned by an angle drawn
 from the seed**, so that the street lies on any side. `--set heading_deg=0` states the turn
 (anticlockwise from the type's own frame); it is not for `rows`. A building stands across the

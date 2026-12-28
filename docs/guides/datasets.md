@@ -22,7 +22,7 @@ or wrong field is refused with its path and what would be valid.
 | Varies | Default |
 |---|---|
 | Recipe | car park; 20 % of the train, val and test scenes are lawns |
-| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1 |
+| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1; [made to the image](#car-parks-that-fill-the-image) with `fill_image` |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
 | Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
 | Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 3.8 cm or 0.4 to 1.1 cm; continental, urban, maritime |
@@ -31,6 +31,29 @@ or wrong field is refused with its path and what would be valid.
 
 None of these distributions is a measurement of real car parks or weather, and the look of a
 car park near condition 0.9 is not checked against photographs.
+
+## Car parks that fill the image
+
+A car park of 16 to 48 bays is about 30 m across. At 256 pixels it fills most of an image; at
+1024 pixels (100 to 150 m) it is a small island in bare ground. With
+
+```yaml
+car_park:
+  fill_image: true
+```
+
+each car park is made to the size of its image, 1.05 to 1.35 times its side each way (32 to
+260 m): a store along one edge with a road before it, drive-throughs with planted strips from
+the street, cross aisles, a loop round a big lot, and sections that each draw their own row
+direction (or angled rows), islands, occupancy, paint wear and surface; trolley shelters,
+crossings, charging posts, yellow bays near the door and accessible bays. `bays` is then not
+used, and every chip has a layout of its own. Over 60 seeds the car park's paving covers a
+median of 0.86 of the image at 256 and 512 pixels and 0.85 at 1024 (without: 0.86, 0.37 and
+0.09). All of it is chosen, not surveyed. The Studio's car park sets switch it on (**Fill
+image**). A document without it draws exactly as before.
+
+A large image holds hundreds of cars, so it takes more time to prepare and more memory than a
+small car park; see [measured figures](#car-parks-that-fill-the-image-time).
 
 ## Licence and credit
 
@@ -54,6 +77,8 @@ This is not legal advice.
 `train`, `val`, `test` and `test_assets`, 14 : 2 : 2 : 2 in every block of 20 scene numbers, so
 100 scenes are 70, 10, 10 and 10, and adding scenes moves none.
 
+* With `fill_image` every car park is drawn from its own seed, so the sites below do not apply: no
+  two scenes have the same layout.
 * A car park's layout follows from its bays and standard, not from its seed, and neighbouring
   bay counts are nearly the same place (31 bays lie inside 32). So the unit held out is the
   **site**: bay counts whose car park has the same number of rows and the same outline, with UK
@@ -79,7 +104,8 @@ This is not legal advice.
 ## What the chips do not show
 
 * **Nothing beyond the site**: outside the car park or lawn there is bare ground of one
-  material, no roads, buildings or fields.
+  material, no roads, buildings or fields (a car park has its own street, and with `fill_image`
+  a store).
 * **Seasons** follow from the date and hemisphere for the sun and the air only: plants are the
   same in January and July.
 * Car paint and glass are flat, and the turf's blotches are uniform.

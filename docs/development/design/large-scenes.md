@@ -180,6 +180,7 @@ paths are missing.
 | Base or airport | Rules, tables, listed objects; car parks laid out by the builder | d, e |
 | 10 x 10 km from space | As the town, simplified for the pixel (above) | f, 1.17; size is a guess |
 | Hundreds of varied scenes | One site, many cameras, suns and seeds | k |
+| Large car parks in generated datasets | Recipe layout `large`, made to the image (`car_park.fill_image`) | l |
 
 ## Steps
 
