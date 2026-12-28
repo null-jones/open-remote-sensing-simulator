@@ -37,11 +37,12 @@ export const EXAMPLES = {
   },
   flatSite: {
     name: 'Flat site',
-    description: 'The shipped flat-site scene and Sentinel-2A run.',
-    run: 'flat_site_sentinel2',
+    description: 'Three grey panels on grass, seen by the drone camera.',
+    run: 'flat_site',
     documents: [
+      ['sensor', 'uav_multispectral'],
       ['scene', 'flat_site'],
-      ['run', 'flat_site_sentinel2'],
+      ['run', 'flat_site'],
     ],
   },
 } as const satisfies Record<string, Example>;

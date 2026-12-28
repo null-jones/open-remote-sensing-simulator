@@ -24,6 +24,7 @@ import {
   MeshStandardMaterial,
   Object3D,
   OrthographicCamera,
+  PlaneGeometry,
   PCFShadowMap,
   PerspectiveCamera,
   Raycaster,
@@ -40,7 +41,6 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   direction,
   legend,
-  onlyTooSmall,
   pixelLines,
   sunDirection,
   toWorld,
@@ -122,7 +122,6 @@ export class Stage {
   private content = new Group();
   private marks = new Group();
   /** With the details open, what is merely small is outlined too. */
-  private allMarks = false;
   private selection = new Group();
   private footprint = new Group();
   private surround = new Group();
@@ -577,22 +576,11 @@ export class Stage {
     return lines;
   }
 
-  markAll(on: boolean) {
-    if (on === this.allMarks) return;
-    this.allMarks = on;
-    if (!this.info) return;
-    this.marks.clear();
-    this.drawMarks();
-    this.render();
-  }
-
   private drawMarks() {
     const standIns = this.copies.filter((c) => c.extras.placeholder);
     for (const copy of standIns.slice(0, MAX_STAND_IN_OUTLINES))
       this.marks.add(this.outline(copy, STAND_IN));
-    const flagged = this.info!.objects.filter(
-      (o) => o.problems.length && (this.allMarks || !onlyTooSmall(o.problems)),
-    );
+    const flagged = this.info!.objects.filter((o) => o.problems.length);
     const bad = new Set(flagged.map((o) => o.id));
     const seen = new Set<string>();
     for (const copy of this.copies) {
@@ -869,9 +857,16 @@ export class Stage {
     overlays.forEach((g) => (g.visible = false));
     const mode = this.mode;
     this.setMode('natural');
+    // A wide image reaches past where the surroundings have faded out; the ground has no end.
+    const beyond = this.endlessGround(widthM, centre, box.min.y - 1);
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(width, height, false);
     this.renderer.render(this.scene, camera);
+    if (beyond) {
+      this.scene.remove(beyond);
+      beyond.geometry.dispose();
+      (beyond.material as MeshLambertMaterial).dispose();
+    }
     const picture = document.createElement('canvas');
     Object.assign(picture, { width, height });
     picture.getContext('2d')!.drawImage(this.canvas, 0, 0, width, height);
@@ -881,6 +876,19 @@ export class Stage {
     this.resize(false);
     this.draw();
     return picture;
+  }
+
+  /** A plane of the surroundings' colour under everything, or nothing where there is none. */
+  private endlessGround(widthM: number, centre: Vector3, y: number) {
+    const around = this.surround.children[0] as Mesh | undefined;
+    if (!around) return;
+    const material = (around.material as MeshLambertMaterial).clone();
+    Object.assign(material, { transparent: false, vertexColors: false, depthWrite: true });
+    const plane = new Mesh(new PlaneGeometry(2 * widthM, 2 * widthM), material);
+    plane.rotation.x = -Math.PI / 2;
+    plane.position.set(centre.x, y, centre.z);
+    this.scene.add(plane);
+    return plane;
   }
 
   /** Looking from direction `from`, so near that the points (the frame of what is pictured) take

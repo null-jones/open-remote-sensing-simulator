@@ -130,6 +130,15 @@ main > .setup {
       white-space: normal;
     }
   }
+  & .setup-typed {
+    display: inline-flex;
+    flex-direction: column;
+    & .ui-problem {
+      position: static;
+      padding: 0;
+      background: none;
+    }
+  }
   & .setup-angle {
     display: inline-flex;
     flex-direction: column;
@@ -241,11 +250,12 @@ main > .setup {
       padding: var(--ui-1) var(--ui-3) var(--ui-2);
       line-height: 1.3;
       font-weight: 600;
-      white-space: nowrap;
       overflow: hidden;
+      overflow-wrap: anywhere;
       text-overflow: ellipsis;
       & i {
         display: block;
+        white-space: nowrap;
         font-style: normal;
         font-weight: 400;
         color: var(--ui-muted);
@@ -321,6 +331,68 @@ main > .setup {
     &[aria-expanded='true'] > svg {
       transform: rotate(90deg);
     }
+  }
+}
+.setup-picker {
+  display: grid;
+  gap: var(--ui-2);
+  & input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: var(--ui-2) var(--ui-3);
+    border: 1px solid var(--ui-line);
+    border-radius: 6px;
+    background: var(--ui-raised);
+    color: inherit;
+    font: inherit;
+  }
+  & h3 {
+    margin: var(--ui-2) 0 var(--ui-1);
+    font-size: var(--ui-small);
+    color: var(--ui-muted);
+  }
+  & ul {
+    display: grid;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  & li button {
+    display: block;
+    width: 100%;
+    padding: var(--ui-2) var(--ui-3);
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    &:hover,
+    &:focus-visible {
+      background: var(--ui-raised);
+    }
+    & span {
+      display: block;
+      font-weight: 600;
+    }
+    & small {
+      color: var(--ui-muted);
+      font-size: var(--ui-small);
+    }
+  }
+  & p {
+    margin: var(--ui-2) 0 0;
+  }
+}
+.setup-side .setup-advice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-2);
+  & > span {
+    flex: 1 1 auto;
   }
 }
 .ui .setup-dial {

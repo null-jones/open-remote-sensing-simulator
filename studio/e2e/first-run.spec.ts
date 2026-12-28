@@ -111,7 +111,7 @@ base('wp217f: without material spectra the car park still comes first', async ({
     await expect(simulate(page)).toBeDisabled();
 
     await notice(page).getByRole('button', { name: 'Use the flat site' }).dblclick();
-    await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site_sentinel2/);
+    await expect(page).toHaveURL(/\/p\/example-2\/view3d\/run\/flat_site$/);
     await expect(notice(page)).toHaveCount(0);
     await expect(simulate(page)).toBeEnabled();
     const listed = await (await page.request.get(`${server.url}/api/v1/projects`)).json();
@@ -182,7 +182,7 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await page.getByRole('button', { name: 'Flat site example' }).click();
     // Unsaved text is not simulated.
     await expect(simulate(page)).toBeEnabled();
-    await page.goto(`${server.url}/p/example/documents/run/flat_site_sentinel2`);
+    await page.goto(`${server.url}/p/example/documents/run/flat_site`);
     await expect(simulate(page)).toBeEnabled();
     await page.locator('.cm-line', { hasText: 'name:' }).first().click();
     await page.keyboard.press('End');
@@ -227,7 +227,7 @@ base('the flat site simulates with Mitsuba alone', async ({ page }) => {
     await shot(page, '33-flat-site-true-colour');
     // Seen from orbit, haze lifts this dark grass by about 14 %; the 3D view draws the
     // surfaces alone.
-    await asBrightAsSimulated(page, server, 'flat_site_sentinel2', 0.2);
+    await asBrightAsSimulated(page, server, 'flat_site', 0.2);
   } finally {
     await server.stop();
     server.dispose();

@@ -15,15 +15,17 @@ import { icons, Info, toasts } from '../ui';
 import {
   chosen,
   dropsView,
+  forgetCuts,
   givesNumbers,
   inPixels,
-  newMemory,
+  readMemory,
   remember,
   restorable,
   SCENES,
   SENSORS,
   sensorPatch,
   sizeText,
+  writeMemory,
   type Memory,
   type RunSensor,
   type SensorChoice,
@@ -32,6 +34,7 @@ import { merged, saveFailure, track } from './documents';
 import { Fold } from './Fold';
 import { fileStem, sceneTitle, sensorTitle } from './names';
 import { pictureOf } from './pictures';
+import { Picker, type SensorEntry } from './Picker';
 import { coarse } from './pixels';
 
 type RunData = Parameters<typeof sensorPatch>[0] & {
@@ -42,7 +45,13 @@ type RunData = Parameters<typeof sensorPatch>[0] & {
 type Named = { metadata?: { name?: string | null } | null };
 
 type SensorData = Named & {
-  camera?: { gsd_m?: number; pixel_pitch_um?: number; focal_length_mm?: number };
+  camera?: {
+    gsd_m?: number;
+    pixel_pitch_um?: number;
+    focal_length_mm?: number;
+    columns?: number;
+    swath_m?: number;
+  };
   platform?: { altitude_m?: number };
 };
 
@@ -58,14 +67,26 @@ function gsdOf({ camera, platform }: SensorData): number | undefined {
 const altitudeOf = ({ camera, platform }: SensorData) =>
   camera?.pixel_pitch_um ? platform?.altitude_m : undefined;
 
-/** What the switches of each run remember: in the page only, so a reload forgets. */
-const memories = new Map<string, Memory>();
+/** How many pixels across its image is. */
+const columnsOf = ({ camera }: SensorData) =>
+  camera?.columns ??
+  (camera?.swath_m && camera.gsd_m ? Math.round(camera.swath_m / camera.gsd_m) : undefined);
 
-function memoryOf(slug: string, run: string): Memory {
-  const key = `${slug}/${run}`;
-  const memory = memories.get(key) ?? newMemory();
-  memories.set(key, memory);
-  return memory;
+const SWITCHES = 'orss.switches.';
+
+/** What the switches of each run remember, kept in the browser. */
+const memoryOf = (key: string): Memory => readMemory(localStorage.getItem(SWITCHES + key));
+const keepMemory = (key: string, memory: Memory) =>
+  localStorage.setItem(SWITCHES + key, writeMemory(memory));
+
+/** The sensors chosen by name, which stay as cards: `preset:id` or `example:name`. */
+function readAdded(project: string): string[] {
+  try {
+    const found: unknown = JSON.parse(localStorage.getItem(`orss.sensors.${project}`) ?? '[]');
+    return Array.isArray(found) ? found.filter((f) => typeof f === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 const keyOf = ({ preset, path }: RunSensor) => (preset ?? path)!;
@@ -73,40 +94,59 @@ const keyOf = ({ preset, path }: RunSensor) => (preset ?? path)!;
 const refOf = (choice: SensorChoice): RunSensor =>
   'preset' in choice ? { preset: choice.preset } : { path: `sensors/${choice.document}.yaml` };
 
-async function sensorFacts(slug: string, choice: SensorChoice, inProject: boolean) {
-  if ('preset' in choice) {
-    const found = await unwrap(
-      api.GET('/api/v1/presets/{kind}/{preset_id}', {
-        params: { path: { kind: 'sensor', preset_id: choice.preset } },
-      }),
-    );
-    return { gsd: found.nadir_gsd_m ?? undefined, numbers: false, name: choice.label };
-  }
+const choiceOf = (entry: SensorEntry): SensorChoice =>
+  SENSORS.find((s) =>
+    'preset' in s
+      ? entry.kind === 'preset' && s.preset === entry.id
+      : entry.kind === 'example' && s.document === entry.id,
+  ) ??
+  (entry.kind === 'preset'
+    ? { key: entry.id, label: entry.name, preset: entry.id }
+    : { key: `example-${entry.id}`, label: entry.name, document: entry.id, shipped: true });
+
+type Fact = {
+  gsd?: number;
+  altitude?: number;
+  columns?: number;
+  numbers: boolean;
+  name: string;
+};
+
+async function sensorFacts(
+  slug: string,
+  choice: SensorChoice,
+  inProject: boolean,
+  catalogue: readonly SensorEntry[],
+): Promise<Fact> {
+  const [kind, id] =
+    'preset' in choice
+      ? (['preset', choice.preset] as const)
+      : (['example', choice.document] as const);
   if (!inProject) {
-    const found = await unwrap(
-      api.GET('/api/v1/examples/{kind}/{name}', {
-        params: { path: { kind: 'sensor', name: choice.document } },
-      }),
-    );
-    const numbers = /^optics:/m.test(found.text) && /^detector:/m.test(found.text);
-    const framing = /^ +pixel_pitch_um:/m.test(found.text);
-    const altitude = framing
-      ? Number(/^ +altitude_m: *([\d.]+)/m.exec(found.text)?.[1])
-      : undefined;
-    return { gsd: found.nadir_gsd_m ?? undefined, altitude, numbers, name: choice.label };
+    const entry = catalogue.find((e) => e.kind === kind && e.id === id);
+    return {
+      gsd: entry?.gsd_m,
+      altitude: entry?.frame ? entry.altitude_m : undefined,
+      columns: entry?.columns,
+      // A preset is asked for no digital numbers.
+      numbers: kind === 'example' && !!entry?.numbers,
+      name: choice.label,
+    };
   }
   const stored = await unwrap(
     api.GET('/api/v1/projects/{slug}/documents/{kind}/{name}', {
-      params: { path: { slug, kind: 'sensor', name: choice.document } },
+      params: { path: { slug, kind: 'sensor', name: id } },
     }),
   );
   const data = stored.data as SensorData;
   const name = data.metadata?.name;
+  const shipped = 'shipped' in choice && choice.shipped;
   return {
     gsd: gsdOf(data),
     altitude: altitudeOf(data),
+    columns: columnsOf(data),
     numbers: givesNumbers(data),
-    name: choice.shipped || !name ? choice.label : sensorTitle(name),
+    name: shipped || !name ? choice.label : sensorTitle(name),
   };
 }
 
@@ -143,21 +183,23 @@ function Card(props: {
   );
 }
 
-/** The patch of ground as this sensor's pixels would see it. */
-function Coarse({ view, gsdM }: { view?: TopView; gsdM?: number }) {
+/** What this sensor's image would cover, `widthM` of ground, in its pixels. */
+function Coarse({ view, gsdM, widthM }: { view?: TopView; gsdM?: number; widthM?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas || !view || gsdM === undefined) return;
-    const { width, height } = view.picture;
-    const source = view.picture.getContext('2d')!.getImageData(0, 0, width, height);
-    const small = coarse(source, PATCH_M, gsdM);
+    const across = widthM ?? PATCH_M;
+    const picture = view.at(across) ?? view.picture;
+    const { width, height } = picture;
+    const source = picture.getContext('2d')!.getImageData(0, 0, width, height);
+    const small = coarse(source, across, gsdM);
     Object.assign(canvas, { width: small.columns, height: small.rows });
     const image = new ImageData(small.columns, small.rows);
     image.data.set(small.data);
     canvas.getContext('2d')!.putImageData(image, 0, 0);
-  }, [view, gsdM]);
-  return <canvas ref={ref} width={1} height={1} />;
+  }, [view, gsdM, widthM]);
+  return <canvas ref={ref} width={1} height={1} data-width-m={widthM && Math.round(widthM)} />;
 }
 
 /** A scene of the user's own: its last finished picture, or the view from above while shown. */
@@ -176,12 +218,16 @@ function Own(props: { slug: string; name: string; view?: TopView }) {
 
 export function Cards(props: {
   slug: string;
+  /** Names what is kept in the browser. */
+  project: string;
   run: string;
   data: RunData;
   /** The ground size of the run's own pixel, from the check. */
   gsdM?: number;
   /** The same at the quality chosen: a quick picture has larger pixels. */
   shownGsdM?: number;
+  /** How many pixels across the run's image is, from the check. */
+  imageColumns?: number;
   view?: TopView;
   disabled: boolean;
   save: (kind: Kind, name: string, patch: Record<string, unknown>, news?: string) => void;
@@ -204,24 +250,43 @@ export function Cards(props: {
     (documents.data?.documents ?? []).filter((d) => d.kind === kind).map((d) => d.name);
 
   // The sensors: the shipped ones, the project's own, and whatever else the run names.
+  const catalogue = useQuery({
+    queryKey: ['sensors'],
+    staleTime: Infinity,
+    queryFn: () => unwrap(api.GET('/api/v1/sensors')),
+  });
+  const entries = catalogue.data ?? [];
+  const [added, setAdded] = useState(() => readAdded(props.project));
+  const [picking, setPicking] = useState(false);
+  const chosenByName = entries
+    .filter((e) => added.includes(`${e.kind}:${e.id}`))
+    .map(choiceOf)
+    .filter((c) => !SENSORS.includes(c));
+  const known = [...SENSORS, ...chosenByName];
   const own: SensorChoice[] = names('sensor')
-    .filter((n) => !SENSORS.some((s) => 'document' in s && s.document === n))
+    .filter((n) => !known.some((s) => 'document' in s && s.document === n))
     .map((n) => ({ key: `own-${n}`, label: n, document: n, shipped: false }));
   const preset = data.sensor.preset;
   const other: SensorChoice[] =
-    preset && !SENSORS.some((s) => chosen(s, data.sensor))
-      ? [{ key: preset, label: preset, preset }]
+    preset && !known.some((s) => chosen(s, data.sensor))
+      ? [
+          {
+            key: preset,
+            label: entries.find((e) => e.kind === 'preset' && e.id === preset)?.name ?? preset,
+            preset,
+          },
+        ]
       : [];
-  const sensors = [...SENSORS, ...own, ...other];
+  const sensors = [...known, ...own, ...other];
   const facts = useQueries({
     queries: sensors.map((choice) => {
       const inProject = 'document' in choice && names('sensor').includes(choice.document);
       return {
         queryKey: ['sensor-card', slug, choice.key, inProject],
-        enabled: !!documents.data,
+        enabled: !!documents.data && !!catalogue.data,
         staleTime: inProject ? 0 : Infinity,
         meta: inProject ? POLL : undefined,
-        queryFn: () => sensorFacts(slug, choice, inProject),
+        queryFn: () => sensorFacts(slug, choice, inProject, entries),
       };
     }),
   });
@@ -296,8 +361,12 @@ export function Cards(props: {
           onChoose={() => {
             chosenCard.current = scene.name;
             setMore(false);
-            change('scene', scene.shipped ? scene.name : undefined, {
+            const memory = memoryOf(memoryKey);
+            forgetCuts(memory);
+            keepMemory(memoryKey, memory);
+            void change('scene', scene.shipped ? scene.name : undefined, {
               scene: { path: `scenes/${scene.name}.yaml` },
+              ...(data.acquisition?.image_size_px ? { acquisition: { image_size_px: null } } : {}),
             });
           }}
         >
@@ -311,6 +380,33 @@ export function Cards(props: {
     };
   });
   const inUse = sceneCards.find((c) => c.current);
+
+  const memoryKey = `${props.project}/${props.run}`;
+  const chooseSensor = (choice: SensorChoice, numbers: boolean) => {
+    chosenCard.current = 'preset' in choice ? choice.preset : choice.document;
+    const memory = memoryOf(memoryKey);
+    const before = restorable(memory, data, keyOf(refOf(choice)));
+    const patch = sensorPatch(data, choice, numbers, before);
+    remember(memory, keyOf(data.sensor), data, merged(data, patch) as RunData);
+    keepMemory(memoryKey, memory);
+    void change(
+      'sensor',
+      'document' in choice && choice.shipped ? choice.document : undefined,
+      patch,
+      dropsView(patch) ? 'Saved: view straight down' : undefined,
+    );
+  };
+  const pick = (entry: SensorEntry) => {
+    setPicking(false);
+    const choice = choiceOf(entry);
+    if (!SENSORS.includes(choice)) {
+      const next = [...new Set([...added, `${entry.kind}:${entry.id}`])];
+      setAdded(next);
+      localStorage.setItem(`orss.sensors.${props.project}`, JSON.stringify(next));
+    }
+    if (chosen(choice, data.sensor)) return;
+    chooseSensor(choice, entry.kind === 'example' && entry.numbers);
+  };
 
   const at = sensors.findIndex((s) => chosen(s, data.sensor));
   // Until the check of the saved run arrives, the sensor's own figure at the run's altitude.
@@ -367,8 +463,8 @@ export function Cards(props: {
             <h2>Sensor</h2>
             <Info title="Sensor">
               <p>
-                Preview: the ground from above, {PATCH_M} m wide, averaged to each sensor’s pixel.
-                No air, blur or noise.
+                Each card: what that sensor’s whole image covers, averaged to its pixels. The
+                figures are the pixel and the width. No air, blur or noise.
               </p>
               <p>
                 Choosing one flies it at its own altitude.{' '}
@@ -376,53 +472,67 @@ export function Cards(props: {
               </p>
             </Info>
             {gsd !== undefined && (
-              <span>{inPixels(props.shownGsdM ?? gsd, (fresh && props.view?.classes) || [])}</span>
+              <span>
+                {/* A quick picture's pixels are larger than the sensor's on the card. */}
+                {props.shownGsdM !== undefined && sizeText(props.shownGsdM) !== sizeText(gsd)
+                  ? 'Quick: '
+                  : ''}
+                {inPixels(props.shownGsdM ?? gsd, (fresh && props.view?.classes) || [])}
+              </span>
             )}
           </header>
           <div className="setup-cards">
             {sensors.map((choice, i) => {
               const fact = facts[i]?.data;
               // What choosing it would give: at the altitude it was left at, if it was.
-              const memory = memoryOf(slug, props.run);
+              const memory = memoryOf(memoryKey);
               const before = restorable(memory, data, keyOf(refOf(choice)));
               const altitude = before?.sensor_altitude_m as number | null | undefined;
               const scale = altitude && fact?.altitude ? altitude / fact.altitude : 1;
               const size = i === at ? gsd : fact?.gsd === undefined ? undefined : fact.gsd * scale;
+              const cut =
+                i === at
+                  ? data.acquisition?.image_size_px
+                  : (before?.image_size_px as [number, number] | null | undefined);
+              const columns = i === at ? props.imageColumns : (cut?.[1] ?? fact?.columns);
+              const widthM = size && columns ? size * columns : undefined;
               return (
                 <Card
                   key={choice.key}
                   label={fact?.name ?? choice.label}
-                  figure={size === undefined ? undefined : sizeText(size)}
+                  figure={
+                    size === undefined
+                      ? undefined
+                      : widthM
+                        ? `${sizeText(size)} · ${sizeText(widthM)}`
+                        : sizeText(size)
+                  }
                   title={'preset' in choice ? choice.preset : choice.document}
                   chosen={i === at}
                   disabled={disabled || !fact}
-                  onChoose={() => {
-                    chosenCard.current = 'preset' in choice ? choice.preset : choice.document;
-                    const patch = sensorPatch(data, choice, !!fact?.numbers, before);
-                    remember(memory, keyOf(data.sensor), data, merged(data, patch) as RunData);
-                    change(
-                      'sensor',
-                      'document' in choice && choice.shipped ? choice.document : undefined,
-                      patch,
-                      dropsView(patch) ? 'Saved: view straight down' : undefined,
-                    );
-                  }}
+                  onChoose={() => chooseSensor(choice, !!fact?.numbers)}
                 >
-                  <Coarse view={props.view} gsdM={size} />
+                  <Coarse view={props.view} gsdM={size} widthM={widthM} />
                 </Card>
               );
             })}
-            <Link
-              to={projectHref(slug, 'documents')}
+            <button
+              type="button"
               className="setup-more"
-              label="Add a sensor"
+              aria-label="Add a sensor"
               title="Add a sensor"
+              aria-haspopup="dialog"
+              disabled={disabled || !catalogue.data}
+              onClick={() => setPicking(true)}
             >
               <icons.PlusIcon />
-            </Link>
+            </button>
           </div>
         </section>
       </Fold>
+      {picking && (
+        <Picker slug={slug} entries={entries} onPick={pick} onClose={() => setPicking(false)} />
+      )}
     </div>
   );
 }
