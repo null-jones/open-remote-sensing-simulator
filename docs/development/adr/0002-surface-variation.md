@@ -151,6 +151,10 @@ dense cracks, patches and spots, which the flat sum undercharged up to tenfold. 
 point. The flat sum still steers recipes, the 3D view's textures and the run estimate, so scenes
 and pictures are unchanged. `scripts/ground_cost.py` measures 34 grounds beside both figures.
 
+**A ramp's areas** (amended with WP-2.10o): the higher charge per edge test applies only where
+many areas' boxes lie over one place (fully from ten); areas side by side, such as mapped fields,
+are charged as a mask over the same edges, which is what was measured. This only lowers charges.
+
 **Known slack.** A layer under others that cover half or more is evaluated at few points, and the
 charge does not know it. The dearest place can be several times dearer than the mean over a large
 ground, and it is the dearest place that is charged.

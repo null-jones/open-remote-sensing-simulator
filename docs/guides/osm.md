@@ -173,6 +173,13 @@ Everything the map does not say is assumed, and the report names it (`services/o
 - Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
 
+<details markdown="1">
+<summary>Grass by season and care</summary>
+
+Each mapped area of grass draws its own state, green, mixed or dry, from the latitude, the season and how it is kept ([the rule](../science/physics/grass-by-season.md)); the scene's description says what was assumed. `season` (`--season`: spring, summer, late_summer, autumn, winter; auto is early summer) and `grass` (`--grass`: green, mixed or dry everywhere) change it. Gardens and rough ground take the likeliest state for the place and month.
+
+</details>
+
 ### Buildings
 
 `buildings: detailed` (the default, `--buildings`) gives [houses](specs.md#houses-of-map-scenes) roofs and facades; `plain` builds flat or gabled boxes. Windows are dark and matt unless `glass_windows` (`--glass-windows`) is set: that needs more samples and renders in Python, which is slower.

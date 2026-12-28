@@ -70,9 +70,8 @@ FIXTURE: list[Way] = [
     ([(-40, 20), (-31, 20), (-35, 28)], _house()),
 ]
 
-#: the document of the plain builder, floats to 6 places. Last changed by WP-2.10q: only the
-#: materials and the ground's layers differ (measured paving and soil drawn by age); the objects
-#: are those of before
+#: the document of the plain builder, floats to 6 places. Last changed by WP-2.10q (paving and soil
+#: drawn by age) and WP-2.10o (grass spectra): the objects are those of before
 PLAIN_DIGEST = "8421d90efebca395f79090d420fe9d476ed38889f5d64658a17ac94e0e21b935"
 
 

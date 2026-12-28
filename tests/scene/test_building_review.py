@@ -452,6 +452,7 @@ class _Grey(Resolver):
 
 def test_a_default_map_scene_can_be_traced_by_the_rust_core_and_glass_cannot() -> None:
     """WP-2.10e review 3: panes are matt unless asked; glass leaves the Rust loop."""
+
     ways = [(_box(12 * i - 40, 0), _house()) for i in range(6)]
     for options, wanted in (
         (None, []),

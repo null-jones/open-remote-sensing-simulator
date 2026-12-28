@@ -102,7 +102,7 @@ One thing had been seen before: the desert work had already opened a small part 
 
 Three pieces of work are planned, none done yet ([work packages](../../development/WORK_PACKAGES.md)):
 
-- **WP-2.10o**: grass by season and care, with measured spectra of dense green grass beside dry grass. A rule for any place, not fitted to Utrecht, to be judged on another place.
+- **WP-2.10o**: grass by season and care, with measured spectra of dense green grass beside dry grass. A rule for any place, not fitted to Utrecht, to be judged on another place. Built since ([the rule](../physics/grass-by-season.md)), not yet judged on another place; the numbers of this page are from before it.
 - **WP-2.10p**: greenery where there is some: closed woods in leaf season, and trees in streets and gardens.
 - **WP-2.10q**: road surfaces as measured, then darker water that mirrors the sky.
 

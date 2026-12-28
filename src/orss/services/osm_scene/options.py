@@ -39,6 +39,16 @@ class BuilderOptions(BaseModel):
     assumed_pavements: bool = Field(
         default=False, description="Also draw pavements along streets that have no sidewalk tag."
     )
+    season: Literal["auto", "spring", "summer", "late_summer", "autumn", "winter"] = Field(
+        default="auto",
+        description="The season the grass is drawn for, at the place's latitude (south of the "
+        "equator the calendar is six months on). auto: early summer.",
+    )
+    grass: Literal["auto", "green", "mixed", "dry"] = Field(
+        default="auto",
+        description="auto: each mapped area of grass draws its own state, from the season, the "
+        "latitude and how it is kept. green, mixed or dry: all grass is so.",
+    )
     unmapped_ground: str = Field(default="auto", pattern="^(auto|grass|soil|paving)$")
     allow_empty: bool = Field(
         default=False, description="Return a scene of bare ground where nothing is mapped."

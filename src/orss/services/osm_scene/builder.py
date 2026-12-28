@@ -292,6 +292,11 @@ def _build(
         "A scene built from OpenStreetMap data.",
         f"{features.attribution}, {features.licence} ({features.licence_url}).",
     ]
+    lines += [
+        f"{line[0].upper()}{line[1:]}."
+        for line in report.lines_left_out
+        if line.startswith(("grass is assumed", "all grass is assumed"))
+    ]
     if parks:
         lines.append("Parking bays, their lines and the cars are invented, not mapped.")
     if planted.objects:

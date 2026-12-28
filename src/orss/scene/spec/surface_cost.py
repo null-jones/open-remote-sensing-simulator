@@ -44,6 +44,7 @@ from orss.scene.spec.surfaces import (
     PatchesLayer,
     PathsLayer,
     PolylineStroke,
+    RampArea,
     RampBase,
     RampLayer,
     SegmentStroke,
@@ -66,10 +67,15 @@ PER_STOP = 0.1
 PER_WARP = 0.3
 """The domain warping of a ramp or a noise layer."""
 PER_RAMP_EDGE = 0.067
-"""Each edge test above :data:`FREE_RAMP_EDGES` of a ramp's areas, on top of
-:data:`PER_EDGE_TEST`: looking up which of many overlapping outlines is last costs more than a
-mask does (40 octagons one on another: 20 s measured)."""
+"""Each edge test above :data:`FREE_RAMP_EDGES` of a ramp's areas that lie stacked one on
+another: looking up which of many overlapping outlines is last costs more than a mask does (40
+octagons one on another: 20 s measured). Areas side by side cost what a mask over them does,
+:data:`PER_EDGE_TEST` (15 mapped fields: 1.5 s measured, as the mask)."""
 FREE_RAMP_EDGES = 24
+STACKED_FROM = 4
+STACKED_FULL = 10
+"""The surcharge of :data:`PER_RAMP_EDGE` grows from none with at most ``STACKED_FROM`` area
+boxes over one place to all of it with ``STACKED_FULL``."""
 PER_MASK = 0.1
 PER_FOLLOW = 0.5
 """A ``follow``: a lookup on the terrain's grid and the rank of the value (measured 0.55 s per
@@ -136,9 +142,24 @@ def _ramp(layer: "RampBase | RampLayer") -> float:
     seconds += PER_WARP * bool(layer.warp)
     if layer.areas:
         tests = checks._edge_tests(checks._as_mask(layer.areas))
-        seconds += PER_AREAS_MASK + PER_EDGE_TEST * min(tests, FREE_RAMP_EDGES)
-        seconds += PER_RAMP_EDGE * max(tests - FREE_RAMP_EDGES, 0.0)
+        seconds += PER_AREAS_MASK + PER_EDGE_TEST * tests
+        stacked = (_stacked(layer.areas) - STACKED_FROM) / (STACKED_FULL - STACKED_FROM)
+        over = max(tests - FREE_RAMP_EDGES, 0.0)
+        seconds += (PER_RAMP_EDGE - PER_EDGE_TEST) * over * min(max(stacked, 0.0), 1.0)
     return seconds
+
+
+@functools.lru_cache(maxsize=512)
+def _stacked(areas: tuple[RampArea, ...]) -> int:
+    """About the most area boxes over one place, read at each box's centre and south-west
+    corner."""
+    boxes = []
+    for area in areas:
+        xs, ys = zip(*area.outer_m, strict=True)
+        boxes.append((min(xs), min(ys), max(xs), max(ys)))
+    points = [(x0, y0) for x0, y0, _, _ in boxes]
+    points += [((x0 + x1) / 2, (y0 + y1) / 2) for x0, y0, x1, y1 in boxes]
+    return max(sum(a <= x <= c and b <= y <= d for a, b, c, d in boxes) for x, y in points)
 
 
 def _markings(layer: MarkingsLayer) -> float:
