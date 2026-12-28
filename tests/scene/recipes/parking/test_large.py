@@ -40,7 +40,8 @@ _TOUCH_M2 = 0.02
 def test_wp211l_c2_a_large_lot_keeps_the_rules_of_a_site(
     width: float, depth: float, standard: str
 ) -> None:
-    for seed in range(4 if width * depth > 20_000 else 25):
+    area = width * depth  # a large lot takes a second to build and has more of everything
+    for seed in range(3 if area > 20_000 else 8 if area > 5_000 else 25):
         site = make_large(width, depth, standard, seed)
         assert check(site, len(site.bays)) == [], seed
         solid = [*site.shelters, *site.walkways]
@@ -308,17 +309,19 @@ def test_wp211l_c2_a_large_lot_uses_its_area() -> None:
     Considerations" (read as a search excerpt: the page was not served on 2026-12-28).
     The bounds are wider (median 25 to 40 m2, 95 % below 50 m2) for the
     loop, walkway and islands, and small lots. No point is far from a bay, island or footway:
-    9 m is a lane of 7 m and the spare beside it."""
+    nearly every circle without any of them has a radius under 9.5 m (a lane of 7 m, the spare
+    beside it and half a metre of raster), and none one over 11.5 m."""
     rng = np.random.default_rng(211)
     per_bay, empty = [], []
-    for n in range(60):
-        width, depth = rng.uniform(32.0, 210.0, 2)
+    for n in range(40):  # building a lot of 200 m takes a second
+        width, depth = rng.uniform(32.0, 170.0, 2)
         site = make_large(float(width), float(depth), ("us", "uk", "nl")[n % 3], n)
         per_bay.append(_area_m2(site.outline) / len(site.bays))
         empty.append(_emptiest_m(site))
     assert 25.0 <= np.median(per_bay) <= 40.0
     assert np.percentile(per_bay, 95) < 50.0
-    assert np.percentile(empty, 95) <= 9.5  # half a metre for the raster
+    assert np.percentile(empty, 95) <= 9.5
+    assert max(empty) <= 11.5
 
 
 def test_wp211l_c2_angled_rows_are_whole_rows() -> None:

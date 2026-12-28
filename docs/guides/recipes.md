@@ -397,7 +397,7 @@ of a large lot can bring back something another setting left out.
 | `strip` | A long narrow lot, one aisle | 4 to 100 | 0.13 |
 | `roadside` | Parallel bays along a street with houses and drives | 4 to 60 | 0.10 |
 
-`large` is not in `any` and takes no `bays`: give `lot_width_m` and `lot_depth_m` (32 to 260 m)
+`large` is not in `any`, and `bays` is ignored with it (it holds as many bays as fit): give `lot_width_m` and `lot_depth_m` (32 to 260 m)
 and it holds what fits. A store stands beyond one edge with a road and a footway before it,
 drive-throughs run from the street with planted strips, cross aisles part the lot into sections
 with their own row direction, occupancy, paint and surface (a section surfaced again has a
