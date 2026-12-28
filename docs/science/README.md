@@ -60,7 +60,7 @@ Read: [materials](physics/materials.md), [gap filling and its measured errors](p
 
 A scene can give a ground or an object a surface of several layers: paint, patches, cracks, stains, soil, worn grass. Procedural fields decide how much of each layer covers each point, and the renderer mixes their reflectances there. The labels carry the same fractions (`abundance`). The patterns and amounts are partly from published measurements and partly chosen; the recipes mark which.
 
-Read: [layered surfaces in a scene](../guides/specs.md#layered-surfaces), [recipes](../guides/recipes.md), [evidence for the amounts](research/surface-variation.md), [the decision](../development/adr/0002-surface-variation.md).
+Read: [layered surfaces in a scene](../guides/specs.md#layered-surfaces), [recipes](../guides/recipes.md), [evidence for the amounts](research/surface-variation.md), [paving and soil in map scenes](paving-survey.md), [the decision](../development/adr/0002-surface-variation.md).
 
 ## Water
 

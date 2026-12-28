@@ -462,6 +462,77 @@ def build_app(
             raise typer.Exit(code=2) from None
         _print_plain(Console(), f"wrote {written}")
 
+    @app.command("export")
+    def export_files(
+        output_dir: Annotated[
+            Path, typer.Argument(metavar="OUTPUT", help="The folder a run wrote.")
+        ],
+        format_: Annotated[str, typer.Option("--format", help="geotiff or envi.")] = "geotiff",
+        layer: Annotated[
+            str, typer.Option("--layer", help="The layer with bands, such as radiance or dn.")
+        ] = "radiance",
+        interleave: Annotated[
+            str, typer.Option("--interleave", help="bil or bsq, of an ENVI file.")
+        ] = "bil",
+        labels: Annotated[
+            bool, typer.Option("--labels", help="Also the label layers, as GeoTIFFs.")
+        ] = False,
+        picture: Annotated[bool, typer.Option("--picture", help="Also the picture (PNG).")] = False,
+        no_cube: Annotated[
+            bool, typer.Option("--no-cube", help="Only the labels or the picture.")
+        ] = False,
+        to: Annotated[
+            Path | None,
+            typer.Option("--to", help="Where to make the new folder; default: beside OUTPUT."),
+        ] = None,
+    ) -> None:
+        """Write a run as GeoTIFF or ENVI files into a new folder.
+
+        Nothing is ever written over. A run of a scene with an ``origin`` gives files placed on
+        the map; any other gives files with no position. Exits 2 if it cannot.
+        """
+        from pydantic import ValidationError
+
+        from orss.errors import OrssError
+        from orss.services.export import ExportRequest, export_run
+
+        try:
+            request = ExportRequest.model_validate(
+                {
+                    "format": format_,
+                    "layer": None if no_cube else layer,
+                    "interleave": interleave,
+                    "labels": labels,
+                    "picture": picture,
+                }
+            )
+        except ValidationError as exc:
+            where = ".".join(str(part) for part in exc.errors()[0]["loc"])
+            typer.echo(f"error: --{where}: {exc.errors()[0]['msg']}", err=True)
+            raise typer.Exit(code=2) from None
+        line = ProgressLine(
+            lambda text: typer.echo(text, err=True, nl=False), terminal=sys.stderr.isatty()
+        )
+        try:
+            folder, result = export_run(
+                output_dir, request, to, progress=lambda done: line(done, "writing")
+            )
+        except (OrssError, OSError, MemoryError) as exc:
+            line.clear()
+            typer.echo(f"error: {exc or type(exc).__name__}", err=True)
+            raise typer.Exit(code=2) from None
+        except KeyboardInterrupt:
+            line.clear()
+            typer.echo("interrupted; nothing was written", err=True)
+            raise typer.Exit(code=130) from None
+        line.clear()
+        out = Console()
+        _print_plain(out, f"wrote {folder}")
+        for file in result.files:
+            _print_plain(out, f"  {file.name}  {file.bytes / 1e6:.1f} MB")
+        for note in result.notes:
+            _print_plain(out, note)
+
     @app.command()
     def outlines(
         output_dir: Annotated[
@@ -498,7 +569,10 @@ def build_app(
     app.add_typer(scene_app)
     new_app = typer.Typer(
         name="new",
-        help="Write a new scene: a car park, a lawn, a pool or a place from OpenStreetMap.",
+        help=(
+            "Write a new scene: a car park, a lawn, a container terminal, a pool, a place from "
+            "OpenStreetMap or terrain."
+        ),
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,

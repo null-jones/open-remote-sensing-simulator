@@ -40,6 +40,8 @@ frame noise, read    ``(STREAM_FRAME, frame, row, group, READ)``  standard norma
 PRNU map             ``(STREAM_PRNU, row, group)``                standard normal
 dark-current map     ``(STREAM_DARK_CURRENT, row, group)``        standard normal
 offset map           ``(STREAM_OFFSET, row, group)``              standard normal
+noise by ratio       ``(STREAM_RATIO, frame, row, group, SHOT)``  Poisson of the signal
+noise by ratio       ``(STREAM_RATIO, frame, row, group, READ)``  standard normal
 ===================  ===========================================  ====================
 
 ``row`` is the **absolute** detector row (axis 0 of the cube), ``frame`` the exposure number
@@ -88,6 +90,7 @@ __all__ = [
     "STREAM_FRAME",
     "STREAM_OFFSET",
     "STREAM_PRNU",
+    "STREAM_RATIO",
     "SeedLike",
     "as_seed_sequence",
     "check_column_start",
@@ -109,6 +112,7 @@ STREAM_PRNU = 1
 STREAM_DARK_CURRENT = 2
 STREAM_OFFSET = 3
 STREAM_FRAME = 4
+STREAM_RATIO = 5
 
 COMPONENT_SHOT = 0
 COMPONENT_DARK = 1

@@ -28,6 +28,7 @@ class ViewObject(_Model):
     id: str
     scatter: str | None = Field(description="The scatter entry that placed it, if one did.")
     group: str | None
+    floating: bool = Field(description="It floats: the water stays out of its hull.")
     instance_id: int
     semantic_class: str
     material: str = Field(description="Material id, or 'slot: id, ...' for a mesh with slots.")

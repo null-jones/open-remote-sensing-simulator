@@ -103,7 +103,16 @@ def test_with_windows_on_a_failure_there_blocks_the_draft(job: str) -> None:
 @pytest.mark.parametrize("windows", [True, False])
 @pytest.mark.parametrize(
     "job",
-    ["version", "check", "build-macos", "smoke-macos", "build-linux", "smoke-linux", "assemble"],
+    [
+        "version",
+        "check",
+        "source",
+        "build-macos",
+        "smoke-macos",
+        "build-linux",
+        "smoke-linux",
+        "assemble",
+    ],
 )
 def test_any_other_failure_blocks_the_draft(job: str, windows: bool, outcome: str) -> None:
     results = _runs(False, windows, _MAIN, failed=job, outcome=outcome)
@@ -140,7 +149,14 @@ def test_only_the_job_that_drafts_may_write() -> None:
 
 def test_the_draft_job_runs_nothing_of_the_repository_and_only_drafts() -> None:
     draft = _JOBS["draft"]
-    assert draft["needs"] == ["check", "build-macos", "build-linux", "build-windows", "assemble"]
+    assert draft["needs"] == [
+        "check",
+        "source",
+        "build-macos",
+        "build-linux",
+        "build-windows",
+        "assemble",
+    ]
     assert draft["environment"] == "release"
     used = [step["uses"].partition("@")[0] for step in draft["steps"] if "uses" in step]
     assert used == ["actions/download-artifact", "actions/attest-build-provenance"]
@@ -214,8 +230,23 @@ def test_the_release_takes_exactly_the_three_downloads() -> None:
     checks = _script("release")
     assert sorted(t.archive_name for t in release.TARGETS.values()) == sorted(checks.ARCHIVES)
     assert set(_JOBS["assemble"]["needs"]) == {
-        f"{job}-{system}" for job in ("build", "smoke") for system in _SYSTEMS
+        "source",
+        *(f"{job}-{system}" for job in ("build", "smoke") for system in _SYSTEMS),
     }
+
+
+def test_the_source_of_libquadmath_is_made_summed_and_uploaded() -> None:
+    steps = _JOBS["source"]["steps"]
+    assert steps[0] == {"uses": _ACTIONS["checkout"], "with": {"persist-credentials": False}}
+    assert steps[1] == {"uses": _ACTIONS["mise"], "with": _MISE}
+    name = _script("release").SOURCE_ARCHIVE
+    assert [s["run"] for s in steps if "run" in s] == [
+        "python scripts/libquadmath_source.py --out build/release",
+        f'echo "sha256=$(cut -d \' \' -f 1 build/release/{name}.sha256)" >> "$GITHUB_OUTPUT"',
+    ]
+    assert steps[-1]["with"]["name"] == "download-source"
+    assert steps[-1]["with"]["path"] == f"build/release/{name}*"
+    assert _JOBS["source"]["outputs"] == {"sha256": "${{ steps.archive.outputs.sha256 }}"}
 
 
 # --------------------------------------------------------------------------- exact steps
@@ -235,6 +266,7 @@ _SUMS = {
     name: f"${{{{ needs.build-{system}.outputs.sha256 }}}}"
     for name, system in (("SHA_MACOS", "macos"), ("SHA_LINUX", "linux"), ("SHA_WINDOWS", "windows"))
 }
+_SUMS["SHA_SOURCE"] = "${{ needs.source.outputs.sha256 }}"
 _WINDOWS = {"WINDOWS": "${{ inputs.windows }}"}
 _TAKEN = """\
 tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
@@ -272,6 +304,7 @@ sha256sum -c SHA256SUMS
 built() { grep -qxF "$2  $1" SHA256SUMS || { echo "$1 is not what its build made"; exit 1; }; }
 built ORSS-macos-arm64.dmg "$SHA_MACOS"
 built ORSS-linux-x64.tar.gz "$SHA_LINUX"
+built ORSS-libquadmath-source.tar.xz "$SHA_SOURCE"
 if [ "$WINDOWS" = true ]; then
   built ORSS-windows-x64.zip "$SHA_WINDOWS"
 elif grep -q windows SHA256SUMS; then
@@ -360,6 +393,7 @@ def test_the_assembling_is_exactly_this() -> None:
 uv export --locked --no-dev --extra solar --format cyclonedx1.5 \\
   --output-file "release/ORSS-$VERSION.cdx.json"
 flags=(--expect "ORSS-macos-arm64.dmg=$SHA_MACOS" --expect "ORSS-linux-x64.tar.gz=$SHA_LINUX")
+flags+=(--expect "ORSS-libquadmath-source.tar.xz=$SHA_SOURCE")
 if [ "$WINDOWS" = true ]; then
   flags+=(--expect "ORSS-windows-x64.zip=$SHA_WINDOWS")
 else
@@ -436,6 +470,7 @@ def test_a_rehearsal_does_not_ask_whether_the_version_is_taken(tmp_path: Path) -
         ("false", "", True),
         ("true", "SHA_LINUX", False),
         ("true", "SHA_WINDOWS", False),
+        ("true", "SHA_SOURCE", False),
         ("false", "extra-windows", False),
         ("true", "file", False),
     ],
@@ -447,6 +482,7 @@ def test_the_draft_compares_the_files_with_what_the_builds_stated(
         "SHA_MACOS": "ORSS-macos-arm64.dmg",
         "SHA_LINUX": "ORSS-linux-x64.tar.gz",
         "SHA_WINDOWS": "ORSS-windows-x64.zip",
+        "SHA_SOURCE": "ORSS-libquadmath-source.tar.xz",
     }
     env = {"WINDOWS": windows}
     lines = []

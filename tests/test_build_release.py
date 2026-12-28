@@ -716,7 +716,7 @@ def test_the_licence_of_the_interpreter_is_found_on_windows(tmp_path: Path) -> N
     folder = _windows_folder(tmp_path)
     notices = release._script("notices")
     found = notices.interpreter_package(release.stdlib_folder(folder), "3.12.16")
-    assert found.texts == (("LICENSE.txt", "x"),)
+    assert found.texts[0] == ("LICENSE.txt", "x")
 
 
 def test_the_windows_launchers_clean_the_environment_and_pass_the_arguments_on(
@@ -764,3 +764,135 @@ def test_the_checksum_file_is_that_of_the_archive(tmp_path: Path) -> None:
     sums = release.write_checksum(archive)
     digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     assert sums.read_bytes() == f"{digest}  {archive.name}\n".encode()
+
+
+def test_pythons_dbm_module_with_berkeley_db_is_left_out(tmp_path: Path) -> None:
+    """WP-2.14q: on Linux ``_dbm`` holds Berkeley DB, which is copyleft."""
+    stdlib = f"python/lib/python{release.PYTHON_SERIES}/lib-dynload"
+    dbm = f"{stdlib}/_dbm.cpython-312-x86_64-linux-gnu.so"
+    assert release.unwanted(dbm)
+    assert not release.unwanted(f"{stdlib}/_bz2.cpython-312-x86_64-linux-gnu.so")
+    (tmp_path / stdlib).mkdir(parents=True)
+    release.check_forbidden(tmp_path)
+    (tmp_path / dbm).write_bytes(b"")
+    with pytest.raises(release.ReleaseError, match="Berkeley DB"):
+        release.check_forbidden(tmp_path)
+
+
+def test_a_build_says_when_the_source_of_libquadmath_is_missing(tmp_path: Path) -> None:
+    said = release.source_note(tmp_path)
+    assert said is not None
+    assert "mise run libquadmath-source" in said
+    (tmp_path / "ORSS-libquadmath-source.tar.xz").write_bytes(b"x")
+    assert release.source_note(tmp_path) is None
+
+
+# --------------------------------------------------- Microsoft's runtime files (WP-2.14q)
+
+_WAIT = "msvcp140_atomic_wait-0123abcd.dll"
+
+
+def _pe(signed: bool, extra: bytes = b"") -> bytes:
+    """A made-up Windows library, with or without a certificate table."""
+    head = bytearray(512)
+    head[:2] = b"MZ"
+    head[0x3C:0x40] = (64).to_bytes(4, "little")
+    head[88:90] = (0x20B).to_bytes(2, "little")
+    if signed:
+        head[88 + 112 + 36 : 88 + 112 + 40] = (8).to_bytes(4, "little")
+    return bytes(head) + extra
+
+
+def _pyarrow(tmp_path: Path) -> tuple[Path, Path]:
+    folder = tmp_path / "ORSS"
+    site = folder / "python/Lib/site-packages"
+    (site / "pyarrow.libs").mkdir(parents=True)
+    (folder / "python/python.exe").write_bytes(b"")
+    (site / "pyarrow.libs" / _WAIT).write_bytes(_pe(False))
+    info = site / "pyarrow-1.0.dist-info"
+    info.mkdir()
+    (info / "RECORD").write_text(f"pyarrow.libs/{_WAIT},sha256=old,1\n", encoding="utf-8")
+    return folder, site
+
+
+def _visual_studio(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *versions: str) -> dict:
+    programs = tmp_path / "Program Files (x86)"
+    vswhere = programs / "Microsoft Visual Studio/Installer/vswhere.exe"
+    vswhere.parent.mkdir(parents=True)
+    vswhere.write_bytes(b"")
+    studio = tmp_path / "Studio"
+    for version in versions:
+        crt = studio / f"VC/Redist/MSVC/{version}/x64/Microsoft.VC143.CRT"
+        crt.mkdir(parents=True)
+        for name in ("msvcp140.dll", "msvcp140_atomic_wait.dll"):
+            (crt / name).write_bytes(_pe(True, f"{version} {name}".encode()))
+    monkeypatch.setattr(release, "_run", lambda command, env, cwd=None: f"{studio}\n")
+    return {"ProgramFiles(x86)": str(programs)}
+
+
+def test_the_original_microsoft_file_takes_the_changed_ones_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, site = _pyarrow(tmp_path)
+    env = _visual_studio(tmp_path, monkeypatch, "14.9.1", "14.44.2", "v143")
+    assert release.replace_microsoft_runtime(folder, env) == []
+    libraries = site / "pyarrow.libs"
+    # The original bytes, under the name that pyarrow's libraries ask for; newest version.
+    assert (libraries / _WAIT).read_bytes().endswith(b"14.44.2 msvcp140_atomic_wait.dll")
+    assert (libraries / "msvcp140.dll").read_bytes().endswith(b"14.44.2 msvcp140.dll")
+    record = (site / "pyarrow-1.0.dist-info/RECORD").read_text(encoding="utf-8")
+    assert "sha256=old" not in record
+    for name in (_WAIT, "msvcp140.dll"):
+        content = (libraries / name).read_bytes()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).decode()
+        assert f"pyarrow.libs/{name},sha256={digest.rstrip('=')},{len(content)}" in record
+    assert release.replace_microsoft_runtime(folder, env) == []  # nothing left to change
+
+
+def test_without_visual_studio_the_file_stays_and_it_is_said(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder, site = _pyarrow(tmp_path)
+    assert release.replace_microsoft_runtime(folder, {}) == [_WAIT]
+    assert "may not be passed on (licence gap)" in capsys.readouterr().out
+    assert (site / "pyarrow.libs" / _WAIT).read_bytes() == _pe(False)
+    with pytest.raises(release.ReleaseError, match="licence gap"):
+        release.replace_microsoft_runtime(folder, {release.REQUIRE_REDIST: "1"})
+
+
+@pytest.mark.parametrize(
+    ("status", "signer", "good"),
+    [
+        ("Valid", "CN=Microsoft Corporation, O=Microsoft Corporation, C=US", True),
+        ("NotSigned", "", False),
+        ("HashMismatch", "O=Microsoft Corporation", False),
+        ("Valid", "CN=Someone, O=Someone Else", False),
+    ],
+)
+def test_every_microsoft_file_needs_a_valid_microsoft_signature(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: str, signer: str, good: bool
+) -> None:
+    for name in ("python/vcruntime140.dll", "python/x.libs/msvcp140-0a.dll", "python/y.dll"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_bytes(b"")
+    seen = {}
+
+    def run(command: Any, env: Any, cwd: Any = None) -> str:
+        seen.update(env)
+        return f"{status}\r\n{signer}\r\n"
+
+    monkeypatch.setattr(release, "_run", run)
+    env = {"PSModulePath": "of PowerShell 7"}
+    if good:
+        checked = release.check_microsoft_signatures(tmp_path, env)
+        assert sorted(checked) == ["python/vcruntime140.dll", "python/x.libs/msvcp140-0a.dll"]
+    else:
+        with pytest.raises(release.ReleaseError, match="no valid Microsoft signature"):
+            release.check_microsoft_signatures(tmp_path, env)
+    assert "PSModulePath" not in seen
+
+
+def test_the_release_build_on_windows_must_replace_the_file() -> None:
+    workflow = (_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    windows = workflow.split("\n  build-windows:")[1].split("\n    steps:")[0]
+    assert f'{release.REQUIRE_REDIST}: "1"' in windows

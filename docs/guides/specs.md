@@ -239,7 +239,7 @@ bands:
 | `safran_seeing230_ident` | Safran SEEING 230 |
 | `generic_vnir_swir_10nm` | Synthetic: 211 bands, 400 to 2500 nm |
 
-What each preset rests on, and what is assumed, is in [sensor presets](sensors.md) and [below](#preset-sources). The Sentinel-2, Landsat and Legion presets have no aperture, so they cannot output `dn` (raw counts).
+What each preset rests on, and what is assumed, is in [sensor presets](sensors.md) and [below](#preset-sources). The Sentinel-2 and Landsat presets have no aperture and give `dn` from published signal-to-noise ratios ([sensors](sensors.md#noise-and-digital-numbers-of-sentinel-2-and-landsat-8)); Legion has neither, so it cannot output `dn`.
 
 ## Atmosphere
 
@@ -357,7 +357,7 @@ Only `scene`, `sensor`, `atmosphere` and `seed` are required. The same seed give
 | Water | `water_depth`, `water_depth_below`, only for a scene with [water](water.md) |
 | Geometry per pixel | `view_zenith_deg`, `view_azimuth_deg`, `sun_zenith_deg`, `sun_azimuth_deg`, `slant_range_m`, `gsd_across_m`, `gsd_along_m` |
 
-`dn` needs the sensor's `optics.aperture_diameter_mm`.
+`dn` needs the sensor's `optics.aperture_diameter_mm`, or its `noise` (published signal-to-noise ratios).
 
 **Change the time, place or view for one run** with [`acquisition`](#acquisition), without editing the scene or sensor:
 
@@ -389,7 +389,7 @@ materials:
 ```
 
 ```json
-{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, detail, semantic_class, instance_id, group, seat, plinth_material, level_with, dirt", "value": "red"}
+{"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/colour", "line": 11, "severity": "error", "code": "unknown_field", "message": "'colour' is not a field here; valid fields are geometry, transform, material, slots, detail, semantic_class, instance_id, group, seat, plinth_material, level_with, dirt, floating", "value": "red"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/geometry/size_m", "line": 7, "severity": "error", "code": "wrong_length", "message": "must be a list of exactly 3 numbers [x, y, z]; got 2 items", "value": "[4.5, 1.8]"}
 {"document": "scene", "source": "scene.yaml", "path": "/objects/car_1/material", "line": 8, "severity": "error", "code": "unknown_reference", "message": "material 'red_pain' is not in the materials table; defined materials are 'grass', 'red_paint'; did you mean 'red_paint'?", "value": "red_pain"}
 {"document": "scene", "source": "scene.yaml", "path": "/sun/solar_zenith_deg", "line": 3, "severity": "error", "code": "out_of_range", "message": "must be at least 0 and less than 90 degrees; got 123.0", "value": 123.0}
@@ -421,7 +421,7 @@ The camera, footprint and layout warnings `orss check` prints are listed in [Che
 | `materials` | By material id, 1 to 1000 |
 | `provenance` | Credit for content made from a data set (`source`, `attribution`, `licence`, `licence_url`, `extract_time`, `origin`, `objects`, `layers`). It changes no image and no input hash; products credit it |
 
-An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `detail` (maps over the surfaces of a mesh with texture coordinates, or the name of a set in the scene's `details`), `group`, `seat`, `level_with`, `plinth_material` and `dirt`.
+An **object** has `geometry`, `transform`, `material` (and/or `slots`), `semantic_class`, `instance_id` (1 or more, unique), and optionally `detail` (maps over the surfaces of a mesh with texture coordinates, or the name of a set in the scene's `details`), `group`, `seat`, `level_with`, `plinth_material`, `floating` (the water stays out of its hull: [boats](water.md#boats)) and `dirt`.
 
 **Groups:** objects with the same `group` are one thing, such as the hull and cabin of a boat. They share `instance_id` and `semantic_class` (materials may differ), may overlap, and are counted once.
 
@@ -789,7 +789,7 @@ scatter:
 | `rotation_deg`, `scale` | Ranges `[min, max]` |
 | `seed` | Default 0 |
 | `on`, `not_on` | [Ground layers](#trees-on-grass-not-on-paths-and-roofs) where copies may and may not stand |
-| `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `dirt` |
+| `choices` | Each: `geometry`, `material` and/or `slots` (or `materials: [{material, weight}]` to draw one per copy), `semantic_class`, `weight`, `z_m`, `seat`, `floating`, `dirt` |
 | `layout` | `{type: random}` (default), `rows` or [`table`](#tables-of-places) |
 
 **Rows** place copies in order, for parked cars, orchards or solar arrays:
@@ -969,7 +969,8 @@ yard-v2 2 van
 | `camera` (`gsd`) | `gsd_m`, `swath_m`, `along_track_m` (default: the swath) |
 | `platform` | `altitude_m`, `view_zenith_deg` (default 0), `view_azimuth_deg` (default 0); `type: fixed` |
 | `detector` | `quantum_efficiency`, `integration_time_s`, `full_well_electrons`, `read_noise_electrons`, `dark_current_electrons_per_s`, `bit_depth`, `gain_electrons_per_dn`, `bias_dn`, `prnu_relative_std`, `drnu_relative_std`, `offset_nonuniformity_electrons`, `pattern_seed` |
-| `optics` | `aperture_diameter_mm` (needed for `dn`; f-number at least 0.5), `transmission`, `blur` |
+| `optics` | `aperture_diameter_mm` (for `dn` without `noise`; f-number at least 0.5), `transmission`, `blur` |
+| `noise` | `none` (default), or `type: signal_to_noise`, `fixed_share`, `bands` (`reference_radiance_w_m2_sr_nm`, `snr`, `fixed_share`, `pixel_size_m` for each band), `digital_numbers` (`type: toa_reflectance`, `bit_depth`, `dn_per_unit_reflectance`, `offset_dn`, `sun_zenith_in_reflectance`); instead of an aperture |
 
 The detector defaults are a generic silicon camera. They are wrong beyond about 1000 nm, so give a short-wave infrared detector its own values. Without `bias_dn` the bias is set so that fewer than 0.5 % of dark pixels read 0; DN 0 means no data ([instrument](../science/physics/instrument.md), section 3b).
 
@@ -1095,7 +1096,7 @@ When a run is loaded with its documents:
 | `grid_too_coarse` | Step above half the narrowest FWHM | Step above a third |
 | `spectrum_outside_grid` | A tabulated material misses the bands' cores | It misses part of the grid |
 | `thermal_not_simulated` | A band or the grid ends beyond 2600 nm ([ADR-0007](../development/adr/0007-thermal.md)) | |
-| `missing_dependency` | `dn` without an aperture | |
+| `missing_dependency` | `dn` without an aperture or `noise` | |
 | `missing_spectra` | a run of measured materials with no spectra installed | |
 | `elevation_mismatch` | | Scene origin and atmosphere surface more than 200 m apart |
 | `aerosol_profile_sensitive` | | Sensor below 3000 m, `aod_550nm` above 0.3, no scale height given: up to 14 % difference |

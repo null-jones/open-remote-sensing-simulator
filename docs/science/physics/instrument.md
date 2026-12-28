@@ -1,6 +1,6 @@
 # Instrument model v0: radiance to digital numbers
 
-Code: `orss.instrument` (`radiance.py`, `noise.py`, `snr.py`, `pipeline.py`, `params.py`, `streams.py`, `_defaults.py`).
+Code: `orss.instrument` (`radiance.py`, `noise.py`, `snr.py`, `ratio.py`, `pipeline.py`, `params.py`, `streams.py`, `_defaults.py`).
 Smile, keystone and pushbroom geometry are not modelled; the spatial blur is section 7.
 
 ## 1. Band radiance
@@ -147,6 +147,7 @@ DOMAIN = 0x4F525353_494E5354  ("ORSS" "INST")
 frame noise, shot   key = (4, frame, row, group, 0)    Poisson on the signal
 frame noise, dark   key = (4, frame, row, group, 1)    Poisson on the dark mean
 frame noise, read   key = (4, frame, row, group, 2)    standard normal
+noise by ratio      key = (5, frame, row, group, 0 | 2)  Poisson, standard normal (section 3d)
 PRNU map            key = (1, row, group)              standard normal
 dark-current map    key = (2, row, group)              standard normal
 offset map          key = (3, row, group)              standard normal
@@ -169,7 +170,7 @@ provenance) are independent. Other packages take their own constant and list it 
 
 | Domain constant | Package | Tags below it |
 |---|---|---|
-| `0x4F525353_494E5354` (`ORSSINST`) | `orss.instrument` | 1 PRNU map, 2 dark-current map, 3 offset map, 4 frame noise |
+| `0x4F525353_494E5354` (`ORSSINST`) | `orss.instrument` | 1 PRNU map, 2 dark-current map, 3 offset map, 4 frame noise, 5 noise by ratio |
 | (next package adds its row) | | |
 
 **Sequence seeds.** NumPy pads the entropy of a seed with zeros, so `5`, `[5, 0]` and `[5, 0, 0, 0]`
@@ -305,6 +306,73 @@ without this package) state the same rule in their field description and evaluat
 inline, and `test_package_api.py` checks that the two agree for bit depths 1 to 32. The default bias
 rule is one function (`_defaults.default_bias_dn`, standard library only) used by both.
 
+### 3d. Noise from a published signal-to-noise ratio (CR-7)
+
+A sensor document may state, per band, `snr` at `reference_radiance_w_m2_sr_nm` (`noise`, type
+`signal_to_noise`) instead of an aperture. No electrons, optics, exposure or detector values are
+then used; the noise is added to the band-mean radiance `L` (after the blur):
+
+```
+v(L) = v_ref (s + (1 − s) L / L_ref),     v_ref = (L_ref / SNR_ref)²
+L'   = k Poisson(L / k) + N(0, s v_ref),  k = (1 − s) v_ref / L_ref
+DN   = clip(rint(q r L' + o), 1, 2^bits − 1)        (0: no data; the largest code: saturated)
+```
+
+`s` is `fixed_share`, the part of the variance at the reference that does not depend on the signal
+(read and dark noise); the rest is shot noise. `E[L'] = L`, `Var L' = v(L)`. `q` is DN per unit of
+reflectance, `o` the offset and `r` the reflectance per unit radiance, `π / (E cos θs)` with the
+run's own solar irradiance `E` (`π / E` for a product that leaves the sun angle out). The digital
+numbers are a data **product's**, not a converter's counts: `detector.bit_depth` (12 for MSI and
+OLI) stays the instrument's, `noise.digital_numbers.bit_depth` (16) is the product's.
+Rounding adds `1/12 DN²`. A band with coarser pixels (`native_gsd_m`) is drawn once per pixel of
+its own. There is no fixed pattern, no striping and no correlation between bands.
+
+**The split of Sentinel-2.** One ratio per band is published, but the dark noise is too: about
+0.5 count in VNIR and 0.7 to 1 in SWIR (Gascon et al. 2017, Remote Sensing 9, 584, section
+4.1.1; 0.85 used). With `A` the counts per unit radiance (`PHYSICAL_GAINS` of a product's
+metadata), the share at the reference is `s = (d / (A L_ref / SNR))²`:
+
+| Bands | b02–b04 | b05, b06 | b07 | b08 | b8a | b11 | b12 |
+|---|---|---|---|---|---|---|---|
+| S2A | 0.05 | 0.10 | 0.13 | 0.03 | 0.08 | 0.89 | 0.60 |
+| S2B | 0.05 | 0.10 | 0.13 | 0.03 | 0.08 | 0.88 | 0.60 |
+| S2C (S2A's gains) | 0.05–0.06 | 0.12, 0.15 | 0.19 | 0.03 | 0.11 | 1 | 0.74 |
+
+SWIR 0.7 to 1 count spans about 0.6 to 1 in b11 and 0.4 to 0.8 in b12 (S2A, S2B). B1, B9 and
+B10 (60 m) are **assumed** to have `s = 1/3`: their pixels are averaged on board, so the noise of
+one detector pixel does not give theirs. The Data Quality Report's example coefficients
+(`α = 0.235` DN, `β = 0.0001991`, noise `√(α²/A² + β L/A)`; that they are B1's is our reading)
+give 0.35 there. A product's own coefficients are in its `MTD_DS.xml` (`<Noise_Model>`).
+
+The ratio relative to the reference one is `x / √(s + (1 − s) x)` at `x` times the reference
+radiance:
+
+| Split | at 0.1 L_ref | at 5 L_ref |
+|---|---|---|
+| shot noise only (`s = 0`) | 0.316 | 2.24 |
+| `s = 0.05` (blue to red) | 0.263 | 2.28 |
+| `s = 1/3` | 0.158 | 2.61 |
+| fixed noise only (`s = 1`) | 0.100 | 5.00 |
+
+For Landsat 8, Morfitt et al. (2015), Remote Sensing 7(2), 2208, Table 3, give `v = a + b L` for
+every band, so `s = a / (a + b L_typical)` (0.33 to 0.75); the ratios at `L_typical` are their
+Table 4 (which `L / √(a + b L)` reproduces within 2.5 %, `a` and `b` being printed with two
+figures). The values and their sources are in the preset files. WorldView Legion publishes no
+ratio at a stated radiance, so it has none.
+
+**The pixel the ratio belongs to.** `pixel_size_m` states the ground pixel a ratio was measured
+on. A band drawn with pixels of another size has the ratio `SNR × drawn side / pixel_size_m`
+(the variance of an average over `n` independent pixels is `1/n`; `s` does not change). Landsat's
+pan is measured on 15 m pixels and drawn on 30 m ones, so 148 becomes 296. A preview with larger
+pixels, or a 60 m band drawn on the 10 m grid, is scaled the same way; `summary.json` gives the
+ratios as drawn (`digital_numbers.snr_at_reference`).
+
+**Resampling is not modelled.** The ratios are those of the instrument. A delivered product is
+resampled, which smooths the noise and correlates neighbouring pixels: for Landsat 8's cubic
+convolution Morfitt et al. (equation 2) give a factor of 0.8 on the standard deviation, so ORSS's
+noise is about a quarter above a Level-1 product's there. No such factor is applied for
+Sentinel-2 either.
+
 ## 4. Analytic SNR
 
 ```
@@ -355,7 +423,7 @@ non-linearity; pixel-to-pixel crosstalk; off-nadir change of pixel footprint (th
 Ω is the optics' IFOV).
 
 **Fields still missing from the sensor document for real sensors (future work):** spectral QE and
-spectral transmission curves; tabulated band responses; per-band integration time; time-delay
+spectral transmission curves; per-band integration time; time-delay
 integration and binning; central obscuration; spectrometer slit and dispersion; per-band full well,
 read noise and gain.
 
