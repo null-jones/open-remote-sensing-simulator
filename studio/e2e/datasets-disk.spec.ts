@@ -28,12 +28,9 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   const share = page.getByRole('textbox', { name: 'Lawns, exact' });
   await share.fill('40');
   await share.press('Enter');
-  // how many of each, and which images the time is for, behind the icon
-  await button(page, 'About Time and disk').click();
-  await expect(page.getByText(/For all 20 images: \d+ car parks and \d+ lawns/)).toBeVisible({
-    timeout: LONG,
-  });
-  await page.keyboard.press('Escape');
+  // the set is written and its figures are back
+  await expect(button(page, /^Lawns\s*40%/)).toBeVisible({ timeout: LONG });
+  await expect(page.locator('.datasets-cost')).toContainText(/free/, { timeout: LONG });
   for (const [width, height] of WIDTHS) {
     await page.setViewportSize({ width, height });
     await expect(page.locator('.datasets-cost')).toContainText(/free/);
@@ -44,6 +41,12 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
     await shot(page, `wp218e-new-${width}`);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  // how many of each, and which images the time is for, behind the icon
+  await button(page, 'About Time and disk').click();
+  await expect(page.getByText(/For all 20 images: \d+ car parks and \d+ lawns/)).toBeVisible({
+    timeout: LONG,
+  });
+  await page.keyboard.press('Escape');
   await share.fill('0');
   await share.press('Enter');
   await button(page, 'About Time and disk').click();
