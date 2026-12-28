@@ -981,7 +981,8 @@ A bin of the sky table holds one value. These shapes' bins are means weighted by
 `sin(zenith)`, as an upright wall weighs them, then scaled so that level ground gets exactly
 `pi`; weighted by `cos(zenith)` like the other shapes' they would leave a wall up to a quarter
 short of the bounce where the air is thin. Mirrors read the functions themselves, level beyond 89
-degrees: nearer the horizon no solved angle constrains them, and their sum can turn negative.
+degrees: nearer the horizon no solved angle constrains them; not held, the worst error at 89.8
+degrees would be twice as large, and their sum can turn negative.
 
 *Error against a solve over that ground* (PythonicDISORT with its own Lambertian surface, 32
 streams, which shares only the layers' optics with the tables), sky radiance in 17 zenith angles
