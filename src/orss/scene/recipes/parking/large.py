@@ -130,11 +130,12 @@ def _islands_of_row(
     spacing: float,
     wide: float,
     planting: Planting,
+    ends: tuple[bool, bool],
 ) -> list[Island]:
-    """Islands at both ends of a row and every ``spacing`` metres along it."""
+    """Islands at the ends of a row that ``ends`` names and every ``spacing`` metres along it."""
     lo, hi = u
     out = []
-    at = [lo, hi - wide]
+    at = [place for place, end in zip((lo, hi - wide), ends, strict=True) if end]
     x = lo + spacing * float(rng.uniform(0.6, 1.1))
     while x < hi - wide - 0.55 * spacing:
         at.append(x)
@@ -281,6 +282,8 @@ def _fill_cell(
         for i in medians:
             gaps[i] += rest / len(medians)
 
+    # a row that runs up to a planted strip needs no island of its own beside it
+    ends = (before not in strips, after not in strips) if along_x else (True, True)
     spacing = float(rng.uniform(14.0, 30.0)) * size.bay_m / 2.5
     wide = round(float(rng.uniform(1.1, 2.0)), 2)
     planting: Planting = ("tree", "tree", "shrubs", "grass")[int(rng.integers(4))]
@@ -341,7 +344,7 @@ def _fill_cell(
         draft.zone_of.append(zone)
         draft.islands += _islands_of_row(
             rng, cell, along_x, (lo, hi), (starts[i], starts[i] + sizes[i]),
-            spacing if rows_angle == 90 else math.inf, wide, planting,
+            spacing if rows_angle == 90 else math.inf, wide, planting, ends,
         )  # fmt: skip
 
 
