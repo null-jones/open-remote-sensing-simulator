@@ -13,6 +13,7 @@ beyond the north edge and the street beyond the south edge.
 
 import itertools
 import math
+from collections import Counter
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -72,11 +73,19 @@ _LOOP_FROM_M = 58.0
 """A lot whose sides are both this long has a loop road with bays round the edge."""
 _WALK_WIDE_M = 2.6
 _CROSSING_WIDE_M = 3.0
-_WALK_COLUMN_M = 8.0
+_WALK_COLUMN_M = 14.0
 """The narrowest column of sections that can have the walkway."""
+_LANE_MOST_M = 7.0
+_ONE_WAY_MOST_M = 5.0
+"""The widest two-way and one-way lanes of a large lot (chosen)."""
+_MEDIAN_WIDE_M = 2.4
+_ANGLED_FROM_M = 24.0
+"""The shortest section with angled rows: five bays and an island at each end."""
+_LEAST_ROW = 5
+"""The fewest bays of an angled row."""
 _MEDIAN_FROM_M = 9.0
 """The shortest island that may stand by a lane with no bay against its side."""
-_STRIPS_FROM_M = 50.0
+_STRIPS_FROM_M = 70.0
 """Drive-throughs of a lot this wide have planted strips beside them."""
 
 
@@ -136,112 +145,238 @@ def _islands_of_row(
     return out
 
 
+@dataclass(frozen=True)
+class _Sizes:
+    """The sizes of one lot's rows and lanes, in metres."""
+
+    bay_m: float
+    """The width of a bay."""
+    depth_m: float
+    lane_m: float
+    """A two-way lane."""
+    one_way_m: float
+
+
+@dataclass(frozen=True)
+class _Side:
+    """One side of a section across its rows: where it starts and the lane there, if rows can
+    stand against it."""
+
+    at: float
+    lane: float | None
+
+
+def _sides(cell: _Cell, along_x: bool, strips: set[float], lane_m: float) -> tuple[_Side, _Side]:
+    """The two sides of a section across its rows. A lane with a planted strip beside it
+    serves no row."""
+    low, high = (cell.y0, cell.y1) if along_x else (cell.x0, cell.x1)
+    before, after = (cell.south, cell.north) if along_x else (cell.west, cell.east)
+    if not along_x:
+        before = None if before in strips else before
+        after = None if after in strips else after
+    return (
+        _Side(low if before is None else before + lane_m / 2, before),
+        _Side(high if after is None else after - lane_m / 2, after),
+    )
+
+
+def _row_depth(way: str, size: _Sizes) -> tuple[int, float, float]:
+    """``(angle, depth of a row, width of its lane)`` of the rows within a section."""
+    if way != "angled":
+        return 90, size.depth_m, size.lane_m
+    theta = math.radians(60)
+    deep = size.depth_m * math.sin(theta) + size.bay_m * math.cos(theta)
+    return 60, deep, size.one_way_m
+
+
+def _stack(
+    cell: _Cell, way: str, size: _Sizes, strips: set[float]
+) -> tuple[bool, bool, int, bool, float]:
+    """How many rows fit across a section: ``(a row against the lower lane, one against the
+    upper, whole modules of row, lane, row, one more row with its lane, what is over)``."""
+    low, high = _sides(cell, way != "ns", strips, size.lane_m)
+    _, deep, lane = _row_depth(way, size)
+    room = high.at - low.at + 1e-6
+    under = low.lane is not None and room >= size.depth_m
+    over = high.lane is not None and room >= size.depth_m * (1 + under)
+    rest = room - size.depth_m * (under + over)
+    module = 2 * deep + lane
+    count = max(0, int(rest // module))
+    rest -= count * module
+    half = rest >= deep + lane
+    if half:
+        rest -= deep + lane
+    return under, over, count, half, max(0.0, rest - 1e-6)
+
+
+def _holds(cell: _Cell, way: str, size: _Sizes, strips: set[float]) -> int:
+    """About how many bays a section holds with its rows ``way``; 0 where angled rows would
+    not be whole rows."""
+    under, over, count, half, _ = _stack(cell, way, size, strips)
+    length = (cell.x1 - cell.x0) if way != "ns" else (cell.y1 - cell.y0)
+    edge = max(0, int((length - 3.0) // size.bay_m))
+    inner = 2 * count + half
+    if way == "angled":
+        if length < _ANGLED_FROM_M or not inner:
+            return 0
+        return (under + over) * edge + inner * max(0, int((length - 8.0) // (size.bay_m * 1.155)))
+    return (under + over + inner) * edge
+
+
 def _fill_cell(
     draft: _Draft,
     zone: int,
     cell: _Cell,
     way: str,
-    dims: Dims,
-    aisle_m: float,
-    one_way_m: float,
-    depth: float,
-    width: float,
+    size: _Sizes,
+    lanes: dict[tuple[bool, float], int],
+    strips: set[float],
     rng: np.random.Generator,
 ) -> None:
-    """Modules of an aisle with a row on each side across one section, ``way`` ``'ew'``,
-    ``'ns'`` or ``'angled'`` (rows east-west, leaning)."""
+    """Rows across one section, ``way`` ``'ew'``, ``'ns'`` or ``'angled'`` (rows east-west,
+    leaning): back to back with lanes of ordinary width between, and a row against each lane
+    that bounds the section. What is over becomes planted medians and slightly wider lanes."""
     along_x = way != "ns"
-    angle = 90
-    a = aisle_m
-    deep = depth
-    if way == "angled":
-        angle = 60 if rng.random() < 0.7 else 45
-        theta = math.radians(angle)
-        a = one_way_m
-        deep = depth * math.sin(theta) + width * math.cos(theta)
+    angle, deep, lane_m = _row_depth(way, size)
     lo, hi = (cell.x0, cell.x1) if along_x else (cell.y0, cell.y1)
-    low, high = (cell.y0, cell.y1) if along_x else (cell.x0, cell.x1)
+    low, high = _sides(cell, along_x, strips, size.lane_m)
     before, after = (cell.west, cell.east) if along_x else (cell.south, cell.north)
-    under, over = (cell.south, cell.north) if along_x else (cell.west, cell.east)
-    module = 2 * deep + a
-    room = high - low
-    count = int((room + 1e-6) // module)
-    spare = room - count * module
-    half = count > 0 and spare >= deep + a
+    under, over, count, half, rest = _stack(cell, way, size, strips)
+
+    # from the lower side up: "E" a row against a bounding lane, "r" and "u" the rows below
+    # and above a lane of the section, "A" that lane
+    parts = [["r", "A", "u"] for _ in range(count)]
     if half:
-        spare -= deep + a
-    if count == 0:
-        if room < deep + a - 1e-6:
-            return
-        half, spare = True, room - deep - a
-    slots = count + int(half)
-    # what is over lies between the modules, and before the first where no lane runs there
-    gaps = [float(g) for g in rng.dirichlet(np.ones(slots + 1)) * spare]
-    # a row lies close by a lane: what would be bare beside one goes between the modules
-    for edge, lane in ((0, under), (-1, over)):
-        if lane is not None and slots > 1:
-            gaps[1:-1] = [g + gaps[edge] / (slots - 1) for g in gaps[1:-1]]
-            gaps[edge] = 0.0
-    spacing = float(rng.uniform(9.0, 24.0)) * width / 2.5
-    wide = round(float(rng.uniform(1.1, 2.3)), 2)
+        at = int(rng.integers(count + 1))
+        if at == 0 and low.lane is None:
+            lower = True
+        elif at == count and high.lane is None:
+            lower = False
+        elif at in (0, count) and count:
+            lower = at == 0
+        else:
+            lower = bool(rng.random() < 0.5)
+        parts.insert(at, ["r", "A"] if lower else ["A", "u"])
+    items = (["E"] if under else []) + [x for part in parts for x in part] + (["F"] if over else [])
+    if not items:
+        return
+    gaps = [0.0] * (len(items) + 1)
+    medians = [i for i in range(1, len(items)) if "A" not in (items[i - 1], items[i])]
+    lane_count = items.count("A")
+    wider = 0.0
+    if medians:
+        each = min(rest / len(medians), _MEDIAN_WIDE_M)
+        for i in medians:
+            gaps[i] = each
+        rest -= each * len(medians)
+    if lane_count:
+        most = _ONE_WAY_MOST_M if way == "angled" else _LANE_MOST_M
+        wider = min(rest / lane_count, max(0.0, most - lane_m))
+        rest -= wider * lane_count
+    if low.lane is None:
+        gaps[0] = rest
+    elif high.lane is None:
+        gaps[-1] = rest
+    elif medians:
+        for i in medians:
+            gaps[i] += rest / len(medians)
+
+    spacing = float(rng.uniform(14.0, 30.0)) * size.bay_m / 2.5
+    wide = round(float(rng.uniform(1.1, 2.0)), 2)
     planting: Planting = ("tree", "tree", "shrubs", "grass")[int(rng.integers(4))]
     east = rng.random() < 0.5
-    single_at = int(rng.integers(slots)) if half else -1
-    v = low
-    for i in range(slots):
-        gap = gaps[i]
-        inner = (lo + 0.3, hi - 0.3)
-        if gap >= 1.0 and i > 0:
-            box = _box_of(cell, along_x, *inner, v + 0.1, v + gap - 0.1)
-            draft.islands.append(Island(box, planting))
+    starts: list[float] = []
+    sizes = [size.depth_m if x in "EF" else (lane_m + wider if x == "A" else deep) for x in items]
+    v = low.at
+    for gap, take in zip(gaps, sizes, strict=False):
         v += gap
-        single = i == single_at
-        first_side = (rng.random() < 0.5) if single else True
-        rows = []
-        if not single or first_side:
-            rows.append(-1)
-        if not single or not first_side:
-            rows.append(1)
-        line = v + (deep if -1 in rows else 0.0) + a / 2
+        starts.append(v)
+        v += take
+
+    numbers: dict[int, int] = {}
+    for i, item in enumerate(items):
+        if item != "A":
+            continue
+        line = starts[i] + sizes[i] / 2
         start = before if before is not None else lo
         end = after if after is not None else hi
         a_end, b_end = (start, line), (end, line)
         if not along_x:
             a_end, b_end = (line, start), (line, end)
-        heading_east = (i % 2 == 0) == east
         one_way = way == "angled"
-        if one_way and not heading_east:
+        if one_way and (len(numbers) % 2 == 0) != east:
             a_end, b_end = b_end, a_end
-        number = len(draft.aisles)
-        draft.aisles.append(Aisle(a_end, b_end, a, one_way))
-        t = unit(a_end, b_end)
+        numbers[i] = len(draft.aisles)
+        draft.aisles.append(Aisle(a_end, b_end, sizes[i], one_way))
+
+    for i, item in enumerate(items):
+        if i in medians and gaps[i] >= 1.0:
+            top = starts[i] - 0.1
+            box = _box_of(cell, along_x, lo + 0.3, hi - 0.3, top - gaps[i] + 0.2, top)
+            draft.islands.append(Island(box, planting))
+        if item == "A":
+            continue
+        if item in "EF":
+            side = low if item == "E" else high
+            assert side.lane is not None  # noqa: S101
+            number = lanes[along_x, side.lane]
+            rows_angle = 90
+        else:
+            number = numbers[i + 1 if item == "r" else i - 1]
+            rows_angle = angle
+        aisle = draft.aisles[number]
+        t = unit(aisle.a, aisle.b)
         normal = left_of(t)
-        for below in rows:  # -1: the row on the lower side of the lane, +1: on the upper
-            across = (0.0, 1.0) if along_x else (1.0, 0.0)
-            side = 1 if normal[0] * across[0] + normal[1] * across[1] > 0 else -1
-            s = []
-            for u in (lo, hi):
-                point = (u, line) if along_x else (line, u)
-                s.append((point[0] - a_end[0]) * t[0] + (point[1] - a_end[1]) * t[1])
-            draft.runs.append(Run(number, side * below, min(s), max(s), angle))
-            draft.zone_of.append(zone)
-            near = line + below * a / 2
-            far = line + below * (a / 2 + deep)
-            draft.islands += _islands_of_row(
-                rng, cell, along_x, (lo, hi), (min(near, far), max(near, far)),
-                spacing, wide, planting,
-            )  # fmt: skip
-        v = line + a / 2 + (deep if 1 in rows else 0.0)
+        middle = starts[i] + sizes[i] / 2
+        line = aisle.a[1] if along_x else aisle.a[0]
+        towards = 1.0 if middle > line else -1.0
+        leftward = normal[1] if along_x else normal[0]
+        s = []
+        for u in (lo, hi):
+            point = (u, line) if along_x else (line, u)
+            s.append((point[0] - aisle.a[0]) * t[0] + (point[1] - aisle.a[1]) * t[1])
+        draft.runs.append(
+            Run(number, 1 if leftward * towards > 0 else -1, min(s), max(s), rows_angle)
+        )
+        draft.zone_of.append(zone)
+        draft.islands += _islands_of_row(
+            rng, cell, along_x, (lo, hi), (starts[i], starts[i] + sizes[i]),
+            spacing if rows_angle == 90 else math.inf, wide, planting,
+        )  # fmt: skip
+
+
+def _fitted(
+    splits: list[float], low: float, high: float, south: bool, d: float, a: float
+) -> list[float]:
+    """The cross lanes moved so that rows fill each section below the last exactly: rows
+    against its lanes and whole modules between. ``south``: a lane runs along ``low``."""
+    out: list[float] = []
+    at = low
+    for i, y in enumerate(splits):
+        lane_below = south or i > 0
+        start = at + a / 2 if lane_below else at
+        edges = d * (1 + lane_below)
+        fits = [edges + k * (2 * d + a) + h * (d + a) for k in range(16) for h in (0, 1)]
+        room = y - a / 2 - start
+        fit = min(fits, key=lambda f: abs(f - room))
+        at = start + fit + a / 2 + 0.01
+        if at > high - 2 * d - a:  # no room for the section above
+            break
+        out.append(at)
+    return out
 
 
 def _walk_x(columns: list[tuple[float, float]], door_x: float) -> float | None:
     """Where the walkway runs from the store to the street: in the column of sections before
-    the door if it is wide enough, else in the widest; ``None`` if none is."""
+    the door if it is wide enough, else in the widest; ``None`` if none is. In a narrow column
+    it keeps to one side, so that the rows there keep their length."""
     wide = [c for c in columns if c[1] - c[0] >= _WALK_COLUMN_M]
     if not wide:
         return None
     x0, x1 = next((c for c in wide if c[0] <= door_x <= c[1]), max(wide, key=lambda c: c[1] - c[0]))
-    return min(max(door_x, x0 + 3.5), x1 - 3.5)
+    if x1 - x0 < 24.0:
+        return x0 + 1.5 if door_x - x0 < x1 - door_x else x1 - 1.5
+    return min(max(door_x, x0 + 8.0), x1 - 8.0)
 
 
 def _walk(aisles: list[Aisle], x: float, top: float) -> tuple[list[Polygon], list[Polygon]]:
@@ -274,30 +409,32 @@ def _walk(aisles: list[Aisle], x: float, top: float) -> tuple[list[Polygon], lis
     return strips, crossings
 
 
-def _ways_of(cells: list[_Cell], rng: np.random.Generator) -> list[str]:
-    """A row direction for each section: not all alike where there are two or more."""
-    out = []
+def _ways_of(
+    cells: list[_Cell],
+    size: _Sizes,
+    strips: set[float],
+    walk_x: float | None,
+    rng: np.random.Generator,
+) -> list[str]:
+    """A row direction for each section, among those that hold nearly as many bays as the
+    best; not all alike where another direction holds enough."""
+    holds = []
     for cell in cells:
-        across = cell.west is not None and cell.east is not None
-        upright = cell.south is not None or cell.north is not None
-        options = ["ew", "ew"]
-        if upright:
-            options += ["ns", "ns"]
-        if across:
-            options += ["angled"]
-        if cell.x1 - cell.x0 < 16.0 and upright:
-            options = ["ns"]
-        elif cell.y1 - cell.y0 < 16.0:
-            options = ["ew"]
+        ways = ["ew", "ns", "angled"]
+        if walk_x is not None and cell.x0 <= walk_x <= cell.x1:
+            ways = ["ew"]  # rows along the walkway, or leaning, would be cut to pieces by it
+        holds.append({way: _holds(cell, way, size, strips) for way in ways})
+    out = []
+    for found in holds:
+        best = max(found.values())
+        options = [w for w, n in found.items() if n >= (0.75 if w == "angled" else 0.85) * best]
         out.append(options[int(rng.integers(len(options)))])
     if len(cells) > 1 and len(set(out)) == 1:
         for i in rng.permutation(len(cells)):
-            cell = cells[i]
-            other = "ns" if out[i] == "ew" else "ew"
-            if min(cell.x1 - cell.x0, cell.y1 - cell.y0) >= 16.0 and (
-                other == "ew" or cell.south is not None or cell.north is not None
-            ):
-                out[i] = other
+            best = max(holds[i].values())
+            others = [w for w, n in holds[i].items() if w != out[i] and n >= 0.7 * best > 0]
+            if others:
+                out[i] = others[0]
                 break
     return out
 
@@ -349,8 +486,9 @@ def _layout(seed: int, width_m: float, depth_m: float, dims: Dims) -> _Lot:
     rng = stream(seed, "large_shape")
     w = round(dims.bay_width_m * float(rng.uniform(1.0, 1.04)), 3)
     d = round(dims.bay_depth_m * float(rng.uniform(1.0, 1.03)), 3)
-    a = round(dims.two_way_m * float(rng.uniform(1.0, 1.08)), 2)
-    one_way = round(dims.one_way(60) * float(rng.uniform(1.0, 1.15)), 2)
+    a = round(min(dims.two_way_m * float(rng.uniform(1.0, 1.08)), _LANE_MOST_M), 2)
+    wanted = dims.one_way(60) * float(rng.uniform(1.0, 1.1))
+    one_way = round(min(max(wanted, 4.0), _ONE_WAY_MOST_M), 2)
     width, height, m = width_m, depth_m, _MARGIN_M
     loop = min(width, height) >= _LOOP_FROM_M
     front = height - m - d - a / 2  # the road before the store, a row of bays north of it
@@ -373,7 +511,8 @@ def _layout(seed: int, width_m: float, depth_m: float, dims: Dims) -> _Lot:
         spines = _splits(x_lo, x_hi, drives + 1, rng)
     deep = front - y_lo
     crosses = _splits(y_lo, front, 1 + sum(deep >= least for least in (52.0, 100.0, 150.0)), rng)
-    strip = float(rng.uniform(1.6, 3.2)) if width >= _STRIPS_FROM_M else 0.0
+    crosses = _fitted(crosses, y_lo, front, south is not None, d, a)
+    strip = float(rng.uniform(1.6, 2.4)) if width >= _STRIPS_FROM_M else 0.0
 
     draft = _Draft([], [], [], [], [])
     draft.aisles.append(Aisle((x_lo, front), (x_hi, front), a))
@@ -425,14 +564,16 @@ def _layout(seed: int, width_m: float, depth_m: float, dims: Dims) -> _Lot:
     walk = float(rng.uniform(3.0, 4.5))
     door_x = left + store_wide * float(rng.uniform(0.3, 0.7))
     walk_x = _walk_x(sorted({(c.x0, c.x1) for c in cells}), door_x)
-    ways = _ways_of(cells, rng)
-    for i, cell in enumerate(cells):
-        if walk_x is not None and cell.x0 <= walk_x <= cell.x1 and ways[i] == "ns":
-            ways[i] = "ew"  # a lane along the walkway would leave no room for it
+    size = _Sizes(w, d, a, one_way)
+    planted = set(spines) if strip else set()
+    # the lane along each line that bounds a section, by whether it runs east-west
+    lanes: dict[tuple[bool, float], int] = {}
+    for n, aisle in enumerate(draft.aisles):
+        along_x = aisle.a[1] == aisle.b[1]
+        lanes[along_x, aisle.a[1] if along_x else aisle.a[0]] = n
+    ways = _ways_of(cells, size, planted, walk_x, rng)
     for zone, (cell, way) in enumerate(zip(cells, ways, strict=True)):
-        _fill_cell(
-            draft, zone, cell, way, dims, a, one_way, d, w, stream(seed, f"large_cell_{zone}")
-        )
+        _fill_cell(draft, zone, cell, way, size, lanes, planted, stream(seed, f"large_cell_{zone}"))
 
     # planted strips beside the drive-throughs, broken where an aisle joins
     if strip:
@@ -592,8 +733,17 @@ def make_large(
                 return n
         return -1
 
+    def leans(bay: Bay) -> bool:
+        lane = draft.aisles[bay.aisle]
+        t = unit(lane.a, lane.b)
+        axis = math.radians(bay.axis_deg)
+        return abs(math.cos(axis) * t[0] + math.sin(axis) * t[1]) > 0.2
+
+    row = Counter(b.run for b in bays if leans(b))
+    bays = tuple(b for b in bays if not leans(b) or row[b.run] >= _LEAST_ROW)
+
     rng = stream(seed, "large_things")
-    usable = [i for i, b in enumerate(bays) if b.kind == "car"]
+    usable = [i for i, b in enumerate(bays) if b.kind == "car" and not leans(b)]
     shelters = _spread(rng, bays, usable, max(0, round(len(bays) / 70)), 24.0)
     usable = [i for i in usable if i not in set(shelters)]
     # the bays of a section that a tree island or a bin took
@@ -634,7 +784,8 @@ def make_large(
                 rectangle(cell.x0, cell.y0, cell.x1, cell.y1),
                 occupancy=float(draw.uniform(0.45, 1.5)),
                 # a section surfaced again has its lines painted again
-                paint=float(draw.uniform(1.02, 1.12) if kind < 0.16 else draw.uniform(0.7, 1.0)),
+                # never so worn that a half-empty section reads as bare paving
+                paint=float(draw.uniform(1.02, 1.12) if kind < 0.16 else draw.uniform(0.86, 1.0)),
                 surface="new" if kind < 0.16 else ("old" if kind < 0.34 else "as the rest"),
             )
         )

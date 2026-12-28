@@ -401,7 +401,8 @@ of a large lot can bring back something another setting left out.
 and it holds what fits. A store stands beyond one edge with a road and a footway before it,
 drive-throughs run from the street with planted strips, cross aisles part the lot into sections
 with their own row direction, occupancy, paint and surface (a section surfaced again has a
-sealed joint and newer lines), lots of 58 m and more have a loop round the edge. A walkway runs
+sealed joint and newer lines), lots of 58 m and more have a loop round the edge. Rows stand back to back with lanes of ordinary width (angled rows have at least five bays),
+about 36 m² of lot a bay in the median. A walkway runs
 from the store to the street with a zebra crossing over every lane it meets; there are trolley
 shelters, charging posts, yellow-marked bays near the door and 1 to 3 % as many cars under way in
 the lanes as are parked. A lot of some hundred bays gives up, after the list above and only as needed,
