@@ -7,8 +7,8 @@ or operator.
 
 | Id | Bands | GSD at nadir | Spectral responses | DN and noise |
 |---|---|---|---|---|
-| `sentinel2a_msi`, `sentinel2b_msi`, `sentinel2c_msi` | 13 | 10, 20, 60 m | flat-topped, from published centres and widths | no |
-| `landsat8_oli` | 9 | 30 m | flat-topped, from published centres and widths | no |
+| `sentinel2a_msi`, `sentinel2b_msi`, `sentinel2c_msi` | 13 | 10, 20, 60 m | flat-topped, from published centres and widths | yes, from measured ratios |
+| `landsat8_oli` | 9 | 30 m | flat-topped, from published centres and widths | yes, measured noise model |
 | `generic_vnir_swir_10nm` | 211 | synthetic | Gaussian | yes, illustrative |
 | `wyvern_dragonette_001` to `_005` | 23 or 31 | 5.3 m | Wyvern's published curves | yes, detector assumed |
 | `worldview_legion` | 1 pan + 8 | 0.34 and 1.36 m | flat-topped, from published edges | no |
@@ -21,6 +21,38 @@ and its description repeats what is assumed, so a run's records carry it too.
 **Published** means a public page states it. **Derived** means ORSS computed it from published
 figures. **Assumed** means nobody published it (or ORSS found no public figure), and the value is a
 stand-in to replace when a better one is known.
+
+## Noise and digital numbers of Sentinel-2 and Landsat 8
+
+These presets have no aperture. Their noise is stated as published: a signal-to-noise ratio per
+band at a reference radiance. Ask a run for `outputs: [..., dn]`; `summary.json` gives, under
+`digital_numbers`, what turns a number back into radiance. Radiance and reflectance stay free of
+noise.
+
+| | Sentinel-2A, B, C | Landsat 8 |
+|---|---|---|
+| Ratio | measured on the sun diffuser, 2025 ([ESA's Data Quality Report](https://sentiwiki.copernicus.eu/__attachments/a_67acc35e81cca6b7f0489e5f5cf0afa94f1f0ba1d81b843ba3b3418a33887767/S2-OMPC.CS.DQR.001.09-2026-i128r0-MSI-L1C-DQR-October-2026.pdf), October 2026, Table 8) | measured in orbit ([Morfitt et al. 2015](https://doi.org/10.3390/rs70202208), Table 4) |
+| Shot and fixed noise | **assumed**: a third of the variance at the reference is fixed | measured (their Table 3) |
+| Digital numbers | Level-1C: reflectance x 10000 + 1000, 16 bits | Level-1: reflectance without the sun angle = 0.00002 DN − 0.1, 16 bits |
+| 0 and 65535 | no data, saturated | no data, saturated |
+
+The instruments digitise with 12 bits; the numbers above are those of the delivered products. The
+reflectance uses ORSS's own solar irradiance, so a number differs from a real product's by the
+ratio of the two irradiances. No striping and no fixed pattern. What a third of fixed noise changes
+in dark and bright targets, and how to use a product's own coefficients, is in
+[the instrument note](../science/physics/instrument.md), section 3d.
+
+A sensor of your own takes the same statement:
+
+```yaml
+noise:
+  type: signal_to_noise
+  fixed_share: 0.333              # of the noise variance at the reference radiance
+  bands:
+    b04: {reference_radiance_w_m2_sr_nm: 0.108, snr: 219}   # one entry per band
+  digital_numbers: {type: toa_reflectance, bit_depth: 16, dn_per_unit_reflectance: 10000, offset_dn: 1000}
+# no optics.aperture_diameter_mm; "noise: none" or no noise: digital numbers need an aperture
+```
 
 ## Wyvern Dragonette
 
@@ -100,7 +132,7 @@ and [NASA CSDA](https://science.nasa.gov/earth-science/csda/vendor-vantor/).
 | Panchromatic MTF at Nyquist | published, **design requirement, not measured in orbit** | 9 to 10 % (geometric mean); preset 0.095 |
 | Multispectral MTF at Nyquist | derived by ORSS | 0.57 (see below) |
 | Aperture | published, not exact | "slightly below 1 m" (1.1 m on earlier WorldView satellites); not set, so no DN |
-| Detector, noise | not used | no noise is modelled; eoPortal quotes an SNR requirement of about 120 |
+| Detector, noise | not used | no noise is modelled: eoPortal quotes an SNR requirement of about 120 but no radiance for it |
 
 The MTF and aperture are from [eoPortal's archived page](https://www.eoportal.org/ftp/satellite-missions/w/WorldviewLegion_111021/WorldviewLegion.html)
 and the [SmallSat paper SSC20-I-05](https://digitalcommons.usu.edu/cgi/viewcontent.cgi?article=4709&context=smallsat),

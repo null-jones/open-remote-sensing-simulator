@@ -25,6 +25,8 @@ Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
 
+- The Sentinel-2A, 2B, 2C and Landsat 8 presets now have noise, from published signal-to-noise ratios, and give digital numbers as their data products do (Level-1C, Level-1; before, a run could not ask them for `dn`). No run that could be made before changes: radiance, reflectance, labels and input hashes are the same. A sensor document may state its noise the same way (`noise`, instead of an aperture).
+
 - Radiance and the noise estimate may differ from before in the last bit (about 1e-7): the spectra a light path met are now multiplied in a fixed order. With it, the size of the tiles, how a tile is split to keep its memory, and the number of workers give the same bytes.
 - A scene built from a map again, without options, is a new scene: houses now have gabled or hipped roofs, eaves, chimneys, roof windows, windows (dark matt panes; `glass_windows` makes them glass), doors and several wall colours. `buildings: plain` (`--buildings plain`) builds what was built before. Scene documents you already have keep their hashes and pictures.
 - Water has walls: at its outline and at every step between bottom zones. A slanted view stops on them where before it passed under a step to the deepest bottom, or under the bank, so pixels near steps and edges, their `water_depth` and their radiance, and the shadows on the bottom beside steps, differ. A level pool away from its edges and steps gives the same bytes; a scene document's hash is unchanged. The light on walls is approximate: against Monte Carlo, walls to 20 m, the mean error is 15 % under a clear sky (from 97 % too dark to 69 % too bright) and 11 % under an overcast one (79 % too dark to 34 % too bright).
