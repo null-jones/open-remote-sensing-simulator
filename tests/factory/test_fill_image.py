@@ -198,7 +198,9 @@ def test_wp211l_c1_a_set_whose_images_no_car_park_fills_says_so(
     )
     said = plan_dataset(spec).site_warnings
     assert [("sensor.chip_px" in w and "view.gsd_m.max" in w) for w in said] == [True] * warns
-    text = card(spec, {}, set_report(spec, {}) | {"complete": True}, {})
+    report = set_report(spec, {})
+    assert ("fill_warning" in report) is warns
+    text = card(spec, {}, report | {"complete": True}, {})
     assert ("car_park.fill_image cannot fill" in text) is warns
 
 

@@ -24,6 +24,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from orss.factory.chip import INSTANCES_NAME, value_digest
+from orss.factory.draws import fill_warning
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, NO_LABEL, SURFACES
 from orss.factory.noise import HELD, MIN_PIXELS, NOISE_LIMIT, REGIONS, region_name
 from orss.factory.site import overlaps
@@ -557,8 +558,11 @@ def set_report(spec: DatasetSpec, chips: Mapping[str, Path]) -> dict[str, Any]:
     noise = {k: c["noise"] for k, c in read.items()}
     judged = {band for n in noise.values() for band in n.judged}
     unjudged = {band for n in noise.values() for band in n.unjudged} - judged
+    unfilled = fill_warning(spec)
     return {
         **site,
+        # not a fault: the set may be released
+        **({"fill_warning": unfilled} if unfilled else {}),
         "chips": len(chips),
         "fails": fails,
         "release": [f"{key}: {line}" for key, n in noise.items() for line in n.lines],

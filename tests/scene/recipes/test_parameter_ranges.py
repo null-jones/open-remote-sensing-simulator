@@ -64,6 +64,10 @@ def test_wp113j_b2_a_lawn_with_every_wear_at_its_most_is_valid(condition: float)
 @pytest.mark.parametrize(("name", "value"), CAR_PARK)
 def test_wp113j_b2_every_car_park_parameter_value_is_valid(name: str, value: float) -> None:
     for condition in CONDITIONS:
+        if name.startswith("lot_"):  # only the large layout takes them, and it takes both
+            sides = {"lot_width_m": 40.0, "lot_depth_m": 40.0, name: value}
+            spec_of(car_park(layout="large", condition=condition, **sides))
+            continue
         spec_of(car_park(**{"bays": 24, "condition": condition, name: value}))
         if name != "rows" and (name != "bays" or value >= 24):
             spec_of(car_park(**{"bays": 40, "layout": "blocks", "condition": condition,

@@ -1139,7 +1139,6 @@ def check_dataset(out: str | os.PathLike[str]) -> dict[str, Any]:
         report["stopped"] = str(marker.get("stopped", ""))
     except (OSError, ValueError, AttributeError, TypeError):
         report["warnings"], report["stopped"] = [], ""
-    report["fill_warning"] = fill_warning(spec) or ""  # not a fault: it may be released
     fails = report["fails"]
     fails += _manifest_problems(folder, chips)
     fails += _split_file_problems(folder, chips)
