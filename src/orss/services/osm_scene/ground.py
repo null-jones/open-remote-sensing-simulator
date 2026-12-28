@@ -200,7 +200,7 @@ class Layers:
         assumes: Assumes | None = None,
     ) -> None:
         """One layer (more if a mask is full) over the polygons."""
-        swards = self.swards if roles in ("grass", "lawn") else None
+        swards = self.swards if roles in (_MIXES["grass"], "lawn") else None
         parts: list[tuple[float, float]] = []
         items: list[tuple[Source, dict[str, Any], int]] = []
         for source, polygons in shapes:
@@ -225,8 +225,8 @@ class Layers:
             else:
                 fields = _merged(self.paint(roles), extra)
             start += len(chunk)
-            added = self.add(
-                name, fields, [mask, self.rectangle()], semantic_class, sources, assumed)  # fmt: skip
+            masks = [mask, self.rectangle()]
+            added = self.add(name, fields, masks, semantic_class, sources, assumed)
             self.roles[added] = roles if isinstance(roles, str) else None
 
     def _sward_ramp(
@@ -939,7 +939,7 @@ def build_ground(
     base = base_surface(options, use)
     _ground_areas(features, out, report, options)
     if note := out.swards.note():
-        report.assume(note)
+        report.note(note)
     _water(features, out, report, options)
     _wear(_roads(features, out, report, options), out, options, patches)
     gardens = []

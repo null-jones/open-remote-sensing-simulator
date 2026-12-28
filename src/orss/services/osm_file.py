@@ -9,6 +9,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import get_args
 
 from orss.errors import (
     InvalidArgumentError,
@@ -89,12 +90,15 @@ def write_osm_scene(
     library: AssetLibrary | None = None,
     buildings: str = "detailed",
     glass_windows: bool = False,
+    season: str = "auto",
+    grass: str = "auto",
 ) -> OsmSceneFile:
     """Build the scene of ``bbox`` ``(south, west, north, east)``, degrees, and write it to
     ``out`` as YAML or JSON, by its suffix. An existing file is replaced only with
     ``overwrite``, and the extract never. With a ``library``, cars and plants are its models,
     copied beside ``out``. ``buildings`` is ``detailed`` or ``plain``; ``glass_windows`` makes
-    the panes of detailed houses glass (see :class:`~orss.services.osm_scene.BuilderOptions`).
+    the panes of detailed houses glass, ``season`` and ``grass`` say how green the grass is
+    (see :class:`~orss.services.osm_scene.BuilderOptions`).
 
     Raises:
         InvalidArgumentError: ``out`` has another suffix or is the extract.
@@ -118,8 +122,20 @@ def write_osm_scene(
     extract = read_osm(extract_path)
     if buildings not in ("detailed", "plain"):
         raise InvalidArgumentError(f"buildings: must be detailed or plain; got {buildings[:40]!r}")
+    for name, value in (("season", season), ("grass", grass)):
+        words = get_args(BuilderOptions.model_fields[name].annotation)
+        if value not in words:
+            raise InvalidArgumentError(
+                f"{name}: must be one of {', '.join(words)}; got {value[:40]!r}"
+            )
     options = BuilderOptions.model_validate(
-        {"allow_empty": allow_empty, "buildings": buildings, "glass_windows": glass_windows}
+        {
+            "allow_empty": allow_empty,
+            "buildings": buildings,
+            "glass_windows": glass_windows,
+            "season": season,
+            "grass": grass,
+        }
     )
     extent = _extent(extract)
     remedy = "Check the box, or give --allow-empty for bare ground"

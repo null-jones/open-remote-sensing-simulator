@@ -4,7 +4,8 @@ The shares of the states come from :mod:`orss.scene.recipes.grass_season` for th
 the season and the care the tags suggest. All areas of one category are painted by one ramp of
 measured field spectra (docs/science/physics/grass-by-season.md); a field takes the part of the
 ramp of its state, so two fields differ while one field varies as before. Mixes that are no
-single field (gardens, yards, rough ground) take the spectra of one state drawn for the scene.
+single field (gardens, yards, rough ground) take the spectra of the likeliest state for the place
+and month.
 """
 
 from collections.abc import Sequence
@@ -27,9 +28,8 @@ Grass = Literal["auto", "green", "mixed", "dry"]
 
 _MONTHS = {"spring": 4, "summer": 6, "late_summer": 8, "autumn": 10, "winter": 1}
 """The month of each season north of the equator; six months on south of it."""
-_NAMES = (
-    "January February March April May June July August September October November December"
-).split()
+_NAMES = ("January", "February", "March", "April", "May", "June",
+          "July", "August", "September", "October", "November", "December")  # fmt: skip
 
 _USGS = "usgs_splib07:splib07a_Grass_"
 
@@ -57,7 +57,7 @@ STOPS: tuple[tuple[str, float, tuple[str, ...]], ...] = (
 # the part of the ramp a field of each state uses (the green part holds the dense swards, with a
 # little thin; the dry part the dry swards and soil), and, by care, how far it is shifted
 PARTS: dict[State, tuple[float, float]] = {
-    "green": (0.0, 0.52),
+    "green": (0.0, 0.47),
     "mixed": (0.30, 0.76),
     "dry": (0.68, 1.0),
 }
@@ -72,7 +72,7 @@ JITTER = 0.05
 """A field's part is moved by up to this, so that fields of one state differ too."""
 
 SCALES_M = [9.0, 2.5, 0.7, 0.22]
-MIX = 0.5
+MIX = 0.1
 BRIGHTNESS = {"cv": 0.05, "scales_m": [0.7, 0.25, 0.08]}
 """The sizes and the mottle that mapped grass had before (a lawn and pasture mix)."""
 
@@ -129,7 +129,11 @@ class Swards:
         self.drawn[state] += 1
         start, stop = PARTS[state]
         move = _SHIFT[care] + float(stream(self.seed, f"grass move {name}").uniform(-1, 1)) * JITTER
-        move = min(max(move, -start), 1.0 - stop)
+        # reflected at the ramp's ends, so that no two fields are held at one place there
+        if move < -start:
+            move = -2.0 * start - move
+        elif move > 1.0 - stop:
+            move = 2.0 * (1.0 - stop) - move
         return round(start + move, 4), round(stop + move, 4)
 
     def spectra(self) -> dict[str, str]:
@@ -141,9 +145,15 @@ class Swards:
         }
 
     def patch_spectrum(self, care: Care) -> str:
-        """The spectrum of a whole scene's grass of one care where it is no field of its own."""
-        role = {"green": "grass_lush", "mixed": "grass_thin", "dry": "grass_dry"}
-        return self.spectra()[role[self.state(f"mixes {care}", care)]]
+        """The spectrum of a whole scene's grass of one care where it is no field of its own:
+        of the likeliest state, because one draw would turn every garden of a scene at once."""
+        role: dict[State, str] = {"green": "grass_lush", "mixed": "grass_thin", "dry": "grass_dry"}
+        state: State = self.grass if self.grass != "auto" else self.likeliest(care)
+        return self.spectra()[role[state]]
+
+    def likeliest(self, care: Care) -> State:
+        """The state with the largest share for the place and month."""
+        return max(STATES, key=self.season_of(care).of)
 
     def stops(self, names: Sequence[str]) -> list[dict[str, Any]]:
         """The ramp's stops, over the materials ``names`` (those of :data:`STOPS`)."""

@@ -290,7 +290,7 @@ def _build(
     ]
     lines += [
         f"{line[0].upper()}{line[1:]}."
-        for line in report.wide_assumptions
+        for line in report.lines_left_out
         if line.startswith(("grass is assumed", "all grass is assumed"))
     ]
     if parks:

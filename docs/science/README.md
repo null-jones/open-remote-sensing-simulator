@@ -54,7 +54,7 @@ A material is a number, a table typed into the scene, one spectrum of a library,
 
 Missing values are NaN. A spectrum that stops a little short of the wavelengths a run needs is completed by estimate, by stated rules, and the run says so; `strict_spectra: true` refuses instead.
 
-Read: [materials](physics/materials.md), [gap filling and its measured errors](physics/gap-filling.md), [spectral grids and resampling](physics/spectral.md).
+Read: [materials](physics/materials.md), [grass by season and care](physics/grass-by-season.md), [gap filling and its measured errors](physics/gap-filling.md), [spectral grids and resampling](physics/spectral.md).
 
 ## Layered surfaces
 

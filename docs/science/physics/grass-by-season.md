@@ -73,6 +73,9 @@ A field of each state takes a part of one ramp over these (`grass` module): the 
 holds the dense and some thin swards, the mixed part the dense to golden, the dry part the dry
 swards and soil.
 
+Grass that is no single mapped area (gardens, yards, rough ground) takes one spectrum per care
+for the whole scene, of the likeliest state for the place and month.
+
 ## Limits
 
 - Latitude stands for climate: a wet coast and a dry interior at one latitude read the same, as
