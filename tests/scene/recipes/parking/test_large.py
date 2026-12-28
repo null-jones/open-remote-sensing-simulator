@@ -304,7 +304,8 @@ def _area_m2(polygon: tuple[tuple[float, float], ...]) -> float:
 def test_wp211l_c2_a_large_lot_uses_its_area() -> None:
     """A lot holds about as many bays as a laid-out one: 310 to 330 square feet a car, aisles
     included (29 to 31 m2), by the University of Idaho NIATT lab manual, "Parking Stall Layout
-    Considerations" (read as a search excerpt: the page was not served on 2026-12-28). The bounds are wider (median 25 to 40 m2, 95 % below 50 m2) for the
+    Considerations" (read as a search excerpt: the page was not served on 2026-12-28).
+    The bounds are wider (median 25 to 40 m2, 95 % below 50 m2) for the
     loop, walkway and islands, and small lots. No point is far from a bay, island or footway:
     9 m is a lane of 7 m and the spare beside it."""
     rng = np.random.default_rng(211)
