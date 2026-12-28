@@ -819,11 +819,6 @@
 /* What is only for whoever wants codes and paths. */
 .technical {
   margin-top: var(--ui-2);
-  & summary {
-    color: var(--ui-muted);
-    cursor: pointer;
-    font-size: var(--ui-text-s);
-  }
   & p,
   & dd,
   & code {
@@ -833,4 +828,17 @@
     max-height: 30vh;
     overflow: auto;
   }
+}
+/* A plain disclosure line, also inside a note, whose own disclosures are laid out in columns. */
+.technical:is(.technical, #technical) > summary {
+  display: list-item;
+  list-style: disclosure-closed inside;
+  padding: 0;
+  color: var(--ui-muted);
+  cursor: pointer;
+  font-size: var(--ui-text-s);
+  font-weight: 400;
+}
+.technical:is(.technical, #technical)[open] > summary {
+  list-style-type: disclosure-open;
 }

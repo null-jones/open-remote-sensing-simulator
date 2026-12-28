@@ -27,7 +27,12 @@ function timeText(time: string) {
   return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${two(at.getUTCHours())}:${two(at.getUTCMinutes())} UTC`;
 }
 
-const shortSensor = (name: string) => sensorTitle(name).split(',')[0]!.trim();
+/** "Drone camera, 5 bands" is "Drone": the list has little room. */
+const shortSensor = (name: string) =>
+  sensorTitle(name)
+    .split(',')[0]!
+    .replace(/ camera$/i, '')
+    .trim();
 
 /**
  * A name for each, from the sensor and whatever else sets these apart: "Drone camera · sun 23°".
@@ -43,7 +48,6 @@ export function namesOf(all: readonly Named[]): Map<string, string> {
   const scenes = differs(scene);
   const suns = differs(sun);
   const airs = differs(air);
-  const quicks = differs((n) => (n.quick ? 'Quick' : undefined));
   const parts = all.map((n) => [
     ...(n.label
       ? [n.label]
@@ -53,7 +57,8 @@ export function namesOf(all: readonly Named[]): Map<string, string> {
           suns ? sun(n) : undefined,
           airs ? air(n) : undefined,
         ]),
-    quicks && n.quick ? 'Quick' : undefined,
+    // Said of each: a quick picture is not one to measure from, whatever the others are.
+    n.quick ? 'Quick' : undefined,
   ]);
   const text = (i: number) => parts[i]!.filter(Boolean).join(' · ') || 'Picture';
   // Where the sun stood as high at two times, the time says which.

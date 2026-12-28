@@ -6,7 +6,7 @@ const run = (key: string, over: Partial<Named> = {}): Named => ({
   key,
   at: `2026-01-0${key}T00:00:00Z`,
   scene: 'Car park',
-  sensor: 'Drone camera (5 bands)',
+  sensor: 'Drone (5 bands)',
   air: 'Summer',
   sunDeg: 23.4,
   ...over,
@@ -19,24 +19,24 @@ const names = (all: Named[]) => {
 describe('names of runs and pictures', () => {
   it('says what sets them apart, and no more', () => {
     expect(names([run('1'), run('2', { sunDeg: 60 })])).toEqual([
-      'Drone camera · sun 23°',
-      'Drone camera · sun 60°',
+      'Drone · sun 23°',
+      'Drone · sun 60°',
     ]);
     expect(names([run('1'), run('2', { sensor: 'Wyvern Dragonette-003' })])).toEqual([
-      'Drone camera',
+      'Drone',
       'Wyvern Dragonette-003',
     ]);
     expect(names([run('1'), run('2', { scene: 'Harbour', quick: true })])).toEqual([
-      'Car park · Drone camera',
-      'Harbour · Drone camera · Quick',
+      'Car park · Drone',
+      'Harbour · Drone · Quick',
     ]);
   });
 
   it('never gives two the same name: the older keeps it, the next is numbered', () => {
     expect(names([run('3'), run('1'), run('2')])).toEqual([
-      'Drone camera (3)',
-      'Drone camera',
-      'Drone camera (2)',
+      'Drone (3)',
+      'Drone',
+      'Drone (2)',
     ]);
     expect(names([run('1', { label: 'Noon' }), run('2', { label: 'Noon' })])).toEqual([
       'Noon',
@@ -50,6 +50,6 @@ describe('names of runs and pictures', () => {
         run('1', { time: '2024-06-21T08:00:00Z' }),
         run('2', { time: '2024-06-21T16:00:00Z' }),
       ]),
-    ).toEqual(['Drone camera · 21 Jun 08:00 UTC', 'Drone camera · 21 Jun 16:00 UTC']);
+    ).toEqual(['Drone · 21 Jun 08:00 UTC', 'Drone · 21 Jun 16:00 UTC']);
   });
 });
