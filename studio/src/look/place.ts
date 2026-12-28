@@ -124,3 +124,4 @@ export interface Carried {
 const carried = new Map<string, Carried>();
 export const recall = (slug: string) => carried.get(slug);
 export const remember = (slug: string, what: Carried) => void carried.set(slug, what);
+export const forget = (slug: string) => void carried.delete(slug);

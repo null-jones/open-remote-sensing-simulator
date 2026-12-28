@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 
 import { api, ApiFailure, unwrap, type Schema } from '../api/client';
 import { Failure, Loading } from '../components/ui';
+import { forget } from '../look/place';
 import { Button, Dialog } from '../ui';
 
 type Project = Schema<'ProjectSummary'>;
@@ -75,7 +76,8 @@ export function Delete({ project, onClose }: { project: Project; onClose: () => 
       if (error instanceof ApiFailure && error.info.code === 'project_busy') setBusy(true);
     },
     onSuccess: async () => {
-      sessionStorage.clear();
+      // A new project may get the same folder name: nothing of this one is carried to it.
+      forget(slug);
       await client.invalidateQueries({ queryKey: ['projects'] });
       onClose();
     },
