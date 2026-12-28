@@ -1710,6 +1710,8 @@ def _settings(plan: RunPlan, materials: dict[str, str]) -> dict[str, Any]:
         "scene": scene,
         "sensor": sensor,
         "air": air,
+        # as computed: the acquisition records it only where the run sets it by angles
+        "sun_zenith_deg": float(plan.atmosphere.geometry.solar_zenith_deg),
         "typed_materials": sorted(typed),
         "typed_classes": {c: n for c, n in by_class.items() if n},
     }

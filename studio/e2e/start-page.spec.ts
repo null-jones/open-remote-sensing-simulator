@@ -76,8 +76,8 @@ test('a project with a run going on is deleted only once the run is stopped', as
   page,
   request,
 }) => {
-  await createProject(request, 'busy', 'Busy one');
-  const made = await request.post('/api/v1/projects/busy/jobs', {
+  await createProject(request, 'held', 'Busy one');
+  const made = await request.post('/api/v1/projects/held/jobs', {
     data: { operation: 'test.sleep_count', parameters: { steps: 600, step_interval_s: 0.1 } },
   });
   expect(made.status()).toBe(202);

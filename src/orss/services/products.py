@@ -412,12 +412,15 @@ def _made_with(extra: Mapping[str, Any]) -> dict[str, Any]:
             if isinstance(value := settings.get(field), str) and value:
                 found[field] = value
     acquisition = extra.get("acquisition")
+    zenith = None
     if isinstance(acquisition, Mapping):
         if isinstance(time := acquisition.get("time_utc"), str):
             found["time_utc"] = time
         zenith = _number(acquisition.get("solar_zenith_deg"))
-        if zenith is not None:
-            found["sun_elevation_deg"] = 90.0 - zenith
+    if zenith is None and isinstance(settings, Mapping):
+        zenith = _number(settings.get("sun_zenith_deg"))
+    if zenith is not None:
+        found["sun_elevation_deg"] = 90.0 - zenith
     if isinstance(preview := extra.get("preview"), bool):
         found["quick"] = preview
     return found
