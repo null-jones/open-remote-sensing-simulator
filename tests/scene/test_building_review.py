@@ -12,6 +12,7 @@ from tests.render.test_scene import Resolver
 from tests.services.osm_scene.test_houses import _box, _build, _buildings, _house, _one
 
 from orss.render import rust_loop
+from orss.render.materials import Curve
 from orss.render.scene import compile_scene, prism_mesh
 from orss.scene.building import (
     asked_openings,
@@ -442,6 +443,13 @@ def test_the_shares_of_roofs_and_parts_are_as_stated() -> None:
         assert abs(z) < 5, (key, counts[key] / n)
 
 
+class _Grey(Resolver):
+    """Every named spectrum mid grey: a surface's mottle must not take it above 1."""
+
+    def spectrum(self, spectrum_id):
+        return Curve(spectrum_id, None, np.array([0.2]))
+
+
 def test_a_default_map_scene_can_be_traced_by_the_rust_core_and_glass_cannot() -> None:
     """WP-2.10e review 3: panes are matt unless asked; glass leaves the Rust loop."""
     ways = [(_box(12 * i - 40, 0), _house()) for i in range(6)]
@@ -450,7 +458,7 @@ def test_a_default_map_scene_can_be_traced_by_the_rust_core_and_glass_cannot() -
         (BuilderOptions(glass_windows=True), ["glass or bare metal"]),
     ):
         built = _build(ways, options=options)
-        compiled = compile_scene(SceneSpec.model_validate(built.document), resolver=Resolver())
+        compiled = compile_scene(SceneSpec.model_validate(built.document), resolver=_Grey())
         settings = type("Settings", (), {"samples_per_pixel": 64})()
         assert rust_loop.unsupported_features(compiled, [], settings) == wanted
     glass = [o["geometry"]["facade"] for o in _buildings(built).values()]

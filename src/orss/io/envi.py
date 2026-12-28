@@ -10,7 +10,8 @@
 The header has ``samples`` (columns), ``lines`` (rows), ``bands``, ``header offset = 0``,
 ``file type = ENVI Standard``, ``data type``, ``interleave`` (bsq, bil or bip), ``byte order``
 (0 little-endian, 1 big-endian), ``wavelength units = Nanometers``, ``wavelength``, ``fwhm``
-and ``band names`` (when the layer has them), a ``description`` naming the provenance file,
+and ``band names`` (when the layer has them), ``data ignore value`` (``nan`` for floats with
+missing values), ``data units``, a ``description`` naming the provenance file,
 and ``orss ...`` keys carrying the layer's name, kind, unit, nodata, the provenance
 pointer and the SHA-256 of the data file (``orss data sha256``, verified on a read into
 memory). Data types: 1 uint8, 2 int16, 3 int32, 4 float32, 5 float64, 12 uint16.
@@ -210,6 +211,10 @@ def _header_text(
             fields.append((_NATIVE_GSD_FIELD, _format_list(native)))
     if isinstance(layer.nodata, int):
         fields.append(("data ignore value", str(layer.nodata)))
+    elif isinstance(layer.nodata, float):
+        fields.append(("data ignore value", "nan"))
+    if layer.unit.isascii() and not set(layer.unit) & set("{}\r\n"):
+        fields.append(("data units", f"{{{layer.unit}}}"))
     fields += [
         ("orss format version", str(ENVI_FORMAT_VERSION)),
         ("orss layer name", layer.name),

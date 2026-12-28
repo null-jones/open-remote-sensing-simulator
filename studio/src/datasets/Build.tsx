@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
+import { describe } from '../components/ui';
 import { Button, Dialog, Info, Progress, Segmented } from '../ui';
 import { duration, size, sunHigh, why } from './format';
 import { pictureUrl } from './Frames';
@@ -183,6 +184,44 @@ function Image(props: { job: string; chip: Chip; layer: string; onClose: () => v
   );
 }
 
+/** What a check of the finished set found, in a line; the reasons behind it under the mark. */
+function Checked(props: { check?: Schema<'DatasetCheck'>; error: unknown }) {
+  const { check, error } = props;
+  if (error)
+    return (
+      <p className="datasets-problem" role="alert">
+        {describe(error)}
+      </p>
+    );
+  if (!check) return null;
+  const said = check.failed_checks
+    ? `${check.failed_checks} problem${check.failed_checks === 1 ? '' : 's'} found`
+    : !check.complete
+      ? 'Incomplete'
+      : check.for_release
+        ? 'Complete, fit to release'
+        : 'Complete, not for release';
+  const reasons = [
+    ...check.first_failed_checks,
+    ...check.warnings,
+    ...(check.over_noise_rule
+      ? [`${check.over_noise_rule} images are noisier than the release rule allows.`]
+      : []),
+  ];
+  return (
+    <p className="datasets-checked" role="status">
+      <strong>Checked: {said}</strong>
+      {reasons.length > 0 && (
+        <Info title="What was found" severity={check.failed_checks ? 'caution' : 'note'}>
+          {reasons.map((r) => (
+            <p key={r}>{r}</p>
+          ))}
+        </Info>
+      )}
+    </p>
+  );
+}
+
 export function Build(props: {
   set: Summary;
   kind: Kind;
@@ -228,6 +267,13 @@ export function Build(props: {
     return () => clearTimeout(back);
   }, [copied]);
 
+  // Asked for by the button only: it reads every file of the set.
+  const check = useQuery({
+    queryKey: ['dataset-check', job],
+    enabled: false,
+    queryFn: () =>
+      unwrap(api.GET('/api/v1/jobs/{job_id}/dataset/check', { params: { path: { job_id: job } } })),
+  });
   const main = kind.classes.find((c) => c.id === kind.main_class);
   const found = report.data?.classes?.find((c) => c.id === main?.id);
   const objects = found ? sum(found.objects) : undefined;
@@ -371,10 +417,7 @@ export function Build(props: {
             </span>
             <span className="ui-label">Images, masks and COCO boxes</span>
             <Info title="Next step">
-              <p>To check the set:</p>
-              <p>
-                <code>orss dataset check "{set.folder}"</code>
-              </p>
+              <p>Check reads every file again and says whether the set may be released.</p>
               <p>
                 To see the labels in a labelling tool, load annotations/train.json as COCO; its
                 image names are relative to this folder.
@@ -386,6 +429,11 @@ export function Build(props: {
           <Button kind="quiet" onClick={props.onChoices}>
             Choices
           </Button>
+          {set.state === 'ready' && set.folder && (
+            <Button disabled={check.isFetching} onClick={() => void check.refetch()}>
+              {check.isFetching ? 'Checking…' : 'Check'}
+            </Button>
+          )}
           {set.state === 'ready' && set.quality === 'quick' && (
             <Button onClick={props.onFull}>Use Full</Button>
           )}
@@ -411,6 +459,7 @@ export function Build(props: {
               </Button>
             ))}
         </div>
+        {set.state === 'ready' && <Checked check={check.data} error={check.error} />}
         {props.problem}
       </div>
       {open && <Image job={job} chip={open} layer={layer} onClose={() => setOpen(undefined)} />}

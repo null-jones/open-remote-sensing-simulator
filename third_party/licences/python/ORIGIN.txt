@@ -1,0 +1,10 @@
+Licence texts of the libraries built into the private Python of ORSS's downloads.
+
+Copied unchanged from python/licenses/ of the 'full' archives of python-build-standalone,
+release 20261215 (https://github.com/astral-sh/python-build-standalone/releases/tag/20261215),
+Python 3.12.16. The texts are the same for the three systems (on Windows with CRLF line ends).
+The archives, with their SHA-256 from the release's SHA256SUMS:
+
+  048c169011966390a1532ff083434b22a8e2fbbf8d70d8a315f4ed1b65152ba2  cpython-3.12.16+20261215-aarch64-apple-darwin-pgo+lto-full.tar.zst
+  87475d9bc1e8ede9fb01ccca6682302bc57ef2a8ea8e63cc489303a36b8f0e58  cpython-3.12.16+20261215-x86_64-pc-windows-msvc-pgo-full.tar.zst
+  eff872bb6a82e410bc3299ebde0ab017db93baace8635215644c27ed1a9c5cdf  cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-pgo+lto-full.tar.zst

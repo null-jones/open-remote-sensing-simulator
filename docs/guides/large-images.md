@@ -41,7 +41,11 @@ Try these, in this order:
 3. Fewer bands in the sensor.
 4. Fewer pixels: a narrower `swath_m`, or larger pixels.
 
-`ORSS_MEMORY_BUDGET_GB=16` changes the memory limit, if you know the computer can take it.
+`ORSS_MEMORY_BUDGET_GB` sets the memory limit, in GB. Set it higher than 80 % of the machine
+only if you know the computer can take it. Set it lower to leave memory for other programs: ORSS
+then works on fewer tiles at once, which takes longer (about a third to two thirds longer in the
+runs measured) and gives the same pictures and values. If even one tile at a time does not fit,
+the run is refused and the message names the smallest limit that would do.
 
 <details markdown="1">
 <summary>What is different in a very large run</summary>

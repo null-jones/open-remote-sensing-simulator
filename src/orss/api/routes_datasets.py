@@ -13,9 +13,11 @@ from orss.api.context import ContextDep
 from orss.services.dataset_data import fetch_dataset_data
 from orss.services.dataset_forecast import kind_needs
 from orss.services.dataset_jobs import (
+    DatasetCheck,
     DatasetObjects,
     DatasetReport,
     ProjectDatasetPlan,
+    check_job_dataset,
     chip_picture_png,
     contact_sheet_png,
     count_dataset_objects,
@@ -138,6 +140,17 @@ def get_data(slug: str, name: str, context: ContextDep) -> JobStatus:
 def report(job_id: str, context: ContextDep, cursor: str | None = None) -> DatasetReport:
     """Complete or not, for release or not and why, the next step, then the numbers."""
     return dataset_report(context.runner, job_id, cursor)
+
+
+@router.get("/jobs/{job_id}/dataset/check", operation_id="checkDataset")
+async def check(job_id: str, request: Request, context: ContextDep) -> DatasetCheck:
+    """Read every file of a finished set again and say whether it is complete and fit to
+    release."""
+
+    def work() -> DatasetCheck:
+        return check_job_dataset(context.runner, job_id)
+
+    return await context.heavy.run(request, work)
 
 
 @router.get("/jobs/{job_id}/dataset/chips", operation_id="listDatasetChips")

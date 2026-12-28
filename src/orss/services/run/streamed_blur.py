@@ -29,6 +29,7 @@ from orss.instrument import (
     block_repeat,
     detect_block,
     detector_pattern,
+    simulate_ratio_dn,
 )
 from orss.io import ZarrWriter
 from orss.render.assembly import EnvironmentAccumulator
@@ -256,6 +257,8 @@ class BlurredRows:
                 np.float32,
             )
             values["dn"], values["saturated"] = self._detect(light, start)
+        if plan.ratio is not None:
+            values["dn"], values["saturated"] = self._detect_ratio(radiance, start)
         if run.made.noise_nm:
             noise = self._held(top, bottom, "noise")
             blurred = np.empty((rows, columns, *noise.shape[2:]), np.float32)
@@ -270,6 +273,30 @@ class BlurredRows:
             if name in self.names:
                 self.writer.write(name, *where, array)
 
+    def _detect_ratio(
+        self, radiance: NDArray[np.float32], start: int
+    ) -> tuple[NDArray[Any], NDArray[np.bool_]]:
+        """:meth:`_detect` with noise by ratio, from blurred radiance."""
+        plan, blur = self.run.plan, self.blur
+        assert plan.ratio is not None  # noqa: S101 - the caller looked
+        rows, columns = radiance.shape[:2]
+        per_radiance = run_pipeline.reflectance_per_radiance(plan, self.run.made.tables)
+        dn = np.empty(radiance.shape, run_pipeline._dn_type(plan))
+        saturated = np.empty(radiance.shape, np.bool_)
+        for block in sorted(set(blur.blocks)):
+            bands = [i for i, b in enumerate(blur.blocks) if b == block]
+            key = [plan.bundle.run.seed, 0x444E, *([] if block == 1 else [block])]
+            found, full = simulate_ratio_dn(
+                radiance[::block, ::block][:, :, bands],
+                plan.ratio.select(bands),
+                per_radiance[bands],
+                np.random.SeedSequence(key),
+                row_start=start // block,
+            )
+            dn[:, :, bands] = block_repeat(found, block, rows, columns)
+            saturated[:, :, bands] = block_repeat(full, block, rows, columns)
+        return dn, saturated
+
     def _detect(
         self, light: NDArray[np.float32], start: int
     ) -> tuple[NDArray[Any], NDArray[np.bool_]]:
@@ -279,7 +306,7 @@ class BlurredRows:
         assert plan.detector is not None  # noqa: S101 - the caller looked
         rows, columns = light.shape[:2]
         responsivity = band_responsivity_electrons(plan.band_set, plan.detector)
-        dn = np.empty(light.shape, run_pipeline._dn_type(plan.detector))
+        dn = np.empty(light.shape, run_pipeline._dn_type(plan))
         saturated = np.empty(light.shape, np.bool_)
         dn_seed = [plan.bundle.run.seed, 0x444E]
         for block in sorted(set(blur.blocks)):

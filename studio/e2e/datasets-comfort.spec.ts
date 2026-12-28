@@ -113,9 +113,13 @@ test('2 4 5 a finished quick set: its folder, what is in it, box colours, the wa
   expect(existsSync(path.join(folder, 'dataset.json'))).toBe(true);
   await expect(page.locator('.datasets-path')).toHaveText(folder);
   await expect(page.getByText('Images, masks and COCO boxes')).toBeVisible();
-  await page.getByRole('button', { name: 'About Next step' }).click();
-  await expect(page.getByText(`orss dataset check "${folder}"`)).toBeVisible();
-  await page.keyboard.press('Escape');
+  // WP-2.18a: the check is a button, not a command to type
+  await button(page, 'Check').click();
+  await expect(page.locator('.datasets-checked')).toContainText(
+    'Checked: Complete, not for release',
+    { timeout: LONG },
+  );
+  await shot(page, 'wp218a-dataset-checked');
   await page.getByRole('radio', { name: 'Objects' }).check({ force: true });
   await expect(page.getByRole('list', { name: 'Box colours' })).toContainText('Cut by the edge');
   await pictures(page, 'comfort-ready');
