@@ -13,16 +13,22 @@ both hold:
 The first keeps water over the parts of a hull that bulge out below the surface, the second
 where the hull is open below (a hole through the bottom, or the pool of a ring of pontoons).
 A dry point is not part of the water surface: rays pass it and meet what is below. A thing is
-all floating objects of one ``instance_id``, so a boat of several grouped parts counts as one.
+all objects of an ``instance_id`` of which one floats, so a boat of several grouped parts counts
+as one. Where the water has an outline, only points inside it can be dry: beside it is land.
 
 Both conditions are of geometry only, so there is no noise in them and they hold for a tilted,
 scaled or copied hull alike.
+
+Cost. Each mesh has one tree, whatever its copies: rays are turned into the mesh's frame.
+Things that differ only in heading and in position on the water share their outline and their
+check. A grid over the things' boxes keeps a batch of rays from asking every thing.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 import numpy as np
 from numpy.typing import NDArray
@@ -31,7 +37,8 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import ConvexHull, QhullError, cKDTree
 
 from orss.render.geometry import TriangleMesh
-from orss.render.intersect import Intersector, triangle_intersector
+from orss.render.intersect import Intersector, shared_intersector
+from orss.scene.surface._index import GridIndex
 from orss.scene.surface.areas import InsideAreas
 
 __all__ = ["DryHulls", "Hull", "dry_hulls", "waterline_outlines"]
@@ -46,36 +53,79 @@ _UNDER_M = 1e-3
 #: how far above the thing the rays of the check start, m
 _ABOVE_M = 1.0
 #: sample places along the longer side of the check of a thing
-_SAMPLES = 160
+_SAMPLES = 96
 #: share of the places that may show water or nothing before it is said
 _SHARE = 0.01
 #: segment pairs compared at a time
 _PAIRS = 500_000
 #: names given in a warning
 _NAMED = 3
+#: decimals of a pose (matrix entries, metres) at which two things count as alike
+_ALIKE = 9
 
 
 @dataclass(frozen=True, eq=False)
-class Hull:
-    """One floating thing: its waterline outline (world metres) and its triangles."""
+class _Part:
+    """One mesh of a thing: its tree, in the mesh's frame less its own centre, and how a place
+    of the thing's frame gets there: ``inverse @ q - shift``."""
 
-    outline: InsideAreas
+    intersector: Intersector
+    inverse: FloatArray  # (3, 3)
+    shift: FloatArray  # (3,)
+
+
+@dataclass(frozen=True, eq=False)
+class _Shape:
+    """A thing in its own frame: heading 0, over the origin, z = 0 at the water level."""
+
+    parts: tuple[_Part, ...]
+    outline: InsideAreas | None  # None: no outline, so nothing is dry
     low: FloatArray  # (2,) box of the outline
     high: FloatArray
-    #: of the thing's triangles, relative to ``centre``
-    intersector: Intersector
-    centre: FloatArray  # (3,) world; z is the water level
+    #: what is wrong with it, to be said once with its name
+    note: str | None = None
 
-    def covers(self, xy_m: FloatArray) -> BoolArray:
-        """Which world places ``(n, 2)`` of the water surface are dry inside this hull."""
+    def down(self, xy_m: FloatArray, from_m: float) -> FloatArray:
+        """z of the first surface of the thing straight under ``(xy, from_m)``, NaN where there
+        is none."""
+        n = len(xy_m)
+        start = np.column_stack([xy_m, np.full(n, from_m)])
+        nearest = np.full(n, np.inf)
+        for part in self.parts:
+            origin = np.ascontiguousarray(start @ part.inverse.T - part.shift, np.float32)
+            # not of length 1: the distance along it is then in the thing's metres
+            direction = np.ascontiguousarray(
+                np.broadcast_to(-part.inverse[:, 2], (n, 3)), np.float32
+            )
+            found = part.intersector.intersect(origin, direction)
+            nearest[found.index] = np.minimum(nearest[found.index], found.t)
+        return np.where(np.isfinite(nearest), from_m - nearest, np.nan)
+
+    def dry(self, xy_m: FloatArray) -> BoolArray:
+        """Which places ``(n, 2)`` of the water surface are dry inside the thing."""
+        if self.outline is None:
+            return np.zeros(len(xy_m), bool)
         out = np.all((xy_m >= self.low) & (xy_m <= self.high), axis=1)
         at = np.flatnonzero(out)
         if len(at):
             out[at] = self.outline.evaluate(xy_m[at]) > 0
             at = np.flatnonzero(out)
         if len(at):
-            out[at] = np.isfinite(_down(self.intersector, xy_m[at] - self.centre[:2], 0.0))
+            out[at] = np.isfinite(self.down(xy_m[at], 0.0))
         return out
+
+
+@dataclass(frozen=True, eq=False)
+class Hull:
+    """One floating thing: a shape, turned by its heading and put at its place."""
+
+    shape: _Shape
+    anchor: FloatArray  # (2,) world
+    turn: FloatArray  # (2, 2), the thing's frame to the world
+
+    def covers(self, xy_m: FloatArray) -> BoolArray:
+        """Which world places ``(n, 2)`` of the water surface are dry inside this hull."""
+        return self.shape.dry((xy_m - self.anchor) @ self.turn)
 
 
 @dataclass(frozen=True, eq=False)
@@ -83,25 +133,42 @@ class DryHulls:
     """The floating things of a scene with water."""
 
     hulls: tuple[Hull, ...]
+    #: the water's own outline; ``None``: water everywhere
+    water: InsideAreas | None = None
+    #: triangles of the trees that are kept, each mesh once
+    triangles: int = 0
+
+    @cached_property
+    def _grid(self) -> tuple[GridIndex, list[_Shape], NDArray[np.int64]]:
+        boxes = np.empty((len(self.hulls), 4))
+        for k, hull in enumerate(self.hulls):
+            low, high = hull.shape.low, hull.shape.high
+            corners = np.array([(x, y) for x in (low[0], high[0]) for y in (low[1], high[1])])
+            at = corners @ hull.turn.T + hull.anchor
+            boxes[k] = *at.min(axis=0), *at.max(axis=0)
+        shapes = list(dict.fromkeys(hull.shape for hull in self.hulls))
+        number = {shape: k for k, shape in enumerate(shapes)}
+        return GridIndex(boxes), shapes, np.array([number[h.shape] for h in self.hulls])
 
     def covers(self, xy_m: FloatArray) -> BoolArray:
         """Which world places ``(n, 2)`` of the water surface are dry."""
         out = np.zeros(len(xy_m), bool)
-        for hull in self.hulls:
-            at = np.flatnonzero(~out)
-            out[at] = hull.covers(xy_m[at])
+        at = np.arange(len(xy_m))
+        if self.water is not None:
+            at = at[self.water.evaluate(xy_m) > 0]
+        index, shapes, shape_of = self._grid
+        point, hull = index.pairs(xy_m[at])
+        if not len(point):
+            return out
+        point = at[point]
+        anchors = np.stack([h.anchor for h in self.hulls])
+        turns = np.stack([h.turn for h in self.hulls])
+        local = np.einsum("ni,nij->nj", xy_m[point] - anchors[hull], turns[hull])
+        kind = shape_of[hull]
+        for k in np.unique(kind):
+            these = np.flatnonzero((kind == k) & ~out[point])
+            out[point[these[shapes[k].dry(local[these])]]] = True
         return out
-
-
-def _down(intersector: Intersector, xy_m: FloatArray, top_m: float) -> FloatArray:
-    """z of the first surface straight under ``(xy, top)``, NaN where there is none."""
-    n = len(xy_m)
-    origin = np.ascontiguousarray(np.column_stack([xy_m, np.full(n, top_m)]), np.float32)
-    direction = np.ascontiguousarray(np.broadcast_to([0.0, 0.0, -1.0], (n, 3)), np.float32)
-    found = intersector.intersect(origin, direction)
-    z = np.full(n, np.nan)
-    z[found.index] = origin[found.index, 2] - found.t
-    return z
 
 
 def _cut(triangles: FloatArray, level_m: float) -> FloatArray:
@@ -269,72 +336,113 @@ def _hull_of(segments: FloatArray) -> InsideAreas | None:
     return _areas([ring])
 
 
+def _shape(
+    meshes: Sequence[TriangleMesh],
+    parts: Sequence[tuple[int, FloatArray]],
+    trees: dict[int, tuple[Intersector, FloatArray]],
+) -> _Shape | None:
+    """The shape of ``parts``, ``(mesh, 3 x 4)`` in the thing's own frame; None where it lies
+    wholly under the water, and is seen as anything is there."""
+    triangles = np.concatenate(
+        [(meshes[m].vertices @ a[:, :3].T + a[:, 3])[meshes[m].faces] for m, a in parts]
+    )
+    height = triangles[:, :, 2]
+    nothing = np.zeros(2)
+    if height.max() <= 0.0:
+        return None
+    if height.min() >= 0.0:
+        above = "does not reach down to the water, so there is no inside to keep dry"
+        return _Shape((), None, nothing, nothing, above)
+    kept = []
+    for m, a in parts:
+        if m not in trees:
+            vertices = meshes[m].vertices
+            # float32 keeps fewer digits far from the mesh's own origin: move it there
+            centre = (vertices.min(axis=0) + vertices.max(axis=0)) / 2
+            tree = shared_intersector(
+                np.ascontiguousarray(vertices - centre, np.float32),
+                np.ascontiguousarray(meshes[m].faces, np.uint32),
+            )
+            trees[m] = tree, centre
+        tree, centre = trees[m]
+        inverse = np.linalg.inv(a[:, :3])
+        kept.append(_Part(tree, inverse, inverse @ a[:, 3] + centre))
+    segments = _cut(triangles, 0.0)
+    rings = waterline_outlines(segments)
+    low, high = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
+    if rings:
+        corners = np.concatenate(rings)
+        shape = _Shape(tuple(kept), _areas(rings), corners.min(axis=0), corners.max(axis=0))
+    else:
+        shape = _Shape(tuple(kept), None, nothing, nothing)
+    # what a look straight down finds: a floor under water that stays wet, or nothing
+    cell = max(float((high - low)[:2].max()) / _SAMPLES, _WELD_M)
+    x, y = (np.arange(low[k] + cell / 2, high[k], cell) for k in (0, 1))
+    places = np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
+    z = shape.down(places, float(high[2]) + _ABOVE_M)
+    within = _hull_of(segments)
+    among = np.zeros(len(places), bool) if within is None else within.evaluate(places) > 0
+    dry = shape.dry(places)
+    note = None
+    if (among & (z < -_UNDER_M) & ~dry).sum() > _SHARE * among.sum():
+        note = (
+            "shows water inside: its hull does not close round the inside at the water "
+            "level (a hole in the mesh, or a rim under water)"
+        )
+    elif shape.outline is not None:
+        inside = shape.outline.evaluate(places) > 0
+        if (inside & np.isnan(z)).sum() > _SHARE * inside.sum():
+            note = (
+                "is open below inside its waterline, and water shows through wherever no part "
+                "of it lies under the water"
+            )
+            return _Shape(shape.parts, shape.outline, shape.low, shape.high, note)
+    if note is not None:  # a hull that does not close keeps nothing out
+        return _Shape(shape.parts, None, nothing, nothing, note)
+    return shape
+
+
 def dry_hulls(
     meshes: Sequence[TriangleMesh],
     things: Mapping[str, Sequence[tuple[int, np.ndarray]]],
     level_m: float,
+    water: InsideAreas | None = None,
 ) -> tuple[DryHulls | None, list[str]]:
     """``(hulls, warnings)`` of the floating ``things``, ``{name: [(mesh, 3 x 4 matrix)]}``, in
-    water at ``level_m``. A thing that does not reach across the level, or whose outline
-    encloses nothing, keeps the water as it is."""
+    water at ``level_m`` within the outline ``water`` (None: everywhere). A thing that does not
+    reach across the level, or whose outline encloses nothing, keeps the water as it is."""
     hulls: list[Hull] = []
     said: dict[str, list[str]] = {}
-
-    def say(name: str, what: str) -> None:
-        said.setdefault(what, []).append(name)
-
+    trees: dict[int, tuple[Intersector, FloatArray]] = {}
+    shapes: dict[tuple[object, ...], _Shape | None] = {}
     for name, parts in things.items():
-        triangles = np.concatenate(
-            [
-                (meshes[mesh].vertices @ matrix[:, :3].T + matrix[:, 3])[meshes[mesh].faces]
-                for mesh, matrix in parts
-            ]
-        )
-        height = triangles[:, :, 2]
-        if height.max() <= level_m:
-            continue  # wholly under water: seen as anything is there
-        if height.min() >= level_m:
-            say(name, "does not reach down to the water, so there is no inside to keep dry")
+        # the thing's own frame: the first part's place, at heading 0
+        first = parts[0][1]
+        heading = float(np.arctan2(first[1, 0], first[0, 0]))
+        c, s = float(np.cos(heading)), float(np.sin(heading))
+        rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        anchor = np.array([first[0, 3], first[1, 3], level_m])
+        own = []
+        for mesh, matrix in parts:
+            moved = matrix.copy()
+            moved[:, 3] -= anchor
+            own.append((mesh, rotation.T @ moved))
+        key = tuple((m, (np.round(a, _ALIKE) + 0.0).tobytes()) for m, a in own)
+        if key not in shapes:
+            shapes[key] = _shape(meshes, own, trees)
+        shape = shapes[key]
+        if shape is None:
             continue
-        segments = _cut(triangles, level_m)
-        rings = waterline_outlines(segments)
-        low, high = triangles.min(axis=(0, 1)), triangles.max(axis=(0, 1))
-        centre = np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, level_m])
-        vertices = np.ascontiguousarray((triangles - centre).reshape(-1, 3), np.float32)
-        faces = np.arange(len(vertices), dtype=np.uint32).reshape(-1, 3)
-        intersector = triangle_intersector(vertices, faces)
-        hull = None
-        if rings:
-            corners = np.concatenate(rings)
-            hull = Hull(
-                _areas(rings),
-                corners.min(axis=0),
-                corners.max(axis=0),
-                intersector,
-                centre,
-            )
-            hulls.append(hull)
-        # what a look straight down finds: a floor under water that stays wet, or nothing
-        cell = max(float((high - low)[:2].max()) / _SAMPLES, _WELD_M)
-        x, y = (np.arange(low[k] + cell / 2, high[k], cell) for k in (0, 1))
-        places = np.stack(np.meshgrid(x, y), axis=-1).reshape(-1, 2)
-        z = _down(intersector, places - centre[:2], float(high[2] - level_m) + _ABOVE_M)
-        within = _hull_of(segments)
-        among = np.zeros(len(places), bool) if within is None else within.evaluate(places) > 0
-        dry = np.zeros(len(places), bool) if hull is None else hull.covers(places)
-        if (among & (z < -_UNDER_M) & ~dry).sum() > _SHARE * among.sum():
-            say(
-                name,
-                "shows water inside: its hull does not close round the inside at the water "
-                "level (a hole in the mesh, or a rim under water)",
-            )
-        elif hull is not None:
-            inside = hull.outline.evaluate(places) > 0
-            if (inside & np.isnan(z)).sum() > _SHARE * inside.sum():
-                say(name, "is open below inside its waterline, and water shows through there")
+        if shape.note is not None:
+            said.setdefault(shape.note, []).append(name)
+        if shape.outline is not None:
+            hulls.append(Hull(shape, anchor[:2], rotation[:2, :2]))
     warnings = []
     for what, names in said.items():
         more = f" and {len(names) - _NAMED} more" if len(names) > _NAMED else ""
         listed = ", ".join(repr(n) for n in names[:_NAMED])
         warnings.append(f"floating: {listed}{more} {what}")
-    return (DryHulls(tuple(hulls)) if hulls else None), warnings
+    if not hulls:
+        return None, warnings
+    triangles = sum(len(meshes[m].faces) for m in trees)
+    return DryHulls(tuple(hulls), water, triangles), warnings

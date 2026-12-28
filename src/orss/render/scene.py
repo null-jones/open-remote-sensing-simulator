@@ -76,6 +76,7 @@ from orss.scene.spec.models import (
 )
 from orss.scene.spec.models import Material as DocumentMaterial
 from orss.scene.spec.surfaces import LayeredMaterial
+from orss.scene.surface.areas import InsideAreas
 from orss.specs.codes import IssueCode
 from orss.specs.issues import Issue, json_pointer
 
@@ -422,12 +423,13 @@ def prism_mesh(geometry: ExtrudedPolygon) -> TriangleMesh:
 def _floating(
     scene: SceneSpec, instances: Sequence[Instance]
 ) -> dict[str, list[tuple[int, np.ndarray]]]:
-    """``{name: [(mesh, matrix)]}`` of the floating things: the floating objects of one
-    ``instance_id`` together, named by their group or their own id."""
+    """``{name: [(mesh, matrix)]}`` of the floating things: all objects of an ``instance_id``
+    of which one floats, named by the group or the id of the first of them."""
+    afloat = {obj.instance_id for obj in scene.objects.values() if obj.floating}
     found: dict[str, list[tuple[int, np.ndarray]]] = {}
     names: dict[int, str] = {}
     for (name, obj), instance in zip(scene.objects.items(), instances, strict=False):
-        if obj.floating:
+        if obj.instance_id in afloat:
             thing = names.setdefault(obj.instance_id, obj.group or name)
             found.setdefault(thing, []).append((instance.mesh, instance.matrix))
     return found
@@ -764,12 +766,19 @@ def compile_scene(
             "detail, or fewer objects",
             pointer="/objects",
         )
+    dry, warnings = None, list[str]()
     if scene.water is not None:
+        outline = None
+        if scene.water.outline is not None:
+            outline = InsideAreas([(a.outer_m, a.holes_m) for a in scene.water.outline.areas])
+        things = _floating(scene, instances)
+        dry, warnings = dry_hulls(meshes, things, scene.water.level_m, outline)
         check_above_water(
             scene.water,
             scene.objects,
             meshes,
             [(i.mesh, i.matrix) for i in instances[: len(scene.objects)]],
+            dry,
         )
     compiled = build_scene(
         meshes,
@@ -810,6 +819,5 @@ def compile_scene(
     compiled = replace(compiled, issues=tuple(notes), files=files, terrain=terrain)
     if scene.water is None:
         return compiled
-    dry, warnings = dry_hulls(meshes, _floating(scene, instances), scene.water.level_m)
     compiled = replace(compiled, dry=dry, issues=(*compiled.issues, *warnings))
     return with_water(compiled, compile_water(scene.water, floor))

@@ -19,7 +19,7 @@ from tests.render.render_helpers import WL, settings
 
 from orss.errors import RenderError
 from orss.render.camera import Camera
-from orss.render.renderer import Renderer
+from orss.render.renderer import Renderer, estimate_render
 from orss.render.scene import RenderScene, compile_scene
 from orss.render.water_hulls import waterline_outlines
 from orss.render.water_truth import water_depths
@@ -284,9 +284,12 @@ def test_wp89c_3_a_box_wholly_under_water_is_refused_as_before() -> None:
 # -- acceptance 2 and 5: meshes -----------------------------------------------------------------
 
 
-def write_box(path: Path, *, leave_out: tuple[str, ...] = (), rim: float = 0.6) -> None:
+def write_box(
+    path: Path, *, leave_out: tuple[str, ...] = (), rim: float = 0.6, slot: bool = False
+) -> None:
     """An open box of single faces, 1.2 m square at the bottom and ``2 * rim`` at the top, from
-    0.2 m under its origin to 0.25 above."""
+    0.2 m under its origin to 0.25 above. ``slot``: the south side starts 0.05 m under the
+    origin, so it is open along the floor."""
     low, high = -0.2, 0.25
     corners = [
         (x * h, y * h, z)
@@ -302,6 +305,9 @@ def write_box(path: Path, *, leave_out: tuple[str, ...] = (), rim: float = 0.6) 
     }
     text = [f"v {x} {y} {z}" for x, y, z in corners]
     text += ["f " + " ".join(map(str, f)) for name, f in faces.items() if name not in leave_out]
+    if slot:
+        text[len(corners) : len(corners)] = [f"v {x} -0.6 -0.05" for x in (-0.6, 0.6)]
+        text[text.index("f 1 2 6 5")] = "f 9 10 6 5"
     path.write_text("\n".join(text) + "\n")
 
 
@@ -375,7 +381,7 @@ def test_wp89c_5_copies_of_a_scatter(tmp_path: Path) -> None:
     scene = compiled(document({}, scatter=scatter), tmp_path)
     assert scene.dry is not None
     assert len(scene.dry.hulls) == 4
-    centres = [(float(h.centre[0]), float(h.centre[1]), 0.0) for h in scene.dry.hulls]
+    centres = [(float(h.anchor[0]), float(h.anchor[1]), 0.0) for h in scene.dry.hulls]
     assert water_at(renderer(scene, size=100, gsd=0.1, spp=4), centres) == [0.0] * 4
 
 
@@ -441,6 +447,158 @@ def test_wp89c_4_water_without_floating_things_has_no_hulls(tmp_path: Path) -> N
     write_box(tmp_path / "box.obj")
     scene = compiled(document({"a": mesh_box(floating=False)}), tmp_path)
     assert scene.dry is None
+
+
+# -- the review's cases ------------------------------------------------------------------------
+
+
+def test_wp89c_5_a_thousand_copies(tmp_path: Path) -> None:
+    """One tree and one outline serve every copy, whatever its heading."""
+    write_box(tmp_path / "box.obj")
+    choice = {
+        "geometry": {"type": "mesh", "path": "box.obj"},
+        "material": "boat",
+        "semantic_class": "boat",
+        "floating": True,
+    }
+    region = {"type": "rectangle", "center_m": [0, 0], "size_m": [100, 100]}
+    scatter = {
+        "boats": {"count": 1000, "min_spacing_m": 2.0, "region": region, "choices": [choice]}
+    }
+    scene = compiled(document({}, scatter=scatter), tmp_path)
+    assert scene.dry is not None
+    assert len(scene.dry.hulls) == 1000
+    assert len({hull.shape for hull in scene.dry.hulls}) == 1
+    assert scene.dry.triangles == 10
+    anchors = np.stack([hull.anchor for hull in scene.dry.hulls])
+    assert scene.dry.covers(anchors).all()
+    assert not scene.dry.covers(anchors + 200.0).any()
+
+
+def test_wp89c_1_the_trees_of_the_hulls_are_in_the_memory_estimate(tmp_path: Path) -> None:
+    write_box(tmp_path / "box.obj")
+    peaks = []
+    for floating in (False, True):
+        scene = compiled(document({"a": mesh_box(floating=floating)}), tmp_path)
+        camera = Camera(8, 8, 0.1, projection="orthographic")
+        peaks.append(estimate_render(scene, camera, settings(), 1, 4).peak_bytes)
+    assert peaks[1] - peaks[0] == 10 * 700
+
+
+def test_wp89c_3_what_lies_in_a_boat_is_not_refused(tmp_path: Path) -> None:
+    """A thing wholly under the water level but in the dry inside is seen, and stays."""
+    write_box(tmp_path / "box.obj")
+    weight = {
+        "geometry": {"type": "box", "size_m": [0.2, 0.2, 0.1]},
+        "transform": {"translation_m": [0, 0, -0.14]},
+        "material": "boat",
+        "semantic_class": "boat",
+        "instance_id": 2,
+    }
+    scene = compiled(document({"a": mesh_box(), "weight": weight}), tmp_path)
+    out = layers(renderer(scene, size=4, gsd=0.04, spp=4))
+    assert (out["instance"] == 2).all()
+    assert (out["water"] == 0).all()
+    outside = weight | {"transform": {"translation_m": [3, 0, -0.14]}}
+    with pytest.raises(RenderError, match="wholly under the water"):
+        compiled(document({"a": mesh_box(), "weight": outside}), tmp_path)
+
+
+def test_wp89c_1_one_floating_part_counts_for_the_whole_group() -> None:
+    objects = slabs(-0.25, True)
+    del objects["floor"]["floating"]
+    scene = compiled(document(objects))
+    assert floor_water(scene) == 0.0
+
+
+def test_wp89c_1_a_boat_partly_on_land_keeps_the_ground() -> None:
+    """The water's outline covers x > 0 only: west of it the ground still hides the floor."""
+    east = [[0, -5], [5, -5], [5, 5], [0, 5]]
+    doc = document(slabs(-0.25, True))
+    doc["water"]["outline"] = {"areas": [{"outer_m": east}]}
+    out = layers(renderer(compiled(doc), spp=4))
+    assert (out["instance"][5:11, 3:7] == 0).all()
+    assert (out["instance"][5:11, 9:13] == 1).all()
+    assert (out["water"][5:11, 9:13] == 0).all()
+
+
+def ring_of_pontoons() -> dict[str, Any]:
+    """Four sides and no floor, from 0.3 m under the water to 0.2 above."""
+    return slabs(-0.3, True, floor=False)
+
+
+def test_wp89c_3_the_pool_of_a_ring_shows_water_over_what_lies_below() -> None:
+    """Seen off nadir, the pool's far wall lies under the water along the same rays: the water
+    stays over it."""
+    scene = compiled(document(ring_of_pontoons()))
+    out = layers(renderer(scene, size=4, gsd=0.02, view=30.0, target=(-0.52, 0.0), spp=8))
+    assert (out["water"] == 1).all()
+
+
+def test_wp89c_1_no_light_from_below_the_level_beside_the_hull(tmp_path: Path) -> None:
+    """A box open along the floor of its south side: the floor just inside sees the sun only
+    through the slot, and from there through water, so it is as dark as behind a whole side."""
+    seeds = np.random.SeedSequence(8950).generate_state(16)
+    dark = {"materials": {"ground": {"reflectance": 0.1}, "boat": {"reflectance": 0.05}}}
+    means = []
+    for slot, chosen in ((True, seeds[:8]), (False, seeds[8:])):
+        folder = tmp_path / str(slot)
+        folder.mkdir()
+        write_box(folder / "box.obj", slot=slot)
+        scene = compiled(document({"a": mesh_box()}, **dark), folder)
+        found = []
+        for seed in chosen:
+            r = renderer(scene, int(seed), size=2, gsd=0.02, target=(0.0, -0.56), spp=64)
+            out = layers(r)
+            assert (out["instance"] == 1).all()
+            found.append(out["light"].mean(axis=(0, 1)))
+        means.append(mean_and_error(found))
+    (open_side, open_error), (whole, whole_error) = means
+    assert (np.abs(open_side - whole) < 5 * np.hypot(open_error, whole_error)).all()
+    assert open_side == pytest.approx(whole, rel=0.05, abs=0)
+
+
+def test_wp89c_3_a_leak_shows_water(tmp_path: Path) -> None:
+    """Looking south at the slot from inside: the ray leaves the box under water, meets nothing
+    and so shows water, not a hole in the picture."""
+    write_box(tmp_path / "box.obj", slot=True)
+    scene = compiled(document({"a": mesh_box()}), tmp_path)
+    r = Renderer(
+        scene,
+        Camera(
+            4,
+            4,
+            0.01,
+            view_zenith_deg=30.0,
+            view_azimuth_deg=0.0,
+            target_m=(0.0, -0.53, 0.0),
+            projection="orthographic",
+        ),
+        *SUN,
+        settings=settings(samples_per_pixel=8, seed=0),
+    )
+    out = layers(r)
+    assert (out["water"] == 1).all()
+    assert (out["light"] > 0).all()
+
+
+def test_wp89c_1_a_hull_far_from_the_scenes_origin(tmp_path: Path) -> None:
+    """The same box 500 m east and 300 north, seen there: dry, and lit as at the origin."""
+    write_box(tmp_path / "box.obj")
+    seeds = np.random.SeedSequence(8960).generate_state(16)
+    means = []
+    for at, chosen in (((500.0, 300.0), seeds[:8]), ((0.0, 0.0), seeds[8:])):
+        scene = compiled(document({"a": mesh_box((*at, 0.0))}), tmp_path)
+        found = []
+        for seed in chosen:
+            out = layers(renderer(scene, int(seed), size=4, target=at, view=20.0, spp=32))
+            assert (out["instance"] == 1).all()
+            assert (out["water"] == 0).all()
+            found.append(out["light"].mean(axis=(0, 1)))
+        means.append(mean_and_error(found))
+    (far, far_error), (near, near_error) = means
+    assert (np.abs(far - near) < 5 * np.hypot(far_error, near_error)).all()
+    assert far == pytest.approx(near, rel=0.02, abs=0)
 
 
 # -- the waterline outline ----------------------------------------------------------------------

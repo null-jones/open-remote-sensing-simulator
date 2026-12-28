@@ -575,6 +575,8 @@ def estimate_render(
     peak = PROCESS_BYTES + flat * _TRIANGLE_BYTES + ground + figures.total_bytes
     peak += figures.kept_bytes
     peak += read * _MESH_TRIANGLE_BYTES
+    if scene.dry is not None:  # the trees of the floating meshes, to find their insides
+        peak += scene.dry.triangles * _SHARED_TRIANGLE_BYTES
     peak += shared * _SHARED_TRIANGLE_BYTES + placements * _PLACEMENT_BYTES
     # the maps of mesh slots, held once whatever the copies
     peak += sum(texture.values.nbytes for texture in scene.materials.textures)

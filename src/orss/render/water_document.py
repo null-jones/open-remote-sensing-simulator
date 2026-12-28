@@ -11,6 +11,7 @@ from orss.render.geometry import TriangleMesh
 from orss.render.water import BottomZone, Slope, Water
 from orss.render.water_column import WaterOptics
 from orss.render.water_constituents import Constituents, constituent_optics, illustrative_values
+from orss.render.water_hulls import DryHulls
 from orss.scene.spec.models import ExtrudedPolygon, SceneObject, SceneSpec
 from orss.scene.spec.water import WaterBody
 from orss.scene.spec.water_checks import areas_overlap
@@ -164,10 +165,13 @@ def check_above_water(
     objects: Mapping[str, SceneObject],
     meshes: Sequence[TriangleMesh],
     placed: Sequence[tuple[int, np.ndarray]],
+    dry: DryHulls | None = None,
 ) -> None:
     """Refuse an object that lies wholly under the water, which no picture would show (it is
-    seen only as a shadow on the bottom). A floating part of a thing of which another floating
-    part reaches above the water is seen in the dry inside, and stays. ``placed`` is
+    seen only as a shadow on the bottom). Two things are seen all the same and stay: a part of
+    a floating thing (all objects of an ``instance_id`` of which one floats) that reaches above
+    the water, and whatever lies, by the middle of its box, in a dry hull of ``dry``. ``placed``
+    is
     ``(mesh, 3 x 4 matrix)`` of each of ``objects``; heights are those of the box around its
     mesh, and what has water under it is judged by the outline of an extruded polygon, else by
     that box seen from above.
@@ -186,15 +190,20 @@ def check_above_water(
             vertices = meshes[mesh].vertices
             boxes[mesh] = np.where(corners, vertices.max(axis=0), vertices.min(axis=0))
         heights.append(float((boxes[mesh] @ matrix[2, :3] + matrix[2, 3]).max()))
+    floating = {item.instance_id for item in objects.values() if item.floating}
     afloat = {
         item.instance_id
         for item, top in zip(objects.values(), heights, strict=True)
-        if item.floating and top > water.level_m + 1e-6
+        if item.instance_id in floating and top > water.level_m + 1e-6
     }
     for (name, item), (mesh, matrix), top in zip(objects.items(), placed, heights, strict=True):
         at = boxes[mesh] @ matrix[:, :3].T + matrix[:, 3]
-        if top > water.level_m + 1e-6 or (item.floating and item.instance_id in afloat):
+        if top > water.level_m + 1e-6 or item.instance_id in afloat:
             continue
+        if dry is not None and dry.covers(
+            (at[:, :2].min(axis=0) + at[:, :2].max(axis=0))[None] / 2
+        ):
+            continue  # lies in a boat
         if isinstance(item.geometry, ExtrudedPolygon):
             rings = [
                 np.asarray(ring, np.float64) @ matrix[:2, :2].T + matrix[:2, 3]

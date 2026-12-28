@@ -151,11 +151,15 @@ the water level: each set of segments that touch or cross gives its outer bounda
 overlap close each other's gaps (the tubes and transom of an inflatable), and a loose end inside
 does no harm. The second condition keeps water over a hull that is wider below the surface than
 at it, and where a hull is open below (a hole in the bottom, the pool in a ring of pontoons).
-The parts of one `group` (one `instance_id`) are one thing.
+All objects of one `instance_id` (as those of a `group`) are one thing, and one floating part
+makes it float. Where the water has an outline, only points inside it can be dry, so a hull that
+reaches over the shore keeps the ground there. An object wholly under the level whose middle
+lies over a dry point is seen, and is not refused.
 
 The tracer then treats a dry point as no water: a ray passes it to what is below, a ray from
 inside the hull going up passes it to the sky, and the sun reaches a floor under the water level.
-A ray that passes and then meets nothing shows water, as from a leak. The truth layers are those
+A ray that passes and then meets nothing shows water, as from a leak. Under the level, sun and
+sky are judged where a ray crosses the level: out through a dry point it is lit, else dark. The truth layers are those
 of what is seen there: no water depth, and the boat's class, instance and material. Under the
 boat the bottom is shadowed by the hull as before. Python only, as all water.
 
@@ -164,9 +168,13 @@ boat the bottom is shadowed by the hull as before. Python only, as all water.
   layers are right to one sixteenth of a pixel.
 - **A warning** says when a hull does not close round a floor that is under water (a hole in the
   mesh, or a rim under water), is open below, or does not reach down to the water. The first
-  two are found by looking straight down at about 160 places along the longer side, and said
+  two are found by looking straight down at about 96 places along the longer side, and said
   from 1 % of the places, so a smaller leak is not said.
+- **Cost:** each mesh has one tree whatever its copies, and things that differ only in heading
+  and position share their outline and check. Copies of different size are each cut anew.
 - **Left out:** water shipped inside a hull, the bow wave, and a hull that the water itself moves.
+  The pool of a ring, such as between the hulls of a catamaran closed by beams at the water
+  level, is dry wherever some part of the same thing lies below it, a foil for one.
   As for all objects, the sky on the bottom beside a hull is that of open water.
 
 ## Flat water in the tracer (WP-8.2)

@@ -440,6 +440,16 @@ class _Tracer:
         xy = origin[:, :2].astype(np.float64) + t[:, None] * direction[:, :2]
         return self.scene.dry.covers(xy + self.scene.geometry.origin_m[:2])
 
+    def shut_out(self, origin: Float32, direction: Float32) -> np.ndarray:
+        """Which rays from under the level meet no sky or sun: all but those that leave it
+        upwards where the water is kept out, as from the inside of a hull."""
+        under = origin[:, 2] < self.scene.ground_z
+        if self.scene.dry is not None and under.any():
+            at = np.flatnonzero(under & (direction[:, 2] > 0))
+            t = (self.scene.ground_z - origin[at, 2]) / direction[at, 2]
+            under[at] = ~self.dry_crossing(origin[at], direction[at], t)
+        return under
+
     def spawn(self, point: FloatArray, normal: Float32, direction: np.ndarray) -> Float32:
         """Ray origins moved off the surface, to the side that ``direction`` leaves from."""
         terrain = self.scene.terrain
@@ -586,6 +596,10 @@ def trace_block(
                 if bounce == 0:
                     truth.miss(gone.pixel // groups)
                 elif sky:
+                    if scene.dry is not None:  # no sky through a leak in a hull
+                        gone = gone.take(
+                            np.flatnonzero(~tracer.shut_out(gone.origin, gone.direction))
+                        )
                     tracer.count_edge(1, gone.origin, gone.direction)
                     mirrored_sky = gone.narrow if tracer.mirrors else None
                     weight = tracer.sky_values(gone.direction, mirrored_sky) * (
@@ -1210,16 +1224,7 @@ def _visible(
             if count:
                 tracer.count_edge(edge_kind, origin[~blocked], direction[~blocked])
         elif ground_above:
-            under = origin[:, 2] < tracer.scene.ground_z
-            dry = tracer.scene.dry
-            if dry is not None and under.any():  # but not out of a hull that keeps water out
-                at = np.flatnonzero(under & (direction[:, 2] > 0))
-                under[at] = ~tracer.dry_crossing(
-                    origin[at],
-                    direction[at],
-                    (tracer.scene.ground_z - origin[at, 2]) / direction[at, 2],
-                )
-            blocked |= under
+            blocked |= tracer.shut_out(origin, direction)
         lit[need] = ~blocked
     return np.flatnonzero(lit), lit
 
