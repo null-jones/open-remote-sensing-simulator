@@ -48,6 +48,12 @@ export function Simulate({ slug, job: asked }: { slug: string; job?: string }) {
         }),
       ),
   });
+  // Deleted elsewhere while this page was open: the frame asks again and says so.
+  const client = useQueryClient();
+  const projectGone = jobs.error instanceof ApiFailure && jobs.error.status === 404;
+  useEffect(() => {
+    if (projectGone) void client.invalidateQueries({ queryKey: ['project', slug] });
+  }, [client, slug, projectGone]);
   const list = jobs.data?.jobs;
   const [held, setHeld] = useState<string>();
   const id = list && chooseJob(list, asked, held);

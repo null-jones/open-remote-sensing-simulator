@@ -145,6 +145,8 @@ export interface Carried {
   /** The quantity of the chart, by its layer's name. */
   curvesOf?: string;
   chosen?: number;
+  /** The person picked or removed pixels, so what is lost is worth a word. */
+  byHand?: boolean;
 }
 
 const carried = new Map<string, Carried>();

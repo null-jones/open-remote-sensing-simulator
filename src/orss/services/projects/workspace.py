@@ -312,7 +312,8 @@ class Workspace:
         return ProjectFootprint(
             name=layout.manifest.name,
             documents=documents,
-            outputs=_count(directory / "outputs"),
+            # a run's folder each; what was exported is no result of its own
+            outputs=_count(directory / "outputs") - (directory / "outputs" / "exports").is_dir(),
             files=files,
             bytes=size,
         )

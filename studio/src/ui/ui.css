@@ -717,6 +717,8 @@
     color: var(--ui-ink);
     box-shadow: 0 16px 48px var(--ui-shade);
     animation: ui-appear var(--ui-quick) var(--ui-ease);
+    /* a long name must not push the buttons out of view */
+    overflow-wrap: anywhere;
     &::backdrop {
       background: var(--ui-shade);
     }
@@ -727,6 +729,7 @@
       min-height: 48px;
       margin-right: -8px;
       & h2 {
+        min-width: 0;
         font-size: var(--ui-text-l);
       }
     }

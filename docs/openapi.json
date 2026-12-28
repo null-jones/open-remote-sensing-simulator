@@ -6703,7 +6703,7 @@
             "type": "string"
           },
           "outputs": {
-            "description": "Entries of outputs/: one for each run that wrote files.",
+            "description": "Entries of outputs/ but exports: one for each run.",
             "title": "Outputs",
             "type": "integer"
           }

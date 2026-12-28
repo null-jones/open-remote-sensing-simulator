@@ -63,8 +63,9 @@ def test_the_footprint_counts_the_files_and_never_follows_a_link(
     (root / "outputs" / "run-1").mkdir()
     (root / "outputs" / "run-1" / "cube.bin").write_bytes(b"y" * 1234)
     (root / "outputs" / "run-1" / "escape").symlink_to(outside, target_is_directory=True)
+    (root / "outputs" / "exports").mkdir()
     found = workspace.footprint("site")
-    assert found.outputs == 1
+    assert found.outputs == 1  # the exports are no result of their own
     assert found.files == before.files + 2  # the file and the link itself
     added = found.bytes - before.bytes
     assert 1234 <= added < 1234 + 1000  # the link's own size, not what it points to

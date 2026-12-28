@@ -4685,7 +4685,7 @@ export interface components {
             name: string;
             /**
              * Outputs
-             * @description Entries of outputs/: one for each run that wrote files.
+             * @description Entries of outputs/ but exports: one for each run.
              */
             outputs: number;
         };

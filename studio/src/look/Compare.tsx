@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, Loading, projectHref, when } from '../components/ui';
+import { focusNext, useFocusNext } from '../lib/focusNext';
 import { useJobs } from '../lib/jobs';
 import { navigate } from '../lib/router';
 import { runNames } from '../lib/runNames';
@@ -109,6 +110,7 @@ function Both(props: {
   second: Product;
 }) {
   const { slug, a, b, first, second, products } = props;
+  useFocusNext('.compare [data-stage-heading]');
   const places = useMemo(() => [placeOf(first), placeOf(second)] as const, [first, second]);
   const [placeA, placeB] = places;
   const linked = placeA.key === placeB.key;
@@ -127,6 +129,7 @@ function Both(props: {
   const [curvesOf, setCurvesOf] = useState(from?.curvesOf);
   const [shared, setShared] = useState(true);
   const [adding, setAdding] = useState(false);
+  const byHand = useRef(!!from?.byHand);
 
   // With nothing picked before, the same three pixels as on Look.
   const picks = useQuery({
@@ -154,7 +157,7 @@ function Both(props: {
   useEffect(() => {
     if (!started.current && !spots.length) return;
     const ofA = spots.filter((s) => s.key === placeA.key);
-    remember(slug, { key: placeA.key, spots: ofA, gaze, curvesOf });
+    remember(slug, { key: placeA.key, spots: ofA, gaze, curvesOf, byHand: byHand.current });
   }, [slug, placeA, spots, gaze, curvesOf]);
 
   const selectionsA = useMemo(
@@ -168,6 +171,7 @@ function Both(props: {
   const pick = useCallback(
     (place: Place, rect: Rect, area: boolean, add: boolean) => {
       started.current = true;
+      byHand.current = true;
       setSpots((now) => {
         // A plain click replaces the spots of the picture clicked, not the other one's own.
         const kept = add || adding ? now : now.filter((s) => s.key !== place.key);
@@ -271,8 +275,10 @@ function Both(props: {
     value: p.product_id,
     label: called.get(p.product_id) ?? p.path,
   }));
-  const go = (one: string, two: string) =>
+  const go = (changed: 'A' | 'B', one: string, two: string) => {
+    focusNext(`figure[aria-label="Picture ${changed}"] select`);
     navigate(`${projectHref(slug, 'images', one)}?with=${encodeURIComponent(two)}`);
+  };
 
   const bandText = (band: number) =>
     wavelengths.length ? `${Math.round(wavelengths[band]!)} nm` : `band ${band}`;
@@ -294,7 +300,7 @@ function Both(props: {
       letter={letter}
       id={id}
       options={options.filter((o) => o.value !== other)}
-      onChoose={(next) => (letter === 'A' ? go(next, b) : go(a, next))}
+      onChoose={(next) => (letter === 'A' ? go('A', next, b) : go('B', a, next))}
       made={readable.find((p) => p.product_id === id)}
       jobs={jobs}
       product={letter === 'A' ? first : second}
@@ -339,7 +345,14 @@ function Both(props: {
             Same stretch
           </Button>
           <Button onClick={() => setGaze(null)}>Fit</Button>
-          <Button onClick={() => navigate(projectHref(slug, 'images', a))}>Done</Button>
+          <Button
+            onClick={() => {
+              focusNext('[data-compare]');
+              navigate(projectHref(slug, 'images', a));
+            }}
+          >
+            Done
+          </Button>
         </div>
       </header>
       {!linked && (
@@ -392,7 +405,13 @@ function Both(props: {
               </Button>
             )}
             {spots.length > 0 && (
-              <Button kind="quiet" onClick={() => setSpots([])}>
+              <Button
+                kind="quiet"
+                onClick={() => {
+                  byHand.current = true;
+                  setSpots([]);
+                }}
+              >
                 Clear
               </Button>
             )}
@@ -431,7 +450,10 @@ function Both(props: {
               <IconButton
                 label={`Remove ${selectionName(s)}`}
                 icon={<icons.CloseIcon />}
-                onClick={() => setSpots((now) => now.filter((o) => o.slot !== s.slot))}
+                onClick={() => {
+                  byHand.current = true;
+                  setSpots((now) => now.filter((o) => o.slot !== s.slot));
+                }}
               />
             </li>
           ))}
