@@ -99,6 +99,11 @@ def test_both_loops_give_the_same_radiance_labels_and_shares(
         ta, tb = a.transfer(WL), b.transfer(WL)
         for x, y in ((ta.k_dir, tb.k_dir), (ta.k_sky, tb.k_sky)):
             assert np.mean(np.abs(x - y) <= 1e-5 * np.abs(x) + 1e-7) >= 0.999
+            # no one-sided error: rounding cancels, so the mean of the signed differences is
+            # far below one value's tolerance. At most 4e-8 of the largest value is measured;
+            # 4e-7 is ten times that and still 25 times below what one value may differ by.
+            signed = np.nan_to_num(y - x)
+            assert abs(signed.mean()) <= 4e-7 * np.nanmax(np.abs(x))
         assert a.noise is not None
         assert b.noise is not None
         near = np.abs(a.noise.k_dir - b.noise.k_dir) <= 1e-5 * np.abs(a.noise.k_dir) + 1e-9
