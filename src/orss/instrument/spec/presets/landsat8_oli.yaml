@@ -21,10 +21,12 @@ metadata:
     All bands are simulated at the camera's 30 m GSD; the panchromatic band b08 is natively
     15 m. The blur is derived from a published edge slope, not
     from a measured MTF (see optics). The camera covers a 7680 m (256 pixel) chip for training-data generation; the
-    real swath is 185 km. Orbit altitude 705 km, 12-bit quantisation. There is no aperture,
-    so this preset gives radiance but not DN; the other detector values are ORSS generic
-    silicon defaults, not OLI values.
+    real swath is 185 km. Orbit altitude 705 km, 12-bit quantisation. There is no aperture:
+    noise comes from the noise model measured in orbit and DN are those of the Level-1
+    product (see noise). The detector values are not used.
   references:
+    - "Morfitt, R. et al. (2015), Landsat-8 OLI Radiometric Performance On-Orbit, Remote Sensing 7(2), 2208, Tables 1, 3, 4 (noise measured in orbit), https://doi.org/10.3390/rs70202208 (accessed 2026-12-28)"
+    - "USGS, Using the USGS Landsat Level-1 Data Product (16-bit DN and reflectance rescaling), https://www.usgs.gov/landsat-missions/using-usgs-landsat-level-1-data-product (accessed 2026-12-28)"
     - "USGS, Spatial performance of the Landsat 8 instruments: the OLI multispectral detectors integrate for about 85 % of the sample time, https://www.usgs.gov/landsat-missions/spatial-performance-landsat-8-instruments (accessed 2026-12-22)"
     - "USGS, Choate, M., Landsat 9 Geometric Performance (presentation), OLI edge slopes on orbit, https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/TS_2-3_L9%20Geometry_MChoate.pdf (accessed 2026-12-22)"
     - "Barsi, J.A.; Lee, K.; Kvaran, G.; Markham, B.L.; Pedelty, J.A. The Spectral Response of the Landsat-8 Operational Land Imager. Remote Sensing 2014, 6(10), 10232-10251, Table 4. https://doi.org/10.3390/rs61010232"
@@ -68,3 +70,35 @@ optics:
     along_track: 0.40
     bands:
       b08: {across_track: 0.41, along_track: 0.51}
+noise:
+  # Morfitt, R. et al. (2015), Landsat-8 Operational Land Imager (OLI) Radiometric Performance
+  # On-Orbit, Remote Sensing 7(2), 2208, https://doi.org/10.3390/rs70202208 (accessed
+  # 2026-12-28). Table 1: typical radiances (W m-2 sr-1 um-1 there, per nm here). Table 4: ratios
+  # there, measured in orbit. Table 3: the noise variance a + b L of each band; fixed_share is
+  # a / (a + b L_typical) from it, so the split is MEASURED, not assumed. The required ratios,
+  # 130, 130, 100, 90, 90, 100, 100, 80 and 50 (Knight and Kvaran 2014, Remote Sensing 6(11),
+  # 10286), are all met by a wide margin. b08 (pan) is measured at its 15 m pixel; this image
+  # has 30 m pixels, so its noise is on the high side.
+  type: signal_to_noise
+  fixed_share: 0.5  # every band gives its own
+  bands:
+    b01: {reference_radiance_w_m2_sr_nm: 0.04, snr: 237, fixed_share: 0.417}
+    b02: {reference_radiance_w_m2_sr_nm: 0.04, snr: 367, fixed_share: 0.686}
+    b03: {reference_radiance_w_m2_sr_nm: 0.03, snr: 304, fixed_share: 0.732}
+    b04: {reference_radiance_w_m2_sr_nm: 0.022, snr: 227, fixed_share: 0.746}
+    b05: {reference_radiance_w_m2_sr_nm: 0.014, snr: 201, fixed_share: 0.656}
+    b06: {reference_radiance_w_m2_sr_nm: 0.004, snr: 267, fixed_share: 0.556}
+    b07: {reference_radiance_w_m2_sr_nm: 0.0017, snr: 327, fixed_share: 0.415}
+    b08: {reference_radiance_w_m2_sr_nm: 0.023, snr: 148, fixed_share: 0.330}
+    b09: {reference_radiance_w_m2_sr_nm: 0.006, snr: 160, fixed_share: 0.413}
+  # The digital numbers of the Level-1 product: 16 bits, reflectance without the sun angle
+  # = 0.00002 DN - 0.1 (USGS, Using the USGS Landsat Level-1 Data Product,
+  # https://www.usgs.gov/landsat-missions/using-usgs-landsat-level-1-data-product, accessed
+  # 2026-12-28; the two factors are the same for every band and scene of a collection). The
+  # sensor's own converter has 12 bits (detector.bit_depth).
+  digital_numbers:
+    type: toa_reflectance
+    bit_depth: 16
+    dn_per_unit_reflectance: 50000
+    offset_dn: 5000
+    sun_zenith_in_reflectance: false

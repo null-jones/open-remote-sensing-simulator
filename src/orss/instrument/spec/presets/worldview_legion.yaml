@@ -4,8 +4,8 @@
 # distances at nadir, the 10 km swath, the 518 km altitude and 11 bits (NASA; some resellers
 # say 14). Each band is an order-8 super-Gaussian whose half-maximum points are the published
 # edges: an ASSUMPTION. These are NOT the measured spectral response functions, and no open
-# Legion response table was found. No aperture, so a run cannot ask for DN and no noise is
-# modelled. Blur: see the description.
+# Legion response table was found. No aperture and no published signal-to-noise ratio at a stated
+# radiance, so a run cannot ask for DN and no noise is modelled. Blur: see the description.
 kind: sensor
 schema_version: 0
 metadata:
@@ -20,7 +20,8 @@ metadata:
     value 0.57 is DERIVED by ORSS, not published: the blur beyond the pixel is taken to be
     Gaussian and the same size on the ground as in the panchromatic band, whose pixel is 4 times
     smaller; real multispectral images are probably less sharp. The aperture is published only as
-    "slightly below 1 m", so none is set and this preset gives radiance but not DN. The camera covers a 256-pixel panchromatic chip (87 m).
+    "slightly below 1 m", so none is set; no signal-to-noise ratio at a stated
+    radiance is published either, so this preset gives radiance but not DN. The camera covers a 256-pixel panchromatic chip (87 m).
     Built from public information; not an official product of Vantor or Maxar.
   references:
     - "ESA Earth Online, WorldView Legion (bands, GSD, swath, altitude), https://earth.esa.int/eogateway/missions/worldview-legion (accessed 2026-12-22)"

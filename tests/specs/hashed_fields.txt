@@ -590,3 +590,15 @@ Facade.doors
 Facade.door_m
 Facade.glass
 Facade.blank
+ReflectanceDn.bit_depth
+ReflectanceDn.dn_per_unit_reflectance
+ReflectanceDn.offset_dn
+ReflectanceDn.sun_zenith_in_reflectance
+ReflectanceDn.type
+SignalToNoise.bands
+SignalToNoise.digital_numbers
+SignalToNoise.fixed_share
+SignalToNoise.type
+SnrBand.fixed_share
+SnrBand.reference_radiance_w_m2_sr_nm
+SnrBand.snr
