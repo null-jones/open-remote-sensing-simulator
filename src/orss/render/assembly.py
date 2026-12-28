@@ -4,9 +4,15 @@ Implements ADR-0001, Amendment 1 as corrected on 2026-12-21 (``docs/science/phys
 
     L_surf    = E_dir K_dir + sum_j E_sky_j K_sky_j
     <L_surf>  = E_dir <K_dir> + sum_j E_sky_j <K_sky_j>
-    dL_sky    = s <L_surf> / (1 - s <K_sky_iso>)
-    L_surf'   = L_surf + dL_sky K_sky_iso
+    K_bounce  = sum_j w_j K_sky_j
+    dL_sky    = s <L_surf> / (1 - s <K_bounce>)
+    L_surf'   = L_surf + dL_sky K_bounce
     L_sensor  = L_path + T_dir L_surf' + t_d <L_surf'>
+
+``K_bounce`` is the transfer of the light the ground throws up and the air sends back down, which
+is brighter towards the horizon; ``w_j`` are the tables' ``sky_bounce_weights`` (tables without
+them: a level sky, ``K_bounce = K_sky_iso``). ``dL_sky`` is the radiance of the level sky with the
+same light on level ground.
 
 ``<.>`` is the environment: by default the mean over the image, or one the caller supplies.
 ``T_dir E_dir``, ``T_dir E_sky_j`` are the backend's two-way fields. ``K`` is interpolated
@@ -306,8 +312,8 @@ class Environment:
         image_shape: ``(rows, cols)``.
         k_dir: ``<K_dir>``, sr^-1, ``(n,)``.
         k_sky: ``<K_sky_j>``, ``(basis, n)``.
-        coupling_gain: ``1 / (1 - s <K_sky_iso>)``, ``(n,)``.
-        sky_increment_w_m2_sr_nm: ``dL_sky``, the extra isotropic sky radiance, ``(n,)``.
+        coupling_gain: ``1 / (1 - s <K_bounce>)``, ``(n,)``.
+        sky_increment_w_m2_sr_nm: ``dL_sky``, the extra sky radiance as a level sky, ``(n,)``.
         provenance: what the radiance will be made with.
         tables_sha256: of the tables these terms belong to.
     """
@@ -457,7 +463,7 @@ def environment_from(
 
     Raises:
         AssemblyMismatchError: sky bases or grids that do not fit the tables.
-        UnphysicalEnvironmentError: ``s <K_sky_iso> >= 1``.
+        UnphysicalEnvironmentError: ``s <K_bounce> >= 1``.
     """
     if isinstance(source, ReflectanceBackground):
         mu0 = tables.geometry.cos_solar_zenith
@@ -777,7 +783,7 @@ def _coupling(tables: AtmosphereTables, environment: Environment) -> tuple[Float
     """``(T_dir dL_sky, t_d dL_sky)``, the coupled sky increment as the sensor sees it.
 
     With line products these are the means of the products, from the series in
-    ``r - r0`` (``r`` the environment's isotropic transfer), not products of band values.
+    ``r - r0`` (``r`` the environment's ``<K_bounce>``), not products of band values.
     """
     lines = tables.line_products
     if lines is None:
@@ -875,7 +881,7 @@ def assemble_radiance(
 
     Raises:
         AssemblyMismatchError: a non-zero offset, or as for the two passes.
-        UnphysicalEnvironmentError: ``s <K_sky_iso> >= 1``.
+        UnphysicalEnvironmentError: ``s <K_bounce> >= 1``.
     """
     if transfer.row_offset or transfer.col_offset:
         raise AssemblyMismatchError("assemble_radiance takes a whole image at offset (0, 0)")

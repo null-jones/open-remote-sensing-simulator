@@ -266,7 +266,10 @@ def _gas_tables(
     def mean(points: FloatArray) -> FloatArray:
         return binned(cell_mean(optical, points))
 
-    # each point's share of the light thrown back: what reaches the ground, times the albedo
+    # each point's share of the light thrown back: what reaches the ground, times the albedo.
+    # The weights leave out the transmission back up to the sensor, which the same weights
+    # would need for each view: the bounce on a wall is then off by at most 0.9 % at 820, 940
+    # and 1130 nm, and in the oxygen band at 761 nm by 2.4 % (4.9 % without aerosol)
     amplitude = (
         solar
         * result.spherical_albedo

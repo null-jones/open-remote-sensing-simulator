@@ -69,6 +69,8 @@ L_sensor = L_path + T_dir·L_surf' + t_d·⟨L_surf'⟩_env
 
 The light the atmosphere returns arrives as isotropic sky, so each further bounce multiplies by `s·⟨K_sky,iso⟩`. It equals the form above for a flat open Lambertian scene, needs no `E_g`, and does not refuse slopes or terrain facing the sun, whose `π⟨L_surf⟩/E_g` can exceed 1.
 
+**Note (2026-12-28, where the returned light comes from).** The light the atmosphere returns is not level: it is brighter towards the horizon. `K_sky,iso` in the correction above and in Amendment 2, point 2, is now `K_bounce = sum_j w_j K_sky,j`, with weights the backend's tables give and further sky bases for the shapes it needs. `ΔL_sky` is unchanged in meaning: the level sky with the same light on level ground. See "The sky lit by the ground" in `docs/science/physics/atmosphere.md`.
+
 **Note (2026-12-21, environment and gas absorption).** The environment is kept as mean transfer (`⟨K_dir⟩`, `⟨K_sky,j⟩`), so new atmospheres need no new pass, and the caller may supply it. A backend that resolves gas lines must supply `t_d·E_dir` and `t_d·E_sky,j` formed at its own resolution, to multiply `⟨K_dir⟩` and `⟨K_sky,j⟩`, and likewise the coupling term (`T_dir·ΔL_sky` and `t_d·ΔL_sky`). Until then assembly multiplies band values. Not yet in `AtmosphereTables`.
 
 **What this requires.**

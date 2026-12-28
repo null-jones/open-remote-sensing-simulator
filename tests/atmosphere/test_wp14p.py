@@ -18,9 +18,11 @@ import pytest
 from numpy.polynomial.legendre import leggauss
 from numpy.typing import NDArray
 from PythonicDISORT import pydisort
+from tests.atmosphere.test_wp14o import made_up_table
 
 from orss.atmosphere import discrete_ordinates as do
 from orss.atmosphere.cache import TableCache
+from orss.atmosphere.gas_tables import gas_optical_depth
 from orss.atmosphere.model import AtmosphereState, AtmosphereTables, SunViewGeometry
 from orss.atmosphere.points import anchor_shapes
 from orss.atmosphere.sky import TabulatedSky, sky_bin_irradiance_factors
@@ -348,3 +350,37 @@ def test_wp14p_the_bounce_is_negative_in_no_direction(aod: float, pressure_hpa: 
         )
         # 0.2 is about the least of these states; b is of order 1
         assert (tables.sky_bounce_weights.T @ shapes).min() > 0.1
+
+
+@pytest.mark.parametrize("wavelength_nm", [760.0, 940.0])
+def test_wp14p_a_bins_shape_is_weighted_by_the_light_thrown_back(wavelength_nm: float) -> None:
+    """With a gas table a bin's shape is the mean over its monochromatic points, each weighted
+    by the light it returns, ``s (mu0 T_down + E_diff)``: at a strongly absorbed point little
+    comes back, so its shape counts for little."""
+    backend = replace(BACKEND, gas_table=made_up_table(wavelength_nm, 30.0))
+    atmosphere, geometry = state(0.2), view(30.0)
+    grid = SpectralGrid(np.array([wavelength_nm - 0.5, wavelength_nm + 0.5]))
+    optical = gas_optical_depth(backend, atmosphere, geometry, grid)
+    middle = optical.point_cell == optical.point_cell[0]
+    assert middle.all()  # both bins lie in one 2 nm cell of the table
+    assert middle.sum() >= 3
+    solved = BACKEND.solve_points(
+        atmosphere,
+        geometry,
+        [wavelength_nm] * int(middle.sum()),
+        optical.optical_depth.T[middle],
+    )
+    weight = optical.weight[middle]
+    mu0 = math.cos(math.radians(30.0))
+    returned = solved.spherical_albedo * (
+        mu0 * solved.transmittance_down + solved.diffuse_irradiance
+    )
+    expected = solved.sky_bounce_weights @ (weight * returned) / np.sum(weight * returned)
+    plain = solved.sky_bounce_weights @ weight / weight.sum()
+    found = backend.compute(atmosphere, geometry, grid).sky_bounce_weights
+    assert found is not None
+    # the two bins are the two halves of that cell; the shapes' weights, not the level
+    # sky's, which is what is left of 1
+    for column in found.T:
+        np.testing.assert_allclose(column[1:], expected[1:], rtol=0, atol=1e-9)
+    assert np.abs(plain[1:] - expected[1:]).max() > 1e-3
