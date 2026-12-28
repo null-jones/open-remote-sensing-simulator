@@ -43,15 +43,14 @@ def test_cr1_4_coated_changes_only_the_body_paint_of_the_cars(
     matte = car_park(lib, bays=48, seed=0)
     shiny = car_park(lib, bays=48, seed=0, car_paint="coated")
     names = coated(shiny)
-    assert names and all(n.endswith("_coated") for n in names)
+    assert names
+    assert all(n.endswith("_coated") for n in names)
     # the same spectra, under a coat
     for name in names:
         base = name.removesuffix("_coated")
         assert shiny["materials"][name] == {**shiny["materials"][base], "coat": {}}
     # the objects differ only in which of the two they name
-    plain = {
-        k: str(v).replace("_coated", "") for k, v in shiny["objects"].items()
-    }
+    plain = {k: str(v).replace("_coated", "") for k, v in shiny["objects"].items()}
     assert plain == {k: str(v) for k, v in matte["objects"].items()}
     if with_assets:  # black trim is no body paint: it stays matte
         car = next(v for k, v in shiny["objects"].items() if k.startswith("car_"))
