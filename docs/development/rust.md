@@ -170,6 +170,21 @@ real photographs and images (L5) stay as computed.
 
 
 
+### A large scene: time and memory
+
+A ring car park (1.7 M triangles, 105 instances), 128 x 128, 64 samples, 5 bands, one run on a
+busy machine:
+
+| Loop | CPU seconds | Peak footprint | Planned |
+|---|---|---|---|
+| Python | 78 | 2.5 GB | 6.6 GB |
+| Rust | 24 | 2.9 GB | 6.3 GB |
+
+The Rust peak is higher by 0.4 GB: the core's own copy of the geometry and texture images,
+counted at 0.4 GB (`scene_copy_bytes`), held beside Python's. The memory plan counts it and stays
+well above the peak. The target scenes of ADR-0006 (town, forest, harbour: 11 to 44 million
+pixels) do not exist as documents yet, so **their targets are not shown**.
+
 ### Still open
 
 1. **Linux.** `check (ubuntu)` must pass with the core required (`ORSS_REQUIRE_RUST=1`): see
