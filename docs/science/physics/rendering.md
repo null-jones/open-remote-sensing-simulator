@@ -105,9 +105,23 @@ inside a pixel widen the glint. Flakes, colour that changes with angle and the n
 angles inside the coat are not modelled.
 
 **Noise.** The sun is taken as a point at the lit hit and the sky is weighted against the
-surface's own sampling, so glints and sky reflections add little noise. Sunlight that a coat
-throws onto other surfaces is found only by chance: it is left exact, not roughened as for glass,
-so it can give rare bright pixels nearby. Nothing is clipped or clamped. In the surroundings'
+surface's own sampling, so the glint itself is computed without chance picking it up and without
+bias. Sunlight that a coat throws onto other surfaces is found only by chance: it is left exact,
+not roughened as for glass, so it gives rare bright pixels. Measured on the car park at 0.1 m
+(128 × 96, 64 samples, 6 seeds from `SeedSequence(2028)`, sunlit pixels, 560 nm), standard
+deviation between renders over the mean:
+
+| Surface | Matt: median, root mean square | Coated: median, root mean square |
+|---|---|---|
+| Ground | 0.24 %, 0.68 % | 0.30 %, 2.5 % |
+| Vehicles | 0.24 %, 0.63 % | 0.63 %, 1.8 % |
+
+A few pixels make the root mean square: the worst ground pixel reached 80 % (matt 3.5 %). The
+coated render took about 9 % more processor time (4 to 17 % in three pairs on a shared machine),
+so at equal time the noise is about 4 % higher than shown. In a 384 × 288 picture 7 of 61 777
+ground pixels away from cars were more than 0.05 W m⁻² sr⁻¹ nm⁻¹ brighter than with matt paint.
+Glints on the cars reach about five times a white car, so a sensor set for white can saturate.
+Nothing is clipped or clamped. In the surroundings'
 mean a glint counts as at most a white surface facing the sun, as for glass.
 
 ## Terrain
