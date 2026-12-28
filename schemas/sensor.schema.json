@@ -963,8 +963,8 @@
         },
         "snr": {
           "description": "Signal (radiance) over the standard deviation of the noise, at the reference radiance.",
-          "exclusiveMinimum": 0,
           "maximum": 100000.0,
+          "minimum": 0.001,
           "title": "Snr",
           "type": "number"
         },
@@ -982,6 +982,21 @@
           "default": null,
           "description": "Share of the noise variance at the reference radiance that does not depend on the signal (read and dark noise); the rest is shot noise, whose variance grows in proportion to the radiance. Default: the value of noise.fixed_share.",
           "title": "Fixed share"
+        },
+        "pixel_size_m": {
+          "anyOf": [
+            {
+              "maximum": 100000,
+              "minimum": 0.001,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Side of the ground pixel the ratio is stated for. Where the band is drawn with pixels of another size, the ratio is multiplied by drawn side / this side (the noise of the small pixels taken as independent). Default: the ratio holds for the pixel drawn.",
+          "title": "Pixel size (m)"
         }
       },
       "required": [

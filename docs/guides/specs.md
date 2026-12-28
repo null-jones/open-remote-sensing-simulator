@@ -970,7 +970,7 @@ yard-v2 2 van
 | `platform` | `altitude_m`, `view_zenith_deg` (default 0), `view_azimuth_deg` (default 0); `type: fixed` |
 | `detector` | `quantum_efficiency`, `integration_time_s`, `full_well_electrons`, `read_noise_electrons`, `dark_current_electrons_per_s`, `bit_depth`, `gain_electrons_per_dn`, `bias_dn`, `prnu_relative_std`, `drnu_relative_std`, `offset_nonuniformity_electrons`, `pattern_seed` |
 | `optics` | `aperture_diameter_mm` (for `dn` without `noise`; f-number at least 0.5), `transmission`, `blur` |
-| `noise` | `none` (default), or `type: signal_to_noise`, `fixed_share`, `bands` (`reference_radiance_w_m2_sr_nm`, `snr`, `fixed_share` for each band), `digital_numbers` (`type: toa_reflectance`, `bit_depth`, `dn_per_unit_reflectance`, `offset_dn`, `sun_zenith_in_reflectance`); instead of an aperture |
+| `noise` | `none` (default), or `type: signal_to_noise`, `fixed_share`, `bands` (`reference_radiance_w_m2_sr_nm`, `snr`, `fixed_share`, `pixel_size_m` for each band), `digital_numbers` (`type: toa_reflectance`, `bit_depth`, `dn_per_unit_reflectance`, `offset_dn`, `sun_zenith_in_reflectance`); instead of an aperture |
 
 The detector defaults are a generic silicon camera. They are wrong beyond about 1000 nm, so give a short-wave infrared detector its own values. Without `bias_dn` the bias is set so that fewer than 0.5 % of dark pixels read 0; DN 0 means no data ([instrument](../science/physics/instrument.md), section 3b).
 

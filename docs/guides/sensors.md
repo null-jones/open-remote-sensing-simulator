@@ -32,15 +32,25 @@ noise.
 | | Sentinel-2A, B, C | Landsat 8 |
 |---|---|---|
 | Ratio | measured on the sun diffuser, 2025 ([ESA's Data Quality Report](https://sentiwiki.copernicus.eu/__attachments/a_67acc35e81cca6b7f0489e5f5cf0afa94f1f0ba1d81b843ba3b3418a33887767/S2-OMPC.CS.DQR.001.09-2026-i128r0-MSI-L1C-DQR-October-2026.pdf), October 2026, Table 8) | measured in orbit ([Morfitt et al. 2015](https://doi.org/10.3390/rs70202208), Table 4) |
-| Shot and fixed noise | **assumed**: a third of the variance at the reference is fixed | measured (their Table 3) |
+| Shot and fixed noise | from the published dark noise (0.03 to 0.13 in VNIR, 0.6 to 1 in SWIR); **assumed** a third for B1, B9 and B10 | measured (their Table 3) |
 | Digital numbers | Level-1C: reflectance x 10000 + 1000, 16 bits | Level-1: reflectance without the sun angle = 0.00002 DN − 0.1, 16 bits |
 | 0 and 65535 | no data, saturated | no data, saturated |
 
 The instruments digitise with 12 bits; the numbers above are those of the delivered products. The
 reflectance uses ORSS's own solar irradiance, so a number differs from a real product's by the
-ratio of the two irradiances. No striping and no fixed pattern. What a third of fixed noise changes
-in dark and bright targets, and how to use a product's own coefficients, is in
-[the instrument note](../science/physics/instrument.md), section 3d.
+ratio of the two irradiances. No striping and no fixed pattern. How the split of shot and fixed
+noise was found is in [the instrument note](../science/physics/instrument.md), section 3d.
+
+Three things to know:
+
+- **Pixel size.** A ratio belongs to a pixel size. Landsat's panchromatic ratio (148) is for 15 m
+  pixels; the image has 30 m ones, so it is drawn with 296.
+- **No resampling.** The noise is the instrument's. A delivered Level-1 product is resampled, which
+  lowers its noise (Landsat 8: by a factor of 0.8, Morfitt et al. 2015, equation 2).
+- **No detector saturation.** A number saturates only at 65535. The real Sentinel-2 detectors stop
+  at ESA's Lmax ([S2 Mission](https://sentiwiki.copernicus.eu/web/s2-mission), W m⁻² sr⁻¹ µm⁻¹):
+  B1 588, B2 615, B3 559, B4 484, B5 450, B6 413, B7 387, B8 and B8A 308, B9 233, B10 45,
+  B11 70, B12 25. ORSS does not clip there.
 
 A sensor of your own takes the same statement:
 
@@ -49,7 +59,7 @@ noise:
   type: signal_to_noise
   fixed_share: 0.333              # of the noise variance at the reference radiance
   bands:
-    b04: {reference_radiance_w_m2_sr_nm: 0.108, snr: 219}   # one entry per band
+    b04: {reference_radiance_w_m2_sr_nm: 0.108, snr: 219, pixel_size_m: 10}   # one per band
   digital_numbers: {type: toa_reflectance, bit_depth: 16, dn_per_unit_reflectance: 10000, offset_dn: 1000}
 # no optics.aperture_diameter_mm; "noise: none" or no noise: digital numbers need an aperture
 ```

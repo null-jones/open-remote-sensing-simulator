@@ -131,6 +131,70 @@ def test_ac1_a_run_asking_for_dn_without_aperture_or_noise_is_refused(
         load_run_bundle(path)
 
 
+@pytest.mark.parametrize("with_sun", [True, False], ids=["sun-in", "sun-out"])
+def test_ac4_the_sun_angle_is_in_the_reflectance_or_not(
+    write_run: RunWriter, tmp_path: Path, with_sun: bool
+) -> None:
+    """Sun 40 deg from the zenith. A product that keeps the sun angle out (Landsat) stores
+    reflectance x cos(40 deg). Noise of 1e-4 of the signal; the mean of 1024 pixels within 1e-4."""
+    sensor = ratio_sensor(pixels=32)
+    for entry in sensor["noise"]["bands"].values():
+        entry.update(snr=1e4, fixed_share=0)
+    sensor["noise"]["digital_numbers"]["sun_zenith_in_reflectance"] = with_sun
+    out = run(write_run(plate_scene(), sensor, outputs=OUTPUTS), tmp_path, "o")
+    found = layers(out)
+    stored = (found["dn"].astype(float) - 1000).mean(axis=(0, 1)) / 10000
+    factor = 1.0 if with_sun else np.cos(np.radians(40.0))
+    assert stored == pytest.approx(factor * found["toa_reflectance"][0, 0], rel=1e-4, abs=0)
+    record = pipeline_summary(out)["digital_numbers"]
+    back = np.array(record["radiance_w_m2_sr_nm_per_dn"]) * (found["dn"].astype(float) - 1000)
+    assert back.mean(axis=(0, 1)) == pytest.approx(found["radiance"][0, 0], rel=1e-4, abs=0)
+
+
+@pytest.mark.parametrize("blurred", [False, True], ids=["sharp", "blurred-coarse-band"])
+def test_each_band_of_a_run_has_its_own_noise_at_the_pixel_drawn(
+    write_run: RunWriter, tmp_path: Path, blurred: bool
+) -> None:
+    """Three ratios and shares, pixel sizes stated that differ from the drawn ones. Scatter of
+    DN about the noise-free reflectance over its predicted value: the variance is 1, |z| < 5."""
+    sensor = ratio_sensor()
+    stated = [(50.0, 0.0, 0.25), (100.0, 0.5, 0.5), (200.0, 1.0, 0.5)]
+    for (snr, share, size), entry in zip(stated, sensor["noise"]["bands"].values(), strict=True):
+        entry.update(snr=snr, fixed_share=share, pixel_size_m=size)
+    blocks = [1, 1, 1]
+    if blurred:
+        sensor["optics"] = {
+            "blur": {"type": "mtf_at_nyquist", "across_track": 0.2, "along_track": 0.2}
+        }
+        sensor["bands"]["items"][2]["native_gsd_m"] = 1.0
+        blocks = [1, 1, 2]
+    out = run(
+        write_run(
+            plate_scene(),
+            sensor,
+            outputs=OUTPUTS,
+            surroundings={"reflectance": {"type": "constant", "value": 0.3}},
+        ),
+        tmp_path,
+        "o",
+    )
+    drawn = [0.5 * block for block in blocks]
+    expected_snr = [snr * side / size for (snr, _, size), side in zip(stated, drawn, strict=True)]
+    record = pipeline_summary(out)["digital_numbers"]
+    assert record["snr_at_reference"] == pytest.approx(expected_snr, rel=1e-6)
+    found = layers(out)
+    for band, block in enumerate(blocks):
+        pick = (slice(None, None, block), slice(None, None, block), band)
+        radiance = found["radiance"][pick].astype(float)
+        reflectance = found["toa_reflectance"][pick].astype(float)
+        share = stated[band][1]
+        sigma = 0.05 / expected_snr[band] * np.sqrt(share + (1 - share) * radiance / 0.05)
+        sigma_dn = np.hypot(sigma / radiance * reflectance * 10000, np.sqrt(1 / 12))
+        residual = found["dn"][pick] - 1000 - 10000 * reflectance
+        squared = (residual / sigma_dn) ** 2
+        assert abs(squared.mean() - 1) / np.sqrt(2 / squared.size) < 5, band
+
+
 @pytest.mark.parametrize("blurred", [False, True], ids=["sharp", "blurred-coarse-band"])
 def test_a_streamed_run_has_the_digital_numbers_of_the_whole_image(
     write_run: RunWriter, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blurred: bool
@@ -138,6 +202,8 @@ def test_a_streamed_run_has_the_digital_numbers_of_the_whole_image(
     """150 x 300 pixels, wider than a column group: with and without blur and a band of 2 x 2
     pixels, the run written by blocks has the DN of the run held whole."""
     sensor = ratio_sensor()
+    for snr, entry in zip((40.0, 90.0, 300.0), sensor["noise"]["bands"].values(), strict=True):
+        entry["snr"] = snr
     sensor["camera"] = {"type": "gsd", "gsd_m": 0.5, "swath_m": 150, "along_track_m": 75}
     if blurred:
         sensor["optics"] = {

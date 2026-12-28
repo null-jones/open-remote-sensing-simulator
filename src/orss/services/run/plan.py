@@ -846,7 +846,7 @@ def plan_run(
         if sensor.noise is None:
             detector = detector_parameters_from_spec(sensor)
         else:
-            ratio = ratio_noise_from_spec(sensor)
+            ratio = ratio_noise_from_spec(sensor).at_pixel_size(blur.native_gsd_m)
 
     if solar_1au is None:
         solar_1au = open_solar().spectrum

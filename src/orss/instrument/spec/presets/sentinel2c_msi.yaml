@@ -94,25 +94,31 @@ noise:
   # gives the same radiances to within 0.3 % and the lower required ratios
   # (https://sentiwiki.copernicus.eu/web/s2-mission, accessed 2026-12-28). B12's reference is
   # 1.5 in some ESA documents; the report's 1.7 is used.
-  # fixed_share is ASSUMED: one published point per band cannot split shot from fixed noise.
-  # A third of the variance at the reference is fixed, as the report's example coefficients
-  # give for B1; see docs/science/physics/instrument.md, section 3d.
+  # fixed_share, per band: the dark noise's share of the variance at the reference radiance,
+  # (d / (A L_ref / SNR))^2, with d the dark signal noise of Gascon et al. 2017 (Remote Sensing
+  # 9, 584, section 4.1.1, https://doi.org/10.3390/rs9060584, accessed 2026-12-28: about 0.5
+  # count in VNIR, 0.7 to 1 in SWIR, 0.85 used) and A the counts per W m-2 sr-1 um-1:
+  # the gains of Sentinel-2A, no Sentinel-2C product being at hand. B11 comes out above 1 and is held at 1.
+  # ASSUMED, a third, for B1, B9 and B10: their 60 m pixels are averaged on board, and the dark
+  # noise of one detector pixel does not give theirs. See docs/science/physics/instrument.md,
+  # section 3d. pixel_size_m is the band's own sampling, which the ratio belongs to. The
+  # product's resampling, which smooths the noise, is not modelled.
   type: signal_to_noise
   fixed_share: 0.333
   bands:
-    b01: {reference_radiance_w_m2_sr_nm: 0.129, snr: 1430}
-    b02: {reference_radiance_w_m2_sr_nm: 0.128, snr: 220}
-    b03: {reference_radiance_w_m2_sr_nm: 0.128, snr: 235}
-    b04: {reference_radiance_w_m2_sr_nm: 0.108, snr: 240}
-    b05: {reference_radiance_w_m2_sr_nm: 0.0745, snr: 264}
-    b06: {reference_radiance_w_m2_sr_nm: 0.068, snr: 254}
-    b07: {reference_radiance_w_m2_sr_nm: 0.067, snr: 262}
-    b08: {reference_radiance_w_m2_sr_nm: 0.103, snr: 235}
-    b8a: {reference_radiance_w_m2_sr_nm: 0.0525, snr: 179}
-    b09: {reference_radiance_w_m2_sr_nm: 0.009, snr: 273}
-    b10: {reference_radiance_w_m2_sr_nm: 0.006, snr: 452}
-    b11: {reference_radiance_w_m2_sr_nm: 0.004, snr: 182}
-    b12: {reference_radiance_w_m2_sr_nm: 0.0017, snr: 183}
+    b01: {reference_radiance_w_m2_sr_nm: 0.129, snr: 1430, pixel_size_m: 60}
+    b02: {reference_radiance_w_m2_sr_nm: 0.128, snr: 220, fixed_share: 0.05, pixel_size_m: 10}
+    b03: {reference_radiance_w_m2_sr_nm: 0.128, snr: 235, fixed_share: 0.05, pixel_size_m: 10}
+    b04: {reference_radiance_w_m2_sr_nm: 0.108, snr: 240, fixed_share: 0.06, pixel_size_m: 10}
+    b05: {reference_radiance_w_m2_sr_nm: 0.0745, snr: 264, fixed_share: 0.12, pixel_size_m: 20}
+    b06: {reference_radiance_w_m2_sr_nm: 0.068, snr: 254, fixed_share: 0.15, pixel_size_m: 20}
+    b07: {reference_radiance_w_m2_sr_nm: 0.067, snr: 262, fixed_share: 0.19, pixel_size_m: 20}
+    b08: {reference_radiance_w_m2_sr_nm: 0.103, snr: 235, fixed_share: 0.03, pixel_size_m: 10}
+    b8a: {reference_radiance_w_m2_sr_nm: 0.0525, snr: 179, fixed_share: 0.11, pixel_size_m: 20}
+    b09: {reference_radiance_w_m2_sr_nm: 0.009, snr: 273, pixel_size_m: 60}
+    b10: {reference_radiance_w_m2_sr_nm: 0.006, snr: 452, pixel_size_m: 60}
+    b11: {reference_radiance_w_m2_sr_nm: 0.004, snr: 182, fixed_share: 1.0, pixel_size_m: 20}
+    b12: {reference_radiance_w_m2_sr_nm: 0.0017, snr: 183, fixed_share: 0.74, pixel_size_m: 20}
   # The digital numbers of the Level-1C product (processing baseline 04.00 and later):
   # top-of-atmosphere reflectance x 10000 plus 1000, 16 bits; 0 is no data, 65535 saturated
   # (the product's metadata; SentiWiki, S2 Processing, accessed 2026-12-28). The detector's

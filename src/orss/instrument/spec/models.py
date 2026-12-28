@@ -837,7 +837,7 @@ class SnrBand(SpecModel):
         "usually give W m-2 sr-1 um-1: divide by 1000).",
     )
     snr: FiniteFloat = Field(
-        gt=0,
+        ge=1.0e-3,
         le=1.0e5,
         description="Signal (radiance) over the standard deviation of the noise, at the "
         "reference radiance.",
@@ -849,6 +849,15 @@ class SnrBand(SpecModel):
         description="Share of the noise variance at the reference radiance that does not depend "
         "on the signal (read and dark noise); the rest is shot noise, whose variance grows in "
         "proportion to the radiance. Default: the value of noise.fixed_share.",
+    )
+    pixel_size_m: FiniteFloat | None = Field(
+        default=None,
+        ge=0.001,
+        le=100_000,
+        description="Side of the ground pixel the ratio is stated for. Where the band is drawn "
+        "with pixels of another size, the ratio is multiplied by drawn side / this side (the "
+        "noise of the small pixels taken as independent). Default: the ratio holds for the "
+        "pixel drawn.",
     )
 
 
@@ -907,6 +916,9 @@ def _none_is_null(value: object) -> object:
 # --------------------------------------------------------------------------- the document
 
 
+_MOST_COUNTS_PER_RADIANCE = 1.0e14
+
+
 def _noise_problems(sensor: "SensorSpec") -> list[Problem]:
     """Noise bands that do not match the sensor's, and what noise by ratio cannot go with."""
     noise = sensor.noise
@@ -922,6 +934,22 @@ def _noise_problems(sensor: "SensorSpec") -> list[Problem]:
                     IssueCode.UNKNOWN_REFERENCE,
                     f"is not a band of this sensor; the bands are {', '.join(sorted(known))}",
                     band_id,
+                )
+            )
+    for band_id, entry in noise.bands.items():
+        share = noise.fixed_share if entry.fixed_share is None else entry.fixed_share
+        shot = max(1.0 - share, 1e-6)
+        # quanta counted per unit of radiance; beyond this they cannot be drawn
+        if entry.snr**2 > _MOST_COUNTS_PER_RADIANCE * entry.reference_radiance_w_m2_sr_nm * shot:
+            problems.append(
+                Problem(
+                    ("noise", "bands", band_id, "snr"),
+                    IssueCode.PHYSICALLY_IMPOSSIBLE,
+                    f"is too high for so small a reference_radiance_w_m2_sr_nm "
+                    f"({entry.reference_radiance_w_m2_sr_nm!r}): snr^2 / (reference radiance x "
+                    f"shot share) must be at most {_MOST_COUNTS_PER_RADIANCE:g}; check that the "
+                    "radiance is per nm (per um divided by 1000)",
+                    entry.snr,
                 )
             )
     missing = [band_id for band_id in known if band_id not in noise.bands]

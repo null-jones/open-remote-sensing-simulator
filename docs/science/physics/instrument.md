@@ -327,28 +327,51 @@ OLI) stays the instrument's, `noise.digital_numbers.bit_depth` (16) is the produ
 Rounding adds `1/12 DN²`. A band with coarser pixels (`native_gsd_m`) is drawn once per pixel of
 its own. There is no fixed pattern, no striping and no correlation between bands.
 
-**The split, when one point is published.** Sentinel-2 publishes the ratio at one radiance per
-band. ORSS **assumes** `s = 1/3` there: the Data Quality Report's example of its in-product noise
-coefficients (`α = 0.235` DN, `β = 0.0001991`, noise `√(α²/A² + β L/A)`, evaluated at B1's
-reference with the gain `A` of a product, gives `s = 0.35` and a ratio of 1290 against the measured
-1365; that the example is B1's is our reading), and Landsat 8 OLI's measured shares are 0.33 to
-0.75. The ratio relative to the reference one is `x / √(s + (1 − s) x)` at `x` times the reference
+**The split of Sentinel-2.** One ratio per band is published, but the dark noise is too: about
+0.5 count in VNIR and 0.7 to 1 in SWIR (Gascon et al. 2017, Remote Sensing 9, 584, section
+4.1.1; 0.85 used). With `A` the counts per unit radiance (`PHYSICAL_GAINS` of a product's
+metadata), the share at the reference is `s = (d / (A L_ref / SNR))²`:
+
+| Bands | b02–b04 | b05, b06 | b07 | b08 | b8a | b11 | b12 |
+|---|---|---|---|---|---|---|---|
+| S2A | 0.05 | 0.10 | 0.13 | 0.03 | 0.08 | 0.89 | 0.60 |
+| S2B | 0.05 | 0.10 | 0.13 | 0.03 | 0.08 | 0.88 | 0.60 |
+| S2C (S2A's gains) | 0.05–0.06 | 0.12, 0.15 | 0.19 | 0.03 | 0.11 | 1 | 0.74 |
+
+SWIR 0.7 to 1 count spans about 0.6 to 1 in b11 and 0.4 to 0.8 in b12 (S2A, S2B). B1, B9 and
+B10 (60 m) are **assumed** to have `s = 1/3`: their pixels are averaged on board, so the noise of
+one detector pixel does not give theirs. The Data Quality Report's example coefficients
+(`α = 0.235` DN, `β = 0.0001991`, noise `√(α²/A² + β L/A)`; that they are B1's is our reading)
+give 0.35 there. A product's own coefficients are in its `MTD_DS.xml` (`<Noise_Model>`).
+
+The ratio relative to the reference one is `x / √(s + (1 − s) x)` at `x` times the reference
 radiance:
 
 | Split | at 0.1 L_ref | at 5 L_ref |
 |---|---|---|
 | shot noise only (`s = 0`) | 0.316 | 2.24 |
-| **`s = 1/3` (assumed)** | **0.158** | **2.61** |
+| `s = 0.05` (blue to red) | 0.263 | 2.28 |
+| `s = 1/3` | 0.158 | 2.61 |
 | fixed noise only (`s = 1`) | 0.100 | 5.00 |
 
-So the assumption decides a factor of up to 3 in dark targets (water, shadow) and up to 2 in bright
-ones. The real coefficients are in each product's `MTD_DS.xml` (`<Noise_Model>`); put them in a
-copy of the preset (`snr` and `fixed_share` per band) to replace the assumption.
+For Landsat 8, Morfitt et al. (2015), Remote Sensing 7(2), 2208, Table 3, give `v = a + b L` for
+every band, so `s = a / (a + b L_typical)` (0.33 to 0.75); the ratios at `L_typical` are their
+Table 4 (which `L / √(a + b L)` reproduces within 2.5 %, `a` and `b` being printed with two
+figures). The values and their sources are in the preset files. WorldView Legion publishes no
+ratio at a stated radiance, so it has none.
 
-For Landsat 8 nothing is assumed: Morfitt et al. (2015), Remote Sensing 7(2), 2208, Table 3, give
-`v = a + b L` for every band, so `s = a / (a + b L_typical)`; the ratios at `L_typical` are their
-Table 4 (which `L / √(a + b L)` reproduces within 1.5 %). The values and their sources are in the
-preset files. WorldView Legion publishes no ratio at a stated radiance, so it has none.
+**The pixel the ratio belongs to.** `pixel_size_m` states the ground pixel a ratio was measured
+on. A band drawn with pixels of another size has the ratio `SNR × drawn side / pixel_size_m`
+(the variance of an average over `n` independent pixels is `1/n`; `s` does not change). Landsat's
+pan is measured on 15 m pixels and drawn on 30 m ones, so 148 becomes 296. A preview with larger
+pixels, or a 60 m band drawn on the 10 m grid, is scaled the same way; `summary.json` gives the
+ratios as drawn (`digital_numbers.snr_at_reference`).
+
+**Resampling is not modelled.** The ratios are those of the instrument. A delivered product is
+resampled, which smooths the noise and correlates neighbouring pixels: for Landsat 8's cubic
+convolution Morfitt et al. (equation 2) give a factor of 0.8 on the standard deviation, so ORSS's
+noise is about a quarter above a Level-1 product's there. No such factor is applied for
+Sentinel-2 either.
 
 ## 4. Analytic SNR
 

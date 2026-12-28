@@ -1088,6 +1088,8 @@ def _ratio_record(plan: RunPlan, tables: AtmosphereTables) -> dict[str, Any]:
     return {
         "digital_numbers": {
             "noise": "signal_to_noise",
+            # as drawn: the published ratio, scaled where the pixel is of another size
+            "snr_at_reference": [round(float(v), 3) for v in plan.ratio.snr],
             "scale": "top-of-atmosphere reflectance"
             + ("" if plan.ratio.sun_zenith_in_reflectance else " times cos(sun zenith)"),
             "bit_depth": plan.ratio.bit_depth,

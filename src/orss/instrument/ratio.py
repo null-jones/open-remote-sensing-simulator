@@ -18,7 +18,7 @@ scaled top-of-atmosphere reflectance. Derivation and published values:
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -46,6 +46,10 @@ _LEAST_SHOT_SHARE = 1e-6
 too large to sample."""
 
 
+_MOST_COUNTS = 1e18
+"""Largest Poisson mean drawn; NumPy's generator fails just above."""
+
+
 @dataclass(frozen=True)
 class RatioNoise:
     """The noise of each band, in the order of :meth:`SensorSpec.band_table`.
@@ -58,6 +62,8 @@ class RatioNoise:
         dn_per_unit_reflectance: DN per unit of reflectance.
         offset_dn: DN of a reflectance of 0.
         sun_zenith_in_reflectance: whether the reflectance is divided by cos(sun zenith).
+        pixel_size_m: side of the ground pixel each band's ratio is stated for, m, NaN where
+            none is stated; None: none for any band.
     """
 
     reference_radiance_w_m2_sr_nm: NDArray[np.float64]
@@ -67,6 +73,7 @@ class RatioNoise:
     dn_per_unit_reflectance: float
     offset_dn: float
     sun_zenith_in_reflectance: bool
+    pixel_size_m: NDArray[np.float64] | None = None
 
     @property
     def max_dn(self) -> int:
@@ -84,7 +91,24 @@ class RatioNoise:
             self.dn_per_unit_reflectance,
             self.offset_dn,
             self.sun_zenith_in_reflectance,
+            None if self.pixel_size_m is None else self.pixel_size_m[pick],
         )
+
+    def at_pixel_size(self, drawn_m: Sequence[float]) -> RatioNoise:
+        """The noise of pixels ``drawn_m`` wide (one side per band, m, on the ground).
+
+        ``SNR = SNR_stated * drawn_m / pixel_size_m``: independent noise averaged over an area
+        of ``n`` stated pixels has ``1/n`` of the variance, shot and fixed alike, so the share
+        does not change. A band that states no pixel size keeps its ratio.
+
+        Validity: independent noise from pixel to pixel. A smaller pixel than the stated one
+        follows the same law, as an extrapolation.
+        """
+        if self.pixel_size_m is None:
+            return self
+        factor = np.asarray(drawn_m, np.float64) / self.pixel_size_m
+        snr = self.snr * np.where(np.isnan(factor), 1.0, factor)
+        return replace(self, snr=snr, pixel_size_m=np.asarray(drawn_m, np.float64))
 
     def noise_std_w_m2_sr_nm(self, radiance_w_m2_sr_nm: ArrayLike) -> NDArray[np.float64]:
         """Standard deviation of the noise at a radiance, ``sqrt(v(L))``.
@@ -126,6 +150,7 @@ def ratio_noise_from_spec(spec: SensorSpec) -> RatioNoise:
         dn.dn_per_unit_reflectance,
         dn.offset_dn,
         dn.sun_zenith_in_reflectance,
+        np.array([np.nan if b.pixel_size_m is None else b.pixel_size_m for b in bands]),
     )
 
 
@@ -205,6 +230,11 @@ def simulate_ratio_dn(
             missing = np.isnan(values)
             signal = np.where(missing, 0.0, values)
             mean = np.divide(signal, shot, out=np.zeros_like(signal), where=shot > 0)
+            if np.any(mean > _MOST_COUNTS):
+                raise InvalidSignalError(
+                    "the radiance is too large for the stated noise: check noise.bands."
+                    "<band>.reference_radiance_w_m2_sr_nm and .snr against the radiance"
+                )
             counted = row_generator(root, *key, COMPONENT_SHOT).poisson(mean)
             noisy = np.where(shot > 0, counted * shot, signal)
             noisy += fixed * row_generator(root, *key, COMPONENT_READ).standard_normal(signal.shape)

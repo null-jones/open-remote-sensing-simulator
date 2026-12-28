@@ -600,5 +600,6 @@ SignalToNoise.digital_numbers
 SignalToNoise.fixed_share
 SignalToNoise.type
 SnrBand.fixed_share
+SnrBand.pixel_size_m
 SnrBand.reference_radiance_w_m2_sr_nm
 SnrBand.snr

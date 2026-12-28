@@ -77,20 +77,23 @@ noise:
   # there, measured in orbit. Table 3: the noise variance a + b L of each band; fixed_share is
   # a / (a + b L_typical) from it, so the split is MEASURED, not assumed. The required ratios,
   # 130, 130, 100, 90, 90, 100, 100, 80 and 50 (Knight and Kvaran 2014, Remote Sensing 6(11),
-  # 10286), are all met by a wide margin. b08 (pan) is measured at its 15 m pixel; this image
-  # has 30 m pixels, so its noise is on the high side.
+  # 10286), are all met by a wide margin. pixel_size_m is the pixel each ratio is measured on.
+  # b08 (pan) is measured at its 15 m pixel and this image has 30 m pixels, four of them, so its
+  # ratio as drawn is twice 148 (independent noise). The noise is that of the instrument, before
+  # the product's cubic-convolution resampling, which the paper says reduces it by a factor 0.8
+  # (their equation 2); ORSS does not resample and does not apply it.
   type: signal_to_noise
   fixed_share: 0.5  # every band gives its own
   bands:
-    b01: {reference_radiance_w_m2_sr_nm: 0.04, snr: 237, fixed_share: 0.417}
-    b02: {reference_radiance_w_m2_sr_nm: 0.04, snr: 367, fixed_share: 0.686}
-    b03: {reference_radiance_w_m2_sr_nm: 0.03, snr: 304, fixed_share: 0.732}
-    b04: {reference_radiance_w_m2_sr_nm: 0.022, snr: 227, fixed_share: 0.746}
-    b05: {reference_radiance_w_m2_sr_nm: 0.014, snr: 201, fixed_share: 0.656}
-    b06: {reference_radiance_w_m2_sr_nm: 0.004, snr: 267, fixed_share: 0.556}
-    b07: {reference_radiance_w_m2_sr_nm: 0.0017, snr: 327, fixed_share: 0.415}
-    b08: {reference_radiance_w_m2_sr_nm: 0.023, snr: 148, fixed_share: 0.330}
-    b09: {reference_radiance_w_m2_sr_nm: 0.006, snr: 160, fixed_share: 0.413}
+    b01: {reference_radiance_w_m2_sr_nm: 0.04, snr: 237, fixed_share: 0.417, pixel_size_m: 30}
+    b02: {reference_radiance_w_m2_sr_nm: 0.04, snr: 367, fixed_share: 0.686, pixel_size_m: 30}
+    b03: {reference_radiance_w_m2_sr_nm: 0.03, snr: 304, fixed_share: 0.732, pixel_size_m: 30}
+    b04: {reference_radiance_w_m2_sr_nm: 0.022, snr: 227, fixed_share: 0.746, pixel_size_m: 30}
+    b05: {reference_radiance_w_m2_sr_nm: 0.014, snr: 201, fixed_share: 0.656, pixel_size_m: 30}
+    b06: {reference_radiance_w_m2_sr_nm: 0.004, snr: 267, fixed_share: 0.556, pixel_size_m: 30}
+    b07: {reference_radiance_w_m2_sr_nm: 0.0017, snr: 327, fixed_share: 0.415, pixel_size_m: 30}
+    b08: {reference_radiance_w_m2_sr_nm: 0.023, snr: 148, fixed_share: 0.330, pixel_size_m: 15}
+    b09: {reference_radiance_w_m2_sr_nm: 0.006, snr: 160, fixed_share: 0.413, pixel_size_m: 30}
   # The digital numbers of the Level-1 product: 16 bits, reflectance without the sun angle
   # = 0.00002 DN - 0.1 (USGS, Using the USGS Landsat Level-1 Data Product,
   # https://www.usgs.gov/landsat-missions/using-usgs-landsat-level-1-data-product, accessed
