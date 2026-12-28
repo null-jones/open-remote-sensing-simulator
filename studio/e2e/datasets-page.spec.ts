@@ -126,6 +126,9 @@ for (const by of ['mouse', 'keyboard'] as const)
     // away from the default of 20 and back: a choice that leaves the journey's number
     if (by === 'mouse') {
       await page.getByRole('radio', { name: '100', exact: true }).click();
+      // the first choice makes the set: the next one waits for its page
+      await expect(page).toHaveURL(/\/datasets\/[^/]+$/);
+      await expect(page.getByRole('radio', { name: '100', exact: true })).toBeChecked();
       await page.getByRole('radio', { name: '20', exact: true }).click();
     } else {
       await tabTo(page, '20', 'radio'); // the one checked is the group's stop
