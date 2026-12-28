@@ -138,6 +138,45 @@ Water shallower than the slope's corners allow is not there.
 
 </details>
 
+## Floating hulls (WP-8.9c)
+
+A water body fills everything below its level, so an open boat whose floor is under the water
+would show water inside. An object with `floating: true` keeps the water out of its hull
+(`orss.render.water_hulls`). This is geometry, not fluid statics: nothing moves, and the draught
+is where the document puts the object.
+
+A point of the water surface is **dry** when it is inside the thing's waterline outline **and**
+the vertical line down from it meets the thing. The outline is found by cutting the triangles at
+the water level: each set of segments that touch or cross gives its outer boundary, so parts that
+overlap close each other's gaps (the tubes and transom of an inflatable), and a loose end inside
+does no harm. The second condition keeps water over a hull that is wider below the surface than
+at it, and where a hull is open below (a hole in the bottom, the pool in a ring of pontoons).
+All objects of one `instance_id` (as those of a `group`) are one thing, and one floating part
+makes it float. Where the water has an outline, only points inside it can be dry, so a hull that
+reaches over the shore keeps the ground there. An object wholly under the level whose middle
+lies over a dry point is seen, and is not refused.
+
+The tracer then treats a dry point as no water: a ray passes it to what is below, a ray from
+inside the hull going up passes it to the sky, and the sun reaches a floor under the water level.
+A ray that passes and then meets nothing shows water, as from a leak. Under the level, sun and
+sky are judged where a ray crosses the level: out through a dry point it is lit, else dark. The truth layers are those
+of what is seen there: no water depth, and the boat's class, instance and material. Under the
+boat the bottom is shadowed by the hull as before. Python only, as all water.
+
+- **Checked:** the floor of an open box 0.2 m under the water level reads as the same box on
+  land (eight renders each, |z| < 5 and 2 %); at the hull's edge the water share and the depth
+  layers are right to one sixteenth of a pixel.
+- **A warning** says when a hull does not close round a floor that is under water (a hole in the
+  mesh, or a rim under water), is open below, or does not reach down to the water. The first
+  two are found by looking straight down at about 96 places along the longer side, and said
+  from 1 % of the places, so a smaller leak is not said.
+- **Cost:** each mesh has one tree whatever its copies, and things that differ only in heading
+  and position share their outline and check. Copies of different size are each cut anew.
+- **Left out:** water shipped inside a hull, the bow wave, and a hull that the water itself moves.
+  The pool of a ring, such as between the hulls of a catamaran closed by beams at the water
+  level, is dry wherever some part of the same thing lies below it, a foil for one.
+  As for all objects, the sky on the bottom beside a hull is that of open water.
+
 ## Flat water in the tracer (WP-8.2)
 
 `orss.render.water` is the interface: `with_water(scene, Water(bottom, optics, outline, level_m))`, where `bottom` is one or more `BottomZone(depth_m, material, areas)`; the last has no areas and is the rest, which may slope. `orss.render.water_trace` does the work, in Python; the Rust loop leaves a scene with water to it.
@@ -147,7 +186,7 @@ Water shallower than the slope's corners allow is not there.
 - The refracted ray (index 1.34) travels `tan θ_w = sin θ / (n cos θ_w)` for each metre of depth and stops on the bed or a wall (above).
 - The sun reaches a bottom point up the refracted ray to the surface, then in air: walls, steps and objects block the first stretch, objects the second. The sky on the bottom is that of endless water.
 - The truth's `shadow_fraction` over water is that of the water's **surface**, not of the bottom: a bottom in a shadow under a sunlit surface counts as lit.
-- Objects below the surface are not seen through it (a note says so).
+- Objects below the surface are not seen through it (a note says so); floating hulls keep it out of their insides (above).
 - Water that scatters also writes the path light `P`: it needs no bottom spectrum and is there over any depth. Under the sun it is on the full grid of directions, whose symbols (60 × 435) come after the bounces; under the sky it has nodes of `|u|`.
 - Not in yet: waves, whitecaps, shadows at depth nodes, gridded depths, terrain. After a diffuse bounce the sun's mirror image in the water is left out (the slope roughening of WP-8.7).
 - The reflectance of a pixel that sees water is NaN; its material and class are `water`, its height the water level.

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from typing import Annotated, Any, Literal, Self
 
-from pydantic import AllowInfNan, Field, Strict, model_validator
+from pydantic import AllowInfNan, BeforeValidator, Field, Strict, model_validator
 
 from orss.instrument._defaults import default_bias_dn
 from orss.specs.base import (
@@ -74,9 +74,12 @@ __all__ = [
     "Optics",
     "PartsBlur",
     "Platform",
+    "ReflectanceDn",
     "RegularBands",
     "ResolvedBand",
     "SensorSpec",
+    "SignalToNoise",
+    "SnrBand",
     "SuperGaussianShape",
     "support_half_width_nm",
 ]
@@ -821,7 +824,176 @@ class Optics(SpecModel):
     )
 
 
+# ----------------------------------------------------------- noise as a signal-to-noise ratio
+
+
+class SnrBand(SpecModel):
+    """The noise of one band, as its signal-to-noise ratio at a reference radiance."""
+
+    reference_radiance_w_m2_sr_nm: FiniteFloat = Field(
+        gt=0,
+        le=1.0e3,
+        description="Radiance at which the ratio is stated, W m-2 sr-1 nm-1 (published tables "
+        "usually give W m-2 sr-1 um-1: divide by 1000).",
+    )
+    snr: FiniteFloat = Field(
+        ge=1.0e-3,
+        le=1.0e5,
+        description="Signal (radiance) over the standard deviation of the noise, at the "
+        "reference radiance.",
+    )
+    fixed_share: FiniteFloat | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        description="Share of the noise variance at the reference radiance that does not depend "
+        "on the signal (read and dark noise); the rest is shot noise, whose variance grows in "
+        "proportion to the radiance. Default: the value of noise.fixed_share.",
+    )
+    pixel_size_m: FiniteFloat | None = Field(
+        default=None,
+        ge=0.001,
+        le=100_000,
+        description="Side of the ground pixel the ratio is stated for. Where the band is drawn "
+        "with pixels of another size, the ratio is multiplied by drawn side / this side (the "
+        "noise of the small pixels taken as independent). Default: the ratio holds for the "
+        "pixel drawn.",
+    )
+
+
+class ReflectanceDn(SpecModel):
+    """Digital numbers as a data product gives them: scaled top-of-atmosphere reflectance.
+
+    ``DN = round(dn_per_unit_reflectance * rho + offset_dn)``, clipped to 1 to
+    2^bit_depth - 1 (0 is no-data). ``rho = pi L / (E cos(sun zenith))``, or
+    ``pi L / E`` when ``sun_zenith_in_reflectance`` is false (E the band's solar irradiance on
+    the day). This is the product's scale, not the detector's converter.
+    """
+
+    type: Literal["toa_reflectance"] = Field(
+        default="toa_reflectance", description="Selects a reflectance scale."
+    )
+    bit_depth: StrictInt = Field(ge=2, le=32, description="Bits per digital number of the product.")
+    dn_per_unit_reflectance: FiniteFloat = Field(
+        gt=0, le=1.0e9, description="DN per unit of reflectance."
+    )
+    offset_dn: FiniteFloat = Field(default=0, ge=0, description="DN of a reflectance of 0.")
+    sun_zenith_in_reflectance: bool = Field(
+        default=True, description="Divide by the cosine of the sun zenith angle."
+    )
+
+
+class SignalToNoise(SpecModel):
+    """Noise stated as published: a ratio per band at a reference radiance, with no optics.
+
+    The variance of the noise at radiance L is ``v_ref * (s + (1 - s) * L / L_ref)``, with
+    ``v_ref = (L_ref / snr)^2`` and ``s`` the fixed share: shot noise (Poisson) plus a
+    Gaussian noise that does not depend on the signal.
+    """
+
+    type: Literal["signal_to_noise"] = Field(
+        default="signal_to_noise", description="Selects noise by its ratio."
+    )
+    fixed_share: FiniteFloat = Field(
+        ge=0,
+        le=1,
+        description="Share of the noise variance at the reference radiance that does not depend "
+        "on the signal, for every band without its own.",
+    )
+    bands: dict[Id, SnrBand] = Field(
+        min_length=1,
+        max_length=MAX_BANDS,
+        description="The noise of each band, by band id; every band of the sensor needs one.",
+    )
+    digital_numbers: ReflectanceDn = Field(description="The scale of the digital numbers.")
+
+
+def _none_is_null(value: object) -> object:
+    """``noise: none`` is the same as leaving noise out."""
+    return None if value == "none" else value
+
+
 # --------------------------------------------------------------------------- the document
+
+
+_MOST_COUNTS_PER_RADIANCE = 1.0e14
+
+
+def _noise_problems(sensor: "SensorSpec") -> list[Problem]:
+    """Noise bands that do not match the sensor's, and what noise by ratio cannot go with."""
+    noise = sensor.noise
+    if noise is None:
+        return []
+    problems: list[Problem] = []
+    known = [band.id for band in sensor.band_table()]
+    for band_id in noise.bands:
+        if band_id not in known:
+            problems.append(
+                Problem(
+                    ("noise", "bands", band_id),
+                    IssueCode.UNKNOWN_REFERENCE,
+                    f"is not a band of this sensor; the bands are {', '.join(sorted(known))}",
+                    band_id,
+                )
+            )
+    for band_id, entry in noise.bands.items():
+        share = noise.fixed_share if entry.fixed_share is None else entry.fixed_share
+        shot = max(1.0 - share, 1e-6)
+        # quanta counted per unit of radiance; beyond this they cannot be drawn
+        if entry.snr**2 > _MOST_COUNTS_PER_RADIANCE * entry.reference_radiance_w_m2_sr_nm * shot:
+            problems.append(
+                Problem(
+                    ("noise", "bands", band_id, "snr"),
+                    IssueCode.PHYSICALLY_IMPOSSIBLE,
+                    f"is too high for so small a reference_radiance_w_m2_sr_nm "
+                    f"({entry.reference_radiance_w_m2_sr_nm!r}): snr^2 / (reference radiance x "
+                    f"shot share) must be at most {_MOST_COUNTS_PER_RADIANCE:g}; check that the "
+                    "radiance is per nm (per um divided by 1000)",
+                    entry.snr,
+                )
+            )
+    missing = [band_id for band_id in known if band_id not in noise.bands]
+    if missing:
+        problems.append(
+            Problem(
+                ("noise", "bands"),
+                IssueCode.MISSING_DEPENDENCY,
+                f"needs an entry for every band of the sensor; missing: {', '.join(missing)}",
+                None,
+            )
+        )
+    if sensor.optics.aperture_diameter_mm is not None:
+        problems.append(
+            Problem(
+                ("optics", "aperture_diameter_mm"),
+                IssueCode.CONFLICTING_FIELDS,
+                "must be left out when noise is a signal-to-noise ratio: the ratio is used "
+                "instead of the optics; give one of the two",
+                sensor.optics.aperture_diameter_mm,
+            )
+        )
+    for name in ("prnu_relative_std", "drnu_relative_std", "offset_nonuniformity_electrons"):
+        if getattr(sensor.detector, name) != 0:
+            problems.append(
+                Problem(
+                    ("detector", name),
+                    IssueCode.CONFLICTING_FIELDS,
+                    "must be 0 when noise is a signal-to-noise ratio, which has no detector "
+                    "pattern",
+                    getattr(sensor.detector, name),
+                )
+            )
+    dn = noise.digital_numbers
+    if dn.offset_dn >= 2**dn.bit_depth - 1:
+        problems.append(
+            Problem(
+                ("noise", "digital_numbers", "offset_dn"),
+                IssueCode.PHYSICALLY_IMPOSSIBLE,
+                f"must be below the largest {dn.bit_depth}-bit DN ({2**dn.bit_depth - 1})",
+                dn.offset_dn,
+            )
+        )
+    return problems
 
 
 def _blur_problems(sensor: "SensorSpec") -> list[Problem]:
@@ -901,6 +1073,14 @@ class SensorSpec(SpecModel):
     platform: Platform = Field(description="Sensor height and viewing direction.")
     detector: Detector = Field(default=Detector(), description="Detector radiometry.")
     optics: Optics = Field(default=Optics(), description="Optics radiometry.")
+    noise: Annotated[
+        SignalToNoise | None, BeforeValidator(_none_is_null), Added(NEW_FIELD, neutral=None)
+    ] = Field(
+        default=None,
+        description="Noise and digital numbers from published signal-to-noise ratios, instead "
+        "of an aperture. 'none' or left out: no such statement (digital numbers then need "
+        "optics.aperture_diameter_mm).",
+    )
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -923,6 +1103,7 @@ class SensorSpec(SpecModel):
                     )
                 )
         problems += _blur_problems(self)
+        problems += _noise_problems(self)
         raise_problems(problems)
         return self
 
@@ -956,6 +1137,19 @@ class SensorSpec(SpecModel):
                 )
             )
         return problems
+
+    @property
+    def has_digital_numbers(self) -> bool:
+        """Whether a run can write 'dn': an aperture, or noise by ratio."""
+        return self.noise is not None or self.optics.aperture_diameter_mm is not None
+
+    @property
+    def dn_bit_depth(self) -> int:
+        """Bits per digital number of the run's 'dn': the product's scale with noise by ratio,
+        the detector's converter otherwise."""
+        return (
+            self.detector.bit_depth if self.noise is None else self.noise.digital_numbers.bit_depth
+        )
 
     def band_table(self) -> tuple[ResolvedBand, ...]:
         """The bands sorted by centre (then id), each with its shape order and location.

@@ -61,8 +61,13 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **Display** | choose the picture, the layer, the bands and the brightness. **Reset contrast** puts it back |
 | **Caveats** | what to keep in mind about this picture |
 | **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
+| **Export** | save the whole picture for other software: GeoTIFF or ENVI with every band, the labels, the picture as shown (the size is said first) |
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
+
+### Export
+
+**Export** writes new files and your browser saves them: one file, or a zip if there are several. The values are those of the simulation, unchanged, with each band's wavelength and width. A scene with a place on the map gives placed files; any other gives files with no position, and says how large a pixel is on the ground. A copy stays in the project folder, under `outputs/exports/`, and **Show in Finder** (Explorer, Files) opens it. Nothing is written over. Large files are written with a progress bar; **Cancel** leaves nothing behind. More in [Read the results in Python](read-results.md#with-the-download).
 
 ### The CSV file
 

@@ -199,6 +199,12 @@ description = "Check licences, and that the committed list and the Studio's noti
 depends = ["studio-build"]
 run = "uv run --locked python scripts/notices.py --check"
 
+# The source of libquadmath (LGPL) that a release carries beside its downloads; fetches 240 MB
+# of official GCC releases once, into build/cache/gcc.
+[tasks.libquadmath-source]
+description = "Make ORSS-libquadmath-source.tar.xz in build/release/ (scripts/libquadmath_source.py)"
+run = "uv run --locked python scripts/libquadmath_source.py"
+
 # The release folder and its archive for the system this runs on (scripts/build_release.py,
 # docs/development/releases.md). Downloads the private Python once.
 [tasks.release-folder]

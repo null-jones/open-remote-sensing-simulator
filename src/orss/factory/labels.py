@@ -26,6 +26,7 @@ from orss.render.geometry import (
 )
 from orss.render.meshio import load_mesh
 from orss.render.scene import prism_mesh
+from orss.scene import paving
 from orss.scene.spec.models import (
     Box,
     Cylinder,
@@ -131,7 +132,7 @@ _SURFACE_OF = {
               "car_green", "car_grey", "car_red", "car_silver", "car_white", "car_yellow",
               "fabric", "galvanised", "glass", "litter", "metal", "plastic", "rubber",
               "side_window", "windscreen"),
-    "water": ("water",),
+    "water": ("water", "water_edge"),
 }  # fmt: skip
 _BEGINNINGS = {
     "asphalt": ("asphalt_", "crack_"),
@@ -140,6 +141,12 @@ _BEGINNINGS = {
     "other": ("wall_", "house_wall_", "home_wall_"),
     "container": ("box_",),  # painted containers
 }
+# the families of map scenes' drawn surfaces (orss.scene.paving); paving brick and setts are
+# 'other', as brick is
+_SURFACE_OF_FAMILY = {
+    "asphalt": "asphalt", "concrete": "concrete", "concrete_paver": "concrete",
+    "brick_paver": "other", "cobble": "other", "soil": "soil", "loam": "soil",
+}  # fmt: skip
 _SURFACE_INDEX = {m: SURFACES.index(s) for s, names in _SURFACE_OF.items() for m in names}
 _SURFACE_INDEX["grime"] = SURFACES.index("asphalt")  # on the ground; see surface_abundance
 
@@ -151,6 +158,8 @@ def surface_index(material: str) -> int:
         OrssError: a material the dataset has no surface group for.
     """
     name = material.removeprefix("illustrative_").removeprefix("matte_")
+    if (family := paving.family_of(name)) in _SURFACE_OF_FAMILY:
+        return SURFACES.index(_SURFACE_OF_FAMILY[family])
     if name in _SURFACE_INDEX:
         return _SURFACE_INDEX[name]
     for surface, beginnings in _BEGINNINGS.items():

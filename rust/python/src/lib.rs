@@ -178,6 +178,10 @@ fn _panic(py: Python<'_>) -> PyResult<()> {
     })
 }
 
+/// Of the functions below and in the other files: `orss.rust_core` takes a core with another one
+/// for outdated. Raise it, there and here, with every change of a name, argument, row or key.
+const INTERFACE_VERSION: u32 = 1;
+
 /// The version as Python writes it (`0.1.0.dev0` for Cargo's `0.1.0-dev.0`).
 fn python_version() -> String {
     env!("CARGO_PKG_VERSION").replace("-dev.", ".dev")
@@ -186,6 +190,7 @@ fn python_version() -> String {
 #[pymodule]
 fn orss_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("__version__", python_version())?;
+    m.add("INTERFACE_VERSION", INTERFACE_VERSION)?;
     m.add("CoreError", m.py().get_type::<CoreError>())?;
     m.add("BudgetError", m.py().get_type::<BudgetError>())?;
     m.add_function(wrap_pyfunction!(fractal, m)?)?;

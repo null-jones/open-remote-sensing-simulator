@@ -401,7 +401,7 @@ def _optical_range_issues(
 
 
 def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
-    if "dn" not in run.outputs or sensor.optics.aperture_diameter_mm is not None:
+    if "dn" not in run.outputs or sensor.has_digital_numbers:
         return []
     index = run.outputs.index("dn")
     return [
@@ -409,9 +409,9 @@ def _output_issues(run: RunSpec, sensor: SensorSpec) -> list[Issue]:
             "run",
             f"/outputs/{index}",
             IssueCode.MISSING_DEPENDENCY,
-            "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons; "
-            "add it to the sensor or remove 'dn' (the Sentinel-2, Landsat and WorldView presets "
-            "have none)",
+            "'dn' needs the sensor's optics.aperture_diameter_mm to convert radiance to electrons, "
+            "or its noise (published signal-to-noise ratios); add one to the sensor or remove "
+            "'dn' (the WorldView Legion preset has neither)",
             "dn",
         )
     ]

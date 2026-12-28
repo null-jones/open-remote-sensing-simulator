@@ -4,8 +4,8 @@
 # distances at nadir, the 10 km swath, the 518 km altitude and 11 bits (NASA; some resellers
 # say 14). Each band is an order-8 super-Gaussian whose half-maximum points are the published
 # edges: an ASSUMPTION. These are NOT the measured spectral response functions, and no open
-# Legion response table was found. No aperture, so a run cannot ask for DN and no noise is
-# modelled. Blur: see the description.
+# Legion response table was found. No aperture and no published signal-to-noise ratio at a stated
+# radiance, so a run cannot ask for DN and no noise is modelled. Blur: see the description.
 kind: sensor
 schema_version: 0
 metadata:

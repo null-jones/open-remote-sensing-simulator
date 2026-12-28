@@ -731,6 +731,17 @@ function Details(props: {
             <dd>{o.group}</dd>
           </>
         )}
+        {o.floating && (
+          <>
+            <dt>
+              Floating{' '}
+              <About label="About floating">
+                Water stays out of its hull. The run says so if a hull lets water in.
+              </About>
+            </dt>
+            <dd>yes</dd>
+          </>
+        )}
         <dt>Instance</dt>
         <dd>{o.instance_id}</dd>
         <dt>Shape</dt>

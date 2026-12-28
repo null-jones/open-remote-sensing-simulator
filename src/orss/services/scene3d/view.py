@@ -1029,6 +1029,7 @@ def view_of(
             "id": object_id,
             "scatter": scatter,
             "group": obj.group,
+            "floating": obj.floating,
             "instance_id": obj.instance_id,
             "semantic_class": obj.semantic_class,
             "material": _material_name(obj),

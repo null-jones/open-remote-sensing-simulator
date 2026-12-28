@@ -1,4 +1,5 @@
-"""WP-1.10a: ``start_run`` over MCP: a job id and an estimate at once, then the picture."""
+"""WP-1.10a: ``start_run`` over MCP: a job id and an estimate at once, then the picture, and
+its files (``export_run``)."""
 
 from __future__ import annotations
 
@@ -62,9 +63,10 @@ def test_start_run_then_watch_shows_the_picture(workspace: Workspace, runner: Jo
                 watched = await client.call_tool("watch_job", {"job_id": job_id, "wait_s": 30})
                 if Reply(watched).data["state"] == "succeeded":
                     break
-            return listed, started, watched
+            exported = await client.call_tool("export_run", {"job_id": job_id, "format": "envi"})
+            return listed, started, watched, exported
 
-    listed, started, watched = anyio.run(go)
+    listed, started, watched, exported = anyio.run(go)
     assert "start_run" in listed
     estimate = Reply(started).data["estimate"]
     assert estimate["time_s"] < 60
@@ -72,6 +74,11 @@ def test_start_run_then_watch_shows_the_picture(workspace: Workspace, runner: Jo
     assert Reply(watched).data["state"] == "succeeded"
     picture = next(block for block in watched.content if block.type == "image")
     assert Image.open(io.BytesIO(base64.b64decode(picture.data))).size == (16, 16)
+    # WP-2.18a: the finished run as files other software opens
+    made = Reply(exported).data["result"]
+    assert made["path"].startswith("outputs/exports/")
+    assert "radiance.img" in [f["name"] for f in made["files"]]
+    assert (workspace.path("yard") / made["path"] / "radiance.hdr").is_file()
 
 
 def test_start_run_is_offered_only_where_rendering_is(workspace: Workspace) -> None:

@@ -15,6 +15,7 @@ import { pinColor, useMaskAt, useSelections, useValueAt } from '../viewer/useSel
 import { classText, valueText } from '../viewer/values';
 import { caveatsOf, type KeyCaveat } from './caveats';
 import { Display } from './Display';
+import { Export } from './Export';
 import { Labels, type Overlay } from './Labels';
 import './look.css';
 import { PinPanel } from './PinPanel';
@@ -240,17 +241,34 @@ function Loaded(props: {
           </p>
           <Credits credits={creditsOf(product)} />
         </div>
-        {!state.masksOnly && state.presets.length > 1 && (
-          <Segmented
-            label="Colours"
-            value={preset?.id ?? ''}
-            onChange={(v) => {
-              const p = state.presets.find((q) => q.id === v);
-              if (p) state.set({ mode: 'rgb', rgb: p.bands });
-            }}
-            options={state.presets.slice(0, 3).map((p) => ({ value: p.id, label: p.label }))}
+        <div className="look-actions">
+          {!state.masksOnly && state.presets.length > 1 && (
+            <Segmented
+              label="Colours"
+              value={preset?.id ?? ''}
+              onChange={(v) => {
+                const p = state.presets.find((q) => q.id === v);
+                if (p) state.set({ mode: 'rgb', rgb: p.bands });
+              }}
+              options={state.presets.slice(0, 3).map((p) => ({ value: p.id, label: p.label }))}
+            />
+          )}
+          <Export
+            slug={slug}
+            id={id}
+            look={
+              state.masksOnly || !sharp || sharp.stretch.some(([a, b]) => a === null || b === null)
+                ? null
+                : {
+                    layer: layer.name,
+                    bands: layer.bands ? [...state.shown] : null,
+                    lo: sharp.stretch.map(([a]) => a!),
+                    hi: sharp.stretch.map(([, b]) => b!),
+                    gamma: state.gamma,
+                  }
+            }
           />
-        )}
+        </div>
       </header>
 
       <div className="look-picture">
