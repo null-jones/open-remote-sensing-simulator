@@ -53,6 +53,7 @@ from orss.truth.names import instance_name
 __all__ = [
     "MAX_LABEL_CLASSES",
     "MAX_REGION_SAMPLES",
+    "ClassSpectrum",
     "ImageInfo",
     "LabelLegend",
     "LayerImage",
@@ -62,6 +63,7 @@ __all__ = [
     "ProductSummary",
     "RegionSpectrum",
     "Spectrum",
+    "class_spectrum",
     "describe_product",
     "label_image",
     "label_legend",
@@ -70,6 +72,7 @@ __all__ = [
     "product_revision",
     "region_spectrum",
     "render_layer",
+    "renderer_noise",
 ]
 
 MAX_REGION_SAMPLES: Final = 250_000_000
@@ -159,6 +162,19 @@ class RegionSpectrum(_Model):
     cols: int
     wavelength_nm: tuple[float, ...] | None
     mean: tuple[float | None, ...] = Field(description="Per band, over the valid pixels.")
+    std: tuple[float | None, ...] = Field(
+        description="Per band, population standard deviation (ddof=0) of the valid pixels."
+    )
+    count: tuple[int, ...] = Field(description="Per band, number of valid pixels.")
+
+
+class ClassSpectrum(_Model):
+    layer: str
+    unit: str
+    class_name: str
+    pixels: int = Field(description="Pixels the mask gives to the class.")
+    wavelength_nm: tuple[float, ...] | None
+    mean: tuple[float | None, ...]
     std: tuple[float | None, ...] = Field(
         description="Per band, population standard deviation (ddof=0) of the valid pixels."
     )
@@ -525,29 +541,7 @@ def region_spectrum(
                 f"a region of {rows} x {cols} pixels x {bands} bands exceeds "
                 f"{MAX_REGION_SAMPLES} values; choose a smaller rectangle"
             )
-        count = np.zeros(bands, dtype=np.int64)
-        mean = np.zeros(bands)
-        m2 = np.zeros(bands)
-        step = max(1, min(cube.chunks[0], _BLOCK_ROWS))
-        start = row
-        while start < row + rows:
-            stop = min(row + rows, (start // step + 1) * step)  # whole chunk rows
-            block = cube[start:stop, col : col + cols, :].reshape(-1, bands)
-            valid = _valid(block, cube)
-            data = np.where(valid, block, 0).astype(np.float64)
-            n = valid.sum(axis=0)
-            block_mean = data.sum(axis=0) / np.maximum(n, 1)
-            data -= block_mean
-            data[~valid] = 0.0
-            block_m2 = np.einsum("ij,ij->j", data, data)
-            # Chan, Golub and LeVeque's pairwise update of mean and sum of squares.
-            total = count + n
-            delta = block_mean - mean
-            weight = n / np.maximum(total, 1)
-            mean = mean + delta * weight
-            m2 = m2 + block_m2 + delta * delta * count * weight
-            count = total
-            start = stop
+        mean, std, count = _statistics(cube, row, col, rows, cols)
         keep = count > 0
         return RegionSpectrum(
             layer=layer,
@@ -558,9 +552,138 @@ def region_spectrum(
             cols=cols,
             wavelength_nm=_wavelengths(cube),
             mean=_optional(mean, keep),
-            std=_optional(np.sqrt(m2 / np.maximum(count, 1)), keep),
+            std=_optional(std, keep),
             count=tuple(int(n) for n in count),
         )
+
+
+def _statistics(
+    cube: ZarrLayer,
+    row: int,
+    col: int,
+    rows: int,
+    cols: int,
+    chosen: NDArray[np.bool_] | None = None,
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.int64]]:
+    """Mean, population standard deviation and number of valid pixels per band over a
+    rectangle, read in blocks; ``chosen`` (rows x cols) keeps only some of its pixels."""
+    bands = cube.shape[2]
+    count = np.zeros(bands, dtype=np.int64)
+    mean = np.zeros(bands)
+    m2 = np.zeros(bands)
+    step = max(1, min(cube.chunks[0], _BLOCK_ROWS))
+    start = row
+    while start < row + rows:
+        stop = min(row + rows, (start // step + 1) * step)  # whole chunk rows
+        block = cube[start:stop, col : col + cols, :].reshape(-1, bands)
+        valid = _valid(block, cube)
+        if chosen is not None:
+            valid &= chosen[start - row : stop - row].reshape(-1, 1)
+        data = np.where(valid, block, 0).astype(np.float64)
+        n = valid.sum(axis=0)
+        block_mean = data.sum(axis=0) / np.maximum(n, 1)
+        data -= block_mean
+        data[~valid] = 0.0
+        block_m2 = np.einsum("ij,ij->j", data, data)
+        # Chan, Golub and LeVeque's pairwise update of mean and sum of squares.
+        total = count + n
+        delta = block_mean - mean
+        weight = n / np.maximum(total, 1)
+        mean = mean + delta * weight
+        m2 = m2 + block_m2 + delta * delta * count * weight
+        count = total
+        start = stop
+    return mean, np.sqrt(m2 / np.maximum(count, 1)), count
+
+
+def class_spectrum(
+    project: str | os.PathLike[str],
+    product_id: str,
+    layer: str,
+    class_name: str,
+    *,
+    mask: str = "class_mask",
+) -> ClassSpectrum:
+    """Mean and standard deviation per band over the pixels that the label layer ``mask`` gives
+    to ``class_name`` (its names are those of :func:`label_legend`; case is ignored).
+
+    Raises:
+        ProductNotFoundError, InvalidProductError (no pixel of that class; the message lists
+        the classes there are), LimitExceededError (as :func:`region_spectrum`).
+    """
+    legend = label_legend(project, product_id, mask)
+    wanted = class_name.casefold()
+    found = [c for c in legend.classes if c.name is not None and c.name.casefold() == wanted]
+    if not found:
+        names = sorted({c.name for c in legend.classes if c.name})
+        raise InvalidProductError(
+            f"no class {escape_text(repr(class_name), 100)} in this image's {mask}; classes "
+            f"there are {names[:50]}"
+        )
+    with open_product(Path(project), product_id) as product:
+        cube = _cube(product, layer)
+        height, width, bands = cube.shape
+        if height * width * bands > MAX_REGION_SAMPLES:
+            raise LimitExceededError(
+                f"layer {layer!r} has more than {MAX_REGION_SAMPLES} values; ask for a region"
+            )
+        plane = _label_plane(_layer(product, mask), None)
+        chosen = np.isin(plane, [c.value for c in found])
+        at_rows, at_cols = np.nonzero(chosen)
+        row, col = int(at_rows.min()), int(at_cols.min())
+        rows, cols = int(at_rows.max()) - row + 1, int(at_cols.max()) - col + 1
+        mean, std, count = _statistics(
+            cube, row, col, rows, cols, chosen[row : row + rows, col : col + cols]
+        )
+        keep = count > 0
+        return ClassSpectrum(
+            layer=layer,
+            unit=cube.unit,
+            class_name=found[0].name or class_name,
+            pixels=int(chosen.sum()),
+            wavelength_nm=_wavelengths(cube),
+            mean=_optional(mean, keep),
+            std=_optional(std, keep),
+            count=tuple(int(n) for n in count),
+        )
+
+
+def renderer_noise(
+    project: str | os.PathLike[str],
+    product_id: str,
+    *,
+    region: tuple[int, int, int, int] | None = None,
+    class_name: str | None = None,
+    mask: str = "class_mask",
+) -> tuple[tuple[float, float], ...]:
+    """``(wavelength_nm, mean relative standard error of one pixel)`` for each noise layer of
+    the product, over ``region`` (row, col, rows, cols) or the pixels of ``class_name``; the
+    whole image when neither is given. Empty where the run estimated no noise."""
+    with open_product(Path(project), product_id) as product:
+        names = [n for n in product.names if _NOISE_LAYER.fullmatch(n)]
+        chosen = None
+        if class_name is not None and names:
+            table = _class_names(product.provenance.extra, mask)
+            wanted = class_name.casefold()
+            ids = [int(k) for k, v in table.items() if str(v).casefold() == wanted]
+            chosen = np.isin(_label_plane(_layer(product, mask), None), ids)
+        found = []
+        for name in names:
+            plane = product[name]
+            if len(plane.shape) != 2 or plane.shape[0] * plane.shape[1] > MAX_REGION_SAMPLES:
+                continue
+            values = np.asarray(plane[:, :], dtype=np.float64)
+            if region is not None:
+                row, col, rows, cols = region
+                values = values[row : row + rows, col : col + cols]
+            elif chosen is not None:
+                values = values[chosen]
+            values = values[np.isfinite(values)]
+            if values.size:
+                match = _NOISE_LAYER.fullmatch(name)
+                assert match is not None  # noqa: S101 - filtered above
+                found.append((float(match[1]), float(values.mean())))
+        return tuple(sorted(found))
 
 
 # ---------------------------------------------------------------------- images

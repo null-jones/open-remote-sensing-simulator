@@ -38,6 +38,7 @@ from orss.services.geometry import (
 from orss.services.jobs import JobRunner, JobStatus
 from orss.services.model_jobs import ModelFetchParameters, ModelId, start_model_fetch
 from orss.services.models import SceneModels, missing_in_scene, needed_models, written_by_orss
+from orss.services.numbers import read_numbers
 from orss.services.projects import (
     IssueInfo,
     SaveResult,
@@ -280,6 +281,36 @@ class StartRun(_Args):
     preview: bool = Field(
         default=False,
         description="Quick low-quality version, at most 320 pixels a side; use it first.",
+    )
+
+
+class GetSpectrum(_Args):
+    project: str = Project
+    product: str | None = Field(
+        default=None,
+        max_length=200,
+        description="The job_id of the run, or a product id. Default: the newest image.",
+    )
+    layer: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Default surface_reflectance (surface reflectance) if the run made it, else "
+        "radiance.",
+    )
+    row: int | None = Field(default=None, description="Pixel, or top of a region; 0 is the top.")
+    col: int | None = Field(default=None, description="Pixel, or left of a region.")
+    rows: int | None = Field(default=None, description="With cols: the region's height.")
+    cols: int | None = None
+    class_name: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Instead of a place: all pixels of a class, such as vegetation.grass.",
+    )
+    wavelengths_nm: list[float] | None = Field(
+        default=None, max_length=200, description="Only the bands nearest these."
+    )
+    all_bands: bool = Field(
+        default=False, description="Every band, instead of at most 40 (a long answer)."
     )
 
 
@@ -900,6 +931,14 @@ def _cancel_job(context: Context, args: CancelJob) -> types.CallToolResult:
     return results.result(_job(context.runner.cancel(args.job_id)))
 
 
+def _get_spectrum(context: Context, args: GetSpectrum) -> types.CallToolResult:
+    asked = args.model_dump(exclude={"project"})
+    if args.wavelengths_nm is not None:
+        asked["wavelengths_nm"] = tuple(args.wavelengths_nm)
+    numbers = read_numbers(context.workspace.path(args.project), **asked)
+    return results.result(numbers.model_dump(mode="json", exclude_none=True))
+
+
 _HISTORY_FIELDS = {"timestamp_utc", "author", "message"}
 
 
@@ -1268,6 +1307,14 @@ TOOLS: tuple[ToolSpec, ...] = (
         "and at full quality. Rough. Nothing is started.",
         EstimateRun,
         _estimate_run,
+    ),
+    ToolSpec(
+        "get_spectrum",
+        "Numbers from a rendered image, with units and wavelengths: the spectrum at a pixel, "
+        "or the mean, spread and count over a region or a class. With only the project it lists "
+        "the image size, layers and classes. NDVI = (nir - red) / (nir + red).",
+        GetSpectrum,
+        _get_spectrum,
     ),
     ToolSpec(
         "resolve_file_edit",

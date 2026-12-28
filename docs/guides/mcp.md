@@ -77,6 +77,7 @@ goes in the server's environment; in Claude Desktop that is an `env` block besid
 | `check_documents` | A project's runs (or one): errors, warnings, layout mistakes, a summary of what each run will see, hand-edited files |
 | `estimate_run` | Expected seconds for a saved run (low, typical, high), preview and full |
 | `view_plan` | A top-down picture of a run (PNG, under 200 kB) |
+| `get_spectrum` | Numbers from a run's image, with units, wavelengths and the renderer's noise: the spectrum at a pixel, or mean, spread and count over a region or a class. At most 40 bands unless `all_bands` or `wavelengths_nm` asks. With only the project: image size, layers, classes |
 | `resolve_file_edit` | Take a hand edit of a file in as a revision, or discard it (refused if no copy of the file could be kept) |
 | `get_history` | Revisions, or a diff from an earlier one (about 6,000 characters a call) |
 | `restore_revision` | Undo, as a new revision |
