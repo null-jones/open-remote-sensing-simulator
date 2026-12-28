@@ -65,7 +65,15 @@ function Row(props: {
     <li>
       <button type="button" className="datasets-row" aria-expanded={open} onClick={props.onOpen}>
         <b>{control.title}</b>
-        <span>{said(control, value)}</span>
+        {typeof value === 'boolean' ? (
+          // a mark, not a word: the page's words are few
+          <span>
+            <span aria-hidden="true">{value ? '✓' : '–'}</span>
+            <span className="ui-sr">{said(control, value)}</span>
+          </span>
+        ) : (
+          <span>{said(control, value)}</span>
+        )}
         <icons.DownIcon />
       </button>
       {open && (

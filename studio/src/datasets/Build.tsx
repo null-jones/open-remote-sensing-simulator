@@ -372,7 +372,7 @@ export function Build(props: {
             </span>
           )}
           {failed > 0 && cause !== 'images_failed' && <span>{failed} failed</span>}
-          {set.state === 'ready' && <span>{size(set.bytes)}</span>}
+          {(set.disk_bytes ?? 0) > 0 && <span>{size(set.disk_bytes!)}</span>}
           {set.state === 'ready' && set.quality === 'quick' && (
             <strong className="datasets-changed">Quick: for trying, not for release</strong>
           )}

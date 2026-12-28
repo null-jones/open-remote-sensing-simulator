@@ -78,6 +78,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/disk-use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Listed
+         * @description The runs, exports and data sets of the workspace with their sizes, largest first.
+         */
+        get: operations["getDiskUse"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/example-projects": {
         parameters: {
             query?: never;
@@ -687,6 +707,23 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{slug}/disk-use/{kind}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete */
+        delete: operations["deleteDiskItem"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2181,6 +2218,12 @@ export interface components {
             /** Datasets */
             datasets: components["schemas"]["DatasetSummary"][];
             /**
+             * Free Disk Bytes
+             * @description Free where the project lies.
+             * @default 0
+             */
+            free_disk_bytes: number;
+            /**
              * Problems
              * @default []
              */
@@ -2345,6 +2388,12 @@ export interface components {
              */
             cover: string[];
             /**
+             * Disk Bytes
+             * @description What removing the set frees: its builds, previews and the images kept only for it.
+             * @default 0
+             */
+            disk_bytes: number;
+            /**
              * Finishable
              * @description The images a set finished now would have: those made from the first on.
              * @default 0
@@ -2459,6 +2508,62 @@ export interface components {
             to_revision: components["schemas"]["RevisionInfo"];
             /** Unified Diff */
             unified_diff: string;
+        };
+        /**
+         * DiskItem
+         * @description One thing that takes disk and can be removed.
+         */
+        DiskItem: {
+            /**
+             * Busy
+             * @description A job is writing it; it cannot be removed.
+             * @default false
+             */
+            busy: boolean;
+            /** Bytes */
+            bytes: number;
+            /**
+             * Holds
+             * @description One line: what removing it deletes.
+             */
+            holds: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "run" | "export" | "dataset" | "cache";
+            /**
+             * Name
+             * @description With project and kind, what delete takes.
+             */
+            name: string;
+            /** Project */
+            project: string;
+            /** Title */
+            title: string;
+            /** Updated Utc */
+            updated_utc?: string | null;
+        };
+        /**
+         * DiskUse
+         * @description What takes disk in the workspace, the largest first.
+         */
+        DiskUse: {
+            /** Free Bytes */
+            free_bytes: number;
+            /** Items */
+            items: components["schemas"]["DiskItem"][];
+            /**
+             * More
+             * @description Smaller items not listed.
+             * @default 0
+             */
+            more: number;
+            /**
+             * Total Bytes
+             * @description Of everything found, also what is not listed.
+             */
+            total_bytes: number;
         };
         /**
          * DocumentContent
@@ -3048,6 +3153,11 @@ export interface components {
                 number,
                 number
             ];
+        };
+        /** FreedDisk */
+        FreedDisk: {
+            /** Freed Bytes */
+            freed_bytes: number;
         };
         /** Grid */
         Grid: {
@@ -4060,7 +4170,7 @@ export interface components {
             name?: string | null;
             /**
              * Quality
-             * @description Samples of a set of this kind; without it, a document's default.
+             * @description Samples of a set of this kind; without it, quick.
              */
             quality?: ("quick" | "full") | null;
         };
@@ -4557,6 +4667,12 @@ export interface components {
             estimated_disk_bytes: number;
             /** Estimated Time S */
             estimated_time_s: number;
+            /**
+             * Fits Count
+             * @description About the most images of this document the free disk takes.
+             * @default 0
+             */
+            fits_count: number;
             /** Free Disk Bytes */
             free_disk_bytes: number;
             /** Held Out Assets */
@@ -6309,6 +6425,44 @@ export interface operations {
             };
         };
     };
+    getDiskUse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiskUse"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
     listExampleProjects: {
         parameters: {
             query?: never;
@@ -7861,6 +8015,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectDatasetPlan"];
+                };
+            };
+            /** @description The request was refused. */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+            /** @description The server failed. */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceErrorInfo"];
+                };
+            };
+        };
+    };
+    deleteDiskItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                kind: "run" | "export" | "dataset" | "cache";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FreedDisk"];
                 };
             };
             /** @description The request was refused. */

@@ -28,6 +28,7 @@ from orss.factory.spec import DatasetSpec
 __all__ = [
     "CHIP_FIXED_S",
     "CHIP_S_PER_PIXEL_SAMPLE",
+    "KIND_COST",
     "Estimate",
     "Timing",
     "chip_memory_bytes",
@@ -42,6 +43,10 @@ __all__ = [
 # at 16. Planning and loading is the fixed part, the render grows with pixels times samples.
 CHIP_FIXED_S = 19.0
 CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
+# What an image of each kind of scene costs beside a car park's of the same size and samples,
+# so that one kind's timed images can stand in for another's: 256 px quick images on one Mac
+# took 58 s (car park, 32 samples), 21 s (lawn, 8) and 38 s (terminal, 8).
+KIND_COST = {"lawn": 0.75, "terminal": 1.35}
 
 # A named sensor, beside the drone camera's figures above: its bands and the grid they need
 # cost the atmosphere, the assembly and the blur. Rough figures, not calibrated: the chips
@@ -188,10 +193,20 @@ def _work_s(px: int, spp: int) -> float:
     return CHIP_S_PER_PIXEL_SAMPLE * px**2 * spp
 
 
+def _cost(recipe: str) -> float:
+    return KIND_COST.get(recipe, 1.0)
+
+
 def _proportions(timed: Sequence[Timing]) -> tuple[float, float]:
     """``(fixed, per sample)`` factors of the model that fit ``timed``, by least squares of the
     relative error, both at least 0."""
-    rows = [(CHIP_FIXED_S / t.seconds, _work_s(t.px, t.spp) / t.seconds) for t in timed]
+    rows = [
+        (
+            _cost(t.recipe) * CHIP_FIXED_S / t.seconds,
+            _cost(t.recipe) * _work_s(t.px, t.spp) / t.seconds,
+        )
+        for t in timed
+    ]
     aa = math.fsum(a * a for a, _ in rows)
     bb = math.fsum(b * b for _, b in rows)
     ab = math.fsum(a * b for a, b in rows)
@@ -231,7 +246,8 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
     bounded = bool(recipes)
     for recipe, count in recipes.items():
         spp = spec.samples_of(recipe)
-        model = CHIP_FIXED_S + _work_s(px, spp)
+        cost = _cost(recipe)
+        model = cost * (CHIP_FIXED_S + _work_s(px, spp))
         total += count * extra
         if len(pool) < _MIN_TIMED:
             total += count * model
@@ -248,14 +264,21 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
         work = [_work_s(t.px, t.spp) for t in used]
         if max(work) > _NEAR * min(work):
             fixed, per = _proportions(used)
-            one = fixed * CHIP_FIXED_S + per * _work_s(px, spp)
-            predicted = [fixed * CHIP_FIXED_S + per * w for w in work]
+            one = cost * (fixed * CHIP_FIXED_S + per * _work_s(px, spp))
+            predicted = [
+                _cost(t.recipe) * (fixed * CHIP_FIXED_S + per * w)
+                for t, w in zip(used, work, strict=True)
+            ]
         else:
             ratio = statistics.median(
-                t.seconds / (CHIP_FIXED_S + w) for t, w in zip(used, work, strict=True)
+                t.seconds / (_cost(t.recipe) * (CHIP_FIXED_S + w))
+                for t, w in zip(used, work, strict=True)
             )
             one = ratio * model
-            predicted = [ratio * (CHIP_FIXED_S + w) for w in work]
+            predicted = [
+                ratio * _cost(t.recipe) * (CHIP_FIXED_S + w)
+                for t, w in zip(used, work, strict=True)
+            ]
             extrapolated = extrapolated or not any(
                 _work_s(px, spp) / _NEAR <= w <= _work_s(px, spp) * _NEAR for w in work
             )

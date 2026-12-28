@@ -19,9 +19,10 @@ A person makes a labelled training set without a terminal, on one page that look
 
 | Chosen for them | Value | Why |
 |---|---|---|
-| Scene | car parks, one in five a lawn | the kind with objects to find; lawns are images without any |
+| Scene | car parks, one in five a lawn (a control; 0 gives car parks only) | the kind with objects to find; lawns are images without any |
 | Sensor | drone camera, 5 bands, 10 to 15 cm, 256 x 256 pixels | the one a dataset can use today |
-| Images | 100; one press for 20 or 500 | at 100 the test split has 127 to 151 vehicles (three seeds, drawn, not rendered), enough for the rule in section 3; at 20 it has 24 to 36 |
+| Images | 20; one press for 100 or 500 (was 100 until WP-2.18e) | a newcomer's first set of 100 at Full was 5.7 to 16 h. 20 is one block of the splits (14, 2, 2, 2), so every split has images, and is ready in minutes; 20 has 24 to 36 test vehicles, so the set says "Few to test on" and offers 100 |
+| Quality | quick (was full until WP-2.18e) | the first result is for seeing what a set holds; Full is one press, for a release |
 | Variation | the document's defaults | wide, and none is a measurement of the real world; the mark says so |
 | Labels | all, always | they cost almost nothing beside the image. Which ones to take is asked at export |
 | Split | 70, 10, 10 and 10 with unseen vehicle models | as built; shown as Train, Val, Test and New, the last explained behind the mark |
@@ -85,6 +86,7 @@ Above 400 images a cell stands for several and shows its latest; the page keeps 
 ## 3 Honest numbers
 
 **Time.** Today's figure is a constant from a loaded Mac: 19 s a chip plus 24 µs per pixel and sample. It gives 52 min, 4.4 h and 21 h for 20, 100 and 500 images. For the 12 images tried it says 22 s each; they took 19 to 33 s. From now on every image made, previews too, records its seconds, and the same two-part formula is fitted to this computer's last 50.
+- The model of one image is a fixed part and a part that grows with pixels times samples, times a factor by kind of scene (car park 1, lawn 0.75, terminal 1.35, WP-2.18e), so one kind's timed images can stand in for another's.
 - Before any: `≈ 4 h`, the caution mark's "≈" and, behind the mark, "measured on another computer".
 - After a preview: a range, `3–5 h`: the central estimate over and times 1.3 until 20 images of that kind are known, then their 10th to 90th percentile.
 - While running: time left from this build's images by kind of scene, the last 20 of each. Never a figure before the second image.

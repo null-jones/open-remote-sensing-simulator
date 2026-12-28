@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api, unwrap } from '../api/client';
 import { Failure } from '../components/ui';
 import { DataList } from '../getdata/DataList';
+import { DiskUseDialog } from '../diskuse/DiskUse';
 import { infoQuery } from '../lib/info';
 import { Button, Dialog, IconButton, icons } from '../ui';
 
@@ -28,6 +29,9 @@ function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => v
     onSuccess: (result) => (result.quit ? onQuit() : setRunning(result.running_jobs)),
   });
   const failed = quit.error && <Failure error={quit.error} />;
+  const [disk, setDisk] = useState(false);
+  // its own window in place of this one: one question at a time
+  if (disk) return <DiskUseDialog onClose={onClose} />;
 
   if (running !== undefined) {
     const one = running === 1;
@@ -74,6 +78,9 @@ function AboutDialog({ onClose, onQuit }: { onClose: () => void; onQuit: () => v
       <div className="about">
         <p>{info && `Version ${info.orss_version}`}</p>
         <DataList />
+        <p>
+          <Button onClick={() => setDisk(true)}>Disk use</Button>
+        </p>
         {/* written by the build (scripts/notices.py); not a page of the app */}
         <p>
           <a href="/THIRD-PARTY-NOTICES.txt" target="_blank" rel="noreferrer">

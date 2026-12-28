@@ -41,6 +41,7 @@ from orss.services.dataset_sets import dataset_jobs_of, project_sets_locked
 from orss.services.dataset_timing import (
     CHIP_FIXED_S,
     CHIP_S_PER_PIXEL_SAMPLE,
+    KIND_COST,
     Estimate,
     Timing,
     estimate_time,
@@ -205,6 +206,9 @@ class ProjectDatasetPlan(_Model):
     estimated_time_s: float
     estimated_disk_bytes: int
     free_disk_bytes: int
+    fits_count: int = Field(
+        default=0, description="About the most images of this document the free disk takes."
+    )
     needs_confirm_long: bool
     next_step: str
     missing_models: tuple[MissingModel, ...] = Field(
@@ -290,7 +294,9 @@ class DatasetReport(_Model):
 def chip_seconds(spec: DatasetSpec, recipe: str) -> float:
     """The estimated seconds to make one image of ``recipe``."""
     spp = spec.samples_of(recipe)
-    model = CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp
+    model = KIND_COST.get(recipe, 1.0) * (
+        CHIP_FIXED_S + CHIP_S_PER_PIXEL_SAMPLE * spec.sensor.chip_px**2 * spp
+    )
     return float(model + sensor_seconds(spec))
 
 
@@ -454,15 +460,45 @@ def _why_confirm(seconds: float, disk: int, free: int) -> str:
     return " and ".join(reasons)
 
 
+#: of the free disk a set is planned to take at most
+_FITS_SHARE = 0.9
+
+
+def _fits(free: int, disk: int, count: int, made: int) -> int:
+    """About how many images of this document the free disk takes: a set holds every image,
+    the cache gains the new ones, so ``disk`` is for ``2 count - made`` images' worth."""
+    each = disk / max(1, 2 * count - made)
+    return int(_FITS_SHARE * free / (2 * each)) if each > 0 else 0
+
+
+def _why_no_room(disk: int, free: int, fits: int) -> str:
+    way = f"lower count to at most {fits}, or " if fits else ""
+    return (
+        f"this build needs about {disk / 1e9:.1f} GB of disk and {free / 1e9:.1f} GB is free: "
+        f"{way}free space (remove old runs and sets under About, Disk use, or `orss disk`)"
+    )
+
+
 def admit_build_dataset(
     parameters: BuildDatasetParameters, estimate: CostEstimate | None, root: str | None
 ) -> None:
-    """Refuse a very large build that nobody confirmed."""
-    if parameters.confirm_long or root is None or estimate is None:
+    """Refuse a build that will not fit on the disk, confirmed or not, and a very large one
+    that nobody confirmed."""
+    if root is None or estimate is None:
         return
     if estimate.time_s is None or estimate.disk_bytes is None:
         return  # the dataset cannot be read; the job says why
-    why = _why_confirm(estimate.time_s, estimate.disk_bytes, shutil.disk_usage(root).free)
+    free = shutil.disk_usage(root).free
+    # A resumed build has its made images on disk already, which the figure does not take off,
+    # so it is not held to it: if there is no room after all, the job stops and says so.
+    if parameters.resume_of is None and estimate.disk_bytes > free:
+        raise InvalidJobParametersError(
+            _why_no_room(estimate.disk_bytes, free, 0),
+            field_errors=[("count", "too many images for the free disk")],
+        )
+    if parameters.confirm_long:
+        return
+    why = _why_confirm(estimate.time_s, estimate.disk_bytes, free)
     if why:
         raise InvalidJobParametersError(
             f"this build needs {why}. Tell the user these figures; if they agree, submit again "
@@ -557,10 +593,11 @@ def plan_project_dataset(
     needs = data + (() if needed_model is None else (needed_model,))
     free = shutil.disk_usage(root).free
     confirm = bool(_why_confirm(time.central_s, disk, free))
+    fits = _fits(free, disk, spec.count, len(made))
     if memory_shortage(spec):
         next_step = "this set does not fit this computer's memory; change it as the warning says"
     elif disk > free:
-        next_step = "free disk space or lower count: this build does not fit"
+        next_step = _why_no_room(disk, free, fits)
     elif confirm:
         next_step = (
             "tell the user the time and disk, and if they agree start it with confirm_long: true"
@@ -589,6 +626,7 @@ def plan_project_dataset(
         estimated_time_s=round(time.central_s),
         estimated_disk_bytes=disk,
         free_disk_bytes=free,
+        fits_count=fits,
         needs_confirm_long=confirm,
         next_step=next_step,
         made=len(made),

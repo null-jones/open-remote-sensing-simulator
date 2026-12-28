@@ -267,6 +267,16 @@ main > .datasets {
       margin-right: auto;
     }
   }
+  & .datasets-full {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-2);
+    & p {
+      flex-basis: 100%;
+      margin: 0;
+      padding: 0;
+    }
+  }
   & .datasets-buttons {
     display: flex;
     flex-wrap: wrap;
