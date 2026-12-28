@@ -58,7 +58,7 @@ test('results that differ in sun and height are named, kept and compared', async
     await expect.poll(async () => (await names.allTextContents()).join(' ')).toMatch(/sun \d+°/);
     const said = await names.allTextContents();
     expect(new Set(said).size).toBe(3);
-    await expect(page.locator('.simulate-runs time').first()).toHaveText(/ago|just now/);
+    await expect(page.locator('.simulate-runs time').first()).toHaveText(/ago|now/);
     await shot(page, '85-history-names');
     await page.getByRole('button', { name: /This run/ }).click();
     const about = page.getByRole('group', { name: 'This run' });
@@ -95,7 +95,7 @@ test('results that differ in sun and height are named, kept and compared', async
     await shot(page, '87-look-kept');
 
     // Caveats in plain words; codes and paths behind "Technical details".
-    await page.getByRole('button', { name: /Caveats/ }).click();
+    await page.getByRole('button', { name: /caveats?, worst/ }).click();
     const caveats = page.getByRole('group', { name: 'Caveats' });
     await expect(caveats).toBeVisible();
     const shown = await caveats.innerText();

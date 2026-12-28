@@ -84,13 +84,18 @@ export function History(props: {
                     />
                   )}
                 </span>
-                <span className="simulate-name">{names.get(job.job_id)}</span>
+                {/* One run has nothing to be told apart from. */}
+                <span className="simulate-name">
+                  {list.length > 1
+                    ? names.get(job.job_id)
+                    : madeBy(job, products)?.quick && 'Quick'}
+                </span>
                 <time
                   className="simulate-when"
                   dateTime={job.submitted_utc}
                   title={fullDate(job.submitted_utc)}
                 >
-                  {when(job.submitted_utc)}
+                  {when(job.submitted_utc).replace('just now', 'now')}
                 </time>
               </Link>
               {current && !ACTIVE.has(job.state) && (

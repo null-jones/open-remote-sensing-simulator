@@ -33,11 +33,7 @@ describe('names of runs and pictures', () => {
   });
 
   it('never gives two the same name: the older keeps it, the next is numbered', () => {
-    expect(names([run('3'), run('1'), run('2')])).toEqual([
-      'Drone (3)',
-      'Drone',
-      'Drone (2)',
-    ]);
+    expect(names([run('3'), run('1'), run('2')])).toEqual(['Drone (3)', 'Drone', 'Drone (2)']);
     expect(names([run('1', { label: 'Noon' }), run('2', { label: 'Noon' })])).toEqual([
       'Noon',
       'Noon (2)',

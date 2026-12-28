@@ -290,7 +290,7 @@ test('earlier runs: choose one, and remove one only after asking', async ({ page
   await expect(items.first()).toContainText('Failed');
   // An age, which cannot be taken for a length of time, with the whole date under the pointer.
   const when = items.first().locator('time');
-  await expect(when).toHaveText(/ago|just now/);
+  await expect(when).toHaveText(/ago|now/);
   await expect(when).toHaveAttribute('title', /\d{4}/);
   // Nothing technical on screen.
   await expect(runs(page)).not.toContainText(/test\.|[0-9a-f]{8}/);
