@@ -39,15 +39,10 @@ class BuilderOptions(BaseModel):
     assumed_pavements: bool = Field(
         default=False, description="Also draw pavements along streets that have no sidewalk tag."
     )
-    season: Literal["auto", "spring", "summer", "late_summer", "autumn", "winter"] = Field(
-        default="auto",
-        description="The season the grass is drawn for, at the place's latitude (south of the "
-        "equator the calendar is six months on). auto: early summer.",
-    )
     grass: Literal["auto", "green", "mixed", "dry"] = Field(
         default="auto",
-        description="auto: each mapped area of grass draws its own state, from the season, the "
-        "latitude and how it is kept. green, mixed or dry: all grass is so.",
+        description="auto: each mapped area of grass draws its own state, from the month, the "
+        "latitude, the climate and how it is kept. green, mixed or dry: all grass is so.",
     )
     unmapped_ground: str = Field(default="auto", pattern="^(auto|grass|soil|paving)$")
     allow_empty: bool = Field(
@@ -85,9 +80,35 @@ class BuilderOptions(BaseModel):
         default=False,
         description="Plant a strip between two rows of bays that touch back to back.",
     )
+    greenery: float | Literal["typical", "off"] = Field(
+        default="typical",
+        description="Gardens, hedges, shrubs and street trees where the map has none. typical: "
+        "the published share of vegetation for the kind of built-up area; a number from 0 to "
+        "0.8: that share instead; off: none are invented.",
+    )
+    climate: Literal["forest", "grassland", "desert"] = Field(
+        default="forest",
+        description="The natural cover of the region: in grassland or desert towns are less green "
+        "and grass is more often dry.",
+    )
+    month: int | None = Field(
+        default=None,
+        ge=1,
+        le=12,
+        description="The month the scene is drawn for, at its latitude (south of the equator the "
+        "seasons are six months on): the state of grass, and bare deciduous trees in winter. "
+        "Unset: early summer, in leaf.",
+    )
     pixel_m: float = Field(
         default=0.2, ge=0.01, le=10, description="The ground pixel: level of detail of cars."
     )
+
+    @field_validator("greenery")
+    @classmethod
+    def _share(cls, value: float | str) -> float | str:
+        if isinstance(value, float) and not 0 <= value <= 0.8:
+            raise ValueError(f"must be from 0 to 0.8, or 'typical' or 'off', got {value!r}")
+        return value
 
     @field_validator("road_width_m")
     @classmethod

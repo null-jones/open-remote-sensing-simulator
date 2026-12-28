@@ -30,7 +30,7 @@ from orss.scene.recipes._common import RecipeParams
 from orss.scene.recipes.assets import AssetLibrary
 from orss.scene.spec.common import MAX_SEED
 from orss.scene.spec.models import MAX_OBJECTS
-from orss.scene.spec.surfaces import MAX_LAYERS
+from orss.scene.spec.surfaces import MAX_LAYERS, MAX_WIDTH_LINES
 from orss.services.osm_scene import assumptions, geometry, houses
 from orss.services.osm_scene.buildings import (
     ElementKey,
@@ -51,7 +51,7 @@ from orss.services.osm_scene.ground import (
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.parking import CarPark, bays_in, car_parks, furnish
-from orss.services.osm_scene.planting import plant
+from orss.services.osm_scene.planting import door_points, plant
 from orss.services.osm_scene.report import BuildReport
 from orss.services.specs.documents import check_data
 from orss.specs.codes import IssueCode
@@ -84,6 +84,7 @@ class _Detail:
     patches: bool = True
     kerbs: bool = True
     scatter: bool = True
+    understorey: bool = True
     pitched: bool = True
     parts: bool = True
     openings: bool = True
@@ -106,6 +107,10 @@ class _Detail:
             if self.wear and worn:
                 return dataclasses.replace(self, wear=False), "the roads' wear is left out"
             return None
+        if self.scatter and self.understorey:
+            return dataclasses.replace(
+                self, understorey=False
+            ), "the shrubs under the trees of woods are left out"
         if self.scatter:
             return dataclasses.replace(self, scatter=False), "the assumed trees are left out"
         if self.parts:
@@ -136,6 +141,9 @@ class BuiltScene:
     given_up: tuple[str, ...] = ()
     """What was left out or simplified so that the scene is within its limits, a line each;
     empty for a scene built in full."""
+    strewn: Mapping[str, int] = dataclasses.field(default_factory=dict)
+    """About how many copies the scatter entries place, by semantic class: they are not among
+    the document's objects."""
 
 
 def element_id(source: Source) -> str:
@@ -223,7 +231,7 @@ def _build(
     report = copy.deepcopy(prepared)
     use = Materials(options.materials, merged)
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
-    ground, layer_sources, layer_assumed, gardens = build_ground(
+    ground, layer_sources, layer_assumed, plan = build_ground(
         features, rect_m, options, use, report, detail.tolerance_m, shared,
         underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches, seed=seed,
     )  # fmt: skip
@@ -255,9 +263,12 @@ def _build(
         report, rect_m,
     )  # fmt: skip
     step("trees, hedges and lamps")
+    if plan is not None:
+        _door_paths(ground["layers"], objects, use, layer_assumed, seed)
     planted, dropped = plant(
-        features, rect_m, seed, library, options.pixel_m, recipe, parks, gardens, added.objects,
-        len(objects), detail.scatter, options.assume_planting, report, drawn, use,
+        features, rect_m, seed, library, options.pixel_m, recipe, parks, plan, ground["layers"],
+        objects, options, added.objects, len(objects), detail.scatter, detail.understorey,
+        options.assume_planting, report, drawn, use,
     )  # fmt: skip
     if dropped:
         where = "a building, water, a way or a hedge"
@@ -299,7 +310,7 @@ def _build(
     ]
     if parks:
         lines.append("Parking bays, their lines and the cars are invented, not mapped.")
-    if planted.objects:
+    if planted.objects or planted.scatter:
         lines.append(
             "Species and sizes of plants are assumed, as are trees in woods and gardens that "
             "are not mapped one by one."
@@ -333,8 +344,9 @@ def _build(
         "sun": {"type": "angles", "solar_zenith_deg": 40.0, "solar_azimuth_deg": 160.0},
         "seed": seed,
         "ground": {"material": "ground_surface", "semantic_class": "ground"},
-        **_details(recipe, objects),
+        **_details(recipe, objects, planted.scatter),
         "objects": objects,
+        **({"scatter": planted.scatter} if planted.scatter else {}),
         "materials": {**use.table, "ground_surface": ground},
     }
     return BuiltScene(
@@ -344,13 +356,71 @@ def _build(
         object_sources,
         layer_sources,
         given_up=planted.given_up,
+        strewn=_by_class(planted.copies, planted.scatter),
     )
 
 
-def _details(recipe: RecipeMaterials, objects: Mapping[str, Any]) -> dict[str, Any]:
+def _by_class(
+    copies: Mapping[str, int], scatter: Mapping[str, Mapping[str, Any]]
+) -> dict[str, int]:
+    found: dict[str, float] = {}
+    for name, count in copies.items():
+        choices = scatter[name]["choices"]
+        total = sum(c["weight"] for c in choices)
+        for choice in choices:
+            label = choice["semantic_class"]
+            found[label] = found.get(label, 0.0) + count * choice["weight"] / total
+    return {label: round(n) for label, n in sorted(found.items()) if round(n)}
+
+
+_DOOR_PATH_M = (1.2, 4.0)
+"""Width and length of the path from a door (chosen)."""
+
+
+def _door_paths(
+    layers: list[dict[str, Any]],
+    objects: Mapping[str, Any],
+    use: Materials,
+    assumed: dict[str, set[str]],
+    seed: int,
+) -> None:
+    """A paved path out of each door, over the garden ground and under what is mapped: nothing
+    is planted on it."""
+    gardens = [i for i, x in enumerate(layers) if x["name"].startswith("garden_ground")]
+    width, length = _DOOR_PATH_M
+    lines = [
+        {
+            "points_m": [
+                [geometry.mm(x), geometry.mm(y)],
+                [geometry.mm(x + u * length), geometry.mm(y + v * length)],
+            ],
+            "width_m": width,
+        }
+        for (x, y), (u, v) in door_points(objects)
+    ]
+    if not gardens or not lines:
+        return
+    for n in range(0, len(lines), MAX_WIDTH_LINES):
+        name = f"door_paths_{n // MAX_WIDTH_LINES + 1}"
+        layer = {
+            "type": "noise",
+            "material": use(use.variant(seed, "concrete_paver", "door paths")),
+            "coverage": 1,
+            "scales_m": [1.0],
+            "name": name,
+            "masks": [{"type": "inside_areas", "lines": lines[n : n + MAX_WIDTH_LINES]}],
+        }
+        layers.insert(max(gardens) + 1, layer)
+        assumed[name] = {"ground cover"}
+
+
+def _details(
+    recipe: RecipeMaterials, objects: Mapping[str, Any], scatter: Mapping[str, Any]
+) -> dict[str, Any]:
     """The sets of surface maps the placed models name, as the recipes write them; a set whose
     only car was left out is not written."""
     named = {entry.get("detail") for entry in objects.values()}
+    named |= {c.get("detail") for entry in scatter.values() for c in entry["choices"]}
     found = {key: value for key, value in recipe.details.items() if key in named}
     return {"details": found} if found else {}
 

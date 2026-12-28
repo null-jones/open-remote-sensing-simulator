@@ -70,9 +70,10 @@ FIXTURE: list[Way] = [
     ([(-40, 20), (-31, 20), (-35, 28)], _house()),
 ]
 
-#: the document of the plain builder, floats to 6 places. Last changed by WP-2.10q (paving and soil
-#: drawn by age) and WP-2.10o (grass spectra): the objects are those of before
-PLAIN_DIGEST = "8421d90efebca395f79090d420fe9d476ed38889f5d64658a17ac94e0e21b935"
+#: the document of the plain builder with greenery off, floats to 6 places. Last changed by
+#: WP-2.10q (paving and soil drawn by age), WP-2.10o (grass spectra) and WP-2.10p, which only
+#: took out the invented garden trees, their leaf material and the sentence about plants
+PLAIN_DIGEST = "f057e7dbcd0666afb78716c373d08229dce3391e005f0ccdbdfb0e13f361fc28"
 
 
 def _rounded(value: Any) -> Any:
@@ -108,7 +109,8 @@ def _pinned_extract() -> bytes:
 
 def test_plain_gives_the_scene_of_before() -> None:
     """WP-2.10e: buildings: plain gives today's scene, identical."""
-    built = scene_from_extract(parse_osm(_pinned_extract()), BBOX, 3, PLAIN)
+    options = PLAIN.model_copy(update={"greenery": "off"})  # gardens came later (WP-2.10p)
+    built = scene_from_extract(parse_osm(_pinned_extract()), BBOX, 3, options)
     text = json.dumps(_rounded(built.document), sort_keys=True).encode()
     assert hashlib.sha256(text).hexdigest() == PLAIN_DIGEST
     geometries = [o["geometry"] for o in built.document["objects"].values()]

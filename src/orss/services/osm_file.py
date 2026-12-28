@@ -90,15 +90,16 @@ def write_osm_scene(
     library: AssetLibrary | None = None,
     buildings: str = "detailed",
     glass_windows: bool = False,
-    season: str = "auto",
+    month: int | None = None,
+    climate: str = "forest",
     grass: str = "auto",
 ) -> OsmSceneFile:
     """Build the scene of ``bbox`` ``(south, west, north, east)``, degrees, and write it to
     ``out`` as YAML or JSON, by its suffix. An existing file is replaced only with
     ``overwrite``, and the extract never. With a ``library``, cars and plants are its models,
     copied beside ``out``. ``buildings`` is ``detailed`` or ``plain``; ``glass_windows`` makes
-    the panes of detailed houses glass, ``season`` and ``grass`` say how green the grass is
-    (see :class:`~orss.services.osm_scene.BuilderOptions`).
+    the panes of detailed houses glass, ``month``, ``climate`` and ``grass`` say how green the
+    plants are (see :class:`~orss.services.osm_scene.BuilderOptions`).
 
     Raises:
         InvalidArgumentError: ``out`` has another suffix or is the extract.
@@ -122,7 +123,9 @@ def write_osm_scene(
     extract = read_osm(extract_path)
     if buildings not in ("detailed", "plain"):
         raise InvalidArgumentError(f"buildings: must be detailed or plain; got {buildings[:40]!r}")
-    for name, value in (("season", season), ("grass", grass)):
+    if month is not None and not 1 <= month <= 12:
+        raise InvalidArgumentError(f"month: must be from 1 to 12; got {month}")
+    for name, value in (("climate", climate), ("grass", grass)):
         words = get_args(BuilderOptions.model_fields[name].annotation)
         if value not in words:
             raise InvalidArgumentError(
@@ -133,7 +136,8 @@ def write_osm_scene(
             "allow_empty": allow_empty,
             "buildings": buildings,
             "glass_windows": glass_windows,
-            "season": season,
+            "month": month,
+            "climate": climate,
             "grass": grass,
         }
     )

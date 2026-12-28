@@ -23,11 +23,12 @@ from orss.scene.recipes.grass_season import (
     grass_season,
 )
 
-Season = Literal["auto", "spring", "summer", "late_summer", "autumn", "winter"]
+Climate = Literal["forest", "grassland", "desert"]
 Grass = Literal["auto", "green", "mixed", "dry"]
+CLIMATE_SCALE: dict[Climate, float] = {"forest": 1.0, "grassland": 0.8, "desert": 0.5}
+"""Of what a temperate forest climate has green, what these have (chosen): towns' vegetation
+(greenery) and fields of grass alike."""
 
-_MONTHS = {"spring": 4, "summer": 6, "late_summer": 8, "autumn": 10, "winter": 1}
-"""The month of each season north of the equator; six months on south of it."""
 _NAMES = ("January", "February", "March", "April", "May", "June",
           "July", "August", "September", "October", "November", "December")  # fmt: skip
 
@@ -91,10 +92,9 @@ BRIGHTNESS = {"cv": 0.04, "scales_m": [1.6, 0.5, 0.15]}
 """Light and shade of tufts."""
 
 
-def month_of(season: Season, latitude_deg: float) -> int:
-    """The month meant by ``season`` at a latitude; ``auto`` is early summer."""
-    north = _MONTHS["summer" if season == "auto" else season]
-    return north if latitude_deg >= 0 else (north + 5) % 12 + 1
+def month_of(month: int | None, latitude_deg: float) -> int:
+    """``month``; unset, early summer: June north of the equator, December south of it."""
+    return month if month is not None else (6 if latitude_deg >= 0 else 12)
 
 
 def care_of(source: Source) -> Care:
@@ -117,16 +117,23 @@ class Swards:
 
     seed: int
     latitude_deg: float
-    season: Season
+    given_month: int | None
+    climate: Climate
     grass: Grass
     drawn: dict[State, int] = field(default_factory=lambda: dict.fromkeys(STATES, 0))
 
     @property
     def month(self) -> int:
-        return month_of(self.season, self.latitude_deg)
+        return month_of(self.given_month, self.latitude_deg)
 
     def season_of(self, care: Care) -> GrassSeason:
-        return grass_season(self.latitude_deg, self.month, care)
+        found = grass_season(self.latitude_deg, self.month, care)
+        if care == "sports":  # watered
+            return found
+        # the factor that thins the trees of the climate also thins the green fields; what they
+        # lose is dry
+        green = found.green * CLIMATE_SCALE[self.climate]
+        return GrassSeason(green, found.mixed, found.dry + found.green - green)
 
     def state(self, name: str, care: Care) -> State:
         """The state of one patch of ground called ``name``."""
@@ -191,5 +198,5 @@ class Swards:
         areas = "area" if total == 1 else "areas"
         return (
             f"grass is assumed as in {month}: {total} mapped {areas}, {counts}; "
-            "change it with the options season and grass"
+            "change it with the options month, climate and grass"
         )

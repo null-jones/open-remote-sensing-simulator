@@ -70,7 +70,12 @@ WP-1.13h.
 ## Vegetation and standing things
 
 - Mapped trees and tree rows use `broadleaf_tree_small`, `broadleaf_tree_island` and
-  `conifer_fir_young` (by `leaf_type`); wood areas are scattered at an assumed density.
+  `conifer_fir_young` (by `leaf_type`). Woods, scrub, heath, orchards and gardens are planted
+  at a density set by the cover wanted ([urban greenery](../../research/urban-greenery.md),
+  WP-2.10p), as objects placed by the builder; woods and orchards that do not fit in 5,000 objects
+  are scatter entries `on` their ground layer. Street trees and front hedges are objects, row by
+  row. More than five sorts of wood are drawn as at most four mixed ones, so ground layers stay
+  few.
 - Hedges are solid clipped volumes of the mapped or a 0.8 m width and the mapped or a 1.2 m
   height, in pieces of up to 2 m with ragged sides and a slowly varying top, leaves with dry
   twigs showing. A hedge mapped as an area is its outline. Walls are to be extruded boxes, fences
@@ -80,8 +85,8 @@ WP-1.13h.
   over what is invented: bays, cars and assumed trees keep off all of it. Hedges stop at
   buildings, water, roads and paths, and lie over the mostly assumed pavements; the length left
   out is reported. Mapped trees and lamps may stand on a pavement.
-- Trees and posts are placed on a lattice in the scene frame: the same box gives the same
-  scene, but neighbouring boxes do not agree about them.
+- The same box and seed give the same scene; neighbouring or larger boxes do not agree about
+  the invented plants.
 - Models for points: `radio_tower_lattice`, `water_tower_steel`, `electricity_pylon_hv`,
   `utility_pole_wood_transformer` (the only pole), `street_lamp_two_arm`, `road_sign_*` (only
   where the sign agrees), `litter_bin_galvanised`, `wheelie_bin`, `bench_street`,

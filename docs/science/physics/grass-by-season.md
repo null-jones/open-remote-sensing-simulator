@@ -99,6 +99,10 @@ the dead grass and soil.
 Grass that is no single mapped area (gardens, yards, rough ground) takes one spectrum per care
 for the whole scene, of the likeliest state for the place and month.
 
+The map builder's `climate` (grassland, desert) multiplies the share of green fields by 0.8 or
+0.5, the factor that thins town vegetation ([urban greenery](../research/urban-greenery.md));
+what green loses is dry. Watered sports turf is unchanged (chosen).
+
 ## Limits
 
 - Latitude stands for climate: a wet coast and a dry interior at one latitude read the same, as

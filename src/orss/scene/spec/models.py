@@ -259,7 +259,9 @@ class SceneProvenance(SpecModel):
     origin: GeodeticOrigin | None = Field(
         default=None, description="Origin the source's coordinates were projected about."
     )
-    objects: dict[Id, ProvenanceEntry] = Field(default_factory=dict, description="By object id.")
+    objects: dict[Id, ProvenanceEntry] = Field(
+        default_factory=dict, description="By object or scatter id."
+    )
     layers: dict[Id, ProvenanceEntry] = Field(
         default_factory=dict, description="By the name of a ground layer."
     )

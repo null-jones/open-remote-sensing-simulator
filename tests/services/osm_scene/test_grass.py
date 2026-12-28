@@ -8,6 +8,7 @@ from tests.services.osm_scene.test_builder import Map, valid
 
 from orss.osm.features import Source
 from orss.scene.layered import compile_scene
+from orss.scene.recipes.grass_season import GrassSeason
 from orss.scene.spec.models import SceneSpec
 from orss.scene.surface.ramp import ramp_mean_weights
 from orss.services.osm_scene import BuilderOptions, BuiltScene
@@ -116,16 +117,15 @@ def test_wp210o_c2_the_user_can_say_the_state(state: str) -> None:
     assert f"all grass is assumed {state}" in built.document["metadata"]["description"].lower()
 
 
-def test_wp210o_c2_the_user_can_say_the_season() -> None:
-    built = fields().build(options=BuilderOptions(season="winter"))
+def test_wp210o_c2_the_user_can_say_the_month() -> None:
+    built = fields().build(options=BuilderOptions(month=1))
     assert "as in January" in built.document["metadata"]["description"]
 
 
-def test_wp210o_c2_the_season_is_turned_south_of_the_equator() -> None:
-    assert month_of("auto", 52) == 6
-    assert month_of("auto", -52) == 12
-    assert month_of("late_summer", -34) == 2
-    assert month_of("winter", -34) == 7
+def test_wp210o_c2_unset_is_early_summer_in_either_hemisphere() -> None:
+    assert month_of(None, 52) == 6
+    assert month_of(None, -52) == 12
+    assert month_of(2, -34) == 2
 
 
 @pytest.mark.parametrize(
@@ -144,10 +144,10 @@ def test_wp210o_c2_care_follows_the_tags(tags: dict[str, str], care: str) -> Non
 
 
 def scene_mean(
-    latitude_deg: float, season: str = "auto", grass: str = "auto"
+    latitude_deg: float, month: int | None = None, grass: str = "auto"
 ) -> tuple[float, float, float]:
     """``(red, NIR, NDVI)`` of the mean reflectance over many mown lawns, in closed form."""
-    swards = Swards(11, latitude_deg, season, grass)  # type: ignore[arg-type]
+    swards = Swards(11, latitude_deg, month, "forest", grass)  # type: ignore[arg-type]
     spectra = swards.spectra()
     values = np.array([BANDS[spectra[role]] for role, _, _ in STOPS])
     total = np.zeros(3)
@@ -171,14 +171,14 @@ def test_wp210o_c4_a_temperate_lawn_in_june() -> None:
 
 def test_wp210o_c4_the_same_lawn_in_a_late_summer_drought() -> None:
     june = scene_mean(52)
-    drought = scene_mean(52, "late_summer", "dry")
+    drought = scene_mean(52, 8, "dry")
     assert 0.15 < drought[2] < 0.35
     assert 0.25 < drought[1] < 0.40
     assert drought[0] > 2 * june[0]
 
 
 def test_wp210o_c4_winter_dormancy_of_a_warm_season_lawn() -> None:
-    red, nir, ndvi = scene_mean(30, "winter")
+    red, nir, ndvi = scene_mean(30, 1)
     assert 0.25 < ndvi < 0.55
     assert 0.25 < nir < 0.40
     assert red > 1.5 * scene_mean(52)[0]  # more dead matter shows: red rises
@@ -207,11 +207,11 @@ def test_wp210o_c4_the_bands_of_this_file_are_those_of_the_pack() -> None:
 
 
 def test_wp210o_c2_gardens_take_the_likeliest_state_whatever_the_seed() -> None:
-    def lawn(seed: int, season: str, latitude_deg: float) -> str:
-        return Swards(seed, latitude_deg, season, "auto").likeliest("lawn")  # type: ignore[arg-type]
+    def lawn(seed: int, month: int, latitude_deg: float) -> str:
+        return Swards(seed, latitude_deg, month, "forest", "auto").likeliest("lawn")
 
-    assert {lawn(seed, "summer", 52.0) for seed in range(20)} == {"green"}
-    assert lawn(0, "winter", 30.0) == "dry"
+    assert {lawn(seed, 6, 52.0) for seed in range(20)} == {"green"}
+    assert lawn(0, 1, 30.0) == "dry"
 
 
 def test_wp210o_c5_a_dense_town_of_lawns_adds_no_layer() -> None:
@@ -280,3 +280,14 @@ def test_wp210o_c3_mown_grass_is_more_even_than_a_meadow() -> None:
             spread[care] += float(blocks(picture, 5).std() / picture.mean())
     assert spread["meadow"] > 1.3 * spread["lawn"]
     assert WIDTHS["sports"] < WIDTHS["lawn"] < WIDTHS["meadow"]
+
+
+def test_the_climate_that_thins_the_trees_thins_the_green_grass() -> None:
+    def season(climate: str, care: str) -> GrassSeason:
+        return Swards(1, 52.0, 6, climate, "auto").season_of(care)  # type: ignore[arg-type]
+
+    forest, desert = season("forest", "lawn"), season("desert", "lawn")
+    assert desert.green == pytest.approx(0.5 * forest.green, rel=1e-12, abs=0)
+    assert desert.green + desert.mixed + desert.dry == pytest.approx(1.0, rel=1e-12)
+    assert desert.dry > forest.dry
+    assert season("desert", "sports") == season("forest", "sports")  # watered

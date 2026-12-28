@@ -14,6 +14,8 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+import numpy as np
+
 from orss.osm.features import Area, Features, Polygon, Road, Source, WaterLine
 from orss.scene import paving
 from orss.scene.recipes._common import curve
@@ -23,7 +25,7 @@ from orss.scene.spec.surfaces import (
     MAX_MASK_CORNERS,
     MAX_WIDTH_LINES,
 )
-from orss.services.osm_scene import assumptions, geometry, hedges, unmapped
+from orss.services.osm_scene import assumptions, geometry, greenery, hedges, unmapped
 from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
 from orss.services.osm_scene.grass import BRIGHTNESS, MIX, SCALES_M, STOPS, WARP, Swards
@@ -67,7 +69,9 @@ _MIXES: dict[str, tuple[tuple[str, float], ...]] = {
     "grass": (("lawn", 0.65), ("pasture", 0.35)),
     "rough": (("pasture", 0.4), ("lawn", 0.3), ("soil", 0.3)),
     "earth": (("soil", 0.55), ("loam", 0.3), ("dry_grass", 0.15)),
-    "floor": (("litter", 0.6), ("leaves", 0.4)),
+    # in leaf season the floor of a wood is shaded and largely green; in winter it is litter
+    "floor": (("leaves", 0.75), ("litter", 0.1), ("loam", 0.15)),
+    "bare_floor": (("litter", 0.65), ("soil", 0.35)),
     # mostly tiles and grass with a little sand: all dry sand would be the brightest in view
     "playground": (("concrete_paver", 0.65), ("lawn", 0.3), ("sand", 0.05)),
 }
@@ -77,12 +81,14 @@ _ON_TOP_LEISURE = ("pitch", "playground", "track")
 _CLASSES = {
     "grass": "grass",
     "wood": "woodland",
+    "orchard": "grass",
     "paved": "paved",
     "parking": "parking",
     "sand": "sand",
     "wetland": "wetland",
     "leisure": "leisure",
 }
+_MOST_WOOD_LAYERS = 5
 CELL_M = 1.0
 KERB_M = 0.12
 RIM_M = 0.6
@@ -399,6 +405,9 @@ def _classify(
     """``(rank, category, role or mix, what is assumed)`` of an area that is drawn."""
     element = (area.source.kind, area.source.id)
     category, name = area.category, _element(area.source)
+    if category == "land_use" and area.value == "orchard":
+        report.tally("orchard areas: cover mix", True, element)
+        return "grass", "orchard", "grass", {"cover mix"}
     if category == "land_use":
         if area.value in _BUILT_LAND:
             if options.unmapped_ground != "auto":
@@ -415,6 +424,10 @@ def _classify(
         return category, category, key, {"surface mix"}
     if category in ("grass", "wood", "wetland", "hedge"):
         key = {"grass": "grass", "wood": "floor", "wetland": "=wetland", "hedge": "floor"}[category]
+        if category == "wood":
+            tags = area.source.tags
+            leaf = {"needleleaved": "needle", "mixed": "mixed"}.get(tags.get("leaf_type", ""))
+            key = f"{greenery.wood_kind(area.value, tags)}:{leaf or 'broad'}"
         report.tally(f"{category} areas: cover mix", True, element)
         return category, category, key, {"cover mix"}
     if category == "sand":
@@ -438,6 +451,7 @@ def _classify(
 
 def _ground_areas(features: Features, out: Layers, report: BuildReport,
                   options: BuilderOptions) -> None:  # fmt: skip
+    latitude_deg = features.origin_latitude_deg
     found = []
     for area in features.areas:
         source = area.source
@@ -450,13 +464,24 @@ def _ground_areas(features: Features, out: Layers, report: BuildReport,
         if classified := _classify(area, options, report):
             found.append((_RANKS[classified[0]], -_size(area.polygons), area, classified))
     found.sort(key=lambda f: (f[0], f[1], f[2].source.kind, f[2].source.id))
+    # a scene holds few ground layers: many sorts of wood are planted as fewer
+    if len({key for _, _, _, (_, c, key, _) in found if c == "wood"}) > _MOST_WOOD_LAYERS:
+        found = [
+            (r, n, area, (rank, c, key.split(":")[0] + ":mixed" if c == "wood" else key, a))
+            for r, n, area, (rank, c, key, a) in found
+        ]
     groups: list[tuple[int, _Group]] = []
     for rank, _, area, (_, category, key, assumed) in found:
         if key.startswith("=") and key[1:] in paving.FAMILIES:
             key = "=" + out.use.variant(out.seed, key[1:], _element(area.source))
         box = geometry.bounds([p for polygon in area.polygons for p in polygon.outer])
         group = None
-        for other_rank, candidate in reversed(groups):
+        if category in ("wood", "orchard"):  # one layer a sort, however the areas overlap
+            group = next(
+                (g for r, g in groups if r == rank and (g.category, g.key) == (category, key)),
+                None,
+            )
+        for other_rank, candidate in reversed(groups) if group is None else ():
             if other_rank != rank:
                 break
             if (candidate.category, candidate.key) == (category, key):
@@ -471,13 +496,20 @@ def _ground_areas(features: Features, out: Layers, report: BuildReport,
         group.assumed[(area.source.kind, area.source.id)] = assumed
         group.boxes.append(box)
     for _, group in groups:
-        key = group.key
+        key, name = group.key, group.category
+        if name == "wood":
+            kind, leaf = key.split(":")
+            name = f"wood_{kind}_{leaf}"
+            bare = leaf == "broad" and greenery.leaf_off(options.month, latitude_deg)
+            key = "rough" if kind == "heath" else "bare_floor" if bare else "floor"
+        elif name == "leisure" and all(s.tags.get("leisure") == "garden" for s, _ in group.shapes):
+            name = "leisure_garden"
         if key == "=wetland":
             roles: str | tuple[tuple[str, float], ...] = _WETLAND_MIX
         else:
             roles = key[1:] if key.startswith("=") else _MIXES[key]
         out.areas(
-            group.category, roles, group.shapes, _CLASSES.get(group.category),
+            name, roles, group.shapes, _CLASSES.get(group.category),
             assumes=group.assumed_of,
         )  # fmt: skip
 
@@ -746,9 +778,56 @@ def _wear_regions(
             yield name, [{"type": "inside_areas", "lines": [line for _, line, _ in chunk]}]
 
 
-def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[unmapped.Shape]:
+def _vegetated(out: Layers, raster: unmapped.Raster) -> unmapped.Bools:
+    """The cells whose top mapped layer is one that grows something."""
+    green = np.zeros((raster.rows, raster.columns), bool)
+    for layer in out.layers:
+        name = layer["name"]
+        grows = name.split("_")[0] in ("grass", "wood", "leisure", "orchard", "wetland") and (
+            out.roles.get(name) not in (*unmapped.PAVING, "gravel", "sand", "soil", "timber")
+        )
+        for mask in layer["masks"]:
+            found = [
+                raster.polygon([area["outer_m"], *area.get("holes_m", [])])
+                for area in mask.get("areas", [])
+            ]
+            for line in mask.get("lines", []):
+                found += raster.line(line["points_m"], line["width_m"])
+            for i, j, cells in found:
+                green[i, j][cells] = grows
+    return green
+
+
+def _mapped_crowns(features: Features) -> list[tuple[float, float, float]]:
+    """``(x, y, radius_m)`` of the crowns of mapped trees and tree rows."""
+    found = [
+        (t.position[0], t.position[1], (t.crown_diameter_m or 5.0) / 2) for t in features.trees
+    ]
+    for row in features.tree_rows:
+        for a, b in itertools.pairwise(row.line):
+            count = math.ceil(math.dist(a, b) / 7.0)
+            found += [
+                (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 2.5)
+                for t in ((k + 0.5) / count for k in range(count))
+            ]
+    return found
+
+
+def _built_land(features: Features) -> list[tuple[str, list[Any]]]:
+    return [
+        (area.value, [geometry.clean_ring(r) for r in (polygon.outer, *polygon.holes)])
+        for area in features.areas
+        if area.category == "land_use" and area.value in _BUILT_LAND
+        for polygon in area.polygons
+        if len(geometry.clean_ring(polygon.outer)) >= 3
+    ]
+
+
+def _unmapped(
+    features: Features, out: Layers, report: BuildReport, options: BuilderOptions
+) -> greenery.Plan | None:
     """Paint gaps, yards and gardens directly above the land use, under all else that is
-    mapped; returns the outlines of the gardens."""
+    mapped; returns the plan of the greenery, unless it is off."""
     buildings = [b for b in features.buildings if not _buried(b.source)]
     commercial = []
     for building in buildings:
@@ -763,11 +842,27 @@ def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[unma
         (i for i, x in enumerate(out.layers) if x["name"].startswith("land_use")), default=-1
     )
     after = out.layers[at - 1]["name"] if at else None
-    gardens = raster.outlines(found.gardens, found.hidden)
-    kinds: list[tuple[str, str | tuple[tuple[str, float], ...], list[Any], str | None]] = [
-        ("garden_ground", _MIXES["gardens"], gardens, None),
-        ("yard_ground", _MIXES["yards"], raster.outlines(found.yards, found.hidden), "paved"),
-    ]
+    plan = None
+    if options.greenery != "off":
+        plan = greenery.plan(
+            found, _built_land(features), buildings, commercial, _vegetated(out, raster),
+            _mapped_crowns(features), options,
+        )  # fmt: skip
+    kinds: list[tuple[str, str | tuple[tuple[str, float], ...], list[Any], str | None]]
+    if plan is None:
+        gardens = raster.outlines(found.gardens, found.hidden)
+        kinds = [("garden_ground", _MIXES["gardens"], gardens, None)]
+    else:
+        kinds = [
+            (
+                f"garden_ground_{kind}",
+                greenery.garden_mix(plan.lawn[kind]),
+                raster.outlines(plan.garden & plan.cells(kind), found.hidden),
+                None,
+            )
+            for kind in plan.lawn
+        ]
+    kinds += [("yard_ground", _MIXES["yards"], raster.outlines(found.yards, found.hidden), "paved")]
     kinds += [
         (f"gap_{role}", role, raster.outlines(cells, found.hidden), "paved")
         for role, cells in found.gaps.items()
@@ -788,12 +883,15 @@ def _unmapped(features: Features, out: Layers, report: BuildReport) -> list[unma
     areas_m2 = {
         "paving taken from beside it": sum(int(c.sum()) for c in found.gaps.values()),
         "commercial yard": int(found.yards.sum()),
-        "garden": int(found.gardens.sum()),
+        "garden": int((found.gardens if plan is None else plan.garden).sum()),
     }
     listed = ", ".join(f"{n * raster.cell_m**2:.0f} m2 {what}" for what, n in areas_m2.items() if n)
     if listed:
-        report.assume(f"unmapped ground is assumed: {listed}; the rest rough grass with bare soil")
-    return gardens
+        invented = "" if plan is None else "; plants in gardens and streets are assumed"
+        report.assume(
+            f"unmapped ground is assumed: {listed}; the rest rough grass with bare soil{invented}"
+        )
+    return plan
 
 
 def _drop_underlay(out: Layers) -> None:
@@ -984,11 +1082,13 @@ def build_ground(
     kerbs: bool = True,
     patches: bool = True,
     seed: int = 0,
-) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]], list[Any]]:
+) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]], greenery.Plan | None]:
     """The ground's layered material, the elements each layer draws, what it assumes, and the
-    outlines of the assumed gardens."""
+    plan of the greenery still to plant (``None`` where none is)."""
     out = Layers(use, rect_m, seed=seed, tolerance_m=tolerance_m, shared=shared)
-    out.swards = Swards(seed, features.origin_latitude_deg, options.season, options.grass)
+    out.swards = Swards(
+        seed, features.origin_latitude_deg, options.month, options.climate, options.grass
+    )
     use.swards.update(
         lawn=out.swards.patch_spectrum("lawn"), pasture=out.swards.patch_spectrum("pasture")
     )
@@ -998,14 +1098,14 @@ def build_ground(
         report.note(note)
     _water(features, out, report, options)
     _wear(_roads(features, out, report, options), out, options, patches)
-    gardens = []
+    plan = None
     report.note("the terrain is flat: heights of the ground are not read")
     if options.wear and any(
         layer["name"].startswith(("cracks", "patches")) for layer in out.layers
     ):
         report.note("the wear of the roads (patches, cracks) is invented")
     if options.unmapped_ground == "auto":
-        gardens = _unmapped(features, out, report)
+        plan = _unmapped(features, out, report, options)
         if not underlay:
             _drop_underlay(out)
     _edges(out, kerbs)
@@ -1026,4 +1126,4 @@ def build_ground(
             "size_m": [geometry.mm(math.fabs(x1 - x0)), geometry.mm(math.fabs(y1 - y0))],
         },
     }
-    return material, out.sources, out.assumed, gardens
+    return material, out.sources, out.assumed, plan

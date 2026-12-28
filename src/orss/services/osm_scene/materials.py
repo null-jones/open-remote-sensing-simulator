@@ -94,6 +94,7 @@ class Materials:
             return role
         drawn = paving.draw(seed, role, key)
         return self.merged.get(drawn, drawn)
+
     def sward(self, name: str, spectrum_id: str) -> str:
         """A material ``name`` of one measured spectrum, for the ramp of the mapped grass."""
         self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum_id]}}

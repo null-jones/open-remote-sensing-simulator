@@ -155,7 +155,10 @@ def _models_note(
     simple = sorted(
         {
             words[o["semantic_class"]]
-            for o in document["objects"].values()
+            for o in [
+                *document["objects"].values(),
+                *(c for e in document.get("scatter", {}).values() for c in e["choices"]),
+            ]
             if o.get("semantic_class") in words and o["geometry"]["type"] != "mesh"
         },
         reverse=True,
@@ -172,8 +175,9 @@ def _models_note(
     return f"{said[0].upper()}{said[1:]} because {why}; {_GET_MODELS}."
 
 
-def _counts(document: Mapping[str, Any]) -> dict[str, int]:
-    """How many things of each class: the parts of a building or a hedge count once."""
+def _counts(document: Mapping[str, Any], strewn: Mapping[str, int]) -> dict[str, int]:
+    """How many things of each class: the parts of a building or a hedge count once, and the
+    copies strewn in woods and gardens about as many as expected."""
     words = {
         "building": "buildings", "vehicle": "cars", "tree": "trees", "shrub": "hedges and shrubs",
         "pole": "lamps",
@@ -182,7 +186,11 @@ def _counts(document: Mapping[str, Any]) -> dict[str, int]:
     for entry in document["objects"].values():
         label = entry.get("semantic_class", "other")
         found.setdefault(words.get(label, label), set()).add(entry["instance_id"])
-    return {key: len(ids) for key, ids in sorted(found.items())}
+    counts = {key: len(ids) for key, ids in found.items()}
+    for label, number in strewn.items():
+        key = words.get(label, label)
+        counts[key] = counts.get(key, 0) + number
+    return dict(sorted(counts.items()))
 
 
 def _heights(document: Mapping[str, Any]) -> tuple[int, int, int]:
@@ -333,7 +341,7 @@ def make_place_scene(
         seed=parameters.seed,
         camera=camera,
         models_note=note,
-        objects=_counts(document),
+        objects=_counts(document, built.strewn),
         buildings=buildings,
         heights_guessed=guessed,
         heights_from_levels=levels,
