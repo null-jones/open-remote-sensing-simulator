@@ -287,37 +287,38 @@ together comes after its tiles, so the figure counts the larger of it and the ti
 planned, never their sum; the picture is made by strips of rows. The check decides which loop will trace from the materials that
 are drawn, as the plan does from the compiled scene.
 
-**Measured against planned** (WP-1.16k; macOS arm64, `MallocLargeCache=0`, peak resident size of
-the whole process, GB; 2026-12-28). "Smallest" is the plan of one tile at a time, the smallest
-limit the run is accepted under; "default" the plan on a 24 GiB machine with all tiles.
+**Measured against planned** (WP-1.16k; the Rust loop where it can trace; macOS arm64,
+`MallocLargeCache=0`, peak resident size of the whole process, GB; 2026-12-28). "Smallest" is
+the plan of one tile at a time, the smallest limit the run is accepted under; "default" the plan
+on a 24 GiB machine, under a limit of 4 GB where the plan would pass that (\*).
 
 | Run (picture width of the sensor) | default planned / peak | smallest planned / peak | ratio |
 |---|---|---|---|
-| car park studio (128) | 5.82 / 2.01 | 3.66 / 2.01 | 1.8 |
-| car park studio, full quality (128) | 6.55 / 2.20 | 4.02 / 2.20 | 1.8 |
-| car park studio (384) | 9.72 / 2.91 | 3.78 / 2.28 | 1.7 |
-| car park studio, full quality (384) | 6.99 / 2.97 | 4.25 / 2.79 | 1.5 |
-| car park example (128) | 3.95 / 1.07 | 2.50 / 1.07 | 2.3 |
-| car park example (384) | 7.77 / 1.91 | 2.62 / 1.30 | 2.0 |
-| orchard example (128) | 3.59 / 0.91 | 2.14 / 0.91 | 2.3 |
-| orchard example (384) | 7.37 / 1.71 | 2.21 / 1.10 | 2.0 |
-| pool example (128) | 3.87 / 0.98 | 2.40 / 0.99 | 2.4 |
-| pool example (384) | 7.72 / 2.58 | 2.51 / 1.19 | 2.1 |
-| lawn recipe (128) | 4.34 / 0.87 | 2.18 / 0.87 | 2.5 |
-| lawn recipe (384) | 8.20 / 2.33 | 2.29 / 1.20 | 1.9 |
-| container terminal recipe (128) | 4.34 / 0.91 | 2.18 / 0.91 | 2.4 |
-| container terminal recipe (384) | 8.19 / 1.82 | 2.29 / 1.18 | 1.9 |
-| car park recipe (128) | 4.35 / 0.88 | 2.18 / 0.88 | 2.5 |
-| car park recipe (384) | 8.25 / 1.79 | 2.30 / 1.15 | 2.0 |
-| pool recipe (128) | 3.86 / 1.09 | 2.39 / 1.09 | 2.2 |
-| pool recipe (384) | 7.72 / 2.14 | 2.51 / 1.21 | 2.1 |
-| osm box (128) | 5.25 / 1.54 | 3.08 / 1.54 | 2.0 |
-| osm box (384) | 9.16 / 2.48 | 3.20 / 1.81 | 1.8 |
+| car park studio (128) | 3.76* / 2.29 | 3.76 / 2.30 | 1.6 |
+| car park studio (384) | 3.89* / 2.55 | 3.89 / 2.55 | 1.5 |
+| car park example (128) | 3.50 / 1.08 | 2.28 / 1.08 | 2.1 |
+| car park example (384) | 3.71* / 1.35 | 2.40 / 1.30 | 1.8 |
+| orchard example (128) | 3.12 / 0.86 | 1.90 / 0.86 | 2.2 |
+| orchard example (384) | 4.00* / 1.24 | 1.98 / 1.07 | 1.8 |
+| pool example (128) | 3.88 / 0.99 | 2.41 / 0.99 | 2.4 |
+| pool example (384) | 4.00* / 1.43 | 2.51 / 1.19 | 2.1 |
+| lawn recipe (128) | 3.87 / 0.87 | 1.95 / 0.86 | 2.2 |
+| lawn recipe (384) | 3.49* / 1.33 | 2.06 / 1.19 | 1.7 |
+| container terminal recipe (128) | 3.91 / 0.89 | 1.96 / 0.88 | 2.2 |
+| container terminal recipe (384) | 3.53* / 1.25 | 2.09 / 1.17 | 1.8 |
+| car park recipe (128) | 3.90 / 0.85 | 1.96 / 0.85 | 2.3 |
+| car park recipe (384) | 3.53* / 1.20 | 2.08 / 1.11 | 1.9 |
+| pool recipe (128) | 3.87 / 1.09 | 2.40 / 1.09 | 2.2 |
+| pool recipe (384) | 4.00* / 1.40 | 2.51 / 1.21 | 2.1 |
+| osm box (128) | 3.14* / 1.76 | 3.14 / 1.76 | 1.8 |
+| osm box (384) | 3.26* / 2.02 | 3.26 / 2.02 | 1.6 |
 
-The measured peak is below the planned figure in every case. It is not within 1.5 times of it:
-the histories are bounded for the worst scene the table limit allows (about 1.1 GB for a tile),
-while these scenes hold under 0.1 GB, and no count from the documents says which scene is the
-worst. Reserving less would need the run to warn where a tile holds more than was planned.
+The car park studio at full quality needs a limit of 4.2 GB (128) and 4.4 GB (384); it was not
+measured here. The measured peak is below the planned figure in every case. It is not within
+1.5 times of it: the histories are bounded for the worst scene the table limit allows (about
+1.1 GB for a tile), while these scenes hold under 0.1 GB, and no count from the documents says
+which scene is the worst. Reserving less would need the run to warn where a tile holds more
+than was planned.
 
 Every random number belongs to its pixel and sample, so a split tile follows the same paths:
 truth and surface reflectance to the bit, the transfer to a few units in the last place of float32
