@@ -133,7 +133,7 @@ test('a small scene is said before the run, and one button cuts the image to it'
   await flat(request, 'wp-small');
   await page.goto('/p/wp-small');
   const note = page.locator('[data-framing]');
-  await expect(note).toContainText('Flat site: about ≈ 10 × 2 px');
+  await expect(note).toContainText('Scene ≈ 10 × 2 px');
   // the card shows the whole image: 256 pixels of 10 m
   await expect(card(page, 'sentinel2a_msi')).toContainText('10 m · 2560 m');
   await expect(card(page, 'sentinel2a_msi').locator('canvas')).toHaveAttribute(
@@ -152,11 +152,11 @@ test('a small scene is said before the run, and one button cuts the image to it'
   await still(page, 'wp218b-cropped');
   // Another sensor takes its whole image; back again, the cut is there.
   await card(page, 'landsat8_oli').click();
-  await expect(note).toContainText('≈ 3 × 1 px');
+  await expect(note).toContainText('Scene ≈ 3 × 1 px');
   await card(page, 'sentinel2a_msi').click();
   await expect(note).toContainText('Image cut to 32 × 32 px');
   await note.getByRole('button', { name: 'Whole image' }).click();
-  await expect(note).toContainText('≈ 10 × 2 px');
+  await expect(note).toContainText('Scene ≈ 10 × 2 px');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(note.getByRole('button', { name: 'Crop to scene' })).toBeVisible();
   await noSideScroll(page);
@@ -277,6 +277,116 @@ test('a value a field cannot use is said at the field and stops Simulate', async
   await page.setViewportSize({ width: 390, height: 844 });
   await noSideScroll(page);
   await shot(page, 'wp218b-bad-time-390');
+});
+
+/** Types what a field cannot use: it says so under the field and Simulate stops; Escape, or the
+ * value given back, frees it. */
+async function refuses(page: Page, label: string, typed: string, message: string | RegExp) {
+  const field = page.getByRole('textbox', { name: label, exact: true });
+  const before = await field.inputValue();
+  await field.fill(typed);
+  await field.press('Enter');
+  const alert = page.getByRole('alert').filter({ hasText: message });
+  await expect(alert).toBeVisible();
+  const [at, said] = [(await field.boundingBox())!, (await alert.boundingBox())!];
+  expect(said.y).toBeGreaterThanOrEqual(at.y + at.height - 2);
+  await expect(simulate(page)).toBeDisabled();
+  await expect(page.getByText(/^Check the /)).toBeVisible();
+  return async () => {
+    await field.press('Escape');
+    await expect(field).toHaveValue(before);
+    await expect(simulate(page)).toBeEnabled();
+  };
+}
+
+test('an azimuth out of range is said and stops Simulate', async ({ page, request }) => {
+  await flat(request, 'wp-azimuth');
+  await patch(request, 'wp-azimuth', {
+    acquisition: { solar_zenith_deg: 35, solar_azimuth_deg: 100 },
+  });
+  await page.goto('/p/wp-azimuth');
+  await expect(simulate(page)).toBeEnabled();
+  for (const [typed, message] of [
+    ['360', '0 to 359.9'],
+    ['-5', '0 to 359.9'],
+    ['south', 'Enter a number'],
+  ] as const)
+    await (
+      await refuses(page, 'Azimuth', typed, message)
+    )();
+  await refuses(page, 'Azimuth', '400', '0 to 359.9');
+  await shot(page, 'wp218b-bad-azimuth');
+  const saved = (await document(request, 'wp-azimuth')).data.acquisition;
+  expect(saved.solar_azimuth_deg).toBe(100);
+});
+
+test('a water depth or amount out of range is said and stops Simulate', async ({
+  page,
+  request,
+}) => {
+  await createProject(request, 'wp-water');
+  await saveExample(request, 'wp-water', 'scene', 'pool');
+  await saveExample(request, 'wp-water', 'sensor', 'uav_multispectral');
+  await saveExample(request, 'wp-water', 'run', 'pool');
+  await page.goto('/p/wp-water');
+  await expect(simulate(page)).toBeEnabled();
+  for (const [typed, message] of [
+    ['0', /0\.1 to 10/],
+    ['5000', /0\.1 to 10/],
+    ['deep', 'Enter a number'],
+  ] as const)
+    await (
+      await refuses(page, 'Zone 1', typed, message)
+    )();
+  await (
+    await refuses(page, 'Rest', '-1', /0\.1 to 1000/)
+  )();
+  await refuses(page, 'Zone 1', '50', /0\.1 to 10/);
+  await shot(page, 'wp218b-bad-depth');
+  await page.getByRole('textbox', { name: 'Zone 1' }).press('Escape');
+
+  await page.getByRole('button', { name: 'Adjust' }).click();
+  const amounts = page.getByRole('group', { name: 'Amounts in the water' });
+  const first = amounts.getByRole('textbox').first();
+  const before = await first.inputValue();
+  for (const typed of ['-1', '1000000000', 'lots']) {
+    await first.fill(typed);
+    await first.press('Enter');
+    await expect(amounts.locator('[role="alert"]').first()).not.toBeEmpty();
+    await expect(first).toHaveAttribute('aria-invalid', 'true');
+    await expect(simulate(page)).toBeDisabled();
+  }
+  await shot(page, 'wp218b-bad-amount');
+  await first.fill(before);
+  await first.press('Enter');
+  await expect(first).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(simulate(page)).toBeEnabled();
+});
+
+test('a switch to a sensor keeps digital numbers, or drops them with a word', async ({
+  page,
+  request,
+}) => {
+  await flat(request, 'wp-dn');
+  await patch(request, 'wp-dn', {
+    sensor: { preset: 'landsat8_oli', path: null },
+    outputs: ['radiance', 'dn'],
+  });
+  await page.goto('/p/wp-dn');
+  await card(page, 'sentinel2a_msi').click();
+  await expect(card(page, 'sentinel2a_msi')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await document(request, 'wp-dn')).data.outputs).toContain('dn');
+  await expect(page.getByText(/no digital numbers/)).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add a sensor' }).click();
+  await picker(page).getByRole('searchbox').fill('legion');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.ui-toast')).toContainText('Saved: no digital numbers');
+  await expect
+    .poll(async () => (await document(request, 'wp-dn')).data.outputs)
+    .toEqual(['radiance']);
+  await shot(page, 'wp218b-dn-dropped');
+  await expect(simulate(page)).toBeEnabled();
 });
 
 test('the flat site example shows its panels', async ({ page }) => {

@@ -2420,6 +2420,11 @@ export interface components {
              * @default []
              */
             data_issues: components["schemas"]["IssueInfo"][];
+            /**
+             * Digital Numbers
+             * @description Of a sensor that validates: whether a run with it can write digital numbers ('dn'). Null for other documents.
+             */
+            digital_numbers?: boolean | null;
             /** Is Current */
             is_current: boolean;
             kind: components["schemas"]["DocumentKind"];

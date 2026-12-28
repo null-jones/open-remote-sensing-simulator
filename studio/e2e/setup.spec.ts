@@ -605,7 +605,9 @@ test('a quality that cannot run is off, says why, and the other is chosen', asyn
   await still(page, '77-too-large');
 });
 
-test('Set up shows at most 45 words', async ({ page, request }) => {
+// 49, not 45: the crop line says what it is about and what the button does ("Scene ≈ …",
+// "Crop to scene"), decided by the orchestrator for WP-2.18b.
+test('Set up shows at most 49 words', async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await flat(request, 'su-words');
   await page.goto('/p/su-words');
@@ -627,7 +629,7 @@ test('Set up shows at most 45 words', async ({ page, request }) => {
     return seen;
   });
   console.log(`words on Set up: ${words.length}: ${words.join(' ')}`);
-  expect(words.length).toBeLessThanOrEqual(45);
+  expect(words.length).toBeLessThanOrEqual(49);
 });
 
 /** A run of the flat site lit by a time and a place. */

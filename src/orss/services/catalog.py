@@ -115,7 +115,7 @@ class SensorEntry(_Model):
     columns: int
     rows: int
     numbers: bool
-    """It states optics and a detector, so a run can write digital numbers."""
+    """A run with it can write digital numbers ('dn'): an aperture, or noise by ratio."""
 
 
 # Shipped sensors whose document has no name; adding one would change the hash of its runs.
@@ -135,7 +135,6 @@ def _entry(sensor_id: str, kind: Literal["preset", "example"], text: str) -> Sen
     else:
         columns, rows = camera.columns(), camera.rows()
     bands = sensor.band_table()
-    optics, detector = sensor.optics, sensor.detector
     given = sensor.metadata.name or _UNNAMED.get(sensor_id, sensor_id)
     name = re.sub(r"\s*\([^()]*\)$", "", given)
     return SensorEntry(
@@ -157,7 +156,7 @@ def _entry(sensor_id: str, kind: Literal["preset", "example"], text: str) -> Sen
         frame=isinstance(camera, FramingCamera),
         columns=columns,
         rows=rows,
-        numbers=bool(optics.model_fields_set and detector.model_fields_set),
+        numbers=sensor.has_digital_numbers,
     )
 
 

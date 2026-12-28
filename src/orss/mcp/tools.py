@@ -38,6 +38,7 @@ from orss.services.export_job import begin_export
 from orss.services.geometry import (
     RunCheck,
     check_project_run,
+    framing_line,
     run_effects,
     run_qualities,
     with_disk_warning,
@@ -703,6 +704,7 @@ def _check_run(root: Path, run: str, seen: dict[str, str]) -> dict[str, Any]:
         "revision": pinned.run.number,
         "uses": references,
         "summary": check.brief(),
+        **({"framing": small} if (small := framing_line(check)) else {}),
         **_with_layout(
             results.issues(
                 (

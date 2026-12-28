@@ -14,10 +14,9 @@ import type { TopView } from '../scene3d/View3D';
 import { icons, Info, toasts } from '../ui';
 import {
   chosen,
-  dropsView,
   forgetCuts,
-  givesNumbers,
   inPixels,
+  lost,
   readMemory,
   remember,
   restorable,
@@ -128,8 +127,7 @@ async function sensorFacts(
       gsd: entry?.gsd_m,
       altitude: entry?.frame ? entry.altitude_m : undefined,
       columns: entry?.columns,
-      // A preset is asked for no digital numbers.
-      numbers: kind === 'example' && !!entry?.numbers,
+      numbers: !!entry?.numbers,
       name: choice.label,
     };
   }
@@ -145,7 +143,7 @@ async function sensorFacts(
     gsd: gsdOf(data),
     altitude: altitudeOf(data),
     columns: columnsOf(data),
-    numbers: givesNumbers(data),
+    numbers: stored.digital_numbers === true,
     name: shipped || !name ? choice.label : sensorTitle(name),
   };
 }
@@ -393,7 +391,7 @@ export function Cards(props: {
       'sensor',
       'document' in choice && choice.shipped ? choice.document : undefined,
       patch,
-      dropsView(patch) ? 'Saved: view straight down' : undefined,
+      lost(data, patch),
     );
   };
   const pick = (entry: SensorEntry) => {
@@ -405,7 +403,7 @@ export function Cards(props: {
       localStorage.setItem(`orss.sensors.${props.project}`, JSON.stringify(next));
     }
     if (chosen(choice, data.sensor)) return;
-    chooseSensor(choice, entry.kind === 'example' && entry.numbers);
+    chooseSensor(choice, entry.numbers);
   };
 
   const at = sensors.findIndex((s) => chosen(s, data.sensor));

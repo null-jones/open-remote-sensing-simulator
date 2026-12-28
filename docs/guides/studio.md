@@ -39,7 +39,7 @@ The large view shows the scene in 3D. It is a drawing, not a simulation.
 
 A choice is saved at once. **Undo** takes it back, and so does Ctrl and Z (Cmd and Z on a Mac). Another sensor flies at its own height, and a satellite looks straight down. A minus sign in latitude or longitude means south or west.
 
-With a satellite and a small scene, the scene is only a few pixels of the picture. Set up says how many above **Simulate**, for example "≈ 9 × 8 px". **Crop** keeps the sensor's pixel size and simulates only the ground around the scene (`acquisition.image_size_px` in the run). **Whole image** goes back.
+With a satellite and a small scene, the scene is only a few pixels of the picture. Set up says how many above **Simulate**, for example "Scene ≈ 9 × 8 px". **Crop to scene** keeps the sensor's pixel size and simulates only the ground around the scene (`acquisition.image_size_px` in the run). **Whole image** goes back.
 
 The atmosphere cannot simulate a sun lower than 20° above the horizon. **Simulate** is then off, and a button offers the nearest time that day when the sun is high enough. It is also off while a field holds something it cannot use.
 

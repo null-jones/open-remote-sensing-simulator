@@ -1818,6 +1818,18 @@
             "title": "Data Issues",
             "type": "array"
           },
+          "digital_numbers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of a sensor that validates: whether a run with it can write digital numbers ('dn'). Null for other documents.",
+            "title": "Digital Numbers"
+          },
           "is_current": {
             "title": "Is Current",
             "type": "boolean"

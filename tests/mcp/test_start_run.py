@@ -144,3 +144,35 @@ def test_a_thermal_band_is_refused_by_the_check_and_the_start(
     for said in ("'lwir'", "2600 nm", "thermal emission", "remove the band"):
         assert said in issue["message"]
         assert said in str(started.data)
+
+
+@pytest.mark.usefixtures("yard")
+def test_wp218b_a_sun_too_low_is_refused_at_start(workspace: Workspace, runner: JobRunner) -> None:
+    root = workspace.path("yard")
+    atmosphere = {
+        "kind": "atmosphere",
+        "schema_version": 0,
+        "model": {"type": "standard_profile", "profile": "midlatitude_summer"},
+    }
+    save_document(root, "atmosphere", "main", atmosphere, base_revision=1)
+    run = {
+        "kind": "run",
+        "schema_version": 0,
+        "scene": {"path": "scenes/main.yaml"},
+        "sensor": {"path": "sensors/main.yaml"},
+        "atmosphere": {"path": "atmospheres/main.yaml"},
+        "seed": 1,
+        "acquisition": {"solar_zenith_deg": 75, "solar_azimuth_deg": 100},
+    }
+    save_document(root, "run", "main", run, base_revision=1)
+    server = build_server(workspace, runner)
+
+    async def go() -> Reply:
+        async with Client(server) as client:
+            started = await client.call_tool("start_run", {"project": "yard", "run": "main"})
+            return Reply(started)
+
+    started = anyio.run(go)
+    assert started.is_error
+    assert "at least 20 degrees" in str(started.data)
+    assert runner.list_jobs().jobs == ()

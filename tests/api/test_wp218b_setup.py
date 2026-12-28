@@ -74,6 +74,27 @@ def test_wp218b_every_shipped_sensor_is_listed_by_name(client: httpx.Client) -> 
     assert list_sensors() is list_sensors()
 
 
+def test_wp218b_the_service_says_which_sensors_give_digital_numbers(
+    client: httpx.Client, project: str
+) -> None:
+    by_id = {e["id"]: e for e in client.get("/sensors").json()}
+    for ratio in ("sentinel2a_msi", "sentinel2b_msi", "sentinel2c_msi", "landsat8_oli"):
+        assert by_id[ratio]["numbers"] is True, ratio  # noise by signal-to-noise ratio
+    assert by_id["uav_multispectral"]["numbers"] is True  # an aperture
+    assert by_id["worldview_legion"]["numbers"] is False
+    # The same is said of a sensor stored in a project.
+    put(client, "sensor", "uav_multispectral", example("sensors/uav_multispectral.yaml"))
+    stored = client.get(f"{DOCUMENTS}/sensor/uav_multispectral").json()
+    assert stored["digital_numbers"] is True
+    data = yaml.safe_load(example("sensors/uav_multispectral.yaml"))
+    del data["optics"]["aperture_diameter_mm"]
+    data["optics"].setdefault("blur", {})["diffraction"] = False
+    put(client, "sensor", "bare", yaml.safe_dump(data))
+    assert client.get(f"{DOCUMENTS}/sensor/bare").json()["digital_numbers"] is False
+    put(client, "scene", "flat_site", example("scenes/flat_site.yaml"))
+    assert client.get(f"{DOCUMENTS}/scene/flat_site").json()["digital_numbers"] is None
+
+
 def test_wp218b_a_small_scene_is_said_with_the_crop_that_fits_it(
     client: httpx.Client, scene: None
 ) -> None:
@@ -189,3 +210,15 @@ def test_wp218b_smaller_than_a_pixel_is_counted_and_not_a_fault(
     assert view["too_small"] == 3
     assert [o["problems"] for o in view["objects"]] == [[], [], []]
     assert not [c for c in view["checks"] if "smaller than" in c["text"]]
+
+
+def test_wp218b_the_command_line_says_a_scene_is_small(tmp_path: Path) -> None:
+    (tmp_path / "scenes").mkdir()
+    (tmp_path / "scenes" / "flat_site.yaml").write_text(example("scenes/flat_site.yaml"))
+    run = tmp_path / "small.run.yaml"
+    run.write_text(the_run())
+    result = CliRunner().invoke(cli, ["check", str(run)])
+    assert result.exit_code == 0, result.output
+    said = [line for line in result.output.splitlines() if "Scene is small" in line]
+    assert len(said) == 1
+    assert "about 10 x 2 of 256 x 256 pixels" in said[0]

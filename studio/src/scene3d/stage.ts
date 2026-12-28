@@ -20,6 +20,7 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshLambertMaterial,
   MeshStandardMaterial,
   Object3D,
@@ -103,6 +104,8 @@ const SKIRT = 2;
  * are about equally bright.
  */
 const AS_SIMULATED = 1 / 0.4;
+/** Of the shadow map's depth offset: texels of slope, and steps of depth. */
+const SLOPE_BIAS = 2;
 /** Parts of each of its rounded corners. */
 const CORNER_STEPS = 12;
 /**
@@ -217,6 +220,7 @@ export class Stage {
           const material = o.material as Material & { map?: { dispose(): void } | null };
           material.map?.dispose();
           material.dispose();
+          if (o instanceof Mesh) o.customDepthMaterial?.dispose();
         }
         if (o instanceof InstancedMesh) o.dispose();
       });
@@ -260,6 +264,14 @@ export class Stage {
       this.originals.set(object, material);
       object.castShadow = !material.transparent;
       object.receiveShadow = true;
+      // A depth offset that grows with a surface's slope to the sun, so that a low sun draws no
+      // stripes on it (nearly all of them are two-sided, and so shadow themselves). Its own for
+      // each mesh: three writes the mesh's texture into it.
+      object.customDepthMaterial = new MeshDepthMaterial({
+        polygonOffset: true,
+        polygonOffsetFactor: SLOPE_BIAS,
+        polygonOffsetUnits: SLOPE_BIAS,
+      });
       let owner: Object3D | null = object;
       while (owner && !owner.userData['id'] && !owner.userData['instances']) owner = owner.parent;
       if (!owner) return;

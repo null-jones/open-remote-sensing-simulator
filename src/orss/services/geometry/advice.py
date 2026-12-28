@@ -13,7 +13,7 @@ from orss.services.geometry.models import Framing, SunLimit
 from orss.services.geometry.run import RunCheck
 from orss.services.geometry.sun import sun_angles
 
-__all__ = ["MIN_CROP_PX", "SMALL_SCENE_PX", "framing", "sun_limit"]
+__all__ = ["MIN_CROP_PX", "SMALL_SCENE_PX", "framing", "framing_line", "sun_limit"]
 
 SMALL_SCENE_PX = 64
 """A scene across fewer pixels than this, and less than a quarter of the image, is small."""
@@ -56,6 +56,20 @@ def framing(check: RunCheck) -> Framing | None:
         cropped=cropped,
         crop_image_size_px=crop,
     )
+
+
+def framing_line(check: RunCheck) -> str | None:
+    """One line, for a caller that reads text, when the scene fills only a small part of the
+    image (see :func:`framing`); ``None`` otherwise, and for an image already cut."""
+    found = framing(check)
+    if found is None or found.cropped:
+        return None
+    (across, down), (columns, rows) = found.scene_px, found.image_px
+    line = f"Scene is small: about {across} x {down} of {columns} x {rows} pixels"
+    if found.crop_image_size_px is None:
+        return line + "."
+    crop = list(found.crop_image_size_px)
+    return line + f"; acquisition.image_size_px: {crop} crops to it, pixel size unchanged."
 
 
 def sun_limit(check: RunCheck) -> SunLimit | None:

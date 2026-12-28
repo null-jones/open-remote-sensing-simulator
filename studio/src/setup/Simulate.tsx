@@ -105,10 +105,7 @@ export function Simulate(props: {
             </span>
           ) : (
             <span>
-              {/* In full for a reader; short on screen. */}
-              <span className="ui-sr">{props.sceneLabel}: about </span>
-              <span aria-hidden="true">≈ </span>
-              {framing.scene_px[0]} × {framing.scene_px[1]} px
+              Scene ≈ {framing.scene_px[0]} × {framing.scene_px[1]} px
             </span>
           )}
           {framing.cropped ? (
@@ -118,11 +115,10 @@ export function Simulate(props: {
           ) : (
             framing.crop_image_size_px && (
               <Button
-                aria-label="Crop to scene"
                 disabled={props.blocked}
                 onClick={() => props.onCrop(framing.crop_image_size_px as [number, number])}
               >
-                Crop
+                Crop to scene
               </Button>
             )
           )}

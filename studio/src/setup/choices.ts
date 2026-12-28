@@ -113,12 +113,6 @@ export function remember(memory: Memory, from: string, run: Run, after: Run) {
   memory.last = { before, wrote: fittedOf(after) };
 }
 
-/** Whether a sensor's figures of light become numbers: it needs optics and a detector. */
-export const givesNumbers = (sensor: unknown) => {
-  const s = sensor as { optics?: unknown; detector?: unknown } | undefined;
-  return !!s?.optics && !!s.detector;
-};
-
 export function chosen(choice: SensorChoice, sensor: RunSensor): boolean {
   return 'preset' in choice
     ? sensor.preset === choice.preset
@@ -143,13 +137,18 @@ export function sensorPatch(
 ) {
   const now = fittedOf(run);
   const wanted = (field: Field): unknown => {
+    // No memory and no edit keeps numbers on a sensor that cannot give them.
+    if (field === 'outputs' && !numbers) {
+      const outputs = (before && 'outputs' in before ? before.outputs : run.outputs) as
+        string[] | null | undefined;
+      return outputs?.filter((o) => o !== 'dn') ?? null;
+    }
     if (before && field in before) return before[field];
     // A cut of the image belongs to the sensor and the scene it was made for.
     if (field === 'image_size_px') return null;
     if (isSatellite(choice) && (VIEW as readonly Field[]).includes(field)) return null;
     if (before) return now[field];
     if (field === 'sensor_altitude_m' || field === 'spectral_grid') return null;
-    if (field === 'outputs' && !numbers) return run.outputs?.filter((o) => o !== 'dn') ?? null;
     return now[field];
   };
   const changed = FIELDS.map((f) => [f, wanted(f)] as const).filter(([f, v]) => !same(v, now[f]));
@@ -162,6 +161,18 @@ export function sensorPatch(
     ...Object.fromEntries(changed.filter(([f]) => !(VIEW as readonly Field[]).includes(f))),
     ...(view.length ? { acquisition: Object.fromEntries(view) } : {}),
   };
+}
+
+/** What a switch takes from the run, in a word for the notice; undefined for nothing. */
+export function lost(run: Run, patch: ReturnType<typeof sensorPatch>): string | undefined {
+  const outputs = (patch as { outputs?: string[] | null }).outputs;
+  const words = [
+    ...(run.outputs?.includes('dn') && outputs !== undefined && !outputs?.includes('dn')
+      ? ['no digital numbers']
+      : []),
+    ...(dropsView(patch) ? ['view straight down'] : []),
+  ];
+  return words.length ? `Saved: ${words.join(', ')}` : undefined;
 }
 
 /** Whether a patch takes a tilt of the view away. */
