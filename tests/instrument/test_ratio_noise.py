@@ -218,7 +218,9 @@ def test_ac5_every_landsat8_figure_is_the_published_one() -> None:
     assert set(stated.bands) == set(LANDSAT8_TABLE)
     for band, (typical, a, b, snr, pixel) in LANDSAT8_TABLE.items():
         entry = stated.bands[band]
-        assert entry.reference_radiance_w_m2_sr_nm == pytest.approx(typical / 1000, rel=1e-12, abs=0)
+        assert entry.reference_radiance_w_m2_sr_nm == pytest.approx(
+            typical / 1000, rel=1e-12, abs=0
+        )
         assert (entry.snr, entry.pixel_size_m) == (snr, pixel), band
         assert entry.fixed_share == pytest.approx(a / (a + b * typical), abs=0.001), band
         # the two published tables agree, to the two figures a and b are printed with
@@ -333,7 +335,7 @@ def test_absurd_values_are_refused_by_name() -> None:
     with pytest.raises(Exception, match="greater than or equal"):
         SensorSpec.model_validate(document(bands={"b1": tiny, "b2": tiny}))
     noise = ratio_noise_from_spec(SensorSpec.model_validate(document()))
-    with pytest.raises(InvalidSignalError, match="noise.bands"):
+    with pytest.raises(InvalidSignalError, match=r"noise\.bands"):
         simulate_ratio_dn(np.full((1, 1, 2), 1e15), noise, np.ones(2), 1)
 
 
