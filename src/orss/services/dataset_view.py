@@ -582,6 +582,8 @@ def _draw_values(chip: Mapping[str, Any]) -> tuple[DrawnValue, ...]:
         (title, chip["parameters"][key], unit)
         for key, title, unit in (
             ("bays", "Bays", None),
+            ("lot_width_m", "Lot width", "m"),
+            ("lot_depth_m", "Lot depth", "m"),
             ("occupancy", "Occupancy", "fraction"),
             ("condition", "Wear", "fraction"),
             ("trees", "Trees", None),

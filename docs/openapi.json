@@ -710,7 +710,7 @@
       },
       "Control": {
         "additionalProperties": false,
-        "description": "One control over what varies, at ``path`` (a JSON Pointer) of the dataset document.\n\n``range`` and ``int_range`` set ``{\"min\": a, \"max\": b}`` there; ``share`` (a fraction) and\n``number`` set one value. Any value or pair from ``min`` to ``max`` gives a valid document.",
+        "description": "One control over what varies, at ``path`` (a JSON Pointer) of the dataset document.\n\n``range`` and ``int_range`` set ``{\"min\": a, \"max\": b}`` there; ``share`` (a fraction) and\n``number`` set one value; ``switch`` sets true or false. Any value or pair from ``min`` to\n``max`` gives a valid document.",
         "properties": {
           "about": {
             "title": "About",
@@ -777,7 +777,8 @@
               "range",
               "int_range",
               "share",
-              "number"
+              "number",
+              "switch"
             ],
             "title": "Type",
             "type": "string"
@@ -2448,6 +2449,9 @@
           "values": {
             "additionalProperties": {
               "anyOf": [
+                {
+                  "type": "boolean"
+                },
                 {
                   "type": "number"
                 },

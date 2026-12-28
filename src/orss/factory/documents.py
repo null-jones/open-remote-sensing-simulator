@@ -131,6 +131,8 @@ def _extent_m(draw: SceneDraw) -> tuple[float, float]:
         return _TERMINAL.WIDTH_M, _TERMINAL.FENCE_NORTH_M - _TERMINAL.WATER_SOUTH_M
     if draw.recipe == "lawn":
         return float(p["width_m"]), float(p["depth_m"])  # type: ignore[arg-type]
+    if p.get("layout") == "large":
+        return float(p["lot_width_m"]), float(p["lot_depth_m"])  # type: ignore[arg-type]
     plan = _CAR_PARK.layout(
         CarParkParams.model_validate({"bays": p["bays"], "standard": p["standard"]})
     )

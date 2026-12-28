@@ -414,12 +414,14 @@ def _sources(pack: MaterialPack | None, leaves: MaterialPack | None) -> dict[str
 
 
 def _plain(spec: DatasetSpec, **dump: Any) -> dict[str, Any]:
-    """The document as data; ``recipe`` and ``site`` only where it has them, so that others
-    are written as before there were any."""
+    """The document as data; ``recipe``, ``site`` and ``car_park.fill_image`` only where it has
+    them, so that others are written as before there were any."""
     data = spec.model_dump(mode="json", **dump)
     if spec.recipe is None:
         data.pop("recipe", None)
         data.pop("site", None)
+    if spec.car_park.fill_image is None:
+        data.get("car_park", {}).pop("fill_image", None)
     return data
 
 

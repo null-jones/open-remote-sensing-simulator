@@ -20,6 +20,7 @@ from orss.atmosphere.sun import solar_position
 from orss.errors import OrssError
 from orss.factory.site import GAP_M, SiteFacts, overlaps, seen_offsets
 from orss.factory.spec import SPLITS, DatasetSpec, Range, bay_sites, interleaved
+from orss.scene.recipes.parking.large import LEAST_SIDE_M, MOST_SIDE_M
 from orss.scene.recipes.terminal_plan import TERMINAL_SITES
 
 __all__ = [
@@ -160,7 +161,33 @@ def _occupancy(spec: DatasetSpec, index: int, numbers: np.random.Generator) -> f
     return 0.0 if empty else drawn
 
 
+_FILL_SIDES = Range(min=1.05, max=1.35)
+"""A car park that fills its image is this much wider and deeper than the image (chosen)."""
+
+
+def _filling(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
+    """A car park made to the size of its image."""
+    layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
+    image_m = spec.sensor.chip_px * _view(spec, index).gsd_m
+    width, depth = (
+        round(min(max(image_m * _uniform(layout, _FILL_SIDES), LEAST_SIDE_M), MOST_SIDE_M), 2)
+        for _ in range(2)
+    )
+    uk = float(layout.random()) < spec.car_park.uk_share
+    return {
+        "layout": "large",
+        "lot_width_m": width,
+        "lot_depth_m": depth,
+        "standard": "uk" if uk and split != "test_assets" else "us",
+        "occupancy": _occupancy(spec, index, numbers),
+        "condition": _condition(numbers, spec.car_park.condition),
+        "seed": _seed(spec, index, _RECIPE_SEED),
+    }
+
+
 def _car_park(spec: DatasetSpec, index: int, split: str) -> dict[str, object]:
+    if spec.car_park.fill_image:
+        return _filling(spec, index, split)
     layout, numbers = _stream(spec, index, _LAYOUT), _stream(spec, index, _NUMBERS)
     bays = _bay_counts(spec, split)
     count = bays[int(layout.integers(len(bays)))]

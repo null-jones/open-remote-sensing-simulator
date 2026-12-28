@@ -205,6 +205,14 @@ class CarParks(SpecModel):
         description="Share with UK bays; the rest are US. test_assets scenes are all US.",
     )
 
+    fill_image: Annotated[bool | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="true: each car park is made to the size of its image (chip_px times the "
+        "ground pixel), 1.05 to 1.35 times its side, so that it fills most of the picture: a "
+        "large lot with a store, drive-throughs and sections that differ. 'bays' is then not "
+        "used. Default: bay counts from 'bays', whatever the image's size.",
+    )
+
     @model_validator(mode="after")
     def _check(self) -> Self:
         raise_problems(
@@ -728,7 +736,10 @@ class DatasetSpec(SpecModel):
                         len(pattern),
                     )
                 )
-        if self.lawn.share + self.terminal.share < 1 or self.splits.test_assets:
+        # a car park made to its image is its own site: every scene draws another
+        if not self.car_park.fill_image and (
+            self.lawn.share + self.terminal.share < 1 or self.splits.test_assets
+        ):
             pattern = interleaved(self.splits.counts())
             count = len(bay_sites(self.car_park.bays.min, self.car_park.bays.max))
             found = {pattern[i % len(pattern)] for i in range(count)}
