@@ -86,6 +86,7 @@ Above 400 images a cell stands for several and shows its latest; the page keeps 
 ## 3 Honest numbers
 
 **Time.** Today's figure is a constant from a loaded Mac: 19 s a chip plus 24 µs per pixel and sample. It gives 52 min, 4.4 h and 21 h for 20, 100 and 500 images. For the 12 images tried it says 22 s each; they took 19 to 33 s. From now on every image made, previews too, records its seconds, and the same two-part formula is fitted to this computer's last 50.
+- The model of one image is a fixed part and a part that grows with pixels times samples, times a factor by kind of scene (car park 1, lawn 0.75, terminal 1.35, WP-2.18e), so one kind's timed images can stand in for another's.
 - Before any: `≈ 4 h`, the caution mark's "≈" and, behind the mark, "measured on another computer".
 - After a preview: a range, `3–5 h`: the central estimate over and times 1.3 until 20 images of that kind are known, then their 10th to 90th percentile.
 - While running: time left from this build's images by kind of scene, the last 20 of each. Never a figure before the second image.
