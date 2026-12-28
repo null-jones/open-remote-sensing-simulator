@@ -547,6 +547,9 @@
     gap: var(--ui-2);
     padding: 4px var(--ui-3);
     min-width: 0;
+    & .look-muted {
+      white-space: nowrap;
+    }
     & label,
     & select {
       min-width: 0;

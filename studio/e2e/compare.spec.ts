@@ -34,7 +34,7 @@ test('pixels and zoom stay when another result of the same frame is looked at', 
 }) => {
   const all = await listed(page);
   expect(new Set(all.map((o) => o.name)).size).toBe(all.length);
-  const id = (part: string) => all.find((o) => o.name.includes(part))!.id;
+  const id = (part: string) => `${part}~cube.zarr`;
   await page.goto(`/p/two/images/${id('first')}`);
   const pins = page.locator('.look-pins tr');
   await expect(pins).toHaveCount(3);
@@ -62,8 +62,8 @@ test('pixels and zoom stay when another result of the same frame is looked at', 
 });
 
 test('two results are compared side by side, linked, by keyboard', async ({ page }) => {
-  const all = await listed(page);
-  const id = (part: string) => all.find((o) => o.name.includes(part))!.id;
+  await listed(page);
+  const id = (part: string) => `${part}~cube.zarr`;
   await page.goto(`/p/two/images/${id('first')}`);
   await expect(page.locator('.look-pins tr')).toHaveCount(3);
   const compare = page.getByRole('button', { name: 'Compare' });
