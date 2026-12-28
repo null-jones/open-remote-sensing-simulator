@@ -15,7 +15,7 @@ export function NewDataset({ taken }: { taken: string[] }) {
       const slug = freeSlug('training-images', taken);
       await unwrap(
         api.POST('/api/v1/projects', {
-          body: { slug, name: 'Training images', description: '' },
+          body: { slug, name: 'Training images', description: '', distinct_name: true },
         }),
       );
       return slug;

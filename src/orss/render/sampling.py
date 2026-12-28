@@ -159,6 +159,8 @@ def _scrambled(
 class SkyImportance:
     """Where to look for the sky: a wavelength-independent density built from the bases.
 
+    The shapes of the sky the ground lights (``ground_lit``) are left out.
+
     A histogram over bins of equal solid angle (uniform in cos(zenith) and azimuth) of the sum of
     the basis shapes, each normalised to a mean of 1, times the cosine of the zenith angle at the
     bin's centre (most of what is lit looks up, and a horizontal surface weighs the sky so), plus
@@ -181,6 +183,8 @@ class SkyImportance:
         grid_zenith, grid_azimuth = np.meshgrid(zenith, azimuth, indexing="ij")
         total = np.zeros((n_mu, n_azimuth))
         for basis in bases:
+            if getattr(basis, "ground_lit", False):
+                continue  # so that the paths are those of the sky without them, to the bit
             value = np.abs(
                 np.broadcast_to(basis.evaluate(grid_zenith, grid_azimuth), grid_zenith.shape)
             )

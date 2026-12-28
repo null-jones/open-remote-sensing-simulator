@@ -28,9 +28,11 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     Tag,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -112,6 +114,7 @@ __all__ = [
     "MESH_EXTENSIONS",
     "Box",
     "ClassSpectrum",
+    "Coat",
     "ConstantSpectrum",
     "Cylinder",
     "ElevationFile",
@@ -482,6 +485,33 @@ class LambertianBrdf(SpecModel):
     )
 
 
+class Coat(SpecModel):
+    """A clear, glossy coat over a paint, as on a car body. By default ``reflectance`` is the
+    whole reflectance of the coated paint: the coat's own reflection is taken out of it, not
+    added."""
+
+    normal_reflectance: float = Field(
+        default=0.04,
+        ge=0.0,
+        le=0.2,
+        allow_inf_nan=False,
+        description="The coat's reflectance at normal incidence, a fraction: 0.04 for a clear "
+        "coat of refractive index 1.5.",
+    )
+    roughness: float = Field(
+        default=0.03,
+        ge=0.02,
+        le=1.0,
+        allow_inf_nan=False,
+        description="GGX roughness alpha of the coat, from 0.02 (nearly a mirror) to 1.",
+    )
+    in_spectrum: bool = Field(
+        default=True,
+        description="Whether the material's reflectance includes the coat's own reflection, as "
+        "a sphere reading with the specular part does. False: it was excluded, and is added.",
+    )
+
+
 class Material(SpecModel):
     """A surface material: a reflectance spectrum and an angular (BRDF) model."""
 
@@ -493,6 +523,18 @@ class Material(SpecModel):
     brdf: LambertianBrdf = Field(
         default=LambertianBrdf(), title="BRDF", description="Angular reflectance model; Lambertian."
     )
+    coat: Annotated[Coat | None, Added(NEW_FIELD, neutral=None)] = Field(
+        default=None,
+        description="A clear coat that shines, over the reflectance: {} for a car's. Without it "
+        "the surface is matt.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _without_no_coat(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        out: dict[str, Any] = handler(self)
+        if out.get("coat") is None:  # documents without one keep their bytes
+            out.pop("coat", None)
+        return out
 
 
 Roughness = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]

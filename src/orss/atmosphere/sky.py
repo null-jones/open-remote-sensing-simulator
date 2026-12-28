@@ -196,6 +196,8 @@ class TabulatedSky:
         mirror_samples: ``None``, or the sky at the mirror nodes, ``len(MIRROR_ZENITH_DEG)`` by
             ``len(MIRROR_AZIMUTH_DEG)`` finite values >= 0, scaled as ``radiance``; kept as
             little-endian ``float32`` bytes (an array of that shape is taken too).
+        ground_lit: the shape is one of the sky the ground lights (the atmosphere physics
+            note). It has no part in choosing where a renderer looks for the sky.
 
     Raises:
         InvalidSkyBasisSpecError: a table of the wrong shape or with a value out of range.
@@ -204,6 +206,7 @@ class TabulatedSky:
     solar_azimuth_deg: float
     radiance: tuple[tuple[float, ...], ...]
     mirror_samples: bytes | FloatArray | None = None
+    ground_lit: bool = False
 
     def __post_init__(self) -> None:
         azimuth = real_scalar(
@@ -223,6 +226,8 @@ class TabulatedSky:
             raise InvalidSkyBasisSpecError(
                 f"radiance must be {_SHAPE[0]} rows of {_SHAPE[1]} finite values >= 0"
             )
+        if not isinstance(self.ground_lit, bool):
+            raise InvalidSkyBasisSpecError("ground_lit must be true or false")
         object.__setattr__(self, "solar_azimuth_deg", azimuth)
         object.__setattr__(self, "radiance", tuple(tuple(row) for row in table.tolist()))
         if self.mirror_samples is not None:
@@ -255,6 +260,8 @@ class TabulatedSky:
         if self.mirror_samples is not None:
             assert isinstance(self.mirror_samples, bytes)  # noqa: S101 - __post_init__
             spec["mirror_samples"] = base64.b64encode(self.mirror_samples).decode("ascii")
+        if self.ground_lit:
+            spec["ground_lit"] = True
         return spec
 
     def evaluate(self, zenith_deg: ArrayLike, azimuth_deg: ArrayLike) -> FloatArray:
@@ -375,12 +382,13 @@ def _sample_bytes(samples: object) -> bytes:
 
 def _factory(spec: dict[str, Any]) -> SkyBasis:
     required = {"solar_azimuth_deg", "zenith_edges_deg", "radiance"}
-    if not required <= set(spec) <= required | {"mirror_samples"} or spec[
+    if not required <= set(spec) <= required | {"mirror_samples", "ground_lit"} or spec[
         "zenith_edges_deg"
     ] != list(SKY_ZENITH_EDGES_DEG):
         raise InvalidSkyBasisSpecError(
             "a tabulated-sky spec has solar_azimuth_deg, radiance, zenith_edges_deg = "
-            f"{list(SKY_ZENITH_EDGES_DEG)} and, optionally, mirror_samples (base64)"
+            f"{list(SKY_ZENITH_EDGES_DEG)} and, optionally, mirror_samples (base64) and "
+            "ground_lit (true)"
         )
     samples = None
     if "mirror_samples" in spec:
@@ -388,7 +396,9 @@ def _factory(spec: dict[str, Any]) -> SkyBasis:
             samples = base64.b64decode(spec["mirror_samples"], validate=True)
         except (TypeError, ValueError, binascii.Error) as exc:
             raise InvalidSkyBasisSpecError(f"mirror_samples must be base64: {exc}") from exc
-    return TabulatedSky(spec["solar_azimuth_deg"], spec["radiance"], samples)
+    return TabulatedSky(
+        spec["solar_azimuth_deg"], spec["radiance"], samples, spec.get("ground_lit", False)
+    )
 
 
 register_sky_basis("tabulated-sky", _factory)

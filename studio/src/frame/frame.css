@@ -255,6 +255,35 @@
     align-items: center;
     gap: var(--ui-2);
   }
+  & .start-what {
+    margin: 0;
+    text-align: center;
+  }
+  & .start-choice {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ui-1);
+    width: 140px;
+    text-align: center;
+    align-self: start;
+  }
+  & .start-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-1);
+  }
+  & .start-row a {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  & .start-row [data-newest] {
+    margin-bottom: 0;
+  }
+  & .start-row:has([data-newest]) {
+    margin-bottom: var(--ui-3);
+  }
   /* The newest project: the likeliest thing to open. */
   & .start-list a[data-newest] {
     min-height: 56px;

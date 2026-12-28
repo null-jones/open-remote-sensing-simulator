@@ -478,6 +478,12 @@ def build_app(
             bool, typer.Option("--labels", help="Also the label layers, as GeoTIFFs.")
         ] = False,
         picture: Annotated[bool, typer.Option("--picture", help="Also the picture (PNG).")] = False,
+        also: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--also", help="Another layer, such as abundance or height, as a GeoTIFF; repeat."
+            ),
+        ] = None,
         no_cube: Annotated[
             bool, typer.Option("--no-cube", help="Only the labels or the picture.")
         ] = False,
@@ -504,6 +510,7 @@ def build_app(
                     "interleave": interleave,
                     "labels": labels,
                     "picture": picture,
+                    "other_layers": also or [],
                 }
             )
         except ValidationError as exc:

@@ -303,6 +303,11 @@ class DocumentContent(_Model):
     stringified_integers: tuple[str, ...] = Field(
         default=(), description="JSON Pointers into ``data`` of integers given as strings."
     )
+    digital_numbers: bool | None = Field(
+        default=None,
+        description="Of a sensor that validates: whether a run with it can write digital "
+        "numbers ('dn'). Null for other documents.",
+    )
 
 
 class DocumentSummary(_Model):
@@ -425,6 +430,16 @@ class ProjectSummary(_Model):
     slug: str | None = Field(
         default=None, description="Name of the project inside its workspace (workspace only)."
     )
+
+
+class ProjectFootprint(_Model):
+    """What deleting a project would remove."""
+
+    name: str
+    documents: int = Field(description="Saved documents (scene, sensor, atmosphere, run).")
+    outputs: int = Field(description="Entries of outputs/ but exports: one for each run.")
+    files: int = Field(description="Files in the project, links not followed.")
+    bytes: int = Field(description="Their total size; a link counts as itself.")
 
 
 class ProjectList(_Model):

@@ -20,7 +20,6 @@ import {
   type Info,
   type Vec3,
   type ViewObject,
-  onlyTooSmall,
 } from './geometry';
 import { PATCH_M } from './patch';
 import { Simulated } from './Simulated';
@@ -33,7 +32,12 @@ const LIST_LIMIT = 200;
 const SCALE_PX = 120;
 
 /** The scene seen from straight above, and what stands in it. */
-export type TopView = { picture: HTMLCanvasElement; classes: string[] };
+export type TopView = {
+  picture: HTMLCanvasElement;
+  /** The same for another width of ground, metres. */
+  at: (widthM: number) => HTMLCanvasElement | undefined;
+  classes: string[];
+};
 
 export function View3D(props: {
   slug: string;
@@ -247,7 +251,14 @@ function Scene3D({
   useEffect(() => {
     if (!drawn || !onTopView || !info.data) return;
     const picture = stage.current?.topView(PATCH_M, 420, 252);
-    if (picture) onTopView({ picture, classes: info.data.objects.map((o) => o.semantic_class) });
+    const made = new Map<number, HTMLCanvasElement | undefined>();
+    /** The same view of `widthM` metres of ground, drawn when first asked for. */
+    const at = (widthM: number) => {
+      if (!made.has(widthM)) made.set(widthM, stage.current?.topView(widthM, 420, 252));
+      return made.get(widthM);
+    };
+    if (picture)
+      onTopView({ picture, at, classes: info.data.objects.map((o) => o.semantic_class) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawn]);
   const select = (chosen: string | undefined) => {
@@ -331,11 +342,9 @@ function Scene3D({
       : 'Drawing';
 
   const runs = choices.filter((c) => c.startsWith('run/')).length;
-  const flagged =
-    data?.objects.filter((o) => o.problems.length && !onlyTooSmall(o.problems)).length ?? 0;
+  const flagged = data?.objects.filter((o) => o.problems.length).length ?? 0;
   // Something selected has its card, and without a picture the list is all there is.
   const open = wanted || selected !== undefined || !!framed || !!noWebGL;
-  useEffect(() => stage.current?.markAll(open), [open, drawn]);
   const details = (
     <button
       type="button"
@@ -928,6 +937,17 @@ function Side(props: {
             filtered={wanted !== ''}
             onSelect={props.onSelect}
           />
+          {info.too_small > 0 && (
+            <p className="view3d-small muted">
+              {info.too_small} smaller than a pixel
+              <About label="About objects smaller than a pixel">
+                <p>
+                  This sensor’s pixels are larger than these objects, so they show only as part of
+                  mixed pixels. Nothing is wrong with the scene.
+                </p>
+              </About>
+            </p>
+          )}
           {info.checks.length > 0 && (
             <section aria-label="Geometry checks">
               <h2>Geometry checks</h2>

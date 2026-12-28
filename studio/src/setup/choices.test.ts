@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dropsView,
   inPixels,
+  lost,
   newMemory,
   remember,
   restorable,
@@ -34,6 +35,29 @@ describe('choosing a sensor (WP-2.4d)', () => {
   });
 });
 
+describe('digital numbers when the sensor changes (WP-2.18b)', () => {
+  const run = { outputs: ['radiance', 'dn'], acquisition: {} };
+  const legion = {
+    key: 'worldview_legion',
+    label: 'WorldView Legion',
+    preset: 'worldview_legion',
+  };
+
+  it('are kept where the service says the sensor can write them', () => {
+    const patch = sensorPatch(run, sentinel!, true);
+    expect(patch).not.toHaveProperty('outputs');
+    expect(lost(run, patch)).toBeUndefined();
+  });
+
+  it('are dropped with a word where it cannot, even if remembered', () => {
+    const patch = sensorPatch(run, legion, false);
+    expect(patch).toMatchObject({ outputs: ['radiance'] });
+    expect(lost(run, patch)).toBe('Saved: no digital numbers');
+    const back = sensorPatch(run, legion, false, { outputs: ['radiance', 'dn'] });
+    expect(back).toMatchObject({ outputs: ['radiance'] });
+  });
+});
+
 /** A run as a sensor card leaves it, turned as the cards turn it. */
 type Run = {
   sensor: { preset?: string; path?: string };
@@ -44,11 +68,12 @@ type Run = {
 
 const keyOf = (run: Run) => (run.sensor.preset ?? run.sensor.path)!;
 const keyFor = (c: SensorChoice) => ('preset' in c ? c.preset : `sensors/${c.document}.yaml`);
-const givesDn = (c: SensorChoice) => !('preset' in c);
+// Sentinel-2A and Landsat 8 give digital numbers too; here nothing without them is turned to.
+const givesDn = () => true;
 
 function turn(memory: Memory, run: Run, to: SensorChoice): Run {
   const before = restorable(memory, run, keyFor(to));
-  const after = merged(run, sensorPatch(run, to, givesDn(to), before)) as Run;
+  const after = merged(run, sensorPatch(run, to, givesDn(), before)) as Run;
   remember(memory, keyOf(run), run, after);
   return after;
 }
@@ -56,7 +81,7 @@ function turn(memory: Memory, run: Run, to: SensorChoice): Run {
 /** Everything a switch may change is set, so that everything has something to lose. */
 const full = (on: SensorChoice): Run => ({
   sensor: 'preset' in on ? { preset: on.preset } : { path: `sensors/${on.document}.yaml` },
-  outputs: givesDn(on) ? ['radiance', 'dn'] : ['radiance'],
+  outputs: givesDn() ? ['radiance', 'dn'] : ['radiance'],
   spectral_grid: { start_nm: 400 },
   acquisition: { sensor_altitude_m: 180, view_zenith_deg: 10, view_azimuth_deg: 90 },
 });

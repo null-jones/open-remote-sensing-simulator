@@ -1,9 +1,11 @@
 /** Get the picture and its numbers out: files other software opens, saved by the browser. */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+
+import { useEffect, useRef, useState } from 'react';
 
 import { api, unwrap, type Schema } from '../api/client';
 import { Failure, Loading } from '../components/ui';
+import { useOnce } from '../lib/once';
 import { megabytes } from '../getdata/data';
 import { Button, Dialog, Info, Segmented, Select } from '../ui';
 
@@ -74,15 +76,27 @@ function Choices(props: {
   const [interleave, setInterleave] = useState<'bil' | 'bsq'>('bil');
   const [labels, setLabels] = useState(false);
   const [picture, setPicture] = useState(false);
+  const [others, setOthers] = useState<string[]>([]);
+  const otherBytes = offer.other_layers
+    .filter((o) => others.includes(o.layer))
+    .reduce((sum, o) => sum + o.bytes, 0);
   const cube = cubes.find((c) => c.layer === layer);
   const bytes =
     (values ? (cube?.bytes ?? 0) : 0) +
     (labels ? offer.label_bytes : 0) +
-    (picture ? offer.picture_bytes : 0);
+    (picture ? offer.picture_bytes : 0) +
+    otherBytes;
 
+  // Cancel may be pressed before the server has said which job it started.
+  const cancelled = useRef(false);
+  const cancel = (job: string) =>
+    api.POST('/api/v1/jobs/{job_id}/cancel', { params: { path: { job_id: job } } });
+  const once = useOnce();
   const made = useMutation({
-    mutationFn: () =>
-      unwrap(
+    onSettled: once.done,
+    mutationFn: async () => {
+      cancelled.current = false;
+      const started = await unwrap(
         api.POST('/api/v1/projects/{slug}/products/{product_id}/export', {
           params: { path: { slug, product_id: id } },
           body: {
@@ -92,9 +106,13 @@ function Choices(props: {
             labels,
             picture,
             look: picture ? props.look : null,
+            other_layers: others,
           },
         }),
-      ),
+      );
+      if (cancelled.current && started.job_id) void cancel(started.job_id);
+      return started;
+    },
   });
   const jobId = made.data?.job_id ?? undefined;
   const job = useQuery({
@@ -113,12 +131,14 @@ function Choices(props: {
   });
   const result: Result | undefined =
     made.data?.result ?? (finished.data?.result as Result | undefined);
-  const running = made.isPending || (!!jobId && !result && job.data?.state !== 'failed');
+  const state = job.data?.state;
+  const ended = !!state && !RUNNING.includes(state) && state !== 'succeeded';
+  const running = made.isPending || (!!jobId && !result && !ended && !finished.isError);
 
   // Closing while the files are being written stops it: nothing half-written is kept.
   const stop = () => {
-    if (jobId && running)
-      void api.POST('/api/v1/jobs/{job_id}/cancel', { params: { path: { job_id: jobId } } });
+    cancelled.current = true;
+    if (jobId && running) void cancel(jobId);
     onClose();
   };
 
@@ -143,7 +163,13 @@ function Choices(props: {
   const error =
     made.error ??
     show.error ??
-    (job.data?.state === 'failed' ? new Error(job.data.error?.message) : null);
+    finished.error ??
+    (job.isError ? job.error : null) ??
+    (state === 'failed'
+      ? new Error(job.data?.error?.message)
+      : ended
+        ? new Error('The export was stopped before it finished.')
+        : null);
 
   return (
     <Dialog
@@ -166,7 +192,7 @@ function Choices(props: {
               kind="main"
               data-autofocus
               disabled={running || bytes === 0}
-              onClick={() => made.mutate()}
+              onClick={() => once.start(() => made.mutate())}
             >
               Save files
             </Button>
@@ -176,6 +202,11 @@ function Choices(props: {
     >
       {result ? (
         <div role="status">
+          <p>
+            Saved in the project folder, under {result.path}. Your browser downloads{' '}
+            {result.download_name}
+            {result.files.length > 1 ? ', a zip with all the files' : ''}.
+          </p>
           <ul className="export-files">
             {result.files.map((f) => (
               <li key={f.name}>
@@ -183,17 +214,18 @@ function Choices(props: {
               </li>
             ))}
           </ul>
-          <p className="ui-row">
+          <div className="ui-row">
             <a href={downloadHref(slug, result.export_id)} download>
               Download again
             </a>
-            <Info title="These files">
-              {result.notes.map((n) => (
-                <p key={n}>{n}</p>
-              ))}
-              <p>A copy stays in the project folder, under {result.path}.</p>
-            </Info>
-          </p>
+            {result.notes.length > 0 && (
+              <Info title="These files">
+                {result.notes.map((n) => (
+                  <p key={n}>{n}</p>
+                ))}
+              </Info>
+            )}
+          </div>
         </div>
       ) : (
         <fieldset className="export-choices" disabled={running}>
@@ -260,7 +292,30 @@ function Choices(props: {
             />
             Picture (PNG)
           </label>
-          <p className="ui-row">
+          {offer.other_layers.length > 0 && (
+            <details className="export-others">
+              <summary>More layers</summary>
+              <div className="export-more">
+                {offer.other_layers.map((o) => (
+                  <label className="export-row" key={o.layer}>
+                    <input
+                      type="checkbox"
+                      checked={others.includes(o.layer)}
+                      onChange={(e) =>
+                        setOthers((now) =>
+                          e.target.checked
+                            ? [...now, o.layer]
+                            : now.filter((name) => name !== o.layer),
+                        )
+                      }
+                    />
+                    {o.layer}
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
+          <div className="ui-row">
             <span data-testid="export-size">{bytes > 0 ? `Up to ${fileSize(bytes)}` : ''}</span>
             <Info title="The files">
               <p>
@@ -271,9 +326,9 @@ function Choices(props: {
                   ? 'The scene has a place on the map, so the files are placed there.'
                   : `No place on the map, so the files have no position. ${offer.ground}`}
               </p>
-              <p>Labels are one GeoTIFF for each kind.</p>
+              <p>Labels and the other layers are one GeoTIFF each.</p>
             </Info>
-          </p>
+          </div>
         </fieldset>
       )}
       {running && !!jobId && (

@@ -12,6 +12,7 @@ import { SceneNotice } from '../getdata/SceneNotice';
 import { useMissingRenderer } from '../lib/info';
 import { Button, icons, Info, Segmented } from '../ui';
 import { saved } from './documents';
+import { useInvalidField } from './invalid';
 import { qualityLabel, refused, simulateState, span, type Quality, type useTimes } from './quality';
 
 export function Simulate(props: {
@@ -30,6 +31,16 @@ export function Simulate(props: {
   quality: Quality;
   onQuality: (quality: Quality) => void;
   blocked: boolean;
+  /** The scene's name as its card says it. */
+  sceneLabel: string;
+  /** The sun is given by its angles. */
+  angles: boolean;
+  /** Set the run's time to one at which the sun is high enough. */
+  onTime: (time_utc: string) => void;
+  /** The sun to the lowest the atmosphere takes, for a sun given by angles. */
+  onZenith: (zenith_deg: number) => void;
+  /** Read only part of the sensor's image, or all of it (null). */
+  onCrop: (size: [number, number] | null) => void;
 }) {
   const { slug, run, report, times, quality } = props;
   // The server's absence is already said by the line under the top bar.
@@ -55,8 +66,12 @@ export function Simulate(props: {
   const problem = report && (report.materials_problem ?? null);
   const needed = useNeeded(slug, props.scene);
   const lacking = needed.lacking;
-  const state = simulateState(report, quality, props.broken, props.blocked);
-  const off = state.off || offline || !!renderer || start.pending;
+  const state = simulateState(report, quality, props.broken, props.blocked, props.angles);
+  const invalid = useInvalidField();
+  const off = state.off || offline || !!renderer || start.pending || !!invalid;
+  const limit = props.checking ? undefined : report?.sun_limit;
+  const framing = props.checking || limit ? undefined : report?.framing;
+  const why = invalid ? `Check the ${invalid}` : state.why;
   const each = { quick: times?.preview, full: times?.full };
   const chosen = each[quality];
   const unfit = (['quick', 'full'] as const).filter((q) => refused(report, q));
@@ -65,10 +80,56 @@ export function Simulate(props: {
       <SceneNotice problem={problem} checking={props.checking} needed={needed} />
       {report?.simple_shapes && <SimpleShapesNotice />}
       {/* The picture says why, in full; this says that it is the reason here too. */}
-      {state.why && (
-        <p className="setup-why" role="note">
-          {state.why}
-        </p>
+      {why && (
+        <div className="setup-advice">
+          <p className="setup-why" role="note">
+            {why}
+          </p>
+          {!invalid && limit?.nearest_time_utc && (
+            <Button onClick={() => props.onTime(limit.nearest_time_utc!)}>
+              Use {limit.nearest_time_utc.slice(11, 16)}
+            </Button>
+          )}
+          {!invalid && limit && props.angles && (
+            <Button onClick={() => props.onZenith(limit.max_zenith_deg)}>
+              Use {limit.max_zenith_deg}°
+            </Button>
+          )}
+        </div>
+      )}
+      {framing && (
+        <div className="setup-advice" data-framing>
+          {framing.cropped ? (
+            <span>
+              Image cut to {framing.image_px[0]} × {framing.image_px[1]} px
+            </span>
+          ) : (
+            <span>
+              Scene ≈ {framing.scene_px[0]} × {framing.scene_px[1]} px
+            </span>
+          )}
+          {framing.cropped ? (
+            <Button disabled={props.blocked} onClick={() => props.onCrop(null)}>
+              Whole image
+            </Button>
+          ) : (
+            framing.crop_image_size_px && (
+              <Button
+                disabled={props.blocked}
+                onClick={() => props.onCrop(framing.crop_image_size_px as [number, number])}
+              >
+                Crop to scene
+              </Button>
+            )
+          )}
+          <Info title="Image size">
+            <p>
+              {framing.cropped
+                ? 'Only the middle of the sensor’s image is simulated.'
+                : `${props.sceneLabel} is about ${framing.scene_px[0]} × ${framing.scene_px[1]} of the image’s ${framing.image_px[0]} × ${framing.image_px[1]} pixels. Cropping keeps the sensor’s pixel size and simulates less ground around the scene.`}
+            </p>
+          </Info>
+        </div>
       )}
       {renderer && <RendererNotice renderer={renderer} />}
       {start.error && <Failure title="Not started." error={start.error} />}

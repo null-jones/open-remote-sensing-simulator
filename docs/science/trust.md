@@ -58,6 +58,8 @@ What this does not show:
 
 ORSS built a square of 2.44 km at the edge of Utrecht from OpenStreetMap, before anyone looked at Sentinel-2A's image of it. **Six of the seven limits set beforehand failed, and the seventh could not be computed.** Red light came out 56 % too bright and near infrared 21 % too dark: A later estimate blames mainly grass drawn too dry, paving, roofs and soil too bright, and greenery missing in town. [The pictures, every limit and the causes](validation/sentinel2.md).
 
+The two satellite comparisons above were computed before ORSS gave the light that the ground and the air pass back and forth its own direction, and have not been recomputed: no change is expected for the desert, which is uniform level ground, and a small change is expected in the town, not computed.
+
 ## Which wavelengths can I trust?
 
 Gases absorb some colours of light. A band there is less exact. The *air mass* is how much air the light crosses, 1 straight down.
@@ -91,7 +93,7 @@ The details of each comparison are in the physics pages: [atmosphere](physics/at
 - Polarisation. In blue light the air's own light can be up to 4.5 % too low.
 - Stray light, smile, keystone and darkening towards the corners.
 - One quantum efficiency (the share of photons counted) is used for all bands.
-- Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Glossy paint cannot be written.
+- Surfaces are matt, apart from [glass and bare metal](../guides/specs.md#glass-and-bare-metal). Paint shines only with a [`coat`](../guides/specs.md#coated-paint), which recipes leave off unless asked (`car_paint: coated`): its roughness is a choice, not a measurement of a car, metallic flakes and colour that changes with angle are missing, and no coated picture has been compared with a real one.
 - One reflectance for the land around the picture.
 - Water has no waves; the light on a pool's walls is approximate ([water](../guides/water.md)).
 
