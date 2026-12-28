@@ -124,7 +124,10 @@ bias. Sunlight that a coat throws onto other surfaces is found only by chance. S
 and metal, a path that has bounced off something matt meets a coat of roughness 0.1
 (`RenderSettings.caustic_roughening`, on by default). **This is biased:** reflected patches are
 blurred, and the independent review of CR-1 found about 0.23 % less light on the ground, with
-about 13 times fewer samples needed for equal noise. A narrow reflection in a coat counts as a
+about 13 times fewer samples needed for equal noise. On the car park at
+0.1 m (128 × 96, 64 samples, 6 seeds from `SeedSequence(2028)`, sunlit pixels, 560 nm) the root
+mean square of the difference between renders was 1.1 % of the mean on the ground (matt 0.68 %)
+and 1.6 % on vehicles (matt 0.63 %). A narrow reflection in a coat counts as a
 mirror's, so what a car mirrors is not blurred. Where a coat glints into a large pixel the noise
 estimate is unreliable (at 0.5 m and 64 samples renders differed by 33 %). Glints on cars reach
 several times a white car, so a sensor set for white can saturate. Nothing is clipped or clamped. In the surroundings'
