@@ -2,6 +2,7 @@
 what reads a building sees its real shape."""
 
 import math
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -444,13 +445,21 @@ def test_the_shares_of_roofs_and_parts_are_as_stated() -> None:
 
 def test_a_default_map_scene_can_be_traced_by_the_rust_core_and_glass_cannot() -> None:
     """WP-2.10e review 3: panes are matt unless asked; glass leaves the Rust loop."""
+
+    class Measured(Resolver):
+        """Library spectra as dark as measured grass: the made-up 0.9 of the base class would
+        pass 1 once brightened, which no grass or soil of the pack does (0.51 at most)."""
+
+        def spectrum(self, spectrum_id: str) -> Any:
+            return replace(super().spectrum(spectrum_id), values=np.array([0.4]))
+
     ways = [(_box(12 * i - 40, 0), _house()) for i in range(6)]
     for options, wanted in (
         (None, []),
         (BuilderOptions(glass_windows=True), ["glass or bare metal"]),
     ):
         built = _build(ways, options=options)
-        compiled = compile_scene(SceneSpec.model_validate(built.document), resolver=Resolver())
+        compiled = compile_scene(SceneSpec.model_validate(built.document), resolver=Measured())
         settings = type("Settings", (), {"samples_per_pixel": 64})()
         assert rust_loop.unsupported_features(compiled, [], settings) == wanted
     glass = [o["geometry"]["facade"] for o in _buildings(built).values()]
