@@ -714,16 +714,17 @@ def class_spectrum(
     """
     legend = label_legend(project, product_id, mask)
     asked = [class_name] if isinstance(class_name, str) else list(class_name)
-    have = {c.name.casefold() for c in legend.classes if c.name}
-    unknown = [n for n in asked if n.casefold() not in have]
+    # a class without a name is asked for by its number, as the legend lists it
+    keys = {c.value: c.name.casefold() if c.name else str(c.value) for c in legend.classes}
+    unknown = [n for n in asked if n.casefold() not in keys.values()]
     if unknown or not asked:
-        names = sorted({c.name for c in legend.classes if c.name})
+        names = sorted({c.name or str(c.value) for c in legend.classes})
         raise InvalidProductError(
             f"no class {escape_text(repr((unknown or [''])[0]), 100)} in this image's {mask}; "
             f"names there are {names[:50]}"
         )
     wanted = {n.casefold() for n in asked}
-    found = [c for c in legend.classes if c.name is not None and c.name.casefold() in wanted]
+    found = [c for c in legend.classes if keys[c.value] in wanted]
     with open_product(Path(project), product_id) as product:
         cube = _cube(product, layer)
         height, width, bands = cube.shape
@@ -743,7 +744,7 @@ def class_spectrum(
         return ClassSpectrum(
             layer=layer,
             unit=cube.unit,
-            class_name=", ".join(dict.fromkeys(c.name or "" for c in found)),
+            class_name=", ".join(dict.fromkeys(c.name or str(c.value) for c in found)),
             pixels=int(chosen.sum()),
             wavelength_nm=_wavelengths(cube),
             mean=_optional(mean, keep),
@@ -760,9 +761,10 @@ def renderer_noise(
     class_name: str | Sequence[str] | None = None,
     mask: str = "class_mask",
 ) -> tuple[tuple[float, float], ...]:
-    """``(wavelength_nm, mean relative standard error of one pixel)`` for each noise layer of
-    the product, over ``region`` (row, col, rows, cols) or the pixels of ``class_name``; the
-    whole image when neither is given. Empty where the run estimated no noise."""
+    """``(wavelength_nm, root mean square relative standard error of one pixel)`` for each
+    noise layer of the product, over ``region`` (row, col, rows, cols) or the pixels of
+    ``class_name``; the whole image when neither is given. Empty where the run estimated no
+    noise."""
     with open_product(Path(project), product_id) as product:
         names = [n for n in product.names if _NOISE_LAYER.fullmatch(n)]
         chosen = None
@@ -771,6 +773,7 @@ def renderer_noise(
             asked = [class_name] if isinstance(class_name, str) else class_name
             wanted = {n.casefold() for n in asked}
             ids = [int(k) for k, v in table.items() if str(v).casefold() in wanted]
+            ids += [int(n) for n in wanted if re.fullmatch(r"-?\d{1,9}", n) and n not in table]
             chosen = np.isin(_label_plane(_layer(product, mask), None), ids)
         found = []
         for name in names:
@@ -787,7 +790,7 @@ def renderer_noise(
             if values.size:
                 match = _NOISE_LAYER.fullmatch(name)
                 assert match is not None  # noqa: S101 - filtered above
-                found.append((float(match[1]), float(values.mean())))
+                found.append((float(match[1]), float(np.sqrt(np.mean(values**2)))))
         return tuple(sorted(found))
 
 

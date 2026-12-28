@@ -1,6 +1,8 @@
 """WP-2.18a: a product as GeoTIFF, ENVI, labels and picture. The files are read back with
 tifffile and a small ENVI reader of this test's own, and compared with the arrays written."""
 
+import errno
+import hashlib
 import io
 import json
 import re
@@ -21,9 +23,19 @@ from orss.errors import (
     DiskSpaceError,
     InvalidProductError,
     ProductNotFoundError,
+    ProductWriteError,
     UnsafePathError,
 )
-from orss.io import BandTable, Layer, LayerKind, Product, Provenance, write_zarr
+from orss.io import (
+    BandTable,
+    Layer,
+    LayerKind,
+    Product,
+    Provenance,
+    ZarrLayer,
+    read_zarr,
+    write_zarr,
+)
 from orss.io.geotiff import geotiff_tags
 from orss.services.export import (
     ExportRequest,
@@ -151,8 +163,8 @@ def test_a_geotiff_holds_the_products_values_bands_and_ground_pixel_but_no_posit
 ) -> None:
     run, data = make_run(tmp_path / "vehicles", names=("blue", "green", "red", "edge", "nir"))
     folder, result = export_run(run, ExportRequest(), tmp_path / "out")
-    assert folder.name == "vehicles_drone-camera-5-bands_sun40deg"
-    assert [f.name for f in result.files] == ["ATTRIBUTION.md", f"{folder.name}_radiance.tif"]
+    assert re.fullmatch(r"vehicles_drone-camera-5-bands_sun40deg_[0-9a-f]{6}", folder.name)
+    assert [f.name for f in result.files] == [f"{folder.name}_radiance.tif", "ATTRIBUTION.md"]
     values, tags = read_tiff(folder / f"{folder.name}_radiance.tif")
     assert values.dtype == np.float32
     np.testing.assert_array_equal(values, data)
@@ -416,3 +428,324 @@ def test_a_large_cube_is_written_in_blocks_in_bounded_memory(
     # A whole cube in memory would be at least its size. Measured for 67 to 268 MB cubes alike:
     # 41 MB (GeoTIFF), 20 MB (bil), 25 MB (bsq), so the bound leaves a wide margin.
     assert peak < size * 0.75, f"peak {peak / 1e6:.0f} MB of {size / 1e6:.0f} MB"
+
+
+# ---------------------------------------------------------------------- after the review
+
+
+def add_layers(folder: Path, *extra: Layer) -> None:
+    """Rewrite the run's product with more layers, and material names for ``abundance``."""
+    with read_zarr(folder / "product.zarr") as found:
+        product = found.load()
+    record = product.provenance
+    provenance = Provenance(
+        renderer_name=record.renderer_name,
+        renderer_version=record.renderer_version,
+        input_documents_hash=record.input_documents_hash,
+        seed=record.seed,
+        extra={**record.to_dict()["extra"], "labels": {"abundance": ["soil", "grass"]}},
+    )
+    write_zarr(
+        Product((*product.layers, *extra), provenance, product.georeference),
+        folder,
+        "product.zarr",
+        overwrite=True,
+    )
+
+
+def more_layers(rows: int = 30, cols: int = 40) -> tuple[Layer, ...]:
+    rng = np.random.default_rng(3)
+    abundance = rng.uniform(0.0, 1.0, (rows, cols, 2)).astype(np.float32)
+    saturated = rng.uniform(0.0, 1.0, (rows, cols, 5)) > 0.9
+    height = rng.uniform(0.0, 9.0, (rows, cols)).astype(np.float32)
+    table = BandTable(centres(5), (10.0,) * 5, None)
+    return (
+        Layer("abundance", abundance, LayerKind.TRUTH, "1"),
+        Layer("saturated", saturated, LayerKind.MASK, "1", table),
+        Layer("height", height, LayerKind.TRUTH, "m"),
+    )
+
+
+def test_the_other_layers_are_offered_and_exported_and_3d_masks_are_no_cubes(
+    tmp_path: Path,
+) -> None:
+    run, _ = make_run(tmp_path / "run")
+    extra = more_layers()
+    add_layers(run, *extra)
+    with read_zarr(run / "product.zarr") as product:
+        options = export._options(product)
+    assert [c.layer for c in options.cubes] == ["radiance"], "a mask was offered as a cube"
+    assert [o.layer for o in options.other_layers] == ["abundance", "saturated", "height"]
+    assert [o.bytes for o in options.other_layers] == [30 * 40 * 8, 30 * 40 * 5, 30 * 40 * 4]
+    names = tuple(o.layer for o in options.other_layers)
+    request = ExportRequest(layer=None, other_layers=names)
+    assert export_size(options, request) == sum(o.bytes for o in options.other_layers)
+    folder, _ = export_run(run, request, tmp_path / "out")
+    for layer in extra:
+        values, tags = read_tiff(folder / f"{folder.name}_{layer.name}.tif")
+        np.testing.assert_array_equal(values, layer.data)
+        if layer.name == "abundance":
+            assert [b["DESCRIPTION"] for b in band_tags(tags[42112]).values()] == ["soil", "grass"]
+    with pytest.raises(InvalidProductError, match="other layers"):
+        export_size(options, ExportRequest(other_layers=("nothing",)))
+
+
+def test_two_runs_have_different_names_and_the_geotiff_says_where_from(project: Path) -> None:
+    make_run(project / "outputs" / "job-aaaaaa111111")
+    make_run(project / "outputs" / "job-bbbbbb222222")
+    one, two = (
+        export_product(project, f"{job}~product.zarr", ExportRequest())
+        for job in ("job-aaaaaa111111", "job-bbbbbb222222")
+    )
+    assert one.export_id.endswith("_aaaaaa")
+    assert two.export_id.endswith("_bbbbbb")
+    _, tags = read_tiff(project / one.path / f"{one.export_id}_radiance.tif")
+    with read_zarr(project / "outputs/job-aaaaaa111111/product.zarr") as product:
+        digest = hashlib.sha256(product.provenance.to_json_bytes()).hexdigest()
+    assert "job job-aaaaaa111111; " in tags[270]
+    assert f"provenance sha256 {digest}" in tags[270]
+    assert [f.name for f in one.files][-1] == "ATTRIBUTION.md"
+
+
+@pytest.mark.parametrize("through", ["project", "folder"])
+def test_the_product_of_a_job_that_did_not_succeed_says_so(project: Path, through: str) -> None:
+    job = project / "outputs" / "job-1"
+    (job / "ORSS-JOB-PARTIAL.json").write_text("{}")
+    if through == "project":
+        made = export_product(project, "job-1~product.zarr", ExportRequest())
+    else:
+        _, made = export_run(job, ExportRequest(), project / "elsewhere")
+    assert "_partial_" in made.export_id
+    assert any("did not finish" in note for note in made.notes)
+
+
+def test_envi_in_line_order_reads_each_row_of_chunks_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    values = cube(600, 64, 16)
+    run, _ = make_run(tmp_path / "run", values=values)
+    # a row of the image (4 kB) is more than a block, as with 12000 x 400 and 16 MiB
+    monkeypatch.setattr("orss.io.envi.WRITE_BLOCK_BYTES", 1024)
+    read: list[int] = []
+    getitem, block = ZarrLayer.__getitem__, ZarrLayer.read_block
+
+    def counted_getitem(self: ZarrLayer, key: Any) -> Any:
+        found = getitem(self, key)
+        if self.name == "radiance":
+            read.append(found.shape[0])
+        return found
+
+    def counted_block(self: ZarrLayer, rows: slice, *rest: Any) -> Any:
+        found = block(self, rows, *rest)
+        if self.name == "radiance":
+            read.append(found.shape[0])
+        return found
+
+    monkeypatch.setattr(ZarrLayer, "__getitem__", counted_getitem)
+    monkeypatch.setattr(ZarrLayer, "read_block", counted_block)
+    with read_zarr(run / "product.zarr") as product:
+        chunks = -(-600 // product["radiance"].chunks[0])
+    folder, _ = export_run(run, ExportRequest(format="envi"), tmp_path / "out")
+    assert len(read) <= chunks, f"{len(read)} reads for {chunks} rows of chunks"
+    _, written = read_envi_by_hand(folder / "radiance.hdr")
+    np.testing.assert_array_equal(written, values)
+
+
+@pytest.mark.parametrize("fails", ["copy", "picture", "labels"])
+def test_a_disk_that_fills_while_writing_is_the_named_error(
+    project: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    def full(*_: Any, **__: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    look = PictureLook() if fails == "picture" else None
+    if fails == "copy":
+        monkeypatch.setattr(export.shutil, "copyfile", full)
+    else:
+        name = "write_bytes" if fails == "picture" else "write_text"
+        real = getattr(Path, name)
+
+        def only_exports(self: Path, *args: Any, **kwargs: Any) -> Any:
+            if ".export.partial-" in str(self):
+                full()
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, name, only_exports)
+    request = ExportRequest(layer=None, labels=True, picture=True, look=look)
+    with pytest.raises(DiskSpaceError, match="full"):
+        export_product(project, "job-1~product.zarr", request)
+    assert list((project / "outputs" / "exports").iterdir()) == []
+
+
+def test_a_move_that_fails_leaves_no_half_filled_folder(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = Path.replace
+    moved: list[Path] = []
+
+    def second_fails(self: Path, target: Any) -> Path:
+        if ".export.partial-" in str(self):
+            moved.append(self)
+            if len(moved) == 2:
+                raise OSError(errno.EIO, "gone")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "replace", second_fails)
+    with pytest.raises(ProductWriteError):
+        export_product(project, "job-1~product.zarr", ExportRequest())
+    assert len(moved) == 2
+    assert list((project / "outputs" / "exports").iterdir()) == []
+
+
+def test_envi_band_items_and_geotiff_say_the_wavelength_unit(tmp_path: Path) -> None:
+    run, _ = make_run(tmp_path / "run")
+    folder, _ = export_run(run, ExportRequest(), tmp_path / "out")
+    _, tags = read_tiff(folder / f"{folder.name}_radiance.tif")
+    assert {b["wavelength_units"] for b in band_tags(tags[42112]).values()} == {"nm"}
+
+
+@pytest.mark.parametrize(("turn", "placed"), [(0.0, True), (0.1, False)])
+def test_envi_says_when_a_turned_map_position_cannot_be_kept(
+    tmp_path: Path, turn: float, placed: bool
+) -> None:
+    turned = {"map": dict(PLACED["map"], transform=[500000.0, 0.25, turn, 5700000.0, turn, -0.25])}
+    run, _ = make_run(tmp_path / "run", georeference=turned)
+    folder, result = export_run(run, ExportRequest(format="envi"), tmp_path / "out")
+    fields, _ = read_envi_by_hand(folder / "radiance.hdr")
+    assert ("map info" in fields) is placed
+    assert any("cannot hold this map position" in n for n in result.notes) is not placed
+
+
+def with_extra(folder: Path, **extra: Any) -> None:
+    """Change what the product's provenance records."""
+    with read_zarr(folder / "product.zarr") as found:
+        product = found.load()
+    record = product.provenance
+    provenance = Provenance(
+        renderer_name=record.renderer_name,
+        renderer_version=record.renderer_version,
+        input_documents_hash=record.input_documents_hash,
+        seed=record.seed,
+        extra={**record.to_dict()["extra"], **extra},
+    )
+    write_zarr(
+        Product(product.layers, provenance, product.georeference),
+        folder,
+        "product.zarr",
+        overwrite=True,
+    )
+
+
+def test_a_preview_an_angled_view_and_a_time_are_said(tmp_path: Path) -> None:
+    run, _ = make_run(tmp_path / "run")
+    with_extra(
+        run,
+        preview=True,
+        acquisition={"time_utc": "2026-06-21T10:47:12Z", "view_zenith_deg": 20.0},
+    )
+    folder, result = export_run(run, ExportRequest(), tmp_path / "out")
+    assert "_2026-06-21-1047utc_preview_" in folder.name
+    assert any("From a preview" in note for note in result.notes)
+    assert any("more where it looks at an angle" in note for note in result.notes)
+
+
+def test_what_a_dead_export_left_is_swept_away(project: Path) -> None:
+    dead = project / "outputs" / "exports" / ".export.partial-0123456789abcdef"
+    dead.mkdir(parents=True)
+    (dead / ".lock").write_text("")
+    (dead / "radiance.img").write_bytes(b"half")
+    export_product(project, "job-1~product.zarr", ExportRequest())
+    assert not dead.exists()
+
+
+def test_links_are_not_followed_into_an_export_or_a_download(project: Path, tmp_path: Path) -> None:
+    secret = tmp_path / "secret.txt"
+    secret.write_text("not for an export")
+    job = project / "outputs" / "job-1"
+    for name in ("ATTRIBUTION.md", "quicklook.png"):
+        (job / name).unlink()
+        (job / name).symlink_to(secret)
+    made = export_product(project, "job-1~product.zarr", ExportRequest(picture=True))
+    names = [f.name for f in made.files]
+    assert "ATTRIBUTION.md" not in names
+    picture = next(n for n in names if n.endswith("_picture.png"))
+    assert (project / made.path / picture).read_bytes().startswith(b"\x89PNG")
+    (project / made.path / "linked.txt").symlink_to(secret)
+    _, _, stream = export_download(project, made.export_id)
+    assert stream is not None
+    with zipfile.ZipFile(io.BytesIO(b"".join(stream))) as archive:
+        assert not any(n.endswith("linked.txt") for n in archive.namelist())
+
+
+def test_the_drawn_picture_has_its_gamma_and_clear_missing_pixels(tmp_path: Path) -> None:
+    run, data = make_run(tmp_path / "run", nan=True)
+    look = PictureLook(bands=(2, 1, 0), lo=(0.0,) * 3, hi=(1.0,) * 3, gamma=2.0)
+    folder, _ = export_run(
+        run, ExportRequest(layer=None, picture=True, look=look), tmp_path / "out"
+    )
+    picture = np.asarray(Image.open(folder / f"{folder.name}_picture.png").convert("RGBA"))
+    assert picture[0, 0, 3] == 0
+    assert picture[1, 1, 3] == 255
+    # value ** (1 / gamma), to a rounding step
+    np.testing.assert_allclose(picture[1:, :, 0], np.sqrt(data[1:, :, 2]) * 255, atol=1.0)
+
+
+def test_bool_labels_are_written_as_0_and_1(tmp_path: Path) -> None:
+    run, _ = make_run(tmp_path / "run")
+    lit = np.zeros((30, 40), np.bool_)
+    lit[2:5] = True
+    add_layers(run, Layer("shadow_mask", lit, LayerKind.MASK, "1"))
+    folder, _ = export_run(run, ExportRequest(layer=None, labels=True), tmp_path / "out")
+    values, _ = read_tiff(folder / f"{folder.name}_labels_shadow_mask.tif")
+    np.testing.assert_array_equal(values, lit.astype(np.uint8))
+
+
+def test_a_cancel_after_the_last_block_still_leaves_nothing(project: Path) -> None:
+    class StopError(Exception):
+        pass
+
+    calls: list[int] = []
+    export_product(project, "job-1~product.zarr", ExportRequest(), check=lambda: calls.append(1))
+    last = len(calls)
+    calls.clear()
+
+    def at_the_last() -> None:
+        calls.append(1)
+        if len(calls) == last:
+            raise StopError
+
+    before = sorted((project / "outputs" / "exports").iterdir())
+    with pytest.raises(StopError):
+        export_product(project, "job-1~product.zarr", ExportRequest(), check=at_the_last)
+    assert sorted((project / "outputs" / "exports").iterdir()) == before
+
+
+@pytest.mark.parametrize(
+    ("platform", "found", "command"),
+    [
+        ("darwin", None, ["/usr/bin/open"]),
+        ("win32", None, [str(Path(r"D:\Win") / "explorer.exe")]),
+        ("linux", "/usr/bin/xdg-open", ["/usr/bin/xdg-open"]),
+        ("linux", None, []),
+    ],
+)
+def test_the_command_that_shows_a_folder(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform: str,
+    found: str | None,
+    command: list[str],
+) -> None:
+    made = export_product(project, "job-1~product.zarr", ExportRequest())
+    ran: list[list[str]] = []
+    monkeypatch.setenv("SYSTEMROOT", r"D:\Win")
+    monkeypatch.setattr(export.sys, "platform", platform)
+    monkeypatch.setattr(export.shutil, "which", lambda name: found)
+    monkeypatch.setattr(export.subprocess, "run", lambda args, **_: ran.append(args))
+    if command:
+        show_export(project, made.export_id)
+        assert ran == [[*command, str((project / made.path).resolve())]]
+    else:
+        with pytest.raises(InvalidProductError):
+            show_export(project, made.export_id)
+        assert ran == []

@@ -2379,6 +2379,13 @@
             "title": "Label Layers",
             "type": "array"
           },
+          "other_layers": {
+            "items": {
+              "$ref": "#/components/schemas/ExportCube"
+            },
+            "title": "Other Layers",
+            "type": "array"
+          },
           "picture_bytes": {
             "description": "At most; the PNG is compressed.",
             "title": "Picture Bytes",
@@ -2389,6 +2396,7 @@
           "cubes",
           "label_layers",
           "label_bytes",
+          "other_layers",
           "picture_bytes",
           "georeferenced",
           "ground",
@@ -2449,6 +2457,15 @@
               }
             ],
             "description": "How the picture looks; null: the run's quicklook.png."
+          },
+          "other_layers": {
+            "default": [],
+            "description": "Layers that are neither a cube with wavelengths nor labels, such as abundance, saturated, shadow_fraction, height or noise; each a GeoTIFF.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Other Layers",
+            "type": "array"
           },
           "picture": {
             "default": false,

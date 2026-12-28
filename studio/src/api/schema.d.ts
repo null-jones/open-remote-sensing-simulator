@@ -2719,6 +2719,8 @@ export interface components {
             label_bytes: number;
             /** Label Layers */
             label_layers: string[];
+            /** Other Layers */
+            other_layers: components["schemas"]["ExportCube"][];
             /**
              * Picture Bytes
              * @description At most; the PNG is compressed.
@@ -2757,6 +2759,12 @@ export interface components {
             layer: string | null;
             /** @description How the picture looks; null: the run's quicklook.png. */
             look?: components["schemas"]["PictureLook"] | null;
+            /**
+             * Other Layers
+             * @description Layers that are neither a cube with wavelengths nor labels, such as abundance, saturated, shadow_fraction, height or noise; each a GeoTIFF.
+             * @default []
+             */
+            other_layers: string[];
             /**
              * Picture
              * @description A PNG of the picture.
