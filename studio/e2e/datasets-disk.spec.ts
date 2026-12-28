@@ -23,6 +23,8 @@ test('12 20 a new set is small and quick, says its lawns and its size', async ({
   await expect(page.getByRole('radio', { name: 'Quick' })).toBeChecked();
   await expect(page.locator('.datasets-cost')).toContainText(/[MG]B of [\d.]+ [MG]B free/);
   await expect(button(page, /^Lawns\s*20%/)).toBeVisible();
+  // the time says which images it is for
+  await expect(page.locator('.datasets-cost')).toContainText('20 images');
   // the mix is the person's: a share of 0 leaves car parks only
   await button(page, /^Lawns/).click();
   await expect(page.locator('.datasets-mix')).toHaveCount(0); // nothing is written yet

@@ -526,7 +526,7 @@ function Page(props: {
                     {made.length} of {Math.min(FRAMES, count)}
                     {set?.preview_left_s != null &&
                       set.preview_left_s >= 1 &&
-                      ` · about ${duration(set.preview_left_s)} left`}
+                      ` · about ${duration(set.preview_left_s)} left in preview`}
                   </span>
                   <Button
                     kind="quiet"
@@ -688,6 +688,8 @@ function Page(props: {
           {mix && <p className="ui-label datasets-mix">{mix}</p>}
           <div className="datasets-cost">
             <span>
+              {/* which time this is: a preview's time left stands on the same screen */}
+              <span>{count} images</span>
               {time ? (
                 <b>
                   {time.basis !== 'images' && <span className="ui-approx">≈ </span>}
