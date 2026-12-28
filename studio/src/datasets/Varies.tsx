@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useLatest } from '../lib/latest';
-import { icons, Info, Slider } from '../ui';
+import { icons, Info, Segmented, Slider } from '../ui';
 import { said, scaleOf, unitOf, type Control, type Value } from './format';
 
 const SETTLE_MS = 400;
@@ -75,7 +75,17 @@ function Row(props: {
               <p>{control.about}</p>
             </Info>
           </div>
-          {typeof value === 'number' ? (
+          {typeof value === 'boolean' ? (
+            <Segmented
+              label={control.title}
+              value={value ? 'on' : 'off'}
+              onChange={(v) => set(v === 'on')}
+              options={[
+                { value: 'on', label: 'On', disabled: props.disabled },
+                { value: 'off', label: 'Off', disabled: props.disabled },
+              ]}
+            />
+          ) : typeof value === 'number' ? (
             slider(control.title, value, set)
           ) : (
             <>
