@@ -89,3 +89,20 @@ def test_wp24g7_a_picture_shown_large_is_smooth_and_its_boxes_are_wider(tmp_path
     boxed = np.array(_draw(tmp_path, "objects", 512).convert("RGB"))
     red = (boxed == (255, 60, 60)).all(axis=2)
     assert red[256, 128:134].tolist() == [True, True, False, False, False, False]
+
+
+def test_wp218a_a_finished_set_is_checked_from_its_page_and_damage_is_found(
+    api: httpx.Client,
+) -> None:
+    save(api, "cars", document(3))
+    job = submit(api)
+    wait(api, job)
+    found = api.get(f"/jobs/{job}/dataset/check").json()
+    assert (found["chips"], found["complete"]) == (3, True)
+    folder = Path(one(api)["folder"])
+    next(folder.glob("chips/*/rgb.png")).unlink()
+    damaged = api.get(f"/jobs/{job}/dataset/check").json()
+    assert not damaged["for_release"]
+    assert damaged["failed_checks"] > found["failed_checks"]
+    assert str(folder) not in json.dumps(damaged)
+    assert api.get("/jobs/nojob/dataset/check").status_code == 404

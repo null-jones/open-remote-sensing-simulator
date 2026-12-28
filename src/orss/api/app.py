@@ -14,6 +14,7 @@ from orss.api import (
     routes_data,
     routes_datasets,
     routes_documents,
+    routes_export,
     routes_jobs,
     routes_models,
     routes_place,
@@ -27,6 +28,7 @@ from orss.api.security import MAX_BODY_BYTES, SecurityMiddleware
 from orss.services.data_jobs import register_data_operation
 from orss.services.dataset_data import register_get_data_operation
 from orss.services.errors_info import ServiceErrorInfo
+from orss.services.export_job import register_export_operation
 from orss.services.jobs import DEFAULT_REGISTRY, JobRunner, OperationRegistry
 from orss.services.model_jobs import register_models_operation
 from orss.services.preload import load_all
@@ -120,6 +122,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
     register_data_operation(options.get("registry", DEFAULT_REGISTRY))
     register_models_operation(options.get("registry", DEFAULT_REGISTRY))
     register_get_data_operation(options.get("registry", DEFAULT_REGISTRY))
+    register_export_operation(options.get("registry", DEFAULT_REGISTRY))
     runner = JobRunner.for_workspace(
         workspace, max_concurrent=settings.max_concurrent_jobs, **options
     )
@@ -144,6 +147,7 @@ def create_app(settings: ServerSettings) -> FastAPI:
         (routes_jobs, "jobs"),
         (routes_datasets, "datasets"),
         (routes_products, "products"),
+        (routes_export, "products"),
         (routes_checks, "checks"),
         (routes_data, "data"),
         (routes_models, "models"),

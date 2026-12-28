@@ -83,10 +83,12 @@ __all__ = [
     "DATASET_BUILD_SPEC",
     "BuildDatasetParameters",
     "BuildDatasetResult",
+    "DatasetCheck",
     "DatasetReport",
     "ProjectDatasetPlan",
     "admit_build_dataset",
     "build_project_dataset",
+    "check_job_dataset",
     "chip_picture_png",
     "chip_seconds",
     "contact_sheet_png",
@@ -1084,6 +1086,48 @@ def dataset_report(runner: JobRunner, job_id: str, cursor: str | None = None) ->
         made=len(view.made),
         finishable=view.finishable,
         classes=class_counts(view, view.made),
+    )
+
+
+class DatasetCheck(_Model):
+    """A finished set read again, every file of it (what ``orss dataset check`` does)."""
+
+    complete: bool
+    for_release: bool
+    chips: int
+    failed_checks: int
+    first_failed_checks: tuple[str, ...]
+    over_noise_rule: int = Field(description="Chips with noise above the release rule.")
+    warnings: tuple[str, ...]
+
+
+def check_job_dataset(runner: JobRunner, job_id: str) -> DatasetCheck:
+    """Check the set a finished build wrote, writing nothing.
+
+    Raises:
+        UnknownJobError, InvalidJobRequestError: no such dataset build.
+        ProductNotFoundError: the build has not finished.
+        OrssError: the folder is no longer a dataset that can be read.
+    """
+    from orss.services.datasets import check_dataset
+
+    view = open_view(runner, job_id)
+    if not view.finished:
+        raise ProductNotFoundError("the set is not finished yet: there is nothing to check")
+    root = str(view.folder)
+    report = check_dataset(view.folder)
+
+    def said(lines: Sequence[object]) -> tuple[str, ...]:
+        return tuple(str(line).replace(root, "<set>")[:200] for line in lines[:_IDS_PER_CAUSE])
+
+    return DatasetCheck(
+        complete=report["complete"],
+        for_release=report["for_release"],
+        chips=report["chips"],
+        failed_checks=len(report["fails"]),
+        first_failed_checks=said(report["fails"]),
+        over_noise_rule=report["noise"]["chips_above"],
+        warnings=said(report["warnings"]),
     )
 
 
