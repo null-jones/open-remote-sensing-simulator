@@ -430,114 +430,120 @@ export function Cards(props: {
   const header = quick ? `Quick: ${measure}` : measure?.startsWith('1 car') ? measure : undefined;
 
   return (
-    <div className="ui setup-strip">
-      <Fold title="Scene" summary={inUse?.label ?? sceneFile}>
-        <section aria-label="Scene">
-          <header>
-            <h2>Scene</h2>
-            <Info title="Scene">
-              <p>
-                The run uses {sceneFile}.{' '}
-                <Link to={projectHref(slug, 'documents', 'scene', sceneFile)}>Open it</Link>
-              </p>
-              <p>A shipped scene is copied into the project when first chosen.</p>
-            </Info>
-          </header>
-          <div className="setup-cards">
-            {inUse?.card}
-            {more && sceneCards.filter((c) => !c.current).map((c) => c.card)}
-            {more && <PlaceCard slug={slug} />}
-            <button
-              type="button"
-              className="setup-more"
-              aria-label="Other scenes"
-              aria-expanded={more}
-              onClick={() => setMore(!more)}
-            >
-              <icons.DownIcon />
-            </button>
-          </div>
-        </section>
-      </Fold>
-      <Fold
-        title="Sensor"
-        summary={
-          <>
-            {facts[at]?.data?.name}
-            {gsd !== undefined && <span className="ui-unit">{sizeText(gsd)}</span>}
-          </>
-        }
-      >
-        <section aria-label="Sensor">
-          <header>
-            <h2>Sensor</h2>
-            <Info title="Sensor">
-              <p>
-                Each card: what that sensor’s whole image covers, averaged to its pixels. The
-                figures are the pixel and the width. No air, blur or noise.
-              </p>
-              <p>
-                Choosing one flies it at its own altitude.{' '}
-                <Link to={projectHref(slug, 'documents', 'run', props.run)}>Open the run</Link>
-              </p>
-            </Info>
-            {/* Said only where it adds to the card's own figure: a quick picture's larger
-             * pixels, or how many a car takes. */}
-            {header && <span>{header}</span>}
-          </header>
-          <div className="setup-cards">
-            {sensors.map((choice, i) => {
-              const fact = facts[i]?.data;
-              // What choosing it would give: at the altitude it was left at, if it was.
-              const memory = memoryOf(memoryKey);
-              const before = restorable(memory, data, keyOf(refOf(choice)));
-              const altitude = before?.sensor_altitude_m as number | null | undefined;
-              const scale = altitude && fact?.altitude ? altitude / fact.altitude : 1;
-              const size = i === at ? gsd : fact?.gsd === undefined ? undefined : fact.gsd * scale;
-              const cut =
-                i === at
-                  ? data.acquisition?.image_size_px
-                  : (before?.image_size_px as [number, number] | null | undefined);
-              // Until the check of the saved run arrives, the sensor's own figure.
-              const columns = (i === at && props.imageColumns) || (cut?.[1] ?? fact?.columns);
-              const widthM = size && columns ? size * columns : undefined;
-              return (
-                <Card
-                  key={choice.key}
-                  label={fact?.name ?? choice.label}
-                  figure={
-                    size === undefined
-                      ? undefined
-                      : widthM
-                        ? `${sizeText(size)} · ${sizeText(widthM)}`
-                        : sizeText(size)
-                  }
-                  title={'preset' in choice ? choice.preset : choice.document}
-                  chosen={i === at}
-                  disabled={disabled || !fact}
-                  onChoose={() => chooseSensor(choice, !!fact?.numbers)}
-                >
-                  <Coarse view={props.view} gsdM={size} widthM={widthM} />
-                </Card>
-              );
-            })}
-            <button
-              type="button"
-              className="setup-more"
-              aria-label="Add a sensor"
-              title="Add a sensor"
-              aria-haspopup="dialog"
-              disabled={disabled || !catalogue.data}
-              onClick={() => setPicking(true)}
-            >
-              <icons.PlusIcon />
-            </button>
-          </div>
-        </section>
-      </Fold>
+    <>
+      <div className="ui setup-strip">
+        <Fold title="Scene" summary={inUse?.label ?? sceneFile}>
+          <section aria-label="Scene">
+            <header>
+              <h2>Scene</h2>
+              <Info title="Scene">
+                <p>
+                  The run uses {sceneFile}.{' '}
+                  <Link to={projectHref(slug, 'documents', 'scene', sceneFile)}>Open it</Link>
+                </p>
+                <p>A shipped scene is copied into the project when first chosen.</p>
+              </Info>
+            </header>
+            <div className="setup-cards">
+              {inUse?.card}
+              {more && sceneCards.filter((c) => !c.current).map((c) => c.card)}
+              {more && <PlaceCard slug={slug} />}
+              <button
+                type="button"
+                className="setup-more"
+                aria-label="Other scenes"
+                aria-expanded={more}
+                onClick={() => setMore(!more)}
+              >
+                <icons.DownIcon />
+              </button>
+            </div>
+          </section>
+        </Fold>
+        <Fold
+          title="Sensor"
+          summary={
+            <>
+              {facts[at]?.data?.name}
+              {gsd !== undefined && <span className="ui-unit">{sizeText(gsd)}</span>}
+            </>
+          }
+        >
+          <section aria-label="Sensor">
+            <header>
+              <h2>Sensor</h2>
+              <Info title="Sensor">
+                <p>
+                  Each card: what that sensor’s whole image covers, averaged to its pixels. The
+                  figures are the pixel and the width. No air, blur or noise.
+                </p>
+                <p>
+                  Choosing one flies it at its own altitude.{' '}
+                  <Link to={projectHref(slug, 'documents', 'run', props.run)}>Open the run</Link>
+                </p>
+              </Info>
+              {/* Said only where it adds to the card's own figure: a quick picture's larger
+               * pixels, or how many a car takes. */}
+              {header && <span>{header}</span>}
+            </header>
+            <div className="setup-cards">
+              {sensors.map((choice, i) => {
+                const fact = facts[i]?.data;
+                // What choosing it would give: at the altitude it was left at, if it was.
+                const memory = memoryOf(memoryKey);
+                const before = restorable(memory, data, keyOf(refOf(choice)));
+                const altitude = before?.sensor_altitude_m as number | null | undefined;
+                const scale = altitude && fact?.altitude ? altitude / fact.altitude : 1;
+                const size =
+                  i === at ? gsd : fact?.gsd === undefined ? undefined : fact.gsd * scale;
+                const cut =
+                  i === at
+                    ? data.acquisition?.image_size_px
+                    : (before?.image_size_px as [number, number] | null | undefined);
+                // Until the check of the saved run arrives, the sensor's own figure.
+                const columns = (i === at && props.imageColumns) || (cut?.[1] ?? fact?.columns);
+                const widthM = size && columns ? size * columns : undefined;
+                return (
+                  <Card
+                    key={choice.key}
+                    label={fact?.name ?? choice.label}
+                    figure={
+                      size === undefined
+                        ? undefined
+                        : widthM
+                          ? `${sizeText(size)} · ${sizeText(widthM)}`
+                          : sizeText(size)
+                    }
+                    title={'preset' in choice ? choice.preset : choice.document}
+                    chosen={i === at}
+                    disabled={disabled || !fact}
+                    onChoose={() => chooseSensor(choice, !!fact?.numbers)}
+                  >
+                    <Coarse view={props.view} gsdM={size} widthM={widthM} />
+                  </Card>
+                );
+              })}
+              <button
+                type="button"
+                className="setup-more"
+                aria-label="Add a sensor"
+                title="Add a sensor"
+                aria-haspopup="dialog"
+                disabled={disabled || !catalogue.data}
+                onClick={() => setPicking(true)}
+              >
+                <icons.PlusIcon />
+              </button>
+            </div>
+          </section>
+        </Fold>
+      </div>
+      {/* Outside the strip, whose narrow layout hides headings. */}
       {picking && (
-        <Picker slug={slug} entries={entries} onPick={pick} onClose={() => setPicking(false)} />
+        <div className="ui setup-over">
+          <Picker slug={slug} entries={entries} onPick={pick} onClose={() => setPicking(false)} />
+        </div>
       )}
-    </div>
+    </>
   );
 }

@@ -164,6 +164,7 @@ test('a small scene is said before the run, and one button cuts the image to it'
   await page.getByRole('button', { name: /^Sensor Sentinel/ }).click();
   await page.getByRole('button', { name: 'Add a sensor' }).click();
   await expect(picker(page)).toBeVisible();
+  await expect(picker(page).getByRole('heading', { name: 'Sensors' })).toBeVisible();
   await noSideScroll(page);
   await faded(page);
   await shot(page, 'wp218b-picker-390');

@@ -554,3 +554,8 @@ main > .setup {
     overflow: visible;
   }
 }
+
+/* Holds a dialog, which takes no room in the layout. */
+.setup .setup-over {
+  display: contents;
+}
