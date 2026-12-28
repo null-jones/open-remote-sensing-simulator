@@ -498,7 +498,10 @@ def build_app(
     app.add_typer(scene_app)
     new_app = typer.Typer(
         name="new",
-        help="Write a new scene: a car park, a lawn, a pool or a place from OpenStreetMap.",
+        help=(
+            "Write a new scene: a car park, a lawn, a container terminal, a pool, a place from "
+            "OpenStreetMap or terrain."
+        ),
         no_args_is_help=True,
         add_completion=False,
         pretty_exceptions_enable=False,
