@@ -80,8 +80,8 @@ def test_cross_document_errors_are_reported(
 ) -> None:
     _fill(root, scene_text, sensor_text, atmosphere_text)
     bad = RUN.replace("outputs: [radiance]", "outputs: [radiance, dn]").replace(
-        "sensor: {path: sensors/uav.yaml}", "sensor: {preset: sentinel2a_msi}"
-    )  # presets have no aperture
+        "sensor: {path: sensors/uav.yaml}", "sensor: {preset: worldview_legion}"
+    )  # no aperture and no noise (CR-7: Sentinel-2 and Landsat 8 now give dn)
     refused = save_document(root, "run", "main", bad)
     assert not refused.valid
     assert any(i.code == "missing_dependency" for i in refused.issues)
