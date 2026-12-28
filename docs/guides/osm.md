@@ -28,7 +28,7 @@ houses built flat, as a pitched roof does not fit them: 1 too narrow or too deep
 unmapped ground is assumed: 1780 m2 paving taken from beside it, 593 m2 commercial yard, 1185 m2 garden; the rest rough grass with bare soil
 invented on 2 houses: 63 windows, 2 doors, 1 chimney; none are mapped
 painted render on 2 house(s) has a hand-drawn spectrum, not a measured one
--v lists all 23 lines
+-v lists all 24 lines
 Credit © OpenStreetMap contributors (ODbL 1.0, https://opendatacommons.org/licenses/odbl/1-0/) wherever you show or share what is made from it.
 note: 12 3D models of this scene are not here (79.3 MB to download); `orss data get models --scene scene.json` gets them
 ```
@@ -169,7 +169,7 @@ Everything the map does not say is assumed, and the report names it (`services/o
 - Trees in woods and gardens.
 - Roof shapes, windows, doors, chimneys and wall colours of houses.
 - Road wear, kerbs, the rim of water, the joints and grime of metal roofs.
-- Which measured surface each road and area has: asphalt new, worn or old, concrete, paving stones, bricks, setts and soil, drawn road by road ([the survey](../science/paving-survey.md)). The scene file names each spectrum, so you can change it there.
+- [Surface spectra](../science/paving-survey.md).
 - Parking bays (Dutch sizes), their lines, the cars (`occupancy`, default half) and their stains. Rows stand against a hedge, wall, kerb or car park edge along the aisle. Vehicle and plant models are the published 3D models, with those of your own library (`ORSS_ASSET_LIBRARY`) over them; with `ORSS_PUBLISHED_MODELS=off` and no library of your own, cars are boxes.
 - With `assume_planting`, a strip between rows of bays that touch back to back.
 

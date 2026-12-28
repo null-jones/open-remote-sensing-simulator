@@ -758,6 +758,8 @@ def _painted(out: Layers) -> list[unmapped.Painted]:
         for layer in out.layers
         for mask in layer["masks"]
         if ("areas" in mask or "lines" in mask)
+        # the wear lies on what is already painted: it is not paving of its own
+        and not layer["name"].startswith(("patches", "cracks"))
         and not (
             layer["name"].startswith("land_use")
             and not any(s.tags.get("landuse") in _EARTH_LAND for s in out.sources[layer["name"]])
@@ -943,7 +945,7 @@ def build_ground(
             _drop_underlay(out)
     _edges(out, kerbs)
     if drawn := sorted({paving.family_of(k) for k in out.use.table if k in paving.SPECTRA}):
-        report.assume(
+        report.note(
             f"surfaces drawn from measured spectra by age, road by road: {', '.join(drawn)}"
         )
     if any(layer["name"].startswith(("kerbs", "water_rim")) for layer in out.layers):

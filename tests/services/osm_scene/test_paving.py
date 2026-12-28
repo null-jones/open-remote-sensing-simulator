@@ -117,3 +117,14 @@ def test_water_is_what_the_water_model_gives_for_a_turbid_lake_under_a_mirrored_
     sky = np.array([0.4, 0.3, 0.2, 0.15, 0.08, 0.03, 0.02, 0.02])
     # the values are written to two or three figures
     assert DRAWN["water"] == pytest.approx(body + 0.0204 * sky, abs=6e-4)
+
+
+def test_the_wear_does_not_change_what_unmapped_ground_counts_as_paved() -> None:
+    made = _streets(4)
+    made.box(-60, -20, 60, 20, building="house")
+
+    def gaps(wear: float) -> list[object]:
+        scene = built(made, BuilderOptions(wear=wear))
+        return [x["masks"] for x in layers(scene) if x["name"].startswith(("gap_", "garden"))]
+
+    assert gaps(0) == gaps(0.5)
