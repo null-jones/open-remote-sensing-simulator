@@ -29,7 +29,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from orss.atmosphere.model import SkyBasis
-from orss.atmosphere.sky import MirrorLookup
+from orss.atmosphere.sky import MirrorLookup, TabulatedSky, sky_bin_indices
 from orss.render import glint, specular
 from orss.render.camera import Camera
 from orss.render.geometry import Geometry
@@ -330,6 +330,8 @@ class _Tracer:
         self.sun = np.asarray(sun, np.float64)
         self.sun32 = self.sun.astype(np.float32)
         self.sky = list(sky)
+        #: the binned values of each tabulated sky, built once: ``sky_values`` is called often
+        self._tables = {j: b.table for j, b in enumerate(self.sky) if type(b) is TabulatedSky}
         self.settings = settings
         n_water = 0 if scene.water is None else scene.water.n_rows
         self.keys = symbol_keys(max(scene.materials.n_symbols + n_water, 1))
@@ -440,8 +442,15 @@ class _Tracer:
             zenith = np.minimum(zenith, 90.0)
             azimuth = np.degrees(np.arctan2(z[:, 0], z[:, 1])) % 360.0
             sharp = None if mirror is None or not self.mirrored.columns else mirror[up]
+            # tabulated skies of one sun share their bins, so each direction's is found once
+            bins: dict[float, tuple[np.ndarray, np.ndarray]] = {}
             for j, basis in enumerate(self.sky):
-                if sharp is None or j not in self.mirrored.columns:
+                if type(basis) is TabulatedSky and (sharp is None or j not in self.mirrored.columns):
+                    turn = basis.solar_azimuth_deg
+                    if turn not in bins:
+                        bins[turn] = sky_bin_indices(zenith, azimuth, turn)
+                    out[up, j] = self._tables[j][bins[turn]]
+                elif sharp is None or j not in self.mirrored.columns:
                     out[up, j] = basis.evaluate(zenith, azimuth)
                 elif not sharp.all():
                     rest = np.flatnonzero(up)[~sharp]
