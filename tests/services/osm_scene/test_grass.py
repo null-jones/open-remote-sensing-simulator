@@ -11,7 +11,16 @@ from orss.scene.layered import compile_scene
 from orss.scene.spec.models import SceneSpec
 from orss.scene.surface.ramp import ramp_mean_weights
 from orss.services.osm_scene import BuilderOptions, BuiltScene
-from orss.services.osm_scene.grass import CENTRES, DRY_WIDER, MIX, STOPS, WIDTHS, Swards, care_of, month_of
+from orss.services.osm_scene.grass import (
+    CENTRES,
+    DRY_WIDER,
+    MIX,
+    STOPS,
+    WIDTHS,
+    Swards,
+    care_of,
+    month_of,
+)
 
 # (green B03, red B04, NIR B08) of the stops' spectra through the Sentinel-2A bands of the
 # preset, gaps of the spectra bridged by a straight line (checked against the pack below)
@@ -246,7 +255,7 @@ def blocks(picture: "np.ndarray[Any, Any]", size: int) -> "np.ndarray[Any, Any]"
 @pytest.mark.parametrize("seed", [1, 2, 3, 4])
 def test_wp210o_c3_a_field_varies_a_little_and_at_more_than_one_size(seed: int) -> None:
     for care, picture in green_pictures(seed, grass="green").items():
-        metre, ten = blocks(picture, 5), blocks(picture, 50)
+        metre = blocks(picture, 5)
         mean = metre.mean()
         # little of it far from the field's own green: two flat colours would give about half
         assert np.mean(np.abs(metre / mean - 1.0) > 0.10) < 0.03, care
