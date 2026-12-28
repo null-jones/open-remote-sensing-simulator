@@ -674,10 +674,8 @@ def test_no_release_is_drafted_while_licence_points_are_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = _project(tmp_path, "0.1.0", "## 0.1.0\n\nFirst.\n")
-    # Open until a Windows build has shown that it replaces Microsoft's changed file.
-    assert set(release.open_licence_gaps()) == {("pyarrow", "msvcp140_atomic_wait")}
-    with pytest.raises(release.ReleaseError, match="msvcp140_atomic_wait"):
-        release.check_version("0.1.0", publish=True, ref="refs/heads/main", root=root)
+    # Microsoft's changed file: the release workflow's Windows build puts the original back.
+    assert release.open_licence_gaps() == {}
     gap = {("made-up", "foo"): "needs the owner's decision"}
     monkeypatch.setattr(release, "open_licence_gaps", lambda: gap)
     with pytest.raises(release.ReleaseError, match="licence points are open") as raised:
