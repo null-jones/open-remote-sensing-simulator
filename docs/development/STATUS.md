@@ -182,6 +182,7 @@ The asset repository is not public yet, so its link may not open. Without it ORS
 | WP-2.13g part 1 | Pictures of the README, guides and site | **Merged** 2026-12-25 | wp/2.13g-pictures | Every picture shows library models and can be remade with `scripts/pictures_remake.py`; each was looked at by the orchestrator. Still plain: the even lawn of the village, the empty harbour water |
 | WP-2.17 design | Documentation: audit, structure, README, first three concept plots | **Merged** 2026-12-24 | wp/2.17-docs | Writers at work on the pages (WP-2.17a to d) and on what stumbles in the program (e) |
 | WP-2.18a | Get results out: Export, `orss export`, dataset Check, download guides | **In review** 2026-12-28 | wp/2.18a-export | From a newcomer's test of the Mac download |
+| WP-2.18c | Two results side by side, names, projects (rename, delete), plain caveats | **In review** 2026-12-28 | wp/2.18c-compare | Findings 9, 15, 16, 22, 23 of the newcomer's test |
 | WP-2.17a, c, e | Install and First image pages, Learn pages with seven figures and a glossary, seven stumbling blocks in the program | **Merged** 2026-12-24 | `integrate/sixth` | b and d are done as well |
 | WP-1.13p-2 | Lawns, meadows and verges on one ramp | **Merged** 2026-12-24 | `integrate/sixth` | Lawns close to photographs; meadows continued in p-2b and p-6 |
 | WP-2.10d | Images on a map grid, GeoTIFF | **Merged** 2026-12-24 | `integrate/sixth` | Position confirmed with GDAL |

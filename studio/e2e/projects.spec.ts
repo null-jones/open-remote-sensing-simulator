@@ -60,7 +60,7 @@ test('a project is created and a scene written by keyboard alone', async ({ page
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.type('Keys only');
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('button', { name: 'Flat site' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Flat site', exact: true })).toBeVisible();
   // To write one's own scene instead: the Documents stage.
   await tabTo('Documents');
   await page.keyboard.press('Enter');

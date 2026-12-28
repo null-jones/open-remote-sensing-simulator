@@ -5,10 +5,12 @@ import { api, unwrap } from '../api/client';
 import { Empty, Failure, Link, Loading, projectHref } from '../components/ui';
 import { useJobs } from '../lib/jobs';
 import { ACTIVE } from '../lib/states';
+import { Compare } from '../look/Compare';
 import { Look } from '../look/Look';
 import { markOpened } from '../simulate/opened';
 
-export function Images({ slug, product }: { slug: string; product?: string }) {
+export function Images(props: { slug: string; product?: string; against?: string }) {
+  const { slug, product, against } = props;
   const products = useQuery({
     queryKey: ['products', slug],
     queryFn: () =>
@@ -80,6 +82,14 @@ export function Images({ slug, product }: { slug: string; product?: string }) {
           ))}
         </ul>
       </div>
+    );
+  const second = list.find((p) => p.product_id === against && !p.problem);
+  if (against && second && second !== chosen)
+    return (
+      <>
+        {running}
+        <Compare slug={slug} products={list} a={chosen.product_id} b={second.product_id} />
+      </>
     );
   return (
     <>

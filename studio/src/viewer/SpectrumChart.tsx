@@ -16,6 +16,12 @@ export interface Curve {
   label?: string;
   /** Its spectrum is partly typed in: the points are hollow and the values marked. */
   approx?: boolean;
+  /** Its own band positions, where they are not the chart's. */
+  x?: number[];
+  /** A line style, where `slot` does not give it: of two pictures compared, which one. */
+  dash?: string;
+  /** Mark some points even of a long spectrum, so that its shape tells the pixel. */
+  marked?: boolean;
 }
 
 export const DASHES = ['', '7 3', '2 3', '9 3 2 3', '14 4', '4 2', '1 2', '10 2 3 2 3 2'];
@@ -67,29 +73,51 @@ export function SpectrumChart(props: {
   let hi = all.length ? Math.max(...all) : 1;
   if (!(hi > lo)) hi = lo + 1;
   hi += (hi - lo) * 0.04;
-  const x0 = Math.min(...x);
-  const x1 = Math.max(...x, x0 + 1);
+  const everyX = curves.flatMap((c) => c.x ?? []).concat(x);
+  const x0 = Math.min(...everyX);
+  const x1 = Math.max(...everyX, x0 + 1);
   const sx = (v: number) => left + ((v - x0) / (x1 - x0)) * (width - left - right);
   const sy = (v: number) => top + (1 - (v - lo) / (hi - lo)) * (height - top - bottom);
   // Bands need not be in wavelength order.
-  const order = x.map((_, i) => i).sort((a, b) => x[a]! - x[b]!);
-  const sorted = <T,>(values: T[]) => order.map((i) => values[i]!);
-  const sortedX = sorted(x);
+  const inOrder = (at: number[]) => at.map((_, i) => i).sort((a, b) => at[a]! - at[b]!);
+  const order = inOrder(x);
 
   const inNm = props.xLabel.includes('nm');
-  const runs = (values: (number | null)[]) => lineRuns(sortedX, values, inNm);
-  const line = (values: (number | null)[]) =>
-    runs(values)
-      .map((r) => r.map((i, n) => `${n ? 'L' : 'M'}${sx(sortedX[i]!)},${sy(values[i]!)}`).join(''))
+  /** The paths and points of one curve, over its own bands. */
+  const drawn = (c: Curve) => {
+    const xs = c.x ?? x;
+    const by = inOrder(xs);
+    const at = by.map((i) => xs[i]!);
+    const values = by.map((i) => c.values[i] ?? null);
+    const std = c.std && by.map((i) => c.std![i] ?? null);
+    const runs = lineRuns(at, values, inNm);
+    const line = runs
+      .map((r) => r.map((i, n) => `${n ? 'L' : 'M'}${sx(at[i]!)},${sy(values[i]!)}`).join(''))
       .join('');
-  const spread = (values: (number | null)[], std: (number | null)[]) =>
-    runs(values)
-      .map((r) => {
-        const up = r.map((i) => `${sx(sortedX[i]!)},${sy(values[i]! + (std[i] ?? 0))}`);
-        const down = r.map((i) => `${sx(sortedX[i]!)},${sy(values[i]! - (std[i] ?? 0))}`);
-        return `M${up.join('L')}L${down.reverse().join('L')}Z`;
-      })
-      .join('');
+    const spread =
+      std &&
+      runs
+        .map((r) => {
+          const up = r.map((i) => `${sx(at[i]!)},${sy(values[i]! + (std[i] ?? 0))}`);
+          const down = r.map((i) => `${sx(at[i]!)},${sy(values[i]! - (std[i] ?? 0))}`);
+          return `M${up.join('L')}L${down.reverse().join('L')}Z`;
+        })
+        .join('');
+    const step = Math.ceil(at.length / 9);
+    const marks =
+      at.length <= 40
+        ? values.flatMap((v, i) => (v === null ? [] : [i]))
+        : c.marked
+          ? values.flatMap((v, i) => (v !== null && i % step === c.slot % step ? [i] : []))
+          : // Too many to mark each; a band that no line reaches still has to be seen.
+            runs.filter((r) => r.length === 1).map((r) => r[0]!);
+    return { line, spread, marks: marks.map((i) => ({ x: at[i]!, y: values[i]!, key: by[i]! })) };
+  };
+  /** The band of a curve nearest to the chart's band, and its value there. */
+  const at = (c: Curve, band: number) => {
+    const i = c.x ? nearestBand(c.x, x[band]!) : band;
+    return { value: c.values[i] ?? null, std: c.std?.[i] ?? null };
+  };
 
   const pick = (clientX: number) => {
     const rect = box.current!.getBoundingClientRect();
@@ -170,36 +198,31 @@ export function SpectrumChart(props: {
             y2={height - bottom}
           />
         ))}
-        {curves.map((c) => (
-          <g key={c.id} data-curve={c.name}>
-            {c.std && (
-              <path d={spread(sorted(c.values), sorted(c.std))} fill={c.color} opacity={0.18} />
-            )}
-            <path
-              d={line(sorted(c.values))}
-              fill="none"
-              stroke={c.color}
-              strokeWidth={1.75}
-              strokeDasharray={DASHES[c.slot % DASHES.length]}
-            />
-            {(x.length <= 40
-              ? order.filter((i) => c.values[i] !== null)
-              : // Too many to mark each; a band that no line reaches still has to be seen.
-                runs(sorted(c.values))
-                  .filter((r) => r.length === 1)
-                  .map((r) => order[r[0]!]!)
-            ).map((i) => (
-              <Point
-                key={i}
-                shape={shapeOf(c.slot)}
-                x={sx(x[i]!)}
-                y={sy(c.values[i]!)}
-                color={c.color}
-                hollow={c.approx}
+        {curves.map((c) => {
+          const d = drawn(c);
+          return (
+            <g key={c.id} data-curve={c.name}>
+              {d.spread && <path d={d.spread} fill={c.color} opacity={0.18} />}
+              <path
+                d={d.line}
+                fill="none"
+                stroke={c.color}
+                strokeWidth={1.75}
+                strokeDasharray={c.dash ?? DASHES[c.slot % DASHES.length]}
               />
-            ))}
-          </g>
-        ))}
+              {d.marks.map((m) => (
+                <Point
+                  key={m.key}
+                  shape={shapeOf(c.slot)}
+                  x={sx(m.x)}
+                  y={sy(m.y)}
+                  color={c.color}
+                  hollow={c.approx}
+                />
+              ))}
+            </g>
+          );
+        })}
         {band !== undefined && (
           <line
             className="hair"
@@ -233,17 +256,20 @@ export function SpectrumChart(props: {
           <b>
             {format(x[band], 6)} {props.xLabel.includes('nm') ? 'nm' : ''}
           </b>
-          {curves.map((c) => (
-            <div key={c.id}>
-              <span className="swatch" style={{ background: c.color }} /> {c.label ?? c.name}{' '}
-              {c.approx && c.values[band] !== null && '≈'}
-              {threeDigits(c.values[band])}
-              {c.std && c.values[band] !== null && (
-                <span className="muted"> ± {format(c.std[band], 2)}</span>
-              )}{' '}
-              {c.values[band] !== null && props.unit}
-            </div>
-          ))}
+          {curves.map((c) => {
+            const { value, std } = at(c, band);
+            return (
+              <div key={c.id}>
+                <span className="swatch" style={{ background: c.color }} /> {c.label ?? c.name}{' '}
+                {c.approx && value !== null && '≈'}
+                {threeDigits(value)}
+                {std !== null && value !== null && (
+                  <span className="muted"> ± {format(std, 2)}</span>
+                )}{' '}
+                {value !== null && props.unit}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

@@ -11,6 +11,7 @@ import { useMissingRenderer } from '../lib/info';
 import { jobOf, jobsQuery } from '../lib/jobs';
 import { POLL } from '../lib/poll';
 import { ACTIVE } from '../lib/states';
+import { Technical } from '../components/Technical';
 import { JobLog } from '../pages/JobLog';
 import { Button, formatNumber, Info, Progress, Value } from '../ui';
 import { Canvas } from './Canvas';
@@ -427,28 +428,10 @@ function About({ job, picture }: { job: Job; picture: Picture<ImageBitmap> }) {
   return (
     <Info title="This run" severity={failed ? 'bad' : 'note'}>
       {job.error && <p>{job.error.message}</p>}
-      {job.error?.field_errors?.map((f) => (
-        <p key={f.path}>
-          <code>{f.path}</code> {f.message}
-        </p>
-      ))}
       <dl className="simulate-about">
-        <dt>Job</dt>
-        <dd>{job.job_id}</dd>
-        <dt>Operation</dt>
-        <dd>{job.operation}</dd>
         {job.inputs.map((i) => (
           <InputRow key={i.kind + i.name} job={job} input={i} />
         ))}
-        {job.output_path && (
-          <>
-            <dt>Output</dt>
-            <dd>
-              {job.output_path}
-              {job.outputs_partial && ' (partial)'}
-            </dd>
-          </>
-        )}
         {picture.status?.message && (
           <>
             <dt>Picture</dt>
@@ -456,8 +439,30 @@ function About({ job, picture }: { job: Job; picture: Picture<ImageBitmap> }) {
           </>
         )}
       </dl>
-      {job.error?.detail && <pre className="log">{job.error.detail}</pre>}
-      <JobLog job={job.job_id} ended={!ACTIVE.has(job.state)} tail={job.log_tail} />
+      <Technical>
+        {job.error?.field_errors?.map((f) => (
+          <p key={f.path}>
+            <code>{f.path}</code> {f.message}
+          </p>
+        ))}
+        <dl className="simulate-about">
+          <dt>Job</dt>
+          <dd>{job.job_id}</dd>
+          <dt>Operation</dt>
+          <dd>{job.operation}</dd>
+          {job.output_path && (
+            <>
+              <dt>Output</dt>
+              <dd>
+                {job.output_path}
+                {job.outputs_partial && ' (partial)'}
+              </dd>
+            </>
+          )}
+        </dl>
+        {job.error?.detail && <pre className="log">{job.error.detail}</pre>}
+        <JobLog job={job.job_id} ended={!ACTIVE.has(job.state)} tail={job.log_tail} />
+      </Technical>
     </Info>
   );
 }

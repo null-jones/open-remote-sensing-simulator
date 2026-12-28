@@ -61,6 +61,8 @@ export function Spectra(props: {
   chips: readonly string[];
   /** What each pin shows, in words. */
   names: readonly string[];
+  /** What became of pixels picked on another picture. */
+  note?: string;
 }) {
   const { slug, id, state, layer, picked, current, approx } = props;
   const { selections, curves, waiting } = picked;
@@ -144,6 +146,11 @@ export function Spectra(props: {
             onChange={props.onLayer}
             options={props.choices.map((l) => ({ value: l.name, label: TITLES[l.name] ?? l.name }))}
           />
+        )}
+        {props.note && (
+          <span className="look-caution" role="status">
+            {props.note}
+          </span>
         )}
         {waiting && (
           <span className="look-muted" role="status">

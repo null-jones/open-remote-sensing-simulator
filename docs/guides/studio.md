@@ -18,6 +18,8 @@ This starts ORSS on your own computer and opens your browser. To stop it, press 
 
 ## The stages
 
+The first screen starts a project, with a line under each button saying what it opens. Beside each project are **Rename** and **Delete**; before deleting, the Studio says how many documents and results go and how large they are, and offers to stop runs that are going on. A new project is given a name of its own, and pressing an example again opens the one you have not used yet.
+
 The bar on the left (at the bottom on a phone) has **Set up**, **Simulate**, **Look**, **Datasets** and **Documents**. A project keeps the files and pictures of one piece of work. The project's name, top left, opens a menu with your other projects and the examples.
 
 A tick or a percentage beside a stage says how far you are. **failed** means the last run failed. **changed** means you changed something after the newest picture was made.
@@ -43,7 +45,7 @@ A choice is saved at once. **Undo** takes it back, and so does Ctrl and Z (Cmd a
 
 Choose **Quick** or **Full**, each with the time it is expected to take, and press **Simulate**. It is off while the sun is below the horizon or your changes are still being saved. The picture appears in pieces. **Stop** ends the run and keeps nothing.
 
-When a quick picture is finished, **Full quality** makes the same run at full size. Earlier runs are small pictures below; you can remove one there, and its files stay. If a run fails, the page says why and leads you to what to change ([Fix a problem](troubleshooting.md)).
+When a quick picture is finished, **Full quality** makes the same run at full size. Earlier runs are small pictures below, each named by what sets it apart (such as the sensor or the height of the sun); you can remove one there, and its files stay. If a run fails, the page says why and leads you to what to change ([Fix a problem](troubleshooting.md)).
 
 ## 3. Look
 
@@ -55,9 +57,16 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **Reflectance**, **Radiance** | what the chart shows: the share of light that comes back, or the light that arrives at the camera |
 | **Labels** | colour the pixels by object, class or material |
 | **Display** | choose the picture, the layer, the bands and the brightness. **Reset contrast** puts it back |
-| **Caveats** | what to keep in mind about this picture |
+| **Caveats** | what to keep in mind about this picture; codes and paths are under **Technical details** |
+| **Compare** | two results side by side ([below](#compare-two-results)) |
 | **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
 | **Export** | save the whole picture for other software: GeoTIFF or ENVI with every band, the labels, the picture as shown (the size is said first) |
+
+Choose another picture and your pixels, zoom and chart stay, if it shows the same frame or both know where they are on the ground; otherwise the Studio says which pixels are not on it.
+
+### Compare two results
+
+**Compare** puts two pictures side by side (one above the other on a phone). Zoom, pan and picked pixels are the same in both where they show the same ground; if they do not, the Studio says **not linked**. One chart has the spectra of both: **A** as solid lines, **B** dashed. **Same stretch** draws B with A's brightness, so that they can be compared by eye; turn it off to let each be stretched by itself. **Done** goes back.
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
 

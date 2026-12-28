@@ -135,12 +135,15 @@
         object-fit: contain;
       }
     }
-    & .simulate-notes {
-      max-width: 104px;
+    /* What sets the run apart, on two lines at most. */
+    & .simulate-name {
+      display: -webkit-box;
       overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+    & .simulate-when {
       color: var(--ui-muted);
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
     /* Over the corner of the chosen picture. */
     & [data-icon-only] {

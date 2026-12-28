@@ -41,13 +41,16 @@ from orss.services.projects.lifecycle import (
     _count,
     create_project,
     describe_project,
+    distinct_name,
     list_project_page,
     open_project,
+    rename_project,
 )
 from orss.services.projects.models import (
     KIND_DIRECTORIES,
     DeleteResult,
     ProjectDescription,
+    ProjectFootprint,
     ProjectList,
     ProjectSummary,
 )
@@ -209,19 +212,89 @@ class Workspace:
         *,
         clock: Clock | None = None,
         id_factory: Callable[[], str] | None = None,
+        distinct: bool = False,
     ) -> ProjectSummary:
-        """Create the project ``slug`` (a new directory in the workspace).
+        """Create the project ``slug`` (a new directory in the workspace). With ``distinct``,
+        a name another project has gets a number (:meth:`distinct_name`).
 
         Raises:
             InvalidProjectError: the slug, name or description is invalid.
             ProjectExistsError: the slug is taken.
         """
         check_slug(slug)
+        check_flag(distinct, "distinct")
         with self._confined():
+            if distinct:
+                name = self.distinct_name(name)
             summary = create_project(
                 self._root / slug, name, description, clock=clock, id_factory=id_factory
             )
         return summary.model_copy(update={"slug": slug, "root": ""})
+
+    def distinct_name(self, name: str, *, besides: str | None = None) -> str:
+        """``name``, numbered where a project other than ``besides`` already has it."""
+        taken: list[str] = []
+        for slug in self._slugs():
+            if slug == besides:
+                continue
+            try:
+                taken.append(open_layout(self._root / slug).manifest.name)
+            except OrssError:
+                continue
+        return distinct_name(name, taken)
+
+    @public
+    def rename(self, slug: str, name: str) -> ProjectSummary:
+        """Give project ``slug`` another name (the slug stays). A name another project has
+        gets a number.
+
+        Raises:
+            InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        """
+        directory = self.path(slug)
+        with self._confined():
+            found = rename_project(directory, self.distinct_name(name, besides=slug))
+        return found.model_copy(update={"slug": slug, "root": ""})
+
+    @public
+    def footprint(self, slug: str) -> ProjectFootprint:
+        """What :meth:`delete` would remove of project ``slug``. Links are counted as files of
+        their own size and never followed.
+
+        Raises:
+            InvalidProjectError, ProjectNotFoundError, UnsafePathError.
+        """
+        directory = self.path(slug)
+        with self._confined():
+            layout = open_layout(directory)
+            documents = sum(len(scan_documents(layout, kind)[0]) for kind in KIND_DIRECTORIES)
+            files = size = 0
+            stack = [directory]
+            while stack:
+                here = stack.pop()
+                try:
+                    with os.scandir(here) as entries:
+                        for entry in entries:
+                            try:
+                                path = Path(entry.path)
+                                if entry.is_dir(follow_symlinks=False) and not _os.is_link_path(
+                                    path
+                                ):
+                                    stack.append(path)
+                                else:
+                                    files += 1
+                                    size += entry.stat(follow_symlinks=False).st_size
+                            except OSError:  # gone while being counted
+                                continue
+                except OSError:
+                    continue
+        return ProjectFootprint(
+            name=layout.manifest.name,
+            documents=documents,
+            outputs=_count(directory / "outputs"),
+            files=files,
+            bytes=size,
+        )
 
     @public
     def open(self, slug: str) -> ProjectSummary:

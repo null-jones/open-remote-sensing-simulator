@@ -488,3 +488,138 @@
     border-left: 0;
   }
 }
+
+/* Two pictures side by side, one chart below them. */
+.compare:is(.ui, #ui) {
+  --series-0: var(--ui-pin-1);
+  --series-1: var(--ui-pin-2);
+  --series-2: var(--ui-pin-3);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ui-bg);
+  & h1 {
+    margin: 0;
+    font-size: var(--ui-text);
+    font-weight: 600;
+  }
+  & .look-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-2) var(--ui-4);
+    padding: 6px var(--ui-4);
+    border-bottom: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+  }
+  & .look-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-2);
+  }
+  & .compare-note {
+    margin: 0;
+    padding: var(--ui-1) var(--ui-4);
+  }
+  & .compare-sides {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    flex: 1;
+    min-height: 260px;
+    gap: 2px;
+    background: var(--ui-line);
+  }
+  & .compare-side {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    background: var(--ui-panel);
+  }
+  & figcaption {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-2);
+    padding: 4px var(--ui-3);
+    min-width: 0;
+    & label,
+    & select {
+      min-width: 0;
+    }
+  }
+  & .look-stage {
+    position: relative;
+    flex: 1;
+    min-height: 200px;
+    background: var(--ui-stage);
+    & .stage {
+      background: var(--ui-stage);
+    }
+  }
+  & .compare-spectra {
+    display: flex;
+    flex-direction: column;
+    flex: 0 0 auto;
+    height: clamp(260px, 36%, 340px);
+    min-height: 0;
+    border-top: 1px solid var(--ui-line);
+    background: var(--ui-panel);
+  }
+  & .look-spectra-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ui-3);
+    padding: 4px var(--ui-4);
+  }
+  & .compare-key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ui-2);
+  }
+  & .look-curves {
+    display: flex;
+    flex: 1;
+    min-height: 140px;
+    & .chart {
+      flex: 1;
+      min-width: 0;
+      min-height: 0;
+      margin: 0;
+    }
+  }
+  & .compare-pins {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ui-2) var(--ui-4);
+    margin: 0;
+    padding: 2px var(--ui-4) var(--ui-2);
+    list-style: none;
+    & li {
+      display: flex;
+      align-items: center;
+      gap: var(--ui-2);
+    }
+  }
+}
+@media (max-width: 599px) {
+  .compare:is(.ui, #ui) {
+    height: auto;
+    overflow: visible;
+    & .compare-sides {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    & .look-stage {
+      flex: none;
+      height: 72vw;
+    }
+    & .compare-spectra {
+      height: 340px;
+    }
+  }
+}
