@@ -7,7 +7,9 @@ import math
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.services.run.conftest import RunWriter, sensor_document
@@ -17,6 +19,7 @@ from tests.services.run.test_streamed import _layers
 from orss.errors import RunResourceError
 from orss.render import renderer
 from orss.services.run import estimate as estimate_module
+from orss.services.run import plan as planning
 from orss.services.run.estimate import RunEstimate, estimate_run
 from orss.services.run.execute import execute_run
 from orss.services.run.pipeline import check_resources
@@ -62,6 +65,36 @@ def test_wp116j_without_a_limit_or_within_it_the_plan_is_as_before(
     _limit(monkeypatch, 1e12)
     assert estimate_run(load_run_bundle(path)) == free
     assert plan_run(load_run_bundle(path), path.parent).estimate.tiles_in_flight == 0
+
+
+def test_wp116j_a_plan_that_fits_is_not_held_to_the_documents_smaller_one(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """WP-1.16j AC4: where the documents alone exceed the limit and the whole plan fits it,
+    nothing of the documents' smaller plan is kept."""
+    path = _many_tiles(write_run)
+    real = planning.estimate_run
+
+    def documents(*args: Any, **kw: Any) -> Any:
+        return replace(real(*args, **kw), tiles_in_flight=3, history_budget_bytes=5, thrifty=True)
+
+    monkeypatch.setattr(planning, "estimate_run", documents)
+    estimate = plan_run(load_run_bundle(path), path.parent).estimate
+    assert (estimate.tiles_in_flight, estimate.history_budget_bytes, estimate.thrifty) == (
+        0,
+        0,
+        False,
+    )
+
+
+@pytest.mark.parametrize("given", ["12GB", "4,5", "nan", "inf", "0", "-3"])
+def test_wp116j_an_unreadable_limit_is_refused_saying_what_is_valid(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch, given: str
+) -> None:
+    """WP-1.16j: it is not ignored."""
+    monkeypatch.setenv(LIMIT, given)
+    with pytest.raises(RunResourceError, match=r"such as 12 or 4\.5"):
+        estimate_run(load_run_bundle(_many_tiles(write_run)))
 
 
 def test_wp116j_a_limit_is_met_with_fewer_tiles_then_refused_with_what_would_do(
@@ -161,6 +194,7 @@ import resource, sys
 from pathlib import Path
 from orss.services.run.execute import execute_run
 from orss.services.run.pipeline import check_resources
+from orss.services.run import plan as planning
 from orss.services.run.plan import plan_run
 from orss.services.specs.crosscheck import load_run_bundle
 

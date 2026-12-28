@@ -16,7 +16,12 @@ from pathlib import Path
 import numpy as np
 
 from orss import _os
-from orss.errors import InvalidInstrumentParameterError, OrssError, SpecValidationError
+from orss.errors import (
+    InvalidInstrumentParameterError,
+    OrssError,
+    RunResourceError,
+    SpecValidationError,
+)
 from orss.geo.terrain import MAX_TRIANGLES
 from orss.instrument import SensorBlur, blur_from_sensor
 from orss.instrument.spec.models import FramingCamera
@@ -412,14 +417,24 @@ def _within(
 
 
 def given_memory_limit_bytes() -> int | None:
-    """``ORSS_MEMORY_BUDGET_GB`` in bytes; None where it is not set or not a number."""
-    given = os.environ.get(MEMORY_BUDGET_VARIABLE)
-    if given:
-        try:
-            return int(float(given) * 1e9)
-        except (ValueError, OverflowError):
-            pass
-    return None
+    """``ORSS_MEMORY_BUDGET_GB`` in bytes; None where it is not set.
+
+    Raises:
+        RunResourceError: it is set to something that is not a number of gigabytes above 0.
+    """
+    given = os.environ.get(MEMORY_BUDGET_VARIABLE, "").strip()
+    if not given:
+        return None
+    try:
+        gigabytes = float(given)
+    except ValueError:
+        gigabytes = math.nan
+    if not 0 < gigabytes < math.inf:
+        raise RunResourceError(
+            f"{MEMORY_BUDGET_VARIABLE} is {given[:40]!r}: give the memory limit as a number of "
+            "gigabytes above 0, such as 12 or 4.5, or unset it"
+        )
+    return int(gigabytes * 1e9)
 
 
 def memory_budget_bytes() -> int:
@@ -430,6 +445,19 @@ def memory_budget_bytes() -> int:
         return int(0.8 * _os.physical_memory_bytes())
     except (AttributeError, ValueError, OSError):  # pragma: no cover - it cannot be told
         return 8_000_000_000
+
+
+def surface_memory_bytes(bundle: RunBundle) -> tuple[int, int]:
+    """What layered ground takes beside the tiles' own figures: the shapes kept, and what
+    each thread takes while it builds and looks them up; both 0 without layered surfaces."""
+    if _surface_seconds(bundle, 1.0) <= 0:
+        return 0, 0
+    return CACHE_BYTES, _SURFACE_WORK_BYTES
+
+
+def estimate_workers() -> int:
+    """The threads a run is planned for."""
+    return min(os.cpu_count() or 1, 8)
 
 
 def surface_spectra(scene: SceneSpec, unknown: int) -> int:
@@ -615,7 +643,7 @@ def estimate_run(
         # one image per band (twice with DN) and per noise estimate, one term per kernel tap
         images = bands * (2 if "dn" in outputs else 1) + noisy * 4 * (1 + bases)
         seconds += pixels * images * (2 * blur.half_width + 1) ** 2 / _BLUR_TAPS_PER_S
-    workers = min(os.cpu_count() or 1, 8)
+    workers = estimate_workers()
     streamed = "radiance" in outputs and pixels * scratch > STREAM_ABOVE_BYTES
     beside = memory_beside_renderer(pixels)
     first_pass_bytes = 0
@@ -718,8 +746,8 @@ def estimate_run(
         beside += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
     memory = PROCESS_BYTES + figures.total_bytes + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
-    if surfaces:  # the shapes kept, and those being built
-        memory += CACHE_BYTES + workers * _SURFACE_WORK_BYTES
+    cache, per_thread = surface_memory_bytes(bundle)
+    memory += cache + workers * per_thread
     ground, terrain_bytes = bundle.expanded_scene.ground, 0
     if isinstance(ground, TerrainGround):
         # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
@@ -750,6 +778,6 @@ def estimate_run(
         estimate,
         figures,
         restarts,
-        per_tile_bytes=_SURFACE_WORK_BYTES if surfaces else 0,
+        per_tile_bytes=per_thread,
         workers=workers,
     )
