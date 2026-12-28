@@ -16,7 +16,7 @@ Formats, conventions and guarantees: ``docs/guides/products.md``.
 """
 
 from orss.io.envi import ENVI_DATA_TYPES, read_envi, write_envi
-from orss.io.geotiff import write_geotiff
+from orss.io.geotiff import write_geotiff, write_geotiff_cube
 from orss.io.limits import DEFAULT_READ_LIMITS, ReadLimits
 from orss.io.product import (
     LAYER_NAME_PATTERN,
@@ -80,6 +80,7 @@ __all__ = [
     "store_problems",
     "write_envi",
     "write_geotiff",
+    "write_geotiff_cube",
     "write_quicklook",
     "write_zarr",
 ]
