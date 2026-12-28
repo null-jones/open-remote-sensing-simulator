@@ -165,11 +165,23 @@ def class_forecast(
     return min(spec.count, _MOST_DRAWN), tuple(out)
 
 
-@lru_cache(maxsize=32)
 def cached_forecast(
     revision_id: str, text: str, library_key: str, folder: str | None = None
 ) -> tuple[int, tuple[ClassForecast, ...]]:
-    """:func:`class_forecast`, kept per revision of a document and library."""
+    """:func:`class_forecast`, kept per revision of a document and library, and per content of
+    the sensor document it names."""
+    from orss.services.datasets import load_dataset
+
+    spec = load_dataset(text, folder)
+    sensor = None if spec.sensor.document is None else spec.named_sensor()
+    content = "" if sensor is None else sensor.model_dump_json()
+    return _forecast(revision_id, text, library_key, folder, content)
+
+
+@lru_cache(maxsize=32)
+def _forecast(
+    revision_id: str, text: str, library_key: str, folder: str | None, sensor: str
+) -> tuple[int, tuple[ClassForecast, ...]]:
     from orss.services.datasets import load_dataset
     from orss.services.recipes import asset_library
 

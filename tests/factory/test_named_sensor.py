@@ -643,3 +643,18 @@ def test_cr2_a4_only_the_drone_cameras_timings_are_kept(
     journal = dataset_jobs._journal_of(context, item, spec, preview=False)  # type: ignore[arg-type]
     journal({"chip": {"state": "made", "seconds": 30.0, "recipe": "car_park"}})
     assert len(kept) == (0 if named else 1)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        ("center_nm: 2200", "center_nm: 8600", "above 2500 nm"),
+        ("fwhm_nm: 180}", "fwhm_nm: 180, native_gsd_m: 0.3}", "whole multiple"),
+    ],
+)
+def test_cr2_a2_bands_a_set_cannot_make_are_refused_at_load(
+    tmp_path: Path, old: str, new: str, said: str
+) -> None:
+    with pytest.raises(SpecValidationError, match=said) as found:
+        swir(tmp_path, SWIR.replace(old, new))
+    assert [i.path for i in found.value.issues] == ["/sensor/document"]

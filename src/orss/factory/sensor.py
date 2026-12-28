@@ -15,6 +15,7 @@ from orss.specs.base import name_listing
 
 __all__ = [
     "MIN_ACROSS_PX",
+    "band_problems",
     "gsd_of",
     "preset_assumptions",
     "preset_licence",
@@ -80,6 +81,30 @@ def preset_sensor(name: str) -> SensorSpec:
 
     found = load_preset("sensor", name)
     assert isinstance(found, SensorSpec)  # noqa: S101 - a sensor preset
+    return found
+
+
+def band_problems(sensor: SensorSpec, low_m: float, high_m: float) -> list[str]:
+    """Bands a set cannot make, with pixels of ``low_m`` to ``high_m`` on the ground: thermal
+    ones, and coarser ones whose ``native_gsd_m`` is not a whole number of those pixels."""
+    table = sensor.band_table()
+    found = []
+    if thermal := [b.id for b in table if b.center_nm > 2500]:
+        found.append(
+            f"bands {name_listing(thermal)} lie above 2500 nm: a data set holds reflected "
+            "sunlight only; take them out"
+        )
+    for band in table:
+        native = band.native_gsd_m
+        if native is None:
+            continue
+        ratio = native / high_m
+        if low_m != high_m or round(ratio) < 1 or abs(ratio - round(ratio)) > 1e-6 * ratio:
+            found.append(
+                f"band {band.id} has native_gsd_m {native:g}, which must be a whole multiple of "
+                f"one ground pixel (set view.gsd_m to a single value; now {low_m:g} to "
+                f"{high_m:g} m)"
+            )
     return found
 
 

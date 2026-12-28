@@ -802,12 +802,15 @@ class DatasetSpec(SpecModel):
                     None,
                 )
             )
-        if self.recipe != "site" and not problems:
-            gsd = named.gsd_of(sensor)
-            if not isinstance(sensor.camera, GsdCamera) and "gsd_m" in self.view.model_fields_set:
-                gsd = self.view.gsd_m.max
-            if why := named.small_scene_problem(self._scene_sizes(gsd), gsd):
-                problems.append(Problem(("sensor", field), IssueCode.OUT_OF_RANGE, why, gsd))
+        gsd = named.gsd_of(sensor)
+        low = gsd
+        if not isinstance(sensor.camera, GsdCamera) and "gsd_m" in self.view.model_fields_set:
+            low, gsd = self.view.gsd_m.min, self.view.gsd_m.max
+        for said in named.band_problems(sensor, low, gsd):
+            problems.append(Problem(("sensor", field), IssueCode.OUT_OF_RANGE, said, None))
+        judged = self.recipe != "site" and not problems
+        if judged and (why := named.small_scene_problem(self._scene_sizes(gsd), gsd)):
+            problems.append(Problem(("sensor", field), IssueCode.OUT_OF_RANGE, why, gsd))
         return problems
 
     @model_validator(mode="before")
