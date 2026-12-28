@@ -155,6 +155,8 @@ layers in depth, surface scum and a turbidity in NTU. Upright walls stand at the
 every step (wall_material: optional). depth may slope (needs an outline): {type: slope, depth_m: 2,
 at_m: [0, 0], slope_deg: 5, down_toward_deg: 90}. Not with terrain; bottoms are matt; nothing may
 lie wholly under water. Truth outputs: water_depth, water_depth_below.
+Water fills everything below its level: give a boat floating: true and the inside of its hull
+stays dry. Put its waterline at the water's level; the run warns where a hull lets water in.
 new_scene recipe=pool writes an example.
 
 ## Terrain
