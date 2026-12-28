@@ -358,8 +358,11 @@ function Page(props: {
   const gsd =
     (document?.['view'] as { gsd_m?: { min: number; max: number } } | undefined)?.gsd_m ??
     kind.sensors[0]!.gsd_m;
+  // a switch a written document does not name is off; before there is one, as a new set has it
   const value = (control: Control) =>
-    (valueAt(document, control.path) ?? kind.first.values?.[control.id]) as Val;
+    control.type === 'switch' && document
+      ? valueAt(document, control.path) === true
+      : ((valueAt(document, control.path) ?? kind.first.values?.[control.id]) as Val);
   const disabled = !!name && !document;
 
   const info = name && !stale ? plan.data : undefined;

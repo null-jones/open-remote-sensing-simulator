@@ -18,6 +18,7 @@ from orss.scene.recipes._parking import (
 )
 from orss.scene.recipes.parking.boxes import markings_layers
 from orss.scene.recipes.parking.geometry import (
+    Polygon,
     add,
     left_of,
     unit,
@@ -47,12 +48,12 @@ def wheelchair(bay: Bay) -> list[Document]:
     ]  # fmt: skip
 
 
-def bay_lines(site: Site) -> list[Document]:
+def bay_lines(site: Site, bays: tuple[Bay, ...] | None = None) -> list[Document]:
     """Both sides of every bay and, where rows meet back to back or the lot ends, its far
     end; a parallel bay has its ends and its road side. A line two bays share is drawn once."""
     seen: set[tuple[tuple[float, float], ...]] = set()
     out = []
-    for bay in site.bays:
+    for bay in site.bays if bays is None else bays:
         p = bay.polygon
         edges = [(p[1], p[2]), (p[3], p[0])]
         if bay.kind == "parallel":
@@ -64,6 +65,40 @@ def bay_lines(site: Site) -> list[Document]:
             if key not in seen:
                 seen.add(key)
                 out.append(paint_segment(a, b))
+    return out
+
+
+def _bay_line_layers(site: Site, white: str, left: float) -> list[Document]:
+    """The bay lines, each section of a large lot with its own share of paint left."""
+    if not site.zones:
+        return markings_layers("bay_lines", white, bay_lines(site), left)
+    # in three strengths, not one for each section: the checker counts every layer's time
+    strengths: dict[float, list[Bay]] = {}
+    for bay, number in zip(site.bays, site.bay_zones, strict=True):
+        factor = site.zones[number].paint if number >= 0 else 1.0
+        factor = 0.75 if factor < 0.85 else (1.1 if factor > 1.0 else 0.95)
+        strengths.setdefault(factor, []).append(bay)
+    out = []
+    for number, (factor, bays) in enumerate(sorted(strengths.items()), start=1):
+        kept = round(min(1.0, max(0.17, left * factor)), 4)
+        out += markings_layers(f"bay_lines_{number}", white, bay_lines(site, tuple(bays)), kept)
+    return out
+
+
+def zebra(crossing: Polygon) -> list[Document]:
+    """The stripes of a zebra crossing: each as long as the crossing is wide, lying along the
+    traffic, 0.5 m broad with 0.5 m between (chosen). ``crossing`` is a rectangle whose first
+    and third edges are its two ends."""
+    a, b, c, d = crossing
+    length = math.dist(a, d)
+    count = max(1, int((length + 0.5) // 1.0))
+    first = (length - (count - 1.0)) / 2
+    out = []
+    for k in range(count):
+        share = (first + k) / length
+        start = (a[0] + (d[0] - a[0]) * share, a[1] + (d[1] - a[1]) * share)
+        end = (b[0] + (c[0] - b[0]) * share, b[1] + (c[1] - b[1]) * share)
+        out.append(paint_segment(start, end, 0.5))
     return out
 
 
@@ -131,9 +166,14 @@ def paint_layers(params: CarParkParams, site: Site, use: Materials) -> list[Docu
             at = add(add(way.a, t, float(s)), n, side)
             drains.append(paint_segment(add(at, t, -0.22), add(at, t, 0.22), 0.3))
 
+    for q in site.marked:  # the three sides that are not on the lane
+        yellow += [paint_segment(a, b, 0.14) for a, b in ((q[1], q[2]), (q[2], q[3]), (q[3], q[0]))]
+    crossings = [s for q in site.crossings for s in zebra(q)]
+
     return [
-        *markings_layers("bay_lines", white, bay_lines(site), left),
-        *markings_layers("accessible_marks", use("yellow_paint"), yellow, left),
+        *_bay_line_layers(site, white, left),
+        *(markings_layers("crossings", white, crossings, left) if crossings else []),
+        *(markings_layers("accessible_marks", use("yellow_paint"), yellow, left) if yellow else []),
         *markings_layers("aisle_marks", white, arrows, traffic),
         # cast iron grates: dark
         *markings_layers("drains", use("sealant"), drains, 1.0),

@@ -173,7 +173,10 @@ def _chip_problems(folder: Path) -> list[str]:
         if not np.isfinite(data).all():
             problems.append(f"{name} has values that are not finite")
     image = cubes["image"]
-    if np.any(np.ptp(image.reshape(-1, image.shape[-1]), axis=0) <= 0):
+    flat = np.ptp(image.reshape(-1, image.shape[-1]), axis=0) <= 0
+    # a band the air closes may be one value without sensor noise
+    flat[np.asarray(chip.get("bands_without_ground", ()), int)] = False
+    if np.any(flat):
         problems.append("image is constant in a band")
     for name, names in (("mask_class", CLASSES), ("mask_surface", SURFACES)):
         ids = set(np.unique(masks[name]).tolist())
@@ -276,7 +279,7 @@ class ChipNoise:
     lines: list[str]
     """Why the chip keeps the set from release."""
     state: str
-    """``"met"``, ``"above"`` or ``"unknown"``."""
+    """``"met"``, ``"above"``, ``"unknown"`` or ``"none"`` (the sensor has no noise)."""
     judged: set[str]
     unjudged: set[str]
     recipe: str
@@ -287,6 +290,8 @@ class ChipNoise:
 def chip_noise(chip: Mapping[str, Any]) -> ChipNoise:
     """The noise rule (:mod:`orss.factory.noise`) on a chip's record."""
     recipe = str(chip["recipe"])
+    if chip.get("sensor_noise") == "none":  # nothing to compare the renderer's noise with
+        return ChipNoise([], "none", set(), set(), recipe, {})
     ratios: dict[str, tuple[float, str]] = {}
     lines: list[str] = []
     judged: set[str] = set()

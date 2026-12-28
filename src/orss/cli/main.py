@@ -1019,7 +1019,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
             from orss.services.recipes import asset_library
 
             _take_data(say_spectra=False)  # as build does, so that both say the same
-            spec = load_dataset(document.read_bytes())
+            spec = load_dataset(document.read_bytes(), document.parent)
             library = asset_library(assets)
             found = plan_dataset(spec, library, folder=document.parent)
             typer.echo(f"{found.count} chips, about {found.bytes / 1e9:.2f} GB on disk")
@@ -1109,7 +1109,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
                     typer.echo(message, err=True)
 
             _take_data(say_spectra=pack is None)
-            spec = load_dataset(document.read_bytes())
+            spec = load_dataset(document.read_bytes(), document.parent)
             report = build_dataset(
                 spec,
                 out,
@@ -1200,7 +1200,7 @@ def _add_dataset_commands(dataset_app: typer.Typer) -> None:
 
             _take_data(say_spectra=pack is None)
             written = dataset_chip(
-                load_dataset(document.read_bytes()),
+                load_dataset(document.read_bytes(), document.parent),
                 index,
                 out,
                 library=asset_library(assets),

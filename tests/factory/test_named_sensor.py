@@ -1,0 +1,282 @@
+"""CR-2: a data set names a sensor document or a shipped preset instead of bands."""
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import tifffile
+from tests.factory.fake_run import fake_render
+from tests.factory.test_draws import dataset
+from tests.scene.recipes.fake_library import make_library
+
+from orss.errors import OrssError, SpecValidationError
+from orss.factory.chip import OPAQUE_GROUND_SHARE
+from orss.factory.documents import scene_documents
+from orss.factory.draws import draw_scene
+from orss.factory.sensor import preset_sensor
+from orss.factory.spec import DatasetSpec
+from orss.instrument.spec.models import SensorSpec
+from orss.scene.recipes.assets import AssetLibrary
+from orss.services.dataset_timing import chip_memory_bytes, estimate_time
+from orss.services.datasets import (
+    _band_facts,
+    _plain,
+    build_dataset,
+    dataset_chip,
+    load_dataset,
+    plan_dataset,
+)
+from orss.services.run import load_run, plan_run
+
+TERMINALS = {
+    "lawn": {"share": 0},
+    "terminal": {"share": 1, "surroundings_m": 600},
+    "splits": {"train": 4, "val": 0, "test": 0, "test_assets": 0},
+    "held_out_assets": [],
+}
+CAR_PARKS = {
+    "lawn": {"share": 0},
+    "splits": {"train": 4, "val": 0, "test": 0, "test_assets": 0},
+    "held_out_assets": [],
+}
+HEAD = "kind: dataset\nschema_version: 0\nseed: 3\n"
+LINES = (
+    "lawn: {share: 0}\nheld_out_assets: []\n"
+    "splits: {train: 4, val: 1, test: 1, test_assets: 0}\ncount: 6\n"
+)
+SWIR = """kind: sensor
+schema_version: 0
+bands:
+  type: list
+  items:
+    - {id: s1, center_nm: 1610, fwhm_nm: 90}
+    - {id: s2, center_nm: 2200, fwhm_nm: 180}
+camera: {type: framing, focal_length_mm: 100, pixel_pitch_um: 15, columns: 64, rows: 64}
+platform: {altitude_m: 800}
+"""
+
+
+def refused(**fields: Any) -> str:
+    with pytest.raises(ValueError) as found:  # noqa: PT011 - the message is checked
+        dataset(**fields)
+    return str(found.value)
+
+
+def swir(tmp_path: Path, text: str = SWIR, extra: str = "") -> DatasetSpec:
+    (tmp_path / "swir.yaml").write_text(text)
+    document = HEAD + "sensor: {document: swir.yaml, chip_px: 64}\n" + extra
+    return load_dataset(document, tmp_path)
+
+
+def test_cr2_a1_a_preset_gives_bands_altitude_and_ground_pixel() -> None:
+    spec = dataset(sensor={"preset": "sentinel2a_msi", "chip_px": 96}, **TERMINALS)
+    assert spec.band_count() == 13
+    assert spec.altitude_m() == 786_000
+    assert (spec.gsd_range().min, spec.gsd_range().max) == (10, 10)
+    documents = scene_documents(spec, draw_scene(spec, 0))
+    sensor = SensorSpec.model_validate(documents.sensor)
+    assert sensor.camera.type == "gsd"
+    assert (sensor.camera.rows(), sensor.camera.columns()) == (96, 96)
+    assert sensor.bands == preset_sensor("sentinel2a_msi").bands
+    assert sensor.noise is not None
+    assert "dn" in documents.run["outputs"]
+
+
+def test_cr2_a1_a_sensor_document_is_read_from_the_datasets_folder(tmp_path: Path) -> None:
+    spec = swir(tmp_path)
+    assert [b.center_nm for b in spec.named_sensor().band_table()] == [1610, 2200]  # type: ignore[union-attr]
+    assert spec.gsd_range().min == pytest.approx(0.12, rel=1e-9, abs=0)  # 800 m * 15 um / 100 mm
+    with pytest.raises(OrssError, match="has not been read"):
+        load_dataset(HEAD + "sensor: {document: swir.yaml}\n").named_sensor()
+
+
+def test_cr2_a1_a_framing_camera_may_draw_the_ground_pixel_and_keeps_its_f_number() -> None:
+    fields = {"sensor": {"preset": "generic_vnir_swir_10nm", "chip_px": 64}, **CAR_PARKS}
+    spec = dataset(view={"gsd_m": {"min": 0.5, "max": 0.5}}, **fields)
+    made = SensorSpec.model_validate(scene_documents(spec, draw_scene(spec, 0)).sensor)
+    assert made.camera.focal_length_mm == pytest.approx(180.0, rel=1e-9, abs=0)  # 3000 m, 30 um
+    assert made.optics.aperture_diameter_mm == pytest.approx(90.0, rel=1e-6, abs=0)  # f/2
+    assert dataset(**fields).gsd_range().max == 1.0
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        ({"sensor": {"preset": "sentinel9"}}, "sensor presets are"),
+        ({"sensor": {"preset": "sentinel2a_msi", "document": "a.yaml"}}, "not both"),
+        (
+            {"sensor": {"preset": "sentinel2a_msi", "altitude_m": 100}},
+            "/altitude_m: must be left out",
+        ),
+        (
+            {"sensor": {"preset": "sentinel2a_msi"}, "view": {"gsd_m": {"min": 1, "max": 1}}},
+            "records pixels of 10 m",
+        ),
+        ({"sensor": {"preset": "sentinel2a_msi"}}, "car parks are at most"),
+        (
+            {"sensor": {"preset": "landsat8_oli"}, "lawn": {"share": 1}},
+            "lawns are at most 45 m",
+        ),
+    ],
+)
+def test_cr2_a2_what_cannot_be_drawn_is_refused_with_its_field(
+    fields: dict[str, Any], said: str
+) -> None:
+    assert said in refused(**fields)
+
+
+def test_cr2_a2_a_small_scene_under_a_satellite_pixel_is_warned_of() -> None:
+    spec = dataset(sensor={"preset": "sentinel2a_msi", "chip_px": 256}, **TERMINALS)
+    assert spec.scale_warnings() == ()  # 384 + 2 * 600 m is over half of 2560 m
+    wide = dataset(sensor={"preset": "sentinel2a_msi", "chip_px": 512}, **TERMINALS)
+    assert "container terminals cover at most 32%" in wide.scale_warnings()[0]
+    large = dataset(
+        sensor={"preset": "sentinel2a_msi", "chip_px": 64},
+        car_park={"fill_image": True},
+        **CAR_PARKS,
+    )
+    assert "bare ground of one material" in large.scale_warnings()[0]
+    assert any("bare ground" in line for line in plan_dataset(large).site_warnings)
+
+
+def test_cr2_a3_a_sensor_without_noise_has_no_digital_numbers(tmp_path: Path) -> None:
+    documents = scene_documents(swir(tmp_path), draw_scene(swir(tmp_path), 0))
+    assert "dn" not in documents.run["outputs"]
+    assert "radiance" in documents.run["outputs"]
+
+
+def test_cr2_a4_memory_disk_and_time_count_the_bands() -> None:
+    drone = dataset(sensor={"chip_px": 256}, **CAR_PARKS)
+    many = dataset(sensor={"preset": "generic_vnir_swir_10nm"}, **CAR_PARKS)
+    assert chip_memory_bytes(many) > chip_memory_bytes(drone) + 1e9
+    assert plan_dataset(many).bytes > 20 * plan_dataset(drone).bytes
+    assert (
+        estimate_time(many, range(4), []).central_s > estimate_time(drone, range(4), []).central_s
+    )
+
+
+def test_cr2_a4_a_set_too_large_for_memory_is_refused_with_a_way_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("ORSS_MEMORY_BUDGET_GB", "4")
+    spec = dataset(sensor={"preset": "generic_vnir_swir_10nm", "chip_px": 512}, **CAR_PARKS)
+    assert any("will be refused" in line for line in plan_dataset(spec).site_warnings)
+    with pytest.raises(SpecValidationError, match=r"lower sensor\.chip_px"):
+        build_dataset(spec, tmp_path / "out", cache=tmp_path / "cache")
+    assert not (tmp_path / "out").exists()
+
+
+def test_cr2_a5_a_set_of_bands_is_written_as_before() -> None:
+    plain = _plain(dataset(), exclude_defaults=False)
+    assert "preset" not in plain["sensor"]
+    assert "document" not in plain["sensor"]
+    assert plain["view"]["gsd_m"] == {"min": 0.1, "max": 0.15}
+    assert chip_memory_bytes(dataset()) > 0
+
+
+def test_cr2_a5_a_named_set_round_trips_through_its_written_form() -> None:
+    spec = dataset(sensor={"preset": "sentinel2a_msi", "chip_px": 96}, **TERMINALS)
+    written = _plain(spec, exclude_defaults=False)
+    assert written["sensor"] == {"chip_px": 96, "preset": "sentinel2a_msi"}
+    again = DatasetSpec.model_validate(written)
+    assert [draw_scene(again, i) for i in range(3)] == [draw_scene(spec, i) for i in range(3)]
+    assert np.isclose(again.gsd_range().max, 10)
+
+
+def test_cr2_a3_a_chip_of_a_silent_sensor_says_so_and_has_no_digital_numbers(
+    tmp_path: Path,
+) -> None:
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    spec = swir(tmp_path, extra=LINES)
+    dataset_chip(spec, 0, tmp_path / "chip", library=library, render=fake_render)
+    chip = json.loads((tmp_path / "chip" / "chip.json").read_text())
+    assert chip["sensor_noise"] == "none"
+    assert chip["bands_nm"] == [1610, 2200]
+    assert chip["fwhm_nm"] == [90, 180]
+    names = {p.name for p in (tmp_path / "chip").iterdir()}
+    assert "dn.tif" not in names
+    with np.load(tmp_path / "chip" / "image.npz") as held:
+        assert held["image"].shape == (64, 64, 2)
+        assert held["wavelength_nm"].tolist() == [1610, 2200]
+        assert held["fwhm_nm"].tolist() == [90, 180]
+        assert np.isfinite(held["image"]).all()
+        image = held["image"]
+    with tifffile.TiffFile(tmp_path / "chip" / "image.tif") as tiff:
+        about = json.loads(tiff.pages[0].description)
+        np.testing.assert_array_equal(tiff.asarray(), image)
+    assert about["fwhm_nm"] == [90, 180]
+
+
+def test_cr2_a6_a_build_gives_the_cards_statistics_over_the_training_split(
+    tmp_path: Path,
+) -> None:
+    library = AssetLibrary.open([make_library(tmp_path / "lib")])
+    spec = swir(tmp_path, extra=LINES)
+    report = build_dataset(
+        spec, tmp_path / "set", library=library, cache=tmp_path / "cache", render=fake_render
+    )
+    assert report.complete
+    lines = (tmp_path / "set" / "manifest.jsonl").read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]
+    train = [r for r in records if r["split"] == "train"]
+    values = np.concatenate(
+        [np.load(tmp_path / "set" / "chips" / r["id"] / "image.npz")["image"] for r in train]
+    ).reshape(-1, 2)
+    card = (tmp_path / "set" / "README.md").read_text()
+    assert "## The sensor" in card
+    assert "The sensor states no noise" in card
+    assert "Bands the air closes" not in card
+    for mean, std in zip(values.mean(axis=0), values.std(axis=0), strict=True):
+        assert f"{mean:.5f}" in card
+        assert f"{std:.5f}" in card
+    assert (tmp_path / "set" / "sensor.yaml").is_file()
+    again = load_dataset((tmp_path / "set" / "dataset.yaml").read_bytes(), tmp_path / "set")
+    assert again.named_sensor() == spec.named_sensor()
+
+
+@pytest.mark.external
+def test_cr2_a3_the_band_facts_mark_the_bands_the_air_closes(tmp_path: Path) -> None:
+    """Needs the gas table. The air is opaque at 1380 nm and nearly clear at 560 nm: the
+    atmosphere's transmission of water vapour at 1.38 um is near 0, at 560 nm over 0.6 both
+    ways for a clear summer sky."""
+    sensor = SWIR
+    for old, new in (
+        ("id: s1, center_nm: 1610, fwhm_nm: 90", "id: g, center_nm: 560, fwhm_nm: 30"),
+        ("id: s2, center_nm: 2200, fwhm_nm: 180", "id: c, center_nm: 1375, fwhm_nm: 20"),
+    ):
+        assert old in sensor
+        sensor = sensor.replace(old, new)
+    examples = Path(__file__).parents[2] / "examples"
+    shutil.copy(examples / "scenes" / "flat_site.yaml", tmp_path / "scene.yaml")
+    (tmp_path / "sensor.yaml").write_text(sensor)
+    (tmp_path / "run.yaml").write_text(
+        "kind: run\nschema_version: 0\nscene: {path: scene.yaml}\nsensor: {path: sensor.yaml}\n"
+        "atmosphere: {preset: midlatitude_summer_clear}\nseed: 1\noutputs: [radiance]\n"
+    )
+    bundle, pack = load_run(tmp_path / "run.yaml", None)
+    facts = _band_facts(plan_run(bundle, tmp_path, pack=pack))
+    clear, closed = facts.ground_share
+    assert 0.6 < clear < 1.05
+    assert closed < OPAQUE_GROUND_SHARE / 5
+    assert np.isfinite(facts.reflectance_per_radiance).all()
+    assert (facts.reflectance_per_radiance > 0).all()
+
+
+@pytest.mark.parametrize(
+    ("path", "said"),
+    [
+        ("missing.yaml", "there is no sensor document"),
+        ("../outside.yaml", "it may not leave"),
+    ],
+)
+def test_cr2_a1_a_sensor_document_that_cannot_be_read_names_its_field(
+    tmp_path: Path, path: str, said: str
+) -> None:
+    (tmp_path / "set").mkdir()
+    (tmp_path / "outside.yaml").write_text(SWIR)
+    with pytest.raises(SpecValidationError, match=said) as found:
+        load_dataset(HEAD + f"sensor: {{document: {path}}}\n", tmp_path / "set")
+    assert [i.path for i in found.value.issues] == ["/sensor/document"]

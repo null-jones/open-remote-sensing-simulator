@@ -177,6 +177,76 @@ def slab_footprints(site: Site, seed: int) -> list[Document]:
     return slabs + [inscribed(d).footprint() for d in site.drives] + frontage(site)
 
 
+def walkway_layers(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """The paved strips between the rows of a large lot (``footways`` keeps off the lot)."""
+    if not site.walkways:
+        return []
+    slabs = [inscribed(q).footprint() for q in site.walkways]
+    return [
+        _grass.noise(
+            "walkways",
+            use("concrete"),
+            1.0,
+            [1.0],
+            masks=[near_footprints(slabs)],
+            brightness=curve(params.condition, 0.02, 0.04, new=0.015),
+        )
+    ]
+
+
+def _older(use: Materials, ageing: float) -> str:
+    return use.tone(
+        "asphalt_section_old", "asphalt_dark", "asphalt_aged", min(1.0, ageing + 0.25), 1.04
+    )
+
+
+def zone_surfaces(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
+    """Sections of a large lot that were surfaced again, or never: newer or paler asphalt."""
+    new = [z.polygon for z in site.zones if z.surface == "new"]
+    old = [z.polygon for z in site.zones if z.surface == "old"]
+    out: list[Document] = []
+    ageing = wear_ageing(params)
+    for name, polygons, material, strength in (
+        ("resurfaced", new, patch_asphalt(use, ageing), 1.0),
+        # a little greyer than the rest: a difference, not a new surface
+        ("paler_sections", old, _older(use, ageing), 1.0),
+    ):
+        strokes = [
+            paint_segment(
+                ((a[0] + d[0]) / 2, (a[1] + d[1]) / 2),
+                ((b[0] + c[0]) / 2, (b[1] + c[1]) / 2),
+                math.dist(a, d),
+            )
+            for a, b, c, d in polygons
+        ]
+        if strokes:
+            out += markings_layers(name, material, strokes, strength)
+    joints = _joints(params.seed, [*new, *old])
+    if joints:  # where the new surface was sealed to the old: narrow, not quite straight
+        out += markings_layers("section_joints", use("sealant"), joints, 1.0)
+    return out
+
+
+def _joints(seed: int, polygons: list[Polygon]) -> list[Document]:
+    rng = stream(seed, "section_joints")
+    out = []
+    for polygon in polygons:
+        for a, b in zip(polygon, (*polygon[1:], polygon[0]), strict=True):
+            length = math.dist(a, b)
+            count = max(1, round(length / 4.0))
+            across = left_of(unit(a, b))
+            points = [
+                add(
+                    add(a, unit(a, b), length * i / count),
+                    across,
+                    float(rng.normal(0.0, 0.07)) if 0 < i < count else 0.0,
+                )
+                for i in range(count + 1)
+            ]
+            out += [paint_segment(p, q, 0.07) for p, q in itertools.pairwise(points)]
+    return out
+
+
 def footways(params: CarParkParams, site: Site, use: Materials) -> list[Document]:
     """The footways: concrete slabs with their joints, a few of them darker."""
     slabs = slab_footprints(site, params.seed)

@@ -54,12 +54,23 @@ class CarParkParams(RecipeParams):
         "as deep.",
     )
     standard: Literal["uk", "us", "nl"] = Field(default="uk", description="Bay and aisle sizes.")
-    layout: Literal["rows", "any", "blocks", "angled", "l_shape", "ring", "strip", "roadside"] = (
-        Field(
-            default="rows",
-            description="'rows': straight rows of bays by one aisle pattern. The others are "
-            "drawn from the seed (orss.scene.recipes.parking); 'any' draws the type too.",
-        )
+    layout: Literal[
+        "rows", "any", "blocks", "angled", "l_shape", "ring", "strip", "roadside", "large"
+    ] = Field(
+        default="rows",
+        description="'rows': straight rows of bays by one aisle pattern. 'large': a lot of "
+        "lot_width_m by lot_depth_m holding what fits, with a store, drive-throughs and "
+        "sections that differ. The others are drawn from the seed "
+        "(orss.scene.recipes.parking); 'any' draws the type too, never 'large'.",
+    )
+    lot_width_m: float | None = Field(
+        default=None,
+        ge=32,
+        le=260,
+        description="Side of a 'large' lot along the store front; 'bays' is then not used.",
+    )
+    lot_depth_m: float | None = Field(
+        default=None, ge=32, le=260, description="Other side of a 'large' lot, towards the street."
     )
     occupancy: float = Field(default=0.7, ge=0, le=1, description="Share of bays with a car.")
     building: str | None = Field(

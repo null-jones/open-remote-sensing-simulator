@@ -9,6 +9,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+import tifffile
+from numpy.typing import NDArray
 from PIL import Image, ImageDraw
 
 from orss import _os
@@ -20,7 +23,7 @@ from orss.factory.checks import (
     read_png,
     set_report,
 )
-from orss.factory.chip import draw_overlay
+from orss.factory.chip import OPAQUE_GROUND_SHARE, draw_overlay
 from orss.factory.labels import CLASSES, INSTANCE_CLASSES, SURFACES
 from orss.factory.noise import MIN_PIXELS, NOISE_LIMIT, region_name
 from orss.factory.spec import SPLITS, ChipSensor, DatasetSpec
@@ -31,6 +34,7 @@ __all__ = [
     "CARD_NAME",
     "LIMITS",
     "assemble",
+    "band_statistics",
     "card",
     "contact_sheet",
     "manifest_entry",
@@ -332,7 +336,15 @@ def _quality(records: Sequence[Mapping[str, Any]], report: Mapping[str, Any]) ->
         )
         + ".",
         "",
-        *_noise_lines(report),
+        *(
+            [
+                "The sensor states no noise, so the renderer's noise is not compared with "
+                "one; `chip.json` gives it (`noise`, `render`).",
+                "",
+            ]
+            if all(chip.get("sensor_noise") == "none" for chip in records)
+            else _noise_lines(report)
+        ),
     ]
     fills: dict[tuple[str, str, float, float], float | None] = {}
     for chip in records:
@@ -382,8 +394,127 @@ def _blur_words(blur: MtfBlur | PartsBlur) -> str:
     return words
 
 
+def band_statistics(
+    chips: Mapping[str, Path], records: Mapping[str, Mapping[str, Any]], split: str = "train"
+) -> tuple[NDArray[np.float64], NDArray[np.float64], int]:
+    """Mean and standard deviation of ``image.tif`` in each band over every pixel of the
+    chips of ``split``, and the number of chips. Chips are read one at a time."""
+    count: Any = 0
+    total: Any = 0.0
+    square: Any = 0.0
+    found = 0
+    for key, folder in sorted(chips.items()):
+        if records[key]["split"] != split:
+            continue
+        image = tifffile.imread(folder / "image.tif").astype(np.float64)
+        values = image.reshape(-1, image.shape[-1])
+        good = np.isfinite(values)
+        values = np.where(good, values, 0.0)
+        count = count + good.sum(axis=0)
+        total = total + values.sum(axis=0)
+        square = square + (values**2).sum(axis=0)
+        found += 1
+    if not found:
+        return np.empty(0), np.empty(0), 0
+    mean = total / np.maximum(count, 1)
+    spread = np.sqrt(np.maximum(square / np.maximum(count, 1) - mean**2, 0.0))
+    return np.asarray(mean), np.asarray(spread), found
+
+
+_NOISE_WORDS = {
+    "none": (
+        "**The sensor states no noise**, and no aperture: there is no detector or product "
+        "noise and there are no digital numbers. image.tif is the camera's apparent "
+        "reflectance; its only grain is the renderer's."
+    ),
+    "signal_to_noise": (
+        "Noise is drawn from the sensor's published signal-to-noise ratios. `dn.tif` holds the "
+        "product's digital numbers (0 is no data; `chip.json` turns them into radiance), and "
+        "image.tif is calibrated from them."
+    ),
+    "detector": (
+        "Noise is drawn by the sensor's detector (shot, read, dark, quantisation). `dn.tif` "
+        "holds its digital numbers (`chip.json` turns them into radiance), and image.tif is "
+        "calibrated from them."
+    ),
+}
+
+
+def _sensor_lines(
+    spec: DatasetSpec, chips: Mapping[str, Path], records: Mapping[str, Mapping[str, Any]]
+) -> list[str]:
+    """The card's account of a named sensor and its images."""
+    named = spec.named_sensor()
+    if named is None or not records:
+        return []
+    # the set's manifest keeps only part of a chip's record
+    records = {
+        key: json.loads((folder / "chip.json").read_text(encoding="utf-8"))
+        | {"split": records[key]["split"]}
+        for key, folder in sorted(chips.items())
+    }
+    first = next(iter(records.values()))
+    wavelengths, fwhm = first["bands_nm"], first["fwhm_nm"]
+    gsd = spec.gsd_range()
+    pixel = f"{gsd.min:g}" if gsd.min == gsd.max else f"{gsd.min:g} to {gsd.max:g}"
+    source = (
+        f"preset `{spec.sensor.preset}`"
+        if spec.sensor.preset is not None
+        else "the sensor document `sensor.yaml`"
+    )
+    closed = Counter(i for r in records.values() for i in r["bands_without_ground"])
+    lines = [
+        "## The sensor",
+        "",
+        f"{first['sensor_name']} ({source}): {len(wavelengths)} bands from "
+        f"{min(wavelengths):g} to {max(wavelengths):g} nm, ground pixel {pixel} m, "
+        f"{spec.altitude_m():g} m up, {spec.sensor.chip_px} pixels square.",
+        "",
+        _NOISE_WORDS[first["sensor_noise"]],
+        "",
+        *(
+            [
+                "**Bands the air closes** (a white ground would add under "
+                f"{OPAQUE_GROUND_SHARE:.0%} apparent reflectance): image.tif holds what the "
+                "sensor records there, air and noise, **not the ground**; leave them out of "
+                "training on surfaces. surface_reflectance.tif is still the truth.",
+                "",
+                *[
+                    f"* band {i}: {wavelengths[i]:g} nm (in {n} of {len(records)} chips)"
+                    for i, n in sorted(closed.items())
+                ],
+                "",
+            ]
+            if closed
+            else ["The ground shows in every band.", ""]
+        ),
+        *[f"* {line}" for line in spec.scale_warnings()],
+        *([""] if spec.scale_warnings() else []),
+        "Each chip's `image.npz` holds `image` (rows, columns, bands), `wavelength_nm`, "
+        "`fwhm_nm` and `band_names`; the TIFF files give the same wavelengths and widths in "
+        "their ImageDescription (JSON).",
+        "",
+    ]
+    mean, spread, found = band_statistics(chips, records)
+    if found:
+        lines += [
+            f"Apparent reflectance in each band over every pixel of the {_plural(found, 'chip')} "
+            "of the training split (for normalising):",
+            "",
+            "| band | nm | FWHM nm | mean | standard deviation |",
+            "|---|---|---|---|---|",
+            *[
+                f"| {i} | {w:g} | {f:g} | {m:.5f} | {s:.5f} |"
+                for i, (w, f, m, s) in enumerate(zip(wavelengths, fwhm, mean, spread, strict=True))
+            ],
+            "",
+        ]
+    return lines
+
+
 def _blur_line(spec: DatasetSpec) -> str:
-    blur = spec.sensor.blur
+    named = spec.named_sensor()
+    blur = spec.sensor.blur if named is None else named.optics.blur
     if blur is None or (
         isinstance(blur, PartsBlur)
         and not any(
@@ -397,7 +528,7 @@ def _blur_line(spec: DatasetSpec) -> str:
         f"{_blur_words(blur)}: the blur of image.tif and radiance.tif; the labels and "
         "surface_reflectance.tif are not blurred."
     )
-    if blur == ChipSensor().blur:
+    if named is None and blur == ChipSensor().blur:
         text += (
             " It is our assumption for a small aerial camera, not a measurement of one. Blur "
             "also correlates the renderer's noise between neighbouring pixels (about 0.4): "
@@ -520,7 +651,8 @@ def card(
     """The dataset card (Markdown). ``warnings`` are of the inputs of every chip (a synthetic
     sun, no gas absorption); they head the card and stand under its limits."""
     assets, spectra, notices, licences = _credits(chips)
-    records = [read_json(f / "chip.json") for f in chips.values()]
+    by_key = {key: read_json(f / "chip.json") for key, f in chips.items()}
+    records = list(by_key.values())
     runs = [chip["run"] for chip in records]
     versions = sorted({json.dumps(run["versions"], sort_keys=True) for run in runs})
     renderers = sorted({str(run["renderer"]) for run in runs})
@@ -562,6 +694,7 @@ def card(
         + ".",
         "",
         *(_layout_notes(records)),
+        *_sensor_lines(spec, chips, by_key),
         *_quality(records, report),
         "## Labels",
         "",

@@ -1,0 +1,126 @@
+"""A data set's named sensor: a shipped preset or a sensor document instead of ``bands``.
+
+The sensor brings its bands, detector or published noise, optics, blur, altitude and ground
+pixel. A data set draws the image size (``chip_px``) and, for a camera given by its optics, may
+draw the ground pixel; a camera given by its ground pixel keeps it.
+"""
+
+import importlib
+
+from orss.instrument.spec.models import GsdCamera, SensorSpec
+from orss.scene.recipes import CarParkParams
+from orss.scene.recipes.parking.large import MOST_SIDE_M
+from orss.specs.base import name_listing
+
+__all__ = [
+    "MIN_ACROSS_PX",
+    "gsd_of",
+    "preset_names",
+    "preset_sensor",
+    "scene_sizes_m",
+    "small_scene_problem",
+    "small_scene_warnings",
+]
+
+MIN_ACROSS_PX = 8
+"""A scene narrower than this many pixels makes a chip that shows nothing of it (chosen)."""
+_HALF = 0.5
+
+# the package's ``car_park`` is the function; the module has the layout
+_CAR_PARK = importlib.import_module("orss.scene.recipes.car_park")
+_TERMINAL = importlib.import_module("orss.scene.recipes.terminal")
+
+
+def preset_names() -> tuple[str, ...]:
+    from orss.services.specs.preset_catalog import list_presets
+
+    return list_presets("sensor")
+
+
+def preset_sensor(name: str) -> SensorSpec:
+    """The shipped sensor preset ``name``.
+
+    Raises:
+        ValueError: there is none; the message lists them.
+    """
+    if name not in preset_names():
+        raise ValueError(
+            f"there is no sensor preset {name[:80]!r}; sensor presets are "
+            f"{name_listing(preset_names())}"
+        )
+    from orss.services.specs.presets import load_preset
+
+    found = load_preset("sensor", name)
+    assert isinstance(found, SensorSpec)  # noqa: S101 - a sensor preset
+    return found
+
+
+def gsd_of(sensor: SensorSpec) -> float:
+    """The sensor's own ground pixel at nadir, m."""
+    camera = sensor.camera
+    if isinstance(camera, GsdCamera):
+        return camera.gsd_m
+    ratio = camera.pixel_pitch_um * 1e-3 / camera.focal_length_mm
+    return round(sensor.platform.altitude_m * ratio, 6)
+
+
+def scene_sizes_m(
+    bays_max: int,
+    fill_image: bool,
+    image_m: float,
+    lawn_m: float,
+    surroundings_m: float,
+    lawn_share: float,
+    terminal_share: float,
+    test_assets: int,
+) -> dict[str, float]:
+    """The widest side each recipe's scene can have, m, for the recipes the set draws."""
+    sizes: dict[str, float] = {}
+    if lawn_share + terminal_share < 1 or test_assets:
+        if fill_image:
+            sizes["car_park"] = min(1.35 * image_m, MOST_SIDE_M)
+        else:
+            plans = (
+                _CAR_PARK.layout(
+                    CarParkParams.model_validate({"bays": bays_max, "standard": standard})
+                )
+                for standard in ("uk", "us")
+            )
+            sizes["car_park"] = max(max(p.width_m, p.depth_m) for p in plans)
+    if lawn_share > 0:
+        sizes["lawn"] = lawn_m
+    if terminal_share > 0:
+        sizes["terminal"] = _TERMINAL.WIDTH_M + 2 * surroundings_m
+    return sizes
+
+
+_NAMES = {"car_park": "car parks", "lawn": "lawns", "terminal": "container terminals"}
+
+
+def small_scene_problem(sizes: dict[str, float], gsd_m: float) -> str | None:
+    """Why a chip of this ground pixel shows nothing of some recipe's scene, with ways out."""
+    small = {r: s for r, s in sizes.items() if s / gsd_m < MIN_ACROSS_PX}
+    if not small:
+        return None
+    what = "; ".join(
+        f"{_NAMES[r]} are at most {s:.0f} m, {s / gsd_m:.1f} pixels of {gsd_m:g} m"
+        for r, s in small.items()
+    )
+    return (
+        f"the chips would show almost nothing: {what} (at least {MIN_ACROSS_PX} are needed). "
+        "Use a sensor with a finer ground pixel, set car_park.fill_image: true (lots up to "
+        f"{MOST_SIDE_M:.0f} m) with a larger chip_px, or make container terminals "
+        "(terminal.share: 1, lawn.share: 0, splits.test_assets: 0)"
+    )
+
+
+def small_scene_warnings(sizes: dict[str, float], gsd_m: float, chip_px: int) -> list[str]:
+    """What a chip holds where a scene is under half of its side."""
+    image = gsd_m * chip_px
+    return [
+        f"{_NAMES[r]} cover at most {s / image:.0%} of a chip's side ({s:.0f} m of "
+        f"{image:.0f} m); the rest of each chip is bare ground of one material, not a "
+        "neighbourhood. A smaller chip_px gives less of it."
+        for r, s in sizes.items()
+        if s / image < _HALF
+    ]

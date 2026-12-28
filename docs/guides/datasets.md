@@ -22,15 +22,127 @@ or wrong field is refused with its path and what would be valid.
 | Varies | Default |
 |---|---|
 | Recipe | car park; 20 % of the train, val and test scenes are lawns |
-| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1 |
+| Car park | 16 to 48 bays, UK or US (test_assets: US), occupancy 0.1 to 0.95 (5 % are empty), condition 0 to 1; [made to the image](#car-parks-that-fill-the-image) with `fill_image` |
 | Lawn | 20 to 45 m each way, 0 to 6 trees, condition 0 to 1 |
 | Sun | a day of 2024, 8 to 16 h at longitude 0, latitude 35 to 58° N (a document may go south), redrawn above 70° zenith |
 | Air | mid-latitude summer (April to September north of the equator, October to March south of it) or winter; the tropical profile within 23.44° of the equator; AOD550 log-normal (median 0.12, 0.03 to 0.6); water vapour 1.5 to 3.8 cm or 0.4 to 1.1 cm; continental, urban, maritime |
 | View | ground pixel 0.10 to 0.15 m, up to 20° off nadir from any azimuth, any image heading, centre moved by up to a quarter of the paved area |
-| Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2 |
+| Camera | fixed: five bands, 256 x 256 pixels, 120 m up, f/2.2, or [any sensor](#any-frame-sensor) |
 
 None of these distributions is a measurement of real car parks or weather, and the look of a
 car park near condition 0.9 is not checked against photographs.
+
+## Any frame sensor
+
+Instead of `bands` and the camera's numbers, name a sensor:
+
+```yaml
+kind: dataset
+schema_version: 0
+seed: 1
+count: 100
+splits: {train: 14, val: 2, test: 2, test_assets: 0}
+held_out_assets: []
+lawn: {share: 0}
+terminal: {share: 1, surroundings_m: 600}
+view: {off_nadir_deg: {min: 0, max: 5}, offset_share: 0.1}
+sensor: {preset: sentinel2a_msi, chip_px: 96}
+```
+
+`sensor.preset` takes a [shipped sensor](sensors.md), `sensor.document` your own
+[sensor document](own-sensor.md) (a path from the dataset document's folder, or the project's).
+Only `chip_px` goes beside it: the bands, the detector or the published noise, the blur, the
+altitude and the ground pixel are the sensor's. A camera given by its optics (such as
+`generic_vnir_swir_10nm`, 211 bands, 1 m from 3000 m) may still draw `view.gsd_m`, keeping its
+f-number; a camera given by its ground pixel (the satellites) may not. The set keeps a copy of a
+sensor document as `sensor.yaml`.
+
+**Small scenes under a large pixel.** A car park of 48 bays is about 30 m across: three pixels
+of Sentinel-2. A set whose car parks, lawns or terminals are narrower than 8 pixels (a chosen
+figure) is refused, with the ways out: a finer sensor, `car_park.fill_image: true` (lots up to
+260 m) with a larger `chip_px`, or container terminals (with `surroundings_m` 600 to 700 for
+land around them). Where a scene is under half of a chip's side, the plan and the card say so.
+**The rest of such a chip is bare ground of one material, not a neighbourhood**, and at 10 m or
+more few vehicles reach 20 pixels, so nearly all of them are `iscrowd`: train on the class and
+surface layers, not on vehicle boxes.
+
+**Noise and digital numbers.** A sensor with a published signal-to-noise ratio (Sentinel-2,
+Landsat 8) or with an aperture (Dragonette, the generic spectrometer) gives its noise and its
+digital numbers, `dn.tif`. A sensor that states neither (WorldView Legion, or your document
+without them) gives images without sensor noise and no `dn.tif`, and the card says so; the
+renderer's own grain remains.
+
+**Bands the air closes**, such as 1375 nm or the water vapour at 1900 nm, are kept and marked:
+`chip.json` gives `band_ground_share` (the apparent reflectance a white ground would add at the
+sensor) and `bands_without_ground` (bands under 0.05, chosen), and the card lists them. There
+`image.tif` holds air and noise, not the ground. Nothing is divided by the small number.
+
+**Files.** Besides those of [one chip](#one-chip), such a chip holds `image.npz` with `image`
+`(rows, columns, bands)`, `wavelength_nm`, `fwhm_nm` and `band_names`; every TIFF's
+description gives `wavelength_nm` and `fwhm_nm`; the card gives the mean and standard
+deviation of each band over the training split. With NumPy:
+
+```python
+import numpy as np
+
+chip = np.load("mini/chips/00000/image.npz")
+image, wavelength_nm = chip["image"], chip["wavelength_nm"]
+red = image[:, :, np.argmin(abs(wavelength_nm - 665))]
+print(image.shape, chip["fwhm_nm"][:3], np.nanmean(red))
+```
+
+With tifffile (installed with ORSS):
+
+```python
+import json, tifffile
+
+with tifffile.TiffFile("mini/chips/00000/image.tif") as tiff:
+    image, about = tiff.asarray(), json.loads(tiff.pages[0].description)
+print(image.shape, about["wavelength_nm"][:3], about["fwhm_nm"][:3])
+```
+
+**Cost.** Time, disk and memory grow with the bands. The plan and the estimate count them, and a
+set whose chip does not fit this computer's memory is refused with the ways out. Measured: a
+128-pixel chip of the 211 bands takes about 47 MB on disk and 4.7 GB of memory; a 96-pixel
+Sentinel-2 chip about 1 MB and 4.2 GB.
+
+**How fine the spectrum is computed.** The run takes a 1 nm grid and computes the scene's light
+every 5 nm. Three 64-pixel chips of the 211 bands were computed again with 0.25 nm and 1 nm: in
+the open bands, water vapour included, the mean apparent reflectance of a band differed by at
+most 0.00013 (0.25 % of the value, at most; largest at the oxygen line, 760 nm), and no pixel
+by more than 0.0006. This compares grids, not the gas table itself.
+
+In closed bands a pixel may read below zero: it is noise around nearly no light.
+
+## Car parks that fill the image
+
+A car park of 16 to 48 bays is about 30 m across. At 256 pixels it fills most of an image; at
+1024 pixels (100 to 150 m) it is a small island in bare ground. With
+
+```yaml
+car_park:
+  fill_image: true
+```
+
+each car park is made to the size of its image, 1.05 to 1.35 times its side each way (32 to
+260 m): a store along one edge with a road before it, drive-throughs with planted strips from
+the street, cross aisles, a loop round a big lot, and sections that each draw their own row
+direction (or angled rows), islands, occupancy, paint wear and surface; a walkway from the store
+to the street with crossings, trolley shelters, charging posts, yellow bays near the door,
+accessible bays and a few cars under way in the lanes (labelled as vehicles like the others). `bays` is then not
+used, and every chip has a layout of its own. Over 60 seeds the car park's paving covers a
+median of 0.86 of the image at 256 and 512 pixels and 0.85 at 1024 (without: 0.86, 0.37 and
+0.09). All of it is chosen, not surveyed. The Studio's car park sets switch it on (**Fill
+image**). A document without it draws exactly as before.
+
+Time and memory for one chip, on a busy 8-core Mac at 4 samples a pixel (so compare the two
+columns, not the figures with yours):
+
+| Image | With `fill_image` | Without |
+|---|---|---|
+| 256 px | 27 s, 2.9 GB | 29 s, 3.8 GB |
+| 512 px | 60 to 94 s, 3.7 to 4.6 GB | 59 to 78 s, 4.0 to 4.7 GB |
+| 1024 px | 163 to 198 s, 8.0 to 8.3 GB | 211 s, 8.9 GB |
 
 ## Licence and credit
 
@@ -54,6 +166,8 @@ This is not legal advice.
 `train`, `val`, `test` and `test_assets`, 14 : 2 : 2 : 2 in every block of 20 scene numbers, so
 100 scenes are 70, 10, 10 and 10, and adding scenes moves none.
 
+* With `fill_image` every car park is drawn from its own seed, so the sites below do not apply: no
+  two scenes have the same layout.
 * A car park's layout follows from its bays and standard, not from its seed, and neighbouring
   bay counts are nearly the same place (31 bays lie inside 32). So the unit held out is the
   **site**: bay counts whose car park has the same number of rows and the same outline, with UK
@@ -79,7 +193,8 @@ This is not legal advice.
 ## What the chips do not show
 
 * **Nothing beyond the site**: outside the car park or lawn there is bare ground of one
-  material, no roads, buildings or fields.
+  material, no roads, buildings or fields (a car park has its own street, and with `fill_image`
+  a store).
 * **Seasons** follow from the date and hemisphere for the sun and the air only: plants are the
   same in January and July.
 * Car paint and glass are flat, and the turf's blotches are uniform.

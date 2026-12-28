@@ -216,6 +216,29 @@ test('WP-2.4g5.2 a slider changes the document, Undo takes it back, an edit else
   expect(problems.filter((p) => !p.includes('409'))).toEqual([]);
 });
 
+test('WP-2.11l car parks fill the image in a new set, and can be told not to', async ({
+  page,
+  request,
+}) => {
+  const problems = watch(page);
+  await createProject(request, 'g5l');
+  await request.post(`${api}/projects/g5l/datasets`, {
+    data: { kind: 'car-parks', name: 'cars' },
+  });
+  const url = `${api}/projects/g5l/documents/dataset/cars`;
+  const fill = async () => (await get(request, url)).data.car_park.fill_image;
+  expect(await fill()).toBe(true);
+  await page.goto('/p/g5l/datasets/cars');
+  await page.getByRole('button', { name: /^Fill image/ }).click();
+  await expect(page.getByRole('radio', { name: 'On', exact: true })).toBeChecked();
+  await shot(page, 'wp211l-fill-image-1440');
+  await page.getByRole('radio', { name: 'Off', exact: true }).check();
+  await expect.poll(fill).toBe(false);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(fill).toBe(true);
+  expect(problems).toEqual([]);
+});
+
 test('WP-2.4g5.3 too few is said, and its button removes it', async ({ page, real }) => {
   test.skip(!CAN_RENDER, 'needs the asset library and the release');
   test.setTimeout(LONG);

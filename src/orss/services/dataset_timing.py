@@ -31,9 +31,11 @@ __all__ = [
     "KIND_COST",
     "Estimate",
     "Timing",
+    "chip_memory_bytes",
     "estimate_time",
     "note_timing",
     "read_timings",
+    "sensor_seconds",
     "timings_file",
 ]
 
@@ -46,6 +48,20 @@ CHIP_S_PER_PIXEL_SAMPLE = 2.4e-5
 # took 58 s (car park, 32 samples), 21 s (lawn, 8) and 38 s (terminal, 8).
 KIND_COST = {"lawn": 0.75, "terminal": 1.35}
 
+# A named sensor, beside the drone camera's figures above: its bands and the grid they need
+# cost the atmosphere, the assembly and the blur. Rough figures, not calibrated: the chips
+# timed so far were made on a loaded computer.
+_ATMOSPHERE_S_PER_NM = 0.01
+_PIXEL_GRID_S = 1.0e-7
+_PIXEL_BAND_S = 4.0e-6
+# Peak memory of a chip: the scene and renderer, and what grows with pixels, bands and the
+# transfer wavelengths (every 5 nm). Fitted to three chips: 2 bands 128 px 2.8 GB, Sentinel-2
+# 96 px 4.2 GB, 211 bands 128 px 4.7 GB.
+_BASE_BYTES = 4.0e9
+_PIXEL_BYTES = 5_000
+_PIXEL_BAND_BYTES = 80
+_PIXEL_NODE_BYTES = 40
+_TRANSFER_STEP_NM = 5.0
 _RECIPE_SCENES = 2000  # scenes drawn to know how many of each kind are left
 _MIN_TIMED = 2
 _PERCENTILES_FROM = 20
@@ -140,6 +156,39 @@ def read_timings() -> list[Timing]:
     return out[-_LATEST:]
 
 
+def _spectrum(spec: DatasetSpec) -> tuple[int, int, float]:
+    """``(bands, grid wavelengths, span in nm)`` of a run of the set's camera."""
+    sensor = spec.named_sensor()
+    if sensor is None:
+        bands = spec.sensor.bands.items
+        low = min(b.center_nm - 1.5 * b.fwhm_nm for b in bands)
+        high = max(b.center_nm + 1.5 * b.fwhm_nm for b in bands)
+        return len(bands), int(high - low) + 1, high - low
+    table = sensor.band_table()
+    supports = [b.support_nm() for b in table]
+    low, high = min(s[0] for s in supports), max(s[1] for s in supports)
+    step = min(1.0, min(b.fwhm_nm for b in table) / 3)
+    return len(table), int((high - low) / step) + 1, high - low
+
+
+def sensor_seconds(spec: DatasetSpec) -> float:
+    """Seconds a chip of a named sensor takes beyond the drone camera's model: more bands and a
+    wider spectrum. 0 for a set of ``bands``."""
+    if spec.named_sensor() is None:
+        return 0.0
+    bands, grid, span = _spectrum(spec)
+    pixels = spec.sensor.chip_px**2
+    return _ATMOSPHERE_S_PER_NM * span + pixels * (_PIXEL_GRID_S * grid + _PIXEL_BAND_S * bands)
+
+
+def chip_memory_bytes(spec: DatasetSpec) -> int:
+    """About the most memory making one chip takes, bytes; bands count."""
+    bands, _, span = _spectrum(spec)
+    nodes = span / _TRANSFER_STEP_NM + 1
+    each = _PIXEL_BYTES + _PIXEL_BAND_BYTES * bands + _PIXEL_NODE_BYTES * nodes
+    return int(_BASE_BYTES + spec.sensor.chip_px**2 * each)
+
+
 def _work_s(px: int, spp: int) -> float:
     return CHIP_S_PER_PIXEL_SAMPLE * px**2 * spp
 
@@ -188,6 +237,7 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
     # once the builds have been timed, previews (at fewer samples) only blur the figure
     pool = builds if len(builds) >= _MIN_TIMED else list(timed)
     px = spec.sensor.chip_px
+    extra = sensor_seconds(spec)  # not in the timed records, which leave it out
     total = 0.0
     spread: list[float] = []
     stand_in = extrapolated = False
@@ -198,6 +248,7 @@ def estimate_time(spec: DatasetSpec, missing: Iterable[int], timed: Sequence[Tim
         spp = spec.samples_of(recipe)
         cost = _cost(recipe)
         model = cost * (CHIP_FIXED_S + _work_s(px, spp))
+        total += count * extra
         if len(pool) < _MIN_TIMED:
             total += count * model
             continue

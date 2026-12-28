@@ -64,13 +64,14 @@ class Control(_Model):
     """One control over what varies, at ``path`` (a JSON Pointer) of the dataset document.
 
     ``range`` and ``int_range`` set ``{"min": a, "max": b}`` there; ``share`` (a fraction) and
-    ``number`` set one value. Any value or pair from ``min`` to ``max`` gives a valid document.
+    ``number`` set one value; ``switch`` sets true or false. Any value or pair from ``min`` to
+    ``max`` gives a valid document.
     """
 
     id: str
     title: str
     group: Literal["scene", "light", "air", "view"]
-    type: Literal["range", "int_range", "share", "number"]
+    type: Literal["range", "int_range", "share", "number", "switch"]
     path: str
     min: float
     max: float
@@ -166,7 +167,7 @@ class FirstSet(_Model):
     time: TimeEstimate
     bytes: int
     classes: tuple[ClassForecast, ...] = ()
-    values: dict[str, float | NumberRange] = Field(
+    values: dict[str, bool | float | NumberRange] = Field(
         default_factory=dict, description="Where each control of the kind stands, by its id."
     )
 
@@ -313,6 +314,18 @@ _SHARED = (
 
 _CAR_PARK_CONTROLS = (
     _control(
+        "fill",
+        "Fill image",
+        "scene",
+        "switch",
+        "/car_park/fill_image",
+        0,
+        1,
+        1,
+        "Each car park is made to the size of its image, with a store, drive-throughs and "
+        "sections that differ. Off: 16 to 48 bays, whatever the image's size.",
+    ),
+    _control(
         "lawns",
         "Lawns",
         "scene",
@@ -396,7 +409,7 @@ _TERMINALS_PATCH: dict[str, Any] = {
     "sensor": {"altitude_m": 2000},
 }
 _KIND_PATCH: dict[str, dict[str, Any]] = {
-    "car-parks": {},
+    "car-parks": {"car_park": {"fill_image": True}},
     "lawns": _LAWNS_PATCH,
     "terminals": _TERMINALS_PATCH,
 }
@@ -468,7 +481,7 @@ def _sensor(kind: str) -> SensorChoice:
         id="drone-camera",
         title="Drone camera",
         gsd_m=NumberRange(min=gsd.min, max=gsd.max),
-        bands=len(camera.bands.items),
+        bands=document.band_count(),
         patch={
             "view": {"gsd_m": {"min": gsd.min, "max": gsd.max}},
             "sensor": camera.model_dump(mode="json"),
