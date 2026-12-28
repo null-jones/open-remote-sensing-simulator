@@ -266,6 +266,18 @@ def _gas_tables(
     def mean(points: FloatArray) -> FloatArray:
         return binned(cell_mean(optical, points))
 
+    # each point's share of the light thrown back: what reaches the ground, times the albedo
+    amplitude = (
+        solar
+        * result.spherical_albedo
+        * (geometry.cos_solar_zenith * result.transmittance_down + result.diffuse_irradiance)
+    )
+    total = mean(amplitude)
+    lit = total > 0.0
+    bounce = np.zeros((len(result.sky_bases), grid.size))
+    bounce[:, lit] = mean(amplitude * result.sky_bounce_weights)[:, lit] / total[lit]
+    bounce[0] = 1.0 - bounce[1:].sum(axis=0)
+
     out = []
     for view, up, up_diffuse, path in zip(views, ups, up_diffuses, paths, strict=True):
         products = assembly_products(
@@ -301,6 +313,7 @@ def _gas_tables(
             solar_label=backend.solar_1au.label,
             solar_is_synthetic=backend.solar_1au.is_synthetic,
             approximation=approximation,
+            sky_bounce_weights=bounce,
             line_products=LineProducts(
                 gas_absorption=describe(given, backend, grid, state.surface_pressure_hpa),
                 reference_reflectance=_REFERENCE_REFLECTANCE,

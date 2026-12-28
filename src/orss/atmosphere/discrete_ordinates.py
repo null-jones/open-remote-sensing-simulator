@@ -31,6 +31,14 @@ from PythonicDISORT.pydisort import pydisort
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from orss.atmosphere._common import real_scalar
+from orss.atmosphere._ground_lit import (
+    GROUND_SHAPE_OFFSETS,
+    PROFILE_COSINES,
+    bounce_table,
+    fit_weights,
+    ground_lit_skies,
+    normalised_profile,
+)
 from orss.atmosphere._sky_fit import SkyFit, bin_sky, mirror_table, sample_points
 from orss.atmosphere.analytic import (
     MAX_ZENITH_DEG,
@@ -273,6 +281,8 @@ class _Node:
     sky_bins: FloatArray
     #: :func:`~orss.atmosphere._sky_fit.mirror_table` of this sky; empty without ``sky``
     sky_mirror: FloatArray
+    #: :func:`~orss.atmosphere._ground_lit.normalised_profile` of the sky lit from below
+    lit_profile: FloatArray
 
 
 def _interpolate(nodes_nm: FloatArray, values: FloatArray, wavelength_nm: FloatArray) -> FloatArray:
@@ -395,7 +405,7 @@ class DiscreteOrdinatesBackend:
         """Algorithm version, the solver's version, every setting that changes the output, and
         the solar digest."""
         base = (
-            f"7+PythonicDISORT{package_version('PythonicDISORT')}"
+            f"8+PythonicDISORT{package_version('PythonicDISORT')}"
             f"+H{self.aerosol_scale_height_m!r}+s{self.streams}+n{self.wavelength_nodes}+k{self.sky_shapes}"
             f"+{self.solar_1au.digest()[:12]}"
         )
@@ -703,6 +713,11 @@ class DiscreteOrdinatesBackend:
         if nodes_nm.size != wavelength.size:
             targets = CubicSpline(np.log(nodes_nm), targets, axis=0)(np.log(wavelength))
         coeff = fit.coefficients(targets, e_diff)
+        coeff = np.vstack([coeff, np.zeros((len(GROUND_SHAPE_OFFSETS), wavelength.size))])
+        lit = np.stack([n.lit_profile for n in solved])
+        if nodes_nm.size != wavelength.size:
+            lit = CubicSpline(np.log(nodes_nm), lit, axis=0)(np.log(wavelength))
+        bounce = bounce_table(fit_weights(lit), len(fit.shapes))
         azimuth = geometry.solar_azimuth_deg
         bases: tuple[SkyBasis, ...] = (
             IsotropicSky(),
@@ -710,6 +725,7 @@ class DiscreteOrdinatesBackend:
                 TabulatedSky(azimuth, shape.tolist(), mirror)
                 for shape, mirror in zip(fit.shapes, fit.mirror_shapes, strict=True)
             ),
+            *ground_lit_skies(azimuth),
         )
 
         if nodes is None:
@@ -745,6 +761,7 @@ class DiscreteOrdinatesBackend:
                     solar_label=self.solar_1au.label,
                     solar_is_synthetic=self.solar_1au.is_synthetic,
                     approximation=self._approximation(altitude, state.largest_asymmetry),
+                    sky_bounce_weights=bounce,
                 )
             )
         return out
@@ -896,6 +913,10 @@ class _Solver:
         diffuse = max(float(np.ravel(sun[2](bottom)[0])[0]), 0.0)
         albedo = min(max(float(np.ravel(lit[2](bottom)[0])[0]) / math.pi, 0.0), 1.0)
 
+        lit_profile = normalised_profile(
+            np.ravel(np.asarray(lit[4](-PROFILE_COSINES, bottom, 0.0), dtype=np.float64)),
+            float(np.ravel(lit[2](bottom)[0])[0]),
+        )
         sky_bins, sky_mirror = np.empty(0), np.empty(0)
         if sky:
             mu, from_sun, _, _ = sample_points()
@@ -905,7 +926,7 @@ class _Solver:
             # straight up, where every azimuth is the same direction
             zenith = max(_value(sun[4](-1.0, bottom, 0.0)), 0.0)
             sky_mirror = mirror_table(samples, zenith)
-        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins, sky_mirror)
+        return _Node(path, diffuse, upward_diffuse, albedo, sky_bins, sky_mirror, lit_profile)
 
     def _lattice(
         self,
