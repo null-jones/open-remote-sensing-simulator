@@ -1270,7 +1270,7 @@ def _note_left_out(
     """Say how much of the woods, rows and hedges did not fit."""
     kept = sum(not name.startswith(("garden_plant", "understorey")) for name, *_ in found)
     # wood estimates are about, so a few short of them is not a thinning
-    thinned = not out.scatter and (assumed_share < 1.0 or kept <= 0.9 * wanted)
+    thinned = not out.scatter and wanted > 0 and (assumed_share < 1.0 or kept <= 0.9 * wanted)
     if not (thinned or hedges_dropped or gardens):
         return
     line = (
