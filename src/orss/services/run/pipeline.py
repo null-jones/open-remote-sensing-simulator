@@ -991,11 +991,14 @@ def _render(
 def _glint_record(
     plan: RunPlan, made: _Simulated, saturated: int | None = None
 ) -> dict[str, Any] | None:
-    """What the run says about glint; None for a scene without glass or metal (or water in
-    which no pixel mirrors the sun). ``saturated`` is how many of the glinting pixels saturate
-    the detector; counted here if not given."""
+    """What the run says about glint; None for a scene without glass, metal or coated paint
+    (or water in which no pixel mirrors the sun). ``saturated`` is how many of the glinting
+    pixels saturate the detector; counted here if not given."""
     clipped = made.clipped
-    if clipped is None or (not clipped.pixels and not plan.scene.materials.has_specular):
+    if clipped is None or (
+        not clipped.pixels
+        and not (plan.scene.materials.has_specular or plan.scene.materials.has_coat)
+    ):
         return None
     # of the pixels that glint: others may saturate for any reason
     if saturated is None and (mask := made.spectral.get("saturated")) is not None:

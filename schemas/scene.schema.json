@@ -1013,6 +1013,36 @@
       "title": "Cluster",
       "type": "object"
     },
+    "Coat": {
+      "additionalProperties": false,
+      "description": "A clear, glossy coat over a paint, as on a car body. By default ``reflectance`` is the\nwhole reflectance of the coated paint: the coat's own reflection is taken out of it, not\nadded.",
+      "properties": {
+        "normal_reflectance": {
+          "default": 0.04,
+          "description": "The coat's reflectance at normal incidence, a fraction: 0.04 for a clear coat of refractive index 1.5.",
+          "maximum": 0.2,
+          "minimum": 0.0,
+          "title": "Normal reflectance",
+          "type": "number"
+        },
+        "roughness": {
+          "default": 0.03,
+          "description": "GGX roughness alpha of the coat, from 0.02 (nearly a mirror) to 1.",
+          "maximum": 1.0,
+          "minimum": 0.02,
+          "title": "Roughness",
+          "type": "number"
+        },
+        "in_spectrum": {
+          "default": true,
+          "description": "Whether the material's reflectance includes the coat's own reflection, as a sphere reading with the specular part does. False: it was excluded, and is added.",
+          "title": "In spectrum",
+          "type": "boolean"
+        }
+      },
+      "title": "Coat",
+      "type": "object"
+    },
     "ConstantDepth": {
       "additionalProperties": false,
       "description": "One depth over the whole water body (where no zone says otherwise).",
@@ -2860,6 +2890,19 @@
           },
           "description": "Angular reflectance model; Lambertian.",
           "title": "BRDF"
+        },
+        "coat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Coat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A clear coat that shines, over the reflectance: {} for a car's. Without it the surface is matt.",
+          "title": "Coat"
         }
       },
       "required": [

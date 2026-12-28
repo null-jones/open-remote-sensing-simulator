@@ -424,7 +424,7 @@ def parked_car(
             entry["dirt"] = {"material": use("car_dirt"), "amount": amount}
         return entry, {}
     surfaces: dict[str, Document] = {}
-    material = use(role)
+    material = use.car_paint(role)
     if glazing:
         surface = f"surface_{name}"
         ahead = (math.cos(turn), math.sin(turn))
