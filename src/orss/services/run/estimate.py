@@ -221,12 +221,14 @@ class RunEstimate:
     streamed: bool = False
     """The image is assembled and written as its tiles come, with no scratch files."""
     beside_bytes: int = 0
-    """Part of ``memory_bytes`` the run holds while it traces: its mapped scratch files
-    (:func:`mapped_bytes`), or for a streamed run its blocks in work, its unfinished chunks and
-    what it holds for each pixel."""
+    """Part of ``memory_bytes`` the run holds while it traces: for a streamed run its blocks in
+    work, its unfinished chunks and what it holds for each pixel."""
     after_bytes: int = 0
     """What a run that is not streamed holds to put its picture together once its tiles are
     done. ``memory_bytes`` counts the larger of it and the tiles, never both."""
+    mapped_bytes: int = 0
+    """The scratch files a run that is not streamed maps while it traces. Their pages stay
+    resident while memory allows: :func:`in_memory_mode` adds them to ``memory_bytes``."""
     thrifty: bool = False
     """The run fits only in a program that keeps no freed blocks (macOS), which ``orss`` and
     its jobs become; ``memory_bytes`` is what it takes there."""
@@ -286,16 +288,6 @@ def memory_beside_renderer(pixels: int) -> int:
     """Bytes the run takes after its tiles to put a picture together, besides its mapped
     scratch files: assembly strips, and the picture and what is read of the layers."""
     return 4 * STRIP_BYTES + pixels * _AFTER_BYTES_PER_PIXEL
-
-
-def mapped_bytes(scratch_bytes: int, other_bytes: int) -> int:
-    """Bytes of the scratch files of a run that is not streamed that stay in its resident size:
-    all of them under a given limit, which the peak is to keep to. Without one, the system
-    writes them out where memory runs short, so no more than the budget has room for beside
-    ``other_bytes``."""
-    if given_memory_limit_bytes() is not None:
-        return scratch_bytes
-    return min(scratch_bytes, max(memory_budget_bytes() - other_bytes, 0))
 
 
 def _unfinished_chunk_bytes(
@@ -368,6 +360,29 @@ def traced_camera(camera: Camera, margin_px: int) -> Camera:
 
 
 def in_memory_mode(
+    estimate: RunEstimate,
+    figures: TileFigures,
+    restarts: bool = False,
+    per_tile_bytes: int = 0,
+    workers: int = 0,
+) -> RunEstimate:
+    """``estimate``, without its mapped scratch files, with them in the mode that would be used
+    (:func:`_in_mode`, whose arguments these are).
+
+    Under a given limit all of them count, since the peak is to keep to it. Without one the
+    system writes them out where memory runs short: they count only as far as the budget has
+    room, and never make a run take fewer tiles or be refused.
+    """
+    mapped = estimate.mapped_bytes
+    if given_memory_limit_bytes() is not None:
+        estimate = replace(estimate, memory_bytes=estimate.memory_bytes + mapped)
+        return _in_mode(estimate, figures, restarts, per_tile_bytes, workers)
+    found = _in_mode(estimate, figures, restarts, per_tile_bytes, workers)
+    room = max(memory_budget_bytes() - found.memory_bytes, 0)
+    return replace(found, memory_bytes=found.memory_bytes + min(mapped, room))
+
+
+def _in_mode(
     estimate: RunEstimate,
     figures: TileFigures,
     restarts: bool = False,
@@ -817,9 +832,6 @@ def estimate_run(
     memory += follow_bytes
     if scene_dir is not None:
         memory += mesh_memory_bytes(bundle, scene_dir, core_traces)
-    if not streamed:  # the scratch files mapped while it traces are resident too
-        beside = mapped_bytes(pixels * scratch, memory)
-        memory += beside
     estimate = RunEstimate(
         camera.rows,
         camera.columns,
@@ -835,6 +847,7 @@ def estimate_run(
         streamed=streamed,
         beside_bytes=beside,
         after_bytes=after,
+        mapped_bytes=0 if streamed else pixels * scratch,
     )
     return in_memory_mode(
         estimate,

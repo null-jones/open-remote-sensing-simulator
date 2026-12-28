@@ -336,14 +336,25 @@ def test_wp116j_the_measured_peak_keeps_to_the_limit(
     assert peak < 1.1 * limit, (peak, limit)
 
 
-def test_wp116k_without_a_limit_mapped_scratch_counts_only_where_there_is_room(
-    monkeypatch: pytest.MonkeyPatch,
+def test_wp116k_without_a_limit_mapped_scratch_never_refuses_a_run(
+    write_run: RunWriter, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The system writes mapped files out where memory is short, so without a given limit they
-    never make a run be refused; under a limit all of them count."""
+    count only where the budget has room; under a limit all of them count."""
+    sensor = sensor_document(pixels=512)
+    sensor["bands"] = {
+        "type": "regular",
+        "start_nm": 400.0,
+        "stop_nm": 2500.0,
+        "step_nm": 5.0,
+        "fwhm_nm": 6.0,
+    }
+    path = write_run(plate_scene(), sensor, atmosphere="midlatitude_summer_clear", name="cube")
+    free = estimate_run(load_run_bundle(path))
     budget = estimate_module.memory_budget_bytes()
-    assert estimate_module.mapped_bytes(10**9, 10**9) == 10**9
-    assert estimate_module.mapped_bytes(10**12, 10**9) == budget - 10**9
-    assert estimate_module.mapped_bytes(10**9, budget + 1) == 0
-    _limit(monkeypatch, 1e9)
-    assert estimate_module.mapped_bytes(10**12, 10**9) == 10**12
+    assert not free.streamed
+    assert free.mapped_bytes > 1e9
+    assert (free.tiles_in_flight, free.history_budget_bytes) == (0, 0)
+    assert free.memory_bytes <= budget
+    held = _smallest(path, monkeypatch)
+    assert held.memory_bytes > renderer.PROCESS_BYTES + held.mapped_bytes

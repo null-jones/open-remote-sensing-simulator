@@ -281,8 +281,8 @@ The check made before a run counts a spectrum for each material of the surface t
 (`surface_spectra`), not two for every material of the scene, and the triangles of glTF meshes
 from their headers, costed as below (another mesh file: 20 bytes a byte). A run that is not streamed
 maps its arrays from scratch files, whose pages stay resident while memory allows (about
-108 bytes a pixel for one band, measured 112): all of them count under a given limit, else no
-more than the budget has room for (`mapped_bytes`). What the run then holds to put its picture
+108 bytes a pixel for one band, measured 112): all of them count under a given limit; without one they
+count only as far as the budget has room, and never refuse a run. What the run then holds to put its picture
 together comes after its tiles, so the figure counts the larger of it and the tiles actually
 planned, never their sum; the picture is made by strips of rows. The check decides which loop will trace from the materials that
 are drawn, as the plan does from the compiled scene.
