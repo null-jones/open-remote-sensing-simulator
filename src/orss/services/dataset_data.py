@@ -105,7 +105,7 @@ def fetch_dataset_data(runner: JobRunner, root: str, name: str) -> JobStatus:
     from orss.services.models import dataset_requests
     from orss.services.recipes import asset_library
 
-    spec = load_dataset(get_document(root, "dataset", name).text)
+    spec = load_dataset(get_document(root, "dataset", name).text, root)
     data = [catalogue_name for _, catalogue_name in data_needs()]
     requests = dataset_requests(spec, asset_library(None))
     if not data and not requests:

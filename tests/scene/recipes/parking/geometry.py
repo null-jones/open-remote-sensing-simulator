@@ -26,6 +26,11 @@ def inside(polygon: Sequence[Point], p: Point) -> bool:
 
 def shared_area(a: Sequence[Point], b: Sequence[Point]) -> float:
     """The area two convex polygons share, by clipping ``a`` with each side of ``b``."""
+    for k in (0, 1):  # apart along an axis: nothing is shared, and most pairs are
+        if max(p[k] for p in a) <= min(p[k] for p in b) or max(p[k] for p in b) <= min(
+            p[k] for p in a
+        ):
+            return 0.0
     out = list(a)
     clip = list(b) if area(b) > 0 else list(b)[::-1]
     for p, q in zip(clip, (*clip[1:], clip[0]), strict=True):

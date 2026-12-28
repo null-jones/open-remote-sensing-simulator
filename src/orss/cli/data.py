@@ -340,7 +340,7 @@ def _get_models(
     if dataset is not None:
         from orss.services.datasets import load_dataset
 
-        spec = load_dataset(dataset.read_bytes())
+        spec = load_dataset(dataset.read_bytes(), dataset.parent)
         requests = models.dataset_requests(spec, models.library_with_published())
     elif scene is None:
         index = models.shipped_index()

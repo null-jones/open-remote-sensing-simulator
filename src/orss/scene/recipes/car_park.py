@@ -918,6 +918,14 @@ def _building(params: CarParkParams, plan: Layout, library: AssetLibrary | None)
 def build_car_park(params: CarParkParams, library: AssetLibrary | None = None) -> Document:
     """The scene document of validated parameters, with the library's assets if one is given."""
     library = None if library is None else library.drawn(params.maps, params.map_max_side)
+    for name in ("lot_width_m", "lot_depth_m"):
+        if (getattr(params, name) is None) == (params.layout == "large"):
+            raise InvalidRecipeParameterError(
+                name,
+                "is needed by the 'large' layout: give 32 to 260 metres"
+                if params.layout == "large"
+                else "is only for the 'large' layout",
+            )
     if params.layout != "rows":
         if params.building is not None:
             raise InvalidRecipeParameterError("building", "is only for the 'rows' layout")

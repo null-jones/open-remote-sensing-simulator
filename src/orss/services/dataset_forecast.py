@@ -59,7 +59,7 @@ def _camera(spec: DatasetSpec, draw: SceneDraw, run: Mapping[str, Any]) -> Camer
         spec.sensor.chip_px,
         spec.sensor.chip_px,
         draw.view.gsd_m,
-        spec.sensor.altitude_m,
+        spec.altitude_m(),
         place["view_zenith_deg"],
         place["view_azimuth_deg"],
         heading_deg=place["image_top_azimuth_deg"],
@@ -165,15 +165,27 @@ def class_forecast(
     return min(spec.count, _MOST_DRAWN), tuple(out)
 
 
-@lru_cache(maxsize=32)
 def cached_forecast(
-    revision_id: str, text: str, library_key: str
+    revision_id: str, text: str, library_key: str, folder: str | None = None
 ) -> tuple[int, tuple[ClassForecast, ...]]:
-    """:func:`class_forecast`, kept per revision of a document and library."""
+    """:func:`class_forecast`, kept per revision of a document and library, and per content of
+    the sensor document it names."""
+    from orss.services.datasets import load_dataset
+
+    spec = load_dataset(text, folder)
+    sensor = None if spec.sensor.document is None else spec.named_sensor()
+    content = "" if sensor is None else sensor.model_dump_json()
+    return _forecast(revision_id, text, library_key, folder, content)
+
+
+@lru_cache(maxsize=32)
+def _forecast(
+    revision_id: str, text: str, library_key: str, folder: str | None, sensor: str
+) -> tuple[int, tuple[ClassForecast, ...]]:
     from orss.services.datasets import load_dataset
     from orss.services.recipes import asset_library
 
-    return class_forecast(load_dataset(text), asset_library(None))
+    return class_forecast(load_dataset(text, folder), asset_library(None))
 
 
 # ---------------------------------------------------------------------- needs

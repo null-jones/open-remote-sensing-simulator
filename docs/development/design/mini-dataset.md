@@ -75,5 +75,14 @@ Reason: explicit distributions in the document, no hidden randomness.
 | P7 | build the 100 chips, measure, look | the set passes `check`; times and contact sheet in the report |
 
 Order: P1 and P2 first, P3, P4, then P5 and P6, then P7.
+## Car parks that fill the image (WP-2.11l)
+
+The bays of the first sets (16 to 48) give a car park of about 30 m, too small for images of 100 m
+and more. `car_park.fill_image` draws, in place of a bay count, the sides of the lot: the image's
+side (`chip_px` times the drawn ground pixel) times 1.05 to 1.35, within 32 to 260 m. The recipe
+layout `large` makes it (`orss.scene.recipes.parking.large`). It is a new field, so documents
+without it draw as before, and each lot comes from its scene's seed, so splits need no sites.
+Chosen, not surveyed. Weakness: the store and street are outside the picture in many images.
+
 ## Open
 - The lawn's sample count; whether render noise is within half the sensor's (P3).
