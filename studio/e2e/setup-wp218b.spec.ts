@@ -325,7 +325,18 @@ test('a water depth or amount out of range is said and stops Simulate', async ({
   request,
 }) => {
   await createProject(request, 'wp-water');
-  await saveExample(request, 'wp-water', 'scene', 'pool');
+  // The pool with plain colours: its library spectra are not on a test server.
+  const pool = await (await request.get('/api/v1/examples/scene/pool')).json();
+  const saved = await request.put('/api/v1/projects/wp-water/documents/scene/pool', {
+    data: {
+      content: pool.text.replace(
+        /reflectance:\n {6}type: class\n {6}class: [\w.]+\n {6}draw: per_scene/g,
+        'reflectance: {type: constant, value: 0.3}',
+      ),
+      author: 'test',
+    },
+  });
+  expect(saved.ok(), await saved.text()).toBe(true);
   await saveExample(request, 'wp-water', 'sensor', 'uav_multispectral');
   await saveExample(request, 'wp-water', 'run', 'pool');
   await page.goto('/p/wp-water');
@@ -342,6 +353,11 @@ test('a water depth or amount out of range is said and stops Simulate', async ({
     await refuses(page, 'Rest', '-1', /0\.1 to 1000/)
   )();
   await refuses(page, 'Zone 1', '50', /0\.1 to 10/);
+  // Clear of the row below it, and the model has arrived behind.
+  const said = (await page.getByRole('alert').filter({ hasText: '0.1 to 10' }).boundingBox())!;
+  const below = (await page.getByRole('combobox', { name: 'Bottom' }).boundingBox())!;
+  expect(below.y).toBeGreaterThanOrEqual(said.y + said.height);
+  await expect(page.locator('canvas[data-detail="full"]')).toBeAttached();
   await shot(page, 'wp218b-bad-depth');
   await page.getByRole('textbox', { name: 'Zone 1' }).press('Escape');
 
@@ -381,7 +397,7 @@ test('a switch to a sensor keeps digital numbers, or drops them with a word', as
   await picker(page).getByRole('searchbox').fill('legion');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await expect(page.locator('.ui-toast')).toContainText('Saved: no digital numbers');
+  await expect(page.locator('.ui-toast', { hasText: 'no digital numbers' })).toBeVisible();
   await expect
     .poll(async () => (await document(request, 'wp-dn')).data.outputs)
     .toEqual(['radiance']);

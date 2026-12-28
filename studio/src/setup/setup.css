@@ -68,6 +68,10 @@ main > .setup {
   & .setup-water input {
     width: 6ch;
   }
+  /* Room for a refusal under a depth, clear of the row below. */
+  & .setup-water:has([data-bad]) {
+    padding-bottom: 1.8em;
+  }
   /* The kinds of water, each a square of its colour; the radio underneath takes the clicks. */
   & .setup-swatches {
     display: flex;
