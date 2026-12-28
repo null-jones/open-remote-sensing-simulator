@@ -66,11 +66,11 @@ Press **Look**. Click a pixel to see its values. Press Shift and click to add an
 | **CSV** | save the chosen spectra as a [CSV file](#the-csv-file) |
 | **Export** | save the whole picture for other software: GeoTIFF or ENVI with every band, the labels, the picture as shown (the size is said first) |
 
-Choose another picture and your pixels, zoom and chart stay, if it shows the same frame or both know where they are on the ground; otherwise the Studio says which pixels are not on it.
+Choose another picture and your pixels, zoom and chart stay, if both know where they are on the ground, or were taken with the same camera from the same place (height, tilt, direction and lens); otherwise the Studio says which pixels are not on it.
 
 ### Compare two results
 
-**Compare** puts two pictures side by side (one above the other on a phone). Zoom, pan and picked pixels are the same in both where they show the same ground; if they do not, the Studio says **not linked**. One chart has the spectra of both: **A** as solid lines, **B** dashed. **Same stretch** draws B with A's brightness, so that they can be compared by eye; turn it off to let each be stretched by itself. **Done** goes back.
+**Compare** puts two pictures side by side (one above the other on a phone). Zoom, pan and picked pixels are the same in both where they show the same ground. Otherwise each takes its own pixels, and the Studio says why they are not linked: different ground, or a ground position it does not know (a tilted view from another place). One chart has the spectra of both: **A** as solid lines, **B** dashed. **Same stretch** draws B with A's brightness, so that they can be compared by eye; turn it off to let each be stretched by itself. **Done** goes back.
 
 **≈** before a number means that the material's colour was typed into the scene, not measured.
 
