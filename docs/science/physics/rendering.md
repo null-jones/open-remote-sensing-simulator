@@ -79,6 +79,37 @@ scatter twice between microfacets: with `alpha` = 1 and `f0` = 1 the lobe return
 `E` is tabulated at 128 cosines by quadrature over the visible normals (Heitz, JCGT 7(4), 2018),
 with 0.001 added so that the tabulation error cannot create energy.
 
+### Coated paint
+
+A scene material with a `coat` is drawn as Gloss (`orss.render.coat`, CR-1). The spectrum `R`
+is read as the whole reflectance of the coated paint, the coat's own reflection included, under
+light 8° off the normal (the geometry of integrating spheres, CIE 15:2018). With `E` the albedo
+of the lobe (GGX, Schlick's `F`, `f0`) and `g` the substrate factor above, both at 8°:
+
+```
+ρ = (R − c E) / g,   so that   c E + ρ g = R
+```
+
+`c` is the share of the surface that dirt leaves bare. So the surface returns exactly `R` under
+the light of the measurement, the coat is counted once, and `surface_reflectance` is `R`. For a
+spectrum measured *without* the specular part the coated surface is up to `E` (about 0.04) too
+dark; which geometry a library spectrum has is often not stated. Where `R < c E`, `ρ = 0` and
+`f0` is lowered until `c E = R`. At other angles the reflectance follows the model: more towards
+grazing, and never more than 1.
+
+`f0 = 0.04` is `((n − 1)/(n + 1))²` for `n` = 1.5; acrylic resins have `n` ≈ 1.49 (PMMA,
+Beadie et al., Appl. Opt. 54, F139, 2015; 1.4905 at 589 nm as usually tabulated). The roughness
+0.03 is chosen: published models of car paint treat the clear coat as smooth (Rump et al., 2008),
+and no fitted GGX roughness of a clear coat was found; orange peel and the curve of the body
+inside a pixel widen the glint. Flakes, colour that changes with angle and the narrowing of
+angles inside the coat are not modelled.
+
+**Noise.** The sun is taken as a point at the lit hit and the sky is weighted against the
+surface's own sampling, so glints and sky reflections add little noise. Sunlight that a coat
+throws onto other surfaces is found only by chance: it is left exact, not roughened as for glass,
+so it can give rare bright pixels nearby. Nothing is clipped or clamped. In the surroundings'
+mean a glint counts as at most a white surface facing the sun, as for glass.
+
 ## Terrain
 
 `Renderer(..., terrain=TerrainSurface)` puts the mesh of `orss.geo` (two triangles a cell of

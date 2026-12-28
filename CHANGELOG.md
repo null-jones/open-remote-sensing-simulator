@@ -7,6 +7,7 @@ What changed for users of ORSS. ORSS is pre-alpha. It agreed with a satellite at
 No version has been released yet. This is what ORSS does so far.
 
 - Simulates spectral images, 400 to 2500 nm, of a 3D scene as a camera would record it: radiance, digital numbers and reflectance, with labels for class, instance, material abundance, shadow and height.
+- Car paint can shine: a material takes a clear `coat` over its spectrum, and the recipes take `car_paint: coated` (off by default). Glints and sky reflections appear on car bodies.
 - A scattering atmosphere with gas absorption and measured sunlight. Sensors with their own bands, optical blur and noise, with presets such as Sentinel-2, Landsat 8, Dragonette, WorldView Legion and SEEING.
 - Scenes of shapes and models with worn and patched surfaces, glass and metal, on flat ground or real terrain; car park and lawn recipes; scenes from OpenStreetMap extracts.
 - On terrain, ground cover can follow wetness, slope or height from the elevation file: lusher hollows, barer ridges, scree on steep faces, and scattered trees can keep to such layers. Level water is left out of the ranking.

@@ -541,6 +541,21 @@ materials:
 
 `class` is a dotted class id, or `branch.*` for every class below it. `draw` is `per_instance` (default: each object gets its own spectrum; the ground is instance 0) or `per_scene`. Draws come from the run's seed. The classes are listed in [`taxonomy.yaml`](../../src/orss/materials/catalog/taxonomy.yaml); a pack of your own may add more, once `ORSS_MATERIAL_PACK` names it, or with `--pack` on `orss check` and `orss run`. Any other class is refused, by `orss check`, the Studio, the HTTP API and MCP alike, with the nearest names.
 
+### Coated paint
+
+```yaml
+materials:
+  body: {reflectance: {type: library, spectrum_ids: ["usgs_splib07:paint_red_1"]}, coat: {}}
+  trim: {reflectance: 0.05, coat: {roughness: 0.2}}
+```
+
+| `coat` field | Meaning | Default |
+|---|---|---|
+| `normal_reflectance` | the clear coat's reflectance at normal incidence, 0 to 0.2 | 0.04 |
+| `roughness` | GGX alpha, 0.01 to 1 | 0.03 |
+
+The surface glints and shows the sky. `reflectance` stays the whole reflectance of the coated paint, as a spectrophotometer reads it (light 8° off the normal, the coat's reflection included): the coat's share is taken out of the spectrum, not added to it, and `surface_reflectance` is the spectrum. Where a spectrum is darker than the coat's reflection (some blacks and dark blues here), the coat reflects only what the spectrum holds, and the run says so. Without `coat` the material is matt. Dirt takes the gloss off the share it covers. Not for water bottoms; a slot whose map mixes in a second material stays matt. The Rust loop does not trace coats, so such a run uses the Python one ([method](../science/physics/rendering.md#coated-paint)).
+
 ### Glass and bare metal
 
 ```yaml
