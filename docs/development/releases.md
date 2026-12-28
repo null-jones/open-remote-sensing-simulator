@@ -57,8 +57,8 @@ In the workflow this needs a step that imports the certificate into a temporary 
 | Needs | the pinned [Rust toolchain](rust.md), a network for the first build |
 | Python | [python-build-standalone](https://github.com/astral-sh/python-build-standalone), at the version and SHA-256 written in `scripts/build_release.py` |
 | Packages | those of `uv.lock` for the `solar` extra, without development packages, each with its hash checked; `orss` and `orss-core` built from the checkout |
-| Left out | Tk, pip, the C headers, the standard library's tests, pyarrow's Flight and S3 parts, and, on Windows, the parts of pywin32 that nothing imports: `adodbapi` (which is LGPL-2.1: the build fails if it is there), `pythonwin`, `isapi`, `win32comext` and `pythonservice.exe`. pyarrow's Substrait part stays, because its core links it. Whole files only: no binary is changed |
-| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, with a licence that is not allowed, or with a bundled library that no text names stops the build, except for the known gaps listed in `scripts/notices.py` ([below](#open-licence-points)). The text of libaec, which h5py's Linux wheel does not ship, is added from `third_party/licences/`. The points that [ADR-0008, section 4](adr/0008-releases.md#4-licences) leaves open are still open |
+| Left out | Tk, pip, the C headers, the standard library's tests, pyarrow's Flight and S3 parts, Python's `_dbm` (Berkeley DB), and, on Windows, the parts of pywin32 that nothing imports: `adodbapi` (which is LGPL-2.1: the build fails if it is there), `pythonwin`, `isapi`, `win32comext` and `pythonservice.exe`. pyarrow's Substrait part stays, because its core links it. Whole files only: no binary is changed |
+| Notices | `THIRD-PARTY-NOTICES.txt`, from what is in the folder. A package without a licence text, with a licence that is not allowed, or with a bundled library that no text names stops the build. The texts of libaec, libcrc32c and the LGPL are added from `third_party/licences/`, and a notice for Microsoft's runtime files ([below](#open-licence-points)) |
 | Limits | the build fails if the folder or the archive grows past the sizes in `scripts/build_release.py` |
 
 `COMMIT.txt` in the folder names the commit it was built from, and says if the checkout had changes. A file of the folder that names the checkout or the output folder stops the build, and so does one that names the home folder. On GitHub's machines only our own files are searched for the home folder, because wheels from PyPI name the same one.
@@ -88,7 +88,7 @@ gh workflow run release.yml -f version=0.1.0 -f dry_run=false      # a draft rel
 
 With `windows` on, a failure of the Windows build or smoke test means no draft. With `-f windows=false` the two Windows jobs are skipped, the release has two downloads, and its text says that there is no Windows file.
 
-A release that is drafted also needs a version without `.dev`, an entry `## 0.1.0` in `CHANGELOG.md` (rename `Unreleased` then), which becomes the text of the release page, no [open licence point](#open-licence-points), and no tag, release or draft of that version. The workflow creates a **draft**; publishing is a click by the owner. Leave "Set as the latest release" ticked then.
+A release that is drafted also needs a version without `.dev`, an entry `## 0.1.0` in `CHANGELOG.md` (rename `Unreleased` then), which becomes the text of the release page, no [open licence point](#open-licence-points) in `KNOWN_GAPS`, and no tag, release or draft of that version. The workflow creates a **draft**; publishing is a click by the owner. Leave "Set as the latest release" ticked then.
 
 | Job | What it does | Limit (min) | Guess (min) |
 |---|---|---|---|
@@ -96,7 +96,8 @@ A release that is drafted also needs a version without `.dev`, an entry `## 0.1.
 | check | `mise run check`, as CI | 90 | 21 to 60, depending on the machine |
 | build, one each for macOS arm64, Linux x64 (in `manylinux_2_28`), Windows x64 | the Studio, `orss-core`, the folder, the archive and its `.sha256` | 30, 30, 40 | 8 to 12, 8 to 12, 12 to 18 |
 | smoke, one for each | [the smoke test](#the-smoke-test) on a machine that built nothing (`macos-15`, `ubuntu-22.04`, `windows-2025`) | 15 | 3 to 6 |
-| assemble | a CycloneDX list of the Python packages; each archive against the sum its build stated; `SHA256SUMS` of the archives and the list; the text of the page | 10 | 2 |
+| libquadmath source | `scripts/libquadmath_source.py`: the source archive and its sum | 30 | 3 |
+| assemble | a CycloneDX list of the Python packages; each archive, the source among them, against the sum its job stated; `SHA256SUMS` of the archives and the list; the text of the page | 10 | 2 |
 | draft release | only with `dry_run` off, from main, in the environment `release`: sums compared again, the version still free, attestation, draft | 10 | 1 |
 
 A rehearsal is about **30 to 40 minutes** from start to end (the check and the builds run side by side; runners may queue) and **about 75 runner minutes**. On 2026-12-26 a Linux or Windows build took 2 minutes and its smoke test 1 to 2; the Mac runner may queue for much longer than it works. On a public repository GitHub's standard runners cost nothing. In a private one Windows minutes count twice and macOS minutes ten times.
@@ -145,13 +146,32 @@ The text of each release page says how to check a download: `gh attestation veri
 
 ## Open licence points
 
-No release is drafted while `KNOWN_GAPS` of `scripts/notices.py` has an entry. A rehearsal is not affected. Each needs the owner's decision:
+`KNOWN_GAPS` of `scripts/notices.py` is empty. A release is drafted only while it is; a new entry is a
+decision, recorded here and in the ADR. A bundled library that no text names still fails the build.
 
-| Where | What is missing |
+### The source of libquadmath
+
+Every release carries `ORSS-libquadmath-source.tar.xz` (0.8 MB) beside the downloads; `release.py
+assemble` refuses to go on without it and the release workflow makes it in its own job. By hand:
+`mise run libquadmath-source` (fetches three official GCC releases, 240 MB, into `build/cache/gcc` once;
+`--offline` uses only that). A local release folder builds without it and says that it is missing.
+
+**When SciPy is upgraded** the build stops: the libquadmath files are traced for one SciPy version
+(`QUADMATH_SCIPY` and `QUADMATH_BUILDS` in `scripts/notices.py`). Find which GCC built the new files
+(ADR-0008, 4 says how each was found), update the table and `SOURCES` in
+`scripts/libquadmath_source.py`.
+
+### For the owner
+
+A developer's reading, not legal advice.
+
+| Point | What is open |
 |---|---|
-| numpy, pyarrow and embreex on Windows | Microsoft's C++ runtime (`msvcp140*.dll`), with no text of its terms. The private Python's own `vcruntime140*.dll` is Microsoft's too |
-| scipy on Linux | the LGPL's text and source for `libquadmath` (not downloaded) |
-| google-crc32c | the licence text of `libcrc32c` |
+| Exact sources of the Linux and macOS libquadmath | The archive holds the official GCC releases, not the patched packages the builders used. Homebrew's patch changes build files only; the AlmaLinux and CentOS source packages (66 and 79 MB, addresses in `ORIGIN.txt`) are not fetched |
+| `msvcp140_atomic_wait-*.dll` in pyarrow | **changed**: delvewheel rewrote the DLL names it imports and Microsoft's signature is gone. Microsoft allows passing on only unmodified files. The notice says it was changed |
+| Microsoft's other conditions | The terms ask that users and distributors **agree** to terms that protect the files (a notice says it but cannot collect agreement), that the distributor **indemnifies** Microsoft, and allow distribution to licensed Visual Studio users; the files reach ORSS inside wheels |
+| The private Python's libraries | Its `LICENSE.txt` covers Python (on Windows also bzip2, Tcl/Tk and Microsoft's runtime), not OpenSSL, SQLite, libffi, zlib, xz, expat, mpdecimal and, on Linux and macOS, bzip2, ncurses, libedit and libuuid. The texts are in [python-build-standalone](https://github.com/astral-sh/python-build-standalone/tree/20261215) (`LICENSE.*.txt`, 1 to 10 KB each); fetching them needs approval |
+| `CLAUDE.md` | Its SciPy exception says ORSS does not redistribute libquadmath; a download does |
 
 ## Open points of ADR-0008
 
@@ -161,7 +181,7 @@ No release is drafted while `KNOWN_GAPS` of `scripts/notices.py` has an entry. A
 | Rehearsals (6.1) | `dry_run`, not an `rc` tag |
 | PyPI (6.1, step 7; question 5) | not in the workflow |
 | Signing (question 3) | not done: the downloads are unsigned, and the release page says so |
-| SBOM and attestation (section 5) | a CycloneDX file from the lock (the Python packages only, not the Rust crates or the Studio's) and a build attestation of the three archives |
+| SBOM and attestation (section 5) | a CycloneDX file from the lock (the Python packages only, not the Rust crates or the Studio's) and a build attestation of the three archives and the source archive |
 | Windows form (section 1) | a `.zip` with `.cmd` launchers, until the installer of WP-2.14i |
 
 **`releases/latest`.** GitHub's latest release is the newest one that is neither a draft nor a pre-release, whatever it holds. On 2026-12-23 it is `models-v1` (the web address and the API both), because the data releases are ordinary releases. So **no page may link to `releases/latest` yet**; the download buttons open the list of releases. To make `latest` mean the program: publish the first ORSS release with "Set as the latest release", and create every later data release with that box unticked (`gh release create … --latest=false`). Marking data releases as pre-releases also works and does not break their downloads, which go by tag.

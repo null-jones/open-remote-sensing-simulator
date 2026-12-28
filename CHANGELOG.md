@@ -21,6 +21,8 @@ No version has been released yet. This is what ORSS does so far.
 - A download brings the material spectra, the measured sun and the gas table that a run needs; more spectra can be fetched on request.
 - A new user meets fewer stumbling blocks: one button for what a scene lacks, one short line about data from `run` and `check` (`--verbose` adds the folders), and a new example opens without warnings about data still to be fetched, and the first three spectra shown are of three kinds of thing where the scene has them.
 
+- Downloads carry the licence texts and notices they need, and a release offers the source of the one LGPL library (libquadmath) beside them. Python's `dbm` module uses its plain fallback in a download.
+
 Not yet: pushbroom cameras, thermal, LiDAR, SAR and GPU rendering.
 
 ### Results change
