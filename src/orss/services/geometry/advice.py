@@ -25,7 +25,8 @@ def framing(check: RunCheck) -> Framing | None:
     """How many pixels the scene (the box round its objects) covers, where that is few in a
     much larger image, and the crop offered for it: the image around the same centre in which
     the scene takes the middle half, at the sensor's own pixel size. Also given while the run
-    reads only part of the sensor's image (``acquisition.image_size_px``). ``None`` otherwise.
+    reads only part of the sensor's image (``acquisition.image_size_px``). ``None`` otherwise,
+    and for a scene with terrain.
 
     Pixel counts are lengths on flat ground seen straight down, so approximate for a tilted
     view or a turned image.
@@ -40,8 +41,8 @@ def framing(check: RunCheck) -> Framing | None:
     scene_px = np.maximum(np.round((high - low) / gsd_m), 1).astype(int)
     cropped = check.bundle.acquisition.image_size_px is not None
     small = scene_px.max() < min(SMALL_SCENE_PX, max(image.columns, image.rows) / 4)
-    if not cropped and not small:
-        return None
+    if not cropped and (not small or check.terrain is not None):
+        return None  # terrain is the scene, however few objects stand on it
     crop: tuple[int, int] | None = None
     if not cropped and check.bundle.acquisition.map_grid is None:
         target = np.array(camera.target_m)
