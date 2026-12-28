@@ -385,3 +385,19 @@ def test_wp14p_a_bins_shape_is_weighted_by_the_light_thrown_back(wavelength_nm: 
     for column in found.T:
         np.testing.assert_allclose(column[1:], expected[1:], rtol=0, atol=1e-9)
     assert np.abs(plain[1:] - expected[1:]).max() > 1e-3
+
+
+def test_wp14p_mirrors_see_the_shapes_level_beyond_89_degrees(tables: AtmosphereTables) -> None:
+    """Past the last angle of the fit nothing constrains the sum of the shapes, which would
+    turn negative for some air at 89 to 90 degrees: mirrors read each shape as at 89."""
+    lit = [b for b in tables.sky_bases if isinstance(b, TabulatedSky) and b.ground_lit]
+    assert len(lit) == 4
+    zenith = np.array([89.0, 89.5, 89.77, 90.0])
+    azimuth = np.zeros_like(zenith)
+    for basis in lit:
+        seen = basis.evaluate_mirror(zenith, azimuth)
+        # read between samples, so 89 itself is only near the level value
+        np.testing.assert_allclose(seen[1:], seen[1], rtol=1e-12, atol=0)
+        assert seen[0] == pytest.approx(seen[1], rel=1e-3, abs=0)
+        # and they are not level before it
+        assert basis.evaluate_mirror(np.array([87.0]), azimuth[:1])[0] < 0.99 * seen[0]
