@@ -159,12 +159,15 @@ def _refuse_other_documents(
         wrong.append("the input hash")
     labels = extra["labels"]
     names = {int(k): v for k, v in labels["instance_mask"].items() if int(k)}
-    named = {o.instance_id: o.group or k for k, o in scene.objects.items()}
+    # the parts of one group share an id, and a run names it after one of them or the group
+    named: dict[int, set[str]] = {}
+    for key, obj in scene.objects.items():
+        named.setdefault(obj.instance_id, set()).update({key, obj.group or key})
     # a saved scene's product names its scattered copies by ranges, and only those of a
     # table that the image shows
     if not scene.scatter and (
-        any(named.get(i) != n for i, n in names.items())
-        or any(instance_name(labels, i) not in (None, n) for i, n in named.items())
+        any(n not in named.get(i, ()) for i, n in names.items())
+        or any(instance_name(labels, i) not in (None, *n) for i, n in named.items())
         or (not partial and names.keys() != named.keys())
     ):
         wrong.append("the object names")
