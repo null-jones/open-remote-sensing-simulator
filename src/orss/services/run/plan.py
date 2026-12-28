@@ -69,7 +69,7 @@ from orss.services.run.estimate import (
     in_memory_mode,
     run_blur,
     run_camera,
-    surface_memory_bytes,
+    surface_thread_bytes,
     traced_camera,
     with_gas_atmosphere,
 )
@@ -920,8 +920,7 @@ def plan_run(
         noise_nm,
         shadow_splits=run.shadow_splits,
     )
-    # the check adds the shapes kept too; the plan's process figure has so far covered them
-    _, per_thread = surface_memory_bytes(bundle)
+    per_thread = surface_thread_bytes(bundle)
     workers = estimate_workers()
     estimate = replace(
         estimate,

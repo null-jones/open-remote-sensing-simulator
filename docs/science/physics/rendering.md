@@ -279,8 +279,8 @@ which is the smallest limit that would do. The live preview does not refine unde
 The check made before a run counts a spectrum for each material of the surface that has most
 (`surface_spectra`), not two for every material of the scene, and the triangles of glTF meshes
 from their headers, costed as below (another mesh file: 20 bytes a byte). What a run holds to put
-its picture together comes after its tiles, so only what it needs beyond them is added. The check also adds the 256 MB of shapes kept for layered
-ground, which the plan does not, so the check's figure can be that much above the plan's.
+its picture together comes after its tiles, so only what it needs beyond them is added. The check decides which loop will trace from the materials that
+are drawn, as the plan does from the compiled scene.
 
 **Measured against planned** (WP-1.16k; macOS arm64, `MallocLargeCache=0`, peak resident size of
 the whole process, GB; 2026-12-28). "Smallest" is the plan of one tile at a time, the smallest

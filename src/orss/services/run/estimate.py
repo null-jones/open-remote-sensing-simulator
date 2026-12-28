@@ -51,7 +51,6 @@ from orss.scene.spec.models import (
     TerrainGround,
 )
 from orss.scene.spec.surface_checks import estimate_seconds_per_million, surfaces_of
-from orss.scene.surface import CACHE_BYTES
 from orss.scene.surface.areas import InsideAreas
 from orss.scene.terrain import follow_memory_bytes
 from orss.services.geometry.camera import Camera
@@ -454,17 +453,28 @@ def memory_budget_bytes() -> int:
         return 8_000_000_000
 
 
-def surface_memory_bytes(bundle: RunBundle) -> tuple[int, int]:
-    """What layered ground takes beside the tiles' own figures: the shapes kept, and what
-    each thread takes while it builds and looks them up; both 0 without layered surfaces."""
-    if _surface_seconds(bundle, 1.0) <= 0:
-        return 0, 0
-    return CACHE_BYTES, _SURFACE_WORK_BYTES
+def surface_thread_bytes(bundle: RunBundle) -> int:
+    """What each thread takes while it builds and looks up the shapes of layered ground; 0
+    without layered surfaces. The shapes kept (:data:`~orss.scene.surface.CACHE_BYTES`) are
+    within :data:`~orss.render.renderer.PROCESS_BYTES`."""
+    return 0 if _surface_seconds(bundle, 1.0) <= 0 else _SURFACE_WORK_BYTES
 
 
 def estimate_workers() -> int:
     """The threads a run is planned for."""
     return min(os.cpu_count() or 1, 8)
+
+
+def _class_count(scene: SceneSpec) -> int:
+    """The classes of the truth layers: of the ground and the objects, and those that layers
+    and dirt name."""
+    found = {scene.ground.semantic_class} | {o.semantic_class for o in scene.objects.values()}
+    try:
+        for surface in compile_surfaces(scene).surfaces:
+            found.update(c for c in surface.row_classes if c is not None)
+    except OrssError:  # they cannot be composed before the terrain is read
+        pass
+    return len(found)
 
 
 def surface_spectra(scene: SceneSpec, unknown: int) -> int:
@@ -503,11 +513,12 @@ _BYTES_PER_MESH_BYTE = 20
 _MESH_BYTES_NOTED = 100_000_000
 
 
-def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
+def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path, core_traces: bool = False) -> int:
     """Memory the scene's mesh files will take, judged before any is read; 0 when it is small
     or the files cannot be found. The triangles of a glTF file are counted from its header and
     costed as the renderer costs them (:func:`~orss.render.renderer.geometry_bytes`); another
-    file is judged from its size."""
+    file is judged from its size. Where the Rust loop traces (``core_traces``), its own copy of
+    the counted triangles is added, as the renderer adds it."""
     paths = [
         o.geometry.path
         for o in bundle.expanded_scene.objects.values()
@@ -528,6 +539,10 @@ def mesh_memory_bytes(bundle: RunBundle, scene_dir: Path) -> int:
     mesh_of = [index[p] for p in paths if p in index]
     placed = np.tile(np.eye(3), (len(mesh_of), 1, 1))
     total += geometry_bytes(list(counts.values()), mesh_of, placed)
+    if core_traces:
+        total += rust_loop.scene_copy_bytes_of(
+            sum(counts.values()), len(counts), len(mesh_of), len(mesh_of), ()
+        )
     return total if total >= _MESH_BYTES_NOTED else 0
 
 
@@ -709,16 +724,16 @@ def estimate_run(
         beside += first_pass_bytes
     # the tiles in flight, as when the run is planned: the budget of this machine. What the
     # scene is made of says which loop will trace it, and what its rays can leave
-    made_of = bundle.expanded_scene.materials.values()
+    made_of = [bundle.expanded_scene.materials[n] for n in used_materials(bundle.expanded_scene)]
     glass_or_metal = any(isinstance(m, GlassMaterial | MetalMaterial) for m in made_of)
     coated = any(isinstance(m, Material) and m.coat is not None for m in made_of)
     wet = bundle.scene.water
     core_traces = rust_loop.chosen() and not (
-        # what the core leaves to the Python tracer; a layered surface may hold a gloss,
-        # which only the compiled scene would show, so it is counted the dearer way
+        # what the core leaves to the Python tracer, as the compiled scene shows it: a gloss
+        # is a coat on a material that is drawn, layered or not
         glass_or_metal
         or coated
-        or surfaces
+        or samples > 1 << 16
         or wet is not None
         or isinstance(bundle.expanded_scene.ground, TerrainGround)
     )
@@ -726,7 +741,7 @@ def estimate_run(
     split = surface_spectra(bundle.expanded_scene, 2 * materials) if surfaces else 0
     rays = Rays.of(
         glass_or_metal=glass_or_metal,
-        gloss=coated or bool(surfaces),  # a layered surface may hold one
+        gloss=coated,
         water_spectra=bed,
         scatters=True,
         bed_spectra=bed,
@@ -749,6 +764,7 @@ def estimate_run(
         glass_or_metal,
         0 if wet is None else water_tile_bytes(bed, n_wavelengths, scatters=True, walled=True),
         rays=rays,
+        truth_names=materials + _class_count(bundle.expanded_scene),
     )
     if not streamed:  # put together after its tiles: only what that needs beyond them
         beside = max(beside - figures.total_bytes, 0)
@@ -756,8 +772,10 @@ def estimate_run(
         beside += water_solves * _WATER_COLUMN_BYTES_PER_NODE * nodes + _WATER_SOLVER_BYTES
     memory = PROCESS_BYTES + figures.total_bytes + beside
     memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
-    cache, per_thread = surface_memory_bytes(bundle)
-    memory += cache + workers * per_thread
+    per_thread = surface_thread_bytes(bundle)
+    memory += workers * per_thread
+    if core_traces:  # its own copy of the texture images; that of the triangles is with them
+        memory += min(bundle.map_pixels, MAX_SCENE_TEXELS)
     ground, terrain_bytes = bundle.expanded_scene.ground, 0
     if isinstance(ground, TerrainGround):
         # nothing is read here, so the mesh is taken at its limit, which a smooth one reaches
@@ -768,7 +786,7 @@ def estimate_run(
     follow_bytes = follow_memory_bytes(bundle.expanded_scene, scene_dir)
     memory += follow_bytes
     if scene_dir is not None:
-        memory += mesh_memory_bytes(bundle, scene_dir)
+        memory += mesh_memory_bytes(bundle, scene_dir, core_traces)
     estimate = RunEstimate(
         camera.rows,
         camera.columns,
