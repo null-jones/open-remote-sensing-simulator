@@ -25,6 +25,7 @@ from orss.scene.spec.surfaces import (
 from orss.services.osm_scene import assumptions, geometry, hedges, unmapped
 from orss.services.osm_scene.buildings import is_large_commercial
 from orss.services.osm_scene.footprints import HEDGE_RAGGED_M, Footprints
+from orss.services.osm_scene.grass import BRIGHTNESS, MIX, SCALES_M, STOPS, Swards
 from orss.services.osm_scene.materials import Materials
 from orss.services.osm_scene.options import BuilderOptions
 from orss.services.osm_scene.parking import is_aisle
@@ -107,6 +108,8 @@ class Layers:
     sources: dict[str, list[Source]] = field(default_factory=dict)
     assumed: dict[str, set[str]] = field(default_factory=dict)
     """What is assumed in each layer, by its name."""
+    swards: Swards | None = None
+    """The grass of mapped areas, each its own field."""
     roles: dict[str, str | None] = field(default_factory=dict)
     """The one material of each layer painted by place, ``None`` for a mix."""
     tolerance_m: float = 0.0
@@ -197,22 +200,52 @@ class Layers:
         assumes: Assumes | None = None,
     ) -> None:
         """One layer (more if a mask is full) over the polygons."""
+        swards = self.swards if roles in ("grass", "lawn") else None
+        parts: list[tuple[float, float]] = []
         items: list[tuple[Source, dict[str, Any], int]] = []
         for source, polygons in shapes:
-            for polygon in polygons:
+            for number, polygon in enumerate(polygons):
                 outer = self.ring(polygon.outer)
                 if len(outer) < 3:
                     continue
                 holes = [r for h in polygon.holes if len(r := self.ring(h)) >= 3]
                 size = len(outer) + sum(map(len, holes))
+                if swards:
+                    parts.append(swards.part(source, number))
                 items.append((source, {"outer_m": outer, "holes_m": holes}, size))
+        start = 0
         for chunk in _chunks(items, MAX_AREAS):
-            mask = {"type": "inside_areas", "areas": [item for _, item, _ in chunk]}
+            areas = [item for _, item, _ in chunk]
+            mask = {"type": "inside_areas", "areas": areas}
             sources = [s for s, _, _ in chunk]
+            assumed = _union(assumes, sources)
+            if swards:
+                fields = self._sward_ramp(swards, areas, parts[start : start + len(chunk)])
+                assumed |= {"grass state"}
+            else:
+                fields = _merged(self.paint(roles), extra)
+            start += len(chunk)
             added = self.add(
-                name, _merged(self.paint(roles), extra), [mask, self.rectangle()],
-                semantic_class, sources, _union(assumes, sources))  # fmt: skip
+                name, fields, [mask, self.rectangle()], semantic_class, sources, assumed)  # fmt: skip
             self.roles[added] = roles if isinstance(roles, str) else None
+
+    def _sward_ramp(
+        self, swards: Swards, areas: list[dict[str, Any]], parts: list[tuple[float, float]]
+    ) -> dict[str, Any]:
+        """One ramp of swards over the areas, each with the part its state takes."""
+        spectra = swards.spectra()
+        names = [self.use.sward(role, spectra[role]) for role, _, _ in STOPS]
+        return {
+            "type": "ramp",
+            "stops": swards.stops(names),
+            "scales_m": list(SCALES_M),
+            "mix": MIX,
+            "brightness": dict(BRIGHTNESS),
+            "areas": [
+                {**area, "from": start, "to": stop}
+                for area, (start, stop) in zip(areas, parts, strict=True)
+            ],
+        }
 
     def lines(
         self,
@@ -894,12 +927,19 @@ def build_ground(
     underlay: bool = True,
     kerbs: bool = True,
     patches: bool = True,
+    seed: int = 0,
 ) -> tuple[dict[str, Any], dict[str, list[Source]], dict[str, set[str]], list[Any]]:
     """The ground's layered material, the elements each layer draws, what it assumes, and the
     outlines of the assumed gardens."""
     out = Layers(use, rect_m, tolerance_m=tolerance_m, shared=shared)
+    out.swards = Swards(seed, features.origin_latitude_deg, options.season, options.grass)
+    use.swards.update(
+        lawn=out.swards.patch_spectrum("lawn"), pasture=out.swards.patch_spectrum("pasture")
+    )
     base = base_surface(options, use)
     _ground_areas(features, out, report, options)
+    if note := out.swards.note():
+        report.assume(note)
     _water(features, out, report, options)
     _wear(_roads(features, out, report, options), out, options, patches)
     gardens = []

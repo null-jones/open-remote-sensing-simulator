@@ -221,7 +221,7 @@ def _build(
     shared = shared_corners(features) if detail.tolerance_m else frozenset()
     ground, layer_sources, layer_assumed, gardens = build_ground(
         features, rect_m, options, use, report, detail.tolerance_m, shared,
-        underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches,
+        underlay=detail.underlay, kerbs=detail.kerbs, patches=detail.patches, seed=seed,
     )  # fmt: skip
     if not detail.pitched:
         solids = [
@@ -287,6 +287,11 @@ def _build(
     lines = [
         "A scene built from OpenStreetMap data.",
         f"{features.attribution}, {features.licence} ({features.licence_url}).",
+    ]
+    lines += [
+        f"{line[0].upper()}{line[1:]}."
+        for line in report.wide_assumptions
+        if line.startswith(("grass is assumed", "all grass is assumed"))
     ]
     if parks:
         lines.append("Parking bays, their lines and the cars are invented, not mapped.")

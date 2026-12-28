@@ -70,8 +70,9 @@ FIXTURE: list[Way] = [
     ([(-40, 20), (-31, 20), (-35, 28)], _house()),
 ]
 
-#: the document the builder wrote before this package (integrate/sixth), floats to 6 places
-PLAIN_DIGEST = "efadc68add3a37ae1184f113ad21bae92fe61e5dcdfb5393f500917f87beefbe"
+#: the document the builder wrote before this package (integrate/sixth), floats to 6 places,
+#: with the grass spectra of WP-2.10o in place of a draw from a class
+PLAIN_DIGEST = "023dbf43dff162f332a258cc1b5155de366fd72993dd46f100de68f1ff291e0d"
 
 
 def _rounded(value: Any) -> Any:

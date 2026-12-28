@@ -78,6 +78,13 @@ class Materials:
 
     def __init__(self) -> None:
         self.table: dict[str, Any] = {}
+        self.swards: dict[str, str] = {}
+        """The spectrum of a role of grass, in place of a draw from its class."""
+
+    def sward(self, name: str, spectrum_id: str) -> str:
+        """A material ``name`` of one measured spectrum, for the ramp of the mapped grass."""
+        self.table[name] = {"reflectance": {"type": "library", "spectrum_ids": [spectrum_id]}}
+        return name
 
     def __call__(self, role: str) -> str:
         key = f"illustrative_{role}" if role in DRAWN else role
@@ -89,6 +96,8 @@ class Materials:
                     "wavelength_nm": list(WAVELENGTHS_NM),
                     "values": list(DRAWN[role]),
                 }
+            elif role in self.swards:
+                spectrum = {"type": "library", "spectrum_ids": [self.swards[role]]}
             elif role in SPECTRA:
                 spectrum = {"type": "library", "spectrum_ids": list(SPECTRA[role])}
             else:
