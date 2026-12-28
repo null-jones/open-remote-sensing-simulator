@@ -11,12 +11,13 @@
     committed inventory or the Studio's notices are out of date. Needs the locked environment,
     so it describes the platform it runs on: run it on each platform a download is built for.
 
-Every licence text is read from the installed package; none is written here, save those that a
-package does not ship and ORSS adds (:data:`SUPPLIED_APACHE`, :data:`SUPPLIED_TEXTS`). It fails for
-a
-package without a licence text, for a licence that is not allowed (the GPL family included)
-and for a bundled copyleft library, save SciPy's ``libquadmath``, which must be named. It fails too
-for a bundled library that no text names, unless it is one of the :data:`KNOWN_GAPS`.
+Every licence text is read from the installed package, save those that a package does not ship
+and ORSS adds (:data:`SUPPLIED_APACHE`, :data:`SUPPLIED_TEXTS`, the LGPL for libquadmath) and
+ORSS's notice for Microsoft's runtime files (:data:`MICROSOFT`). It fails for a package without
+a licence text, for a licence that is not allowed (the GPL family included) and for a bundled
+copyleft library, save SciPy's ``libquadmath``, which must be named, traced to its GCC
+(:data:`QUADMATH_BUILDS`) and carry the LGPL's text. It fails too for a bundled library that no
+text names, unless it is one of the :data:`KNOWN_GAPS`.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ import re
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import metadata
 from pathlib import Path
@@ -99,22 +100,92 @@ _LIBAEC = (
     "third_party/licences/libaec-LICENSE.txt",
     "https://gitlab.dkrz.de/dkrz-sw/libaec/-/raw/v1.1.4/LICENSE.txt",
 )
-SUPPLIED_TEXTS = {("h5py", "aec"): _LIBAEC, ("h5py", "sz"): _LIBAEC}
-#: Microsoft's C++ runtime, which Windows wheels bring. Microsoft lets it be passed on under
-#: the terms of Visual Studio; whether ORSS takes those on is not decided.
-_MSVC = "Microsoft's C++ runtime, no text of its terms: needs the owner's decision"
-#: Bundled libraries that may, for now, be distributed without a text that names them or without
-#: the text of their licence. Each is an open point before a download is offered (ADR-0008, 4).
-KNOWN_GAPS = {
-    # BSD-3-Clause. Neither google-crc32c's wheel nor its sdist on PyPI holds its text.
-    ("google-crc32c", "crc32c"): "no licence text for libcrc32c",
-    # LGPL-2.1-or-later. SciPy names it but ships no LGPL text: waits for the owner's decision.
-    ("scipy", "quadmath"): "the LGPL's text and source are not included (owner's decision)",
-    ("embreex", "msvcp"): _MSVC,
-    ("numpy", "msvcp"): _MSVC,
-    ("pyarrow", "msvcp"): _MSVC,
-    ("pyarrow", "msvcp140_atomic_wait"): _MSVC,
+#: google-crc32c 1.9.1 builds libcrc32c from the commit of tag 1.1.2.
+_LIBCRC32C = (
+    "libcrc32c",
+    "third_party/licences/libcrc32c-LICENSE.txt",
+    "https://github.com/google/crc32c/blob/1.1.2/LICENSE",
+)
+SUPPLIED_TEXTS = {
+    ("google-crc32c", "crc32c"): _LIBCRC32C,
+    ("h5py", "aec"): _LIBAEC,
+    ("h5py", "sz"): _LIBAEC,
 }
+#: The source of libquadmath, released beside the downloads (``scripts/libquadmath_source.py``).
+SOURCE_ARCHIVE = "ORSS-libquadmath-source.tar.xz"
+RELEASES = "https://github.com/null-jones/open-remote-sensing-simulator/releases"
+_LGPL_FILE = "third_party/licences/lgpl-2.1.txt"
+_LGPL_TITLE = "GNU LESSER GENERAL PUBLIC LICENSE"
+#: The SciPy version whose libquadmath files were traced to their GCC. Another version of SciPy
+#: stops the build until they are traced again (docs/development/releases.md).
+QUADMATH_SCIPY = "1.18.1"
+#: Each libquadmath that SciPy's wheels bring: the GCC it was built from, and how that is known.
+QUADMATH_BUILDS = {
+    "libquadmath-2284e583.so.0.0.0": (
+        "8.5.0",
+        "AlmaLinux 8's gcc 8.5.0-28.el8_10.alma.1, named in the file itself",
+    ),
+    "libquadmath-96973f99-934c22de.so.0.0.0": (
+        "4.8.5",
+        "CentOS 7's gcc 4.8.5-44, on which scipy-openblas32 was built; inferred, not stated "
+        "in the file",
+    ),
+    "libquadmath.0.dylib": (
+        "13.4.0",
+        "Homebrew's gcc@13 13.4.0, the Fortran compiler that SciPy records in its build",
+    ),
+}
+#: Microsoft's C++ runtime files that packages bring, as (package, library stem).
+MICROSOFT = frozenset(
+    {
+        ("cpython", "vcruntime"),
+        ("embreex", "msvcp"),
+        ("numpy", "msvcp"),
+        ("pyarrow", "msvcp"),
+        ("pyarrow", "msvcp140_atomic_wait"),
+    }
+)
+#: The libraries built into the private Python (python-build-standalone), by ``sys.platform``,
+#: after what ``build_release.py`` leaves out (Tk and ``_dbm``). From the ``PYTHON.json`` of
+#: that release; on Windows also expat and libmpdec, which CPython builds into its own library.
+#: Each names a text in ``third_party/licences/python/``.
+_EVERYWHERE = ("bzip2", "libffi", "liblzma", "openssl-3", "sqlite")
+PYTHON_COMPONENTS = {
+    "darwin": (*_EVERYWHERE, "expat", "libuuid", "mpdecimal"),
+    "linux": (
+        *_EVERYWHERE,
+        "expat",
+        "libedit",
+        "libuuid",
+        "mpdecimal",
+        "ncurses",
+        "zlib",
+        "zlib-ng",
+    ),
+    "win32": (*_EVERYWHERE, "expat", "mpdecimal", "zlib"),
+}
+_PYTHON_TEXTS = Path("third_party/licences/python")
+_PBS = "https://github.com/astral-sh/python-build-standalone/releases/tag/20261215"
+_MICROSOFT_LIST = "https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution"
+_MICROSOFT_TERMS = "https://visualstudio.microsoft.com/license-terms/"
+#: Bundled libraries that may, for now, be distributed without a text that names them or without
+#: the text of their licence: (package, library stem) to why. Each is an open point before a
+#: download is offered (ADR-0008, 4), and no release is drafted while there is one.
+KNOWN_GAPS: dict[tuple[str, str], str] = {
+    # delvewheel rewrote the DLL names that pyarrow's msvcp140_atomic_wait imports, which
+    # took Microsoft's signature off.
+    ("pyarrow", "msvcp140_atomic_wait"): (
+        "the wheel's repair tool changed this Microsoft file, and only unmodified files may be "
+        "passed on; a Windows build replaces it with the original and checks the signatures"
+    ),
+}
+#: Gaps that the release build itself closes: they hold only for a file that is not signed by
+#: Microsoft. A build that replaced the file does not list them.
+CONDITIONAL_GAPS = frozenset({("pyarrow", "msvcp140_atomic_wait")})
+#: Those that a passing Windows build of the release workflow has shown to be closed. The
+#: release is then drafted: its Windows build fails unless it replaces the file
+#: (``ORSS_REQUIRE_MSVC_REDIST``). Empty until such a build has passed.
+GAPS_CLOSED_BY_BUILD: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -128,6 +199,8 @@ class Package:
     texts: tuple[tuple[str, str], ...]
     libraries: tuple[str, ...] = ()
     """Native libraries bundled with it, by file name."""
+    changed: tuple[str, ...] = ()
+    """Microsoft's runtime files among them that do not carry Microsoft's signature."""
 
 
 class NoticesError(Exception):
@@ -191,13 +264,19 @@ def _gap(package: Package, library: str) -> str | None:
     return KNOWN_GAPS.get((package.name.lower(), library_stem(library)))
 
 
+def _holds(package: Package, library: str) -> bool:
+    """Whether a gap for ``library`` is used: a conditional one only for a changed file."""
+    key = (package.name.lower(), library_stem(library))
+    return key not in CONDITIONAL_GAPS or library in package.changed
+
+
 def known_gaps(packages: Iterable[Package]) -> list[str]:
     """The entries of :data:`KNOWN_GAPS` that these packages use, for a person to see."""
     return [
         f"{p.name} {p.version}: {library}: {reason}"
         for p in packages
         for library in p.libraries
-        if (reason := _gap(p, library))
+        if (reason := _gap(p, library)) and _holds(p, library)
     ]
 
 
@@ -216,6 +295,11 @@ def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str
         if not libraries:
             continue
         texts = " ".join(text for _, text in p.texts).lower()
+        found += [
+            f"{label}: {library} is a changed Microsoft file and may not be passed on"
+            for library in p.changed
+            if _gap(p, library) is None
+        ]
         for library in p.libraries:
             if not _named(library, texts) and _gap(p, library) is None:
                 found.append(f"{label}: bundles {library} and no licence text names it")
@@ -225,6 +309,13 @@ def problems(packages: Iterable[Package], *, libraries: bool = True) -> list[str
                 found.append(f"{label}: bundles {library} (LGPL); only SciPy's is approved")
             elif not any(f"Name: {APPROVED_LIBRARY[1]}" in text for _, text in p.texts):
                 found.append(f"{label}: bundles {library} and its licence text does not name it")
+            elif library not in QUADMATH_BUILDS or p.version != QUADMATH_SCIPY:
+                found.append(
+                    f"{label}: bundles {library}, and which GCC built it is not established "
+                    f"(QUADMATH_BUILDS of scripts/notices.py is for SciPy {QUADMATH_SCIPY})"
+                )
+            elif not any(_LGPL_TITLE in text for _, text in p.texts):
+                found.append(f"{label}: bundles {library} without the text of the LGPL")
     return found
 
 
@@ -351,6 +442,134 @@ def other_supplied_texts(name: str, libraries: Iterable[str]) -> list[tuple[str,
     return found
 
 
+def quadmath_texts(name: str, libraries: Iterable[str]) -> list[tuple[str, str]]:
+    """The LGPL's text and notice for the libquadmath files that SciPy brings.
+
+    Only files of :data:`QUADMATH_BUILDS` are named; :func:`problems` refuses any other.
+    """
+    shipped = sorted(x for x in libraries if x in QUADMATH_BUILDS)
+    if name.lower() != APPROVED_LIBRARY[0] or not shipped:
+        return []
+    lines = [
+        "libquadmath (GNU Lesser General Public License, version 2.1 or later)",
+        "",
+        "This download uses libquadmath, the quad-precision mathematics library of GCC,",
+        "Copyright (C) Free Software Foundation, Inc. SciPy brings it. It is covered by the",
+        "LGPL, whose text follows, and not by the licence of ORSS. ORSS changes no code in",
+        "it: the files are those of SciPy's wheel, whose packaging tool may have renamed them",
+        "and rewritten the names by which libraries find each other.",
+        "",
+        "Files, in the folder of SciPy's libraries (scipy.libs or scipy/.dylibs):",
+    ]
+    for library in shipped:
+        version, known = QUADMATH_BUILDS[library]
+        lines.append(f"  {library}: built from GCC {version} ({known})")
+    lines += [
+        "",
+        "Each is a separate shared library. You may replace it with your own build of",
+        "libquadmath under the same file name. On macOS, sign the new file afterwards:",
+        "codesign --force --sign - <file>. ORSS's licence (Apache 2.0) lets you change ORSS",
+        "and study how it works, also to debug such a replacement.",
+        "",
+        f"Source: the file {SOURCE_ARCHIVE}, released beside this download",
+        f"at {RELEASES} . Its ORIGIN.txt names the official GCC",
+        "releases it was taken from and what the builders above changed.",
+    ]
+    note = "\n".join(lines)
+    return [("added by ORSS: libquadmath (LGPL)", f"{note}\n\n{_read(ROOT / _LGPL_FILE)}")]
+
+
+def _signed(path: Path) -> bool | None:
+    """Whether a Windows library carries a signature (a certificate table); ``None`` if the
+    file is not a Windows one. A tool that changes a signed file takes the signature off."""
+    with path.open("rb") as handle:
+        head = handle.read(4096)
+    if head[:2] != b"MZ":
+        return None
+    optional = int.from_bytes(head[0x3C:0x40], "little") + 24
+    magic = int.from_bytes(head[optional : optional + 2], "little")
+    if magic not in (0x10B, 0x20B):
+        return None
+    entry = optional + (112 if magic == 0x20B else 96) + 4 * 8  # the fifth data directory
+    if entry + 8 > len(head):
+        return None
+    return int.from_bytes(head[entry + 4 : entry + 8], "little") > 0
+
+
+def microsoft_texts(name: str, libraries: Mapping[str, Path | None]) -> list[tuple[str, str]]:
+    """The notice, in ORSS's words, for the Microsoft C++ runtime files of :data:`MICROSOFT`
+    among ``libraries`` (file name to the file, if there is one to look at)."""
+    files = {
+        x: path
+        for x, path in sorted(libraries.items())
+        if (name.lower(), library_stem(x)) in MICROSOFT
+    }
+    if not files:
+        return []
+    lines = [
+        "Microsoft Visual C++ Runtime files (not under the licence of ORSS)",
+        "",
+        f"{name} brings these files of the Microsoft Visual C++ Runtime, Copyright (c)",
+        "Microsoft Corporation. They are distributed under Microsoft's terms for the",
+        '"Distributable Code" of Visual Studio.',
+        f"Microsoft's list of such files: {_MICROSOFT_LIST}",
+        f"Microsoft's terms: {_MICROSOFT_TERMS}",
+        "",
+    ]
+    for library, path in files.items():
+        signed = None if path is None else _signed(path)
+        state = {
+            True: "carries Microsoft's signature",
+            False: "changed: a packaging tool rewrote the names of the libraries it loads,\n"
+            "    and Microsoft's signature is gone",
+            None: "a Microsoft file",
+        }[signed]
+        lines.append(f"  {library}: {state}")
+    if name.lower() == "pyarrow" and "msvcp140.dll" in files:
+        lines += [
+            "",
+            "ORSS's build took msvcp140.dll, and Microsoft's own msvcp140_atomic_wait (under",
+            "the name pyarrow's libraries ask for), unchanged from the redistributable folder",
+            "of Visual Studio on the computer that built this download.",
+        ]
+    lines += [
+        "",
+        "For these files, by using or passing on this download you agree not to:",
+        "  - change or remove Microsoft's copyright, trademark or patent notices;",
+        "  - use Microsoft's trademarks in the name of a program, or suggest that Microsoft",
+        "    endorses it;",
+        "  - run them on anything but Microsoft's systems and platforms;",
+        "  - use them in a harmful, deceptive or unlawful program.",
+        "Whoever you pass this download on to must agree to the same. Microsoft's terms,",
+        "linked above, say what else holds.",
+    ]
+    return [("added by ORSS: Microsoft Visual C++ Runtime", "\n".join(lines))]
+
+
+def changed_files(name: str, libraries: Mapping[str, Path | None]) -> tuple[str, ...]:
+    """The Microsoft files of :data:`MICROSOFT` among ``libraries`` without a signature."""
+    return tuple(
+        x
+        for x, path in sorted(libraries.items())
+        if (name.lower(), library_stem(x)) in MICROSOFT
+        and path is not None
+        and _signed(path) is False
+    )
+
+
+def python_texts(system: str) -> list[tuple[str, str]]:
+    """The licence texts of the libraries built into the private Python of ``system``."""
+    found = []
+    for component in PYTHON_COMPONENTS.get(system, ()):
+        note = (
+            f"The private Python (python-build-standalone) holds {component}. ORSS adds its "
+            f"text, as the full archive of {_PBS} has it."
+        )
+        text = _read(ROOT / _PYTHON_TEXTS / f"LICENSE.{component}.txt")
+        found.append((f"added by ORSS: {component} (in Python)", f"{note}\n\n{text}"))
+    return found
+
+
 def _is_library(package: str, file: metadata.PackagePath) -> bool:
     """Whether ``file`` of ``package`` is a library it brought along: a native file in the
     folders that wheel repair tools make, or, on Windows, any ``.dll`` of the package that is
@@ -366,6 +585,7 @@ def _is_library(package: str, file: metadata.PackagePath) -> bool:
 def installed_package(name: str, path: list[str] | None = None) -> Package:
     """The installed distribution ``name`` with the licence files it shipped, from the
     environment that runs this, or from the ``site-packages`` folders in ``path``."""
+    found: metadata.Distribution | None
     try:
         if path is None:
             found = metadata.distribution(name)
@@ -376,16 +596,18 @@ def installed_package(name: str, path: list[str] | None = None) -> Package:
     if found is None:
         raise NoticesError(f"{name} is locked but not installed: run mise run setup")
     texts, libraries = [], []
+    located: dict[str, Path | None] = {}
     for file in found.files or []:
         parts = file.parts
         in_info = any(part.endswith(".dist-info") for part in parts)
         licence = _LICENCE_FILE.match(file.name) or (in_info and "licenses" in parts)
         if licence and file.suffix not in (".py", ".pyc"):
-            path = Path(str(file.locate()))
-            if path.is_file():
-                texts.append((file.as_posix(), _read(path)))
+            where = Path(str(file.locate()))
+            if where.is_file():
+                texts.append((file.as_posix(), _read(where)))
         elif _is_library(name, file) and Path(str(file.locate())).exists():
             libraries.append(file.name)
+            located[file.name] = Path(str(file.locate()))
     return Package(
         "python",
         found.metadata["Name"],
@@ -395,20 +617,39 @@ def installed_package(name: str, path: list[str] | None = None) -> Package:
             *sorted(texts),
             *supplied_texts(name, libraries),
             *other_supplied_texts(name, libraries),
+            *quadmath_texts(name, libraries),
+            *microsoft_texts(name, located),
         ),
         tuple(sorted(libraries)),
+        changed_files(name, located),
     )
 
 
-def interpreter_package(stdlib: Path | None = None, version: str = "") -> Package:
-    """Python itself, which the folder of a download holds."""
+def interpreter_package(stdlib: Path | None = None, version: str = "", system: str = "") -> Package:
+    """Python itself, which the folder of a download holds, with Microsoft's runtime files
+    that a Windows interpreter has at its top."""
     stdlib = stdlib or Path(sysconfig.get_path("stdlib"))
     licence = stdlib / "LICENSE.txt"
     if not licence.is_file():  # Windows: at the top of the interpreter, not in ``Lib``
         licence = stdlib.parent / "LICENSE.txt"
-    texts = (("LICENSE.txt", _read(licence)),) if licence.is_file() else ()
+    texts: list[tuple[str, str]] = []
+    if licence.is_file():
+        texts.append(("LICENSE.txt", _read(licence)))
     version = version or platform.python_version()
-    return Package("interpreter", "CPython", version, "PSF-2.0", texts)
+    found = sorted(stdlib.parent.glob("vcruntime*.dll"))
+    runtime = {path.name: path for path in found}
+    if texts:  # without Python's own licence the package stays without a text, and fails
+        texts += python_texts(system or sys.platform)
+        texts += microsoft_texts("CPython", runtime)
+    return Package(
+        "interpreter",
+        "CPython",
+        version,
+        "PSF-2.0",
+        tuple(texts),
+        tuple(runtime),
+        changed_files("CPython", runtime),
+    )
 
 
 # ------------------------------------------------------------------ writing

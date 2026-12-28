@@ -1,0 +1,243 @@
+{
+ "linux": {
+  "embreex": {
+   "libraries": [
+    "libembree4-4aef3270.so.4",
+    "libtbb-dcf63f8c.so.12"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "google-crc32c": {
+   "libraries": [
+    "libcrc32c-7ebc40c5.so.1.1.0"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "h5py": {
+   "libraries": [
+    "libaec-a27cf049.so.0.1.4",
+    "libhdf5-9e18f0c6.so.320.0.0",
+    "libhdf5_hl-69da89c9.so.320.0.0",
+    "libsz-c6be10dd.so.2.0.1"
+   ],
+   "named_by_its_own_texts": [
+    "hdf"
+   ],
+   "names_libquadmath": false
+  },
+  "numpy": {
+   "libraries": [
+    "libscipy_openblas64_-4b78795a.so"
+   ],
+   "named_by_its_own_texts": [
+    "openblas"
+   ],
+   "names_libquadmath": false
+  },
+  "pillow": {
+   "libraries": [
+    "libXau-154567c4.so.6.0.0",
+    "libavif-c6062d5f.so.16.4.2",
+    "libbrotlicommon-53534446.so.1.2.0",
+    "libbrotlidec-7e5462ba.so.1.2.0",
+    "libfreetype-57f805ba.so.6.20.6",
+    "libharfbuzz-fb49c9fc.so.0.61450.0",
+    "libjpeg-6dc8d115.so.62.4.0",
+    "liblcms2-88eaba2f.so.2.0.19",
+    "liblzma-de26b416.so.5.8.4",
+    "libopenjp2-e530e1bf.so.2.5.4",
+    "libpng16-1d1ba958.so.16.58.0",
+    "libsharpyuv-0066295b.so.0.1.2",
+    "libtiff-20b7e810.so.6.3.0",
+    "libwebp-51b0b3f7.so.7.2.0",
+    "libwebpdemux-9fe2abcc.so.2.0.17",
+    "libwebpmux-8fb1c9f6.so.3.1.2",
+    "libxcb-9065bb12.so.1.1.0",
+    "libzstd-40ad5e7e.so.1.5.7"
+   ],
+   "named_by_its_own_texts": [
+    "avif",
+    "brotli",
+    "freetype",
+    "harfbuzz",
+    "jpeg",
+    "lcms",
+    "lzma",
+    "openjp",
+    "png",
+    "sharpyuv",
+    "tiff",
+    "webp",
+    "xau",
+    "xcb",
+    "zstd"
+   ],
+   "names_libquadmath": false
+  },
+  "scipy": {
+   "libraries": [
+    "libgfortran-040039e1-0352e75f.so.5.0.0",
+    "libgfortran-83c28eba.so.5.0.0",
+    "libquadmath-2284e583.so.0.0.0",
+    "libquadmath-96973f99-934c22de.so.0.0.0",
+    "libscipy_openblas-5f890258.so"
+   ],
+   "named_by_its_own_texts": [
+    "gfortran",
+    "openblas",
+    "quadmath"
+   ],
+   "names_libquadmath": true
+  }
+ },
+ "macos": {
+  "embreex": {
+   "libraries": [
+    "libembree4.4.dylib",
+    "libtbb.12.11.dylib"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "google-crc32c": {
+   "libraries": [
+    "libcrc32c.1.1.0.dylib"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "h5py": {
+   "libraries": [
+    "libhdf5.320.0.0.dylib",
+    "libhdf5_hl.320.0.0.dylib",
+    "libz.1.3.2.dylib"
+   ],
+   "named_by_its_own_texts": [
+    "hdf",
+    "z"
+   ],
+   "names_libquadmath": false
+  },
+  "pillow": {
+   "libraries": [
+    "libXau.6.dylib",
+    "libavif.16.4.2.dylib",
+    "libbrotlicommon.1.2.0.dylib",
+    "libbrotlidec.1.2.0.dylib",
+    "libfreetype.6.dylib",
+    "libharfbuzz.0.dylib",
+    "libjpeg.62.4.0.dylib",
+    "liblcms2.2.dylib",
+    "liblzma.5.dylib",
+    "libopenjp2.2.5.4.dylib",
+    "libpng16.16.dylib",
+    "libsharpyuv.0.dylib",
+    "libtiff.6.dylib",
+    "libwebp.7.dylib",
+    "libwebpdemux.2.dylib",
+    "libwebpmux.3.dylib",
+    "libxcb.1.1.0.dylib",
+    "libz.1.3.1.zlib-ng.dylib"
+   ],
+   "named_by_its_own_texts": [
+    "avif",
+    "brotli",
+    "freetype",
+    "harfbuzz",
+    "jpeg",
+    "lcms",
+    "lzma",
+    "openjp",
+    "png",
+    "sharpyuv",
+    "tiff",
+    "webp",
+    "xau",
+    "xcb",
+    "z"
+   ],
+   "names_libquadmath": false
+  },
+  "scipy": {
+   "libraries": [
+    "libgcc_s.1.1.dylib",
+    "libgfortran.5.dylib",
+    "libquadmath.0.dylib"
+   ],
+   "named_by_its_own_texts": [
+    "gcc",
+    "gfortran",
+    "quadmath"
+   ],
+   "names_libquadmath": true
+  }
+ },
+ "note": "Names of the bundled libraries in the three test downloads of 26 December 2026, and which of them each package's own licence files name. Names only.",
+ "windows": {
+  "cpython": {
+   "libraries": [
+    "vcruntime140.dll",
+    "vcruntime140_1.dll"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "embreex": {
+   "libraries": [
+    "embree4.dll",
+    "msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll",
+    "tbb12.dll"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "google-crc32c": {
+   "libraries": [
+    "crc32c.dll"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "h5py": {
+   "libraries": [
+    "hdf5.dll",
+    "hdf5_hl.dll",
+    "z.dll"
+   ],
+   "named_by_its_own_texts": [
+    "hdf",
+    "z"
+   ],
+   "names_libquadmath": false
+  },
+  "numpy": {
+   "libraries": [
+    "libscipy_openblas64_-4e39871015dc1470c682dc512497ee22.dll",
+    "msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll"
+   ],
+   "named_by_its_own_texts": [
+    "openblas"
+   ],
+   "names_libquadmath": false
+  },
+  "pyarrow": {
+   "libraries": [
+    "msvcp140-0fa7eb792d3fbcf2233e4ea47e9144b9.dll",
+    "msvcp140_atomic_wait-aa4e4b3f35a38f595be5cf8631717b66.dll"
+   ],
+   "named_by_its_own_texts": [],
+   "names_libquadmath": false
+  },
+  "scipy": {
+   "libraries": [
+    "libscipy_openblas-197ee2fc9b4d071f7e048078cac74115.dll"
+   ],
+   "named_by_its_own_texts": [
+    "openblas"
+   ],
+   "names_libquadmath": false
+  }
+ }
+}
