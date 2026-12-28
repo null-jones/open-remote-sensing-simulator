@@ -76,17 +76,16 @@ The file is plain text that a spreadsheet opens: one row for each wavelength, on
 While a set is built, its images appear on the page, with how long is left. The page can be closed: the build goes on as long as `orss serve` runs. One set is built at a time; a second one waits and says for which.
 
 - **Pause** keeps what is made. **Resume** goes on; **Finish with N** makes a set of the images there are.
-- A new set is **20 quick images** of 256 pixels: ready in minutes on an ordinary laptop, with images in every split (train, val, test and unseen vehicle models). Raise the number and choose **Full** for a set to train on: Full meets the noise rule of a release in most images and takes several times as long. A preview is always quick.
-- A car park set holds some lawns without vehicles. **Lawns** under **Varies** says what share, and 0 leaves car parks only. The line above the time says how many of each there are.
-- Before you start, the size is shown beside what is free. A set that will not fit is not started: take **Use N images**, or delete old things under **Disk use**.
+- A new set is **20 quick images**, ready in minutes. For training, raise the number and choose **Full** (less noise, several times as long).
+- **Lawns** under **Varies** is the share of lawns without vehicles in a car park set; 0 leaves car parks only.
+- A set larger than the free disk is not started: take **Use N images**, or free space.
 - The image size is in pixels; beside it, how wide the ground in one image is. A large image of a car park shows mostly the ground around it.
 - A finished set gives the path of its folder, with a button that copies it.
 - A preview says how long it still needs, and **Cancel preview** stops it.
 - A build that stops says why (a full disk, failed images); the icon beside it says what to do.
 - Press an image to see it large, with what was drawn for it. In a finished set the labels can be laid over every image.
 - A finished set says how many of its images are noisier than the release rule allows, and about how many samples per pixel would meet it. A set made at Quick says that it is for trying.
-- The list of sets and each set's page show its size on disk. **Remove** says what goes and how much.
-- **Disk use** (under the ⓘ button, top right) lists runs, exports and data sets of all projects, largest first, with a delete button for each. Project documents are never listed. `orss disk list` and `orss disk delete` do the same in a terminal.
+- **Disk use** (under the ⓘ button) lists runs, exports and data sets by size, to delete.
 - **Choices** goes back to what the set was made from. With more than one set, **Datasets** lists them: open, duplicate, remove, or **New**.
 
 The time is a guess (`≈`) until a preview or a build has been timed on this computer.
