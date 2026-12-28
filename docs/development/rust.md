@@ -132,10 +132,20 @@ so compare the columns of a row, not the seconds with other tables.
 
 | Scene | python | auto | rust | Peak memory, python / auto / rust (GB) |
 |---|---|---|---|---|
-@ROWS@
+| Car park recipe, worn, 60 bays (ramps) | 69 | 34 | 27 | 3.0 / 2.8 / 2.8 |
+| The same, `layout=ring` (ramps) | 39 | 29 | 22 | 2.6 / 2.6 / 3.0 |
+| Lawn recipe (ramps) | 28 | 26 | 17 | 2.5 / 2.5 / 2.3 |
+| `car_park_demo` | 16 | 18 | 11 | 1.5 / 1.5 / 1.2 |
+| `lawn_worn` | 24 | 22 | 14 | 1.8 / 1.8 / 1.4 |
+| `car_park_worn` | 25 | 22 | 16 | 1.6 / 1.5 / 1.2 |
+| `vehicles` | 11 | 11 | 8 | 1.3 / 1.3 / 1.2 |
+| `orchard` | 19 | 17 | 12 | 1.5 / 1.5 / 1.3 |
 
-The two loops' products of these seven runs: radiance within 1.7e-7 relative, every label, share
+The two loops' products of these eight runs: radiance within 1.7e-7 relative, every label, share
 and height equal, the two noise layers within 4e-5 relative (4.5e-8 absolute).
+
+The ramped recipes fell back to Python until CR-4, so their `auto` column is what `rust` took
+before.
 
 Before `auto` takes the loop (`LOOP_CHOICES`):
 
